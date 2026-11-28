@@ -337,9 +337,10 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	if err != nil || len(membersActive) != 1 || membersActive[0].HeadSHA != hoHead {
 		t.Fatalf("active member HeadSHA = (%+v, %v), want %s", membersActive, err, hoHead)
 	}
-	if m := memberFromClaim(context.Background(), claimRecord{claim: workLogClaim{
+	mismatched := workLogClaim{
 		EffortID: "rec-e2e", RunID: "run-1", ClaimID: "different-claim-id", Worktree: hoWT, Branch: "ho-br",
-	}}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "claim_id") {
+	}
+	if m := memberFromClaim(context.Background(), claimRecord{home: umbrellaTestRunHome(t, mismatched), claim: mismatched}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "claim_id") {
 		t.Fatalf("memberFromClaim with mismatched projection = %+v, want empty HeadSHA naming claim_id", m)
 	}
 	unbornWT := filepath.Join(hoRoot, "wt-unborn")
@@ -351,9 +352,10 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	writeUmbrellaTestJSON(t, filepath.Join(unbornWT, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
 		Version: 1, EffortID: "unborn-eff", RunID: "run-1", ClaimID: unbornClaimID, Lifecycle: "active",
 	})
-	if m := memberFromClaim(context.Background(), claimRecord{claim: workLogClaim{
+	unborn := workLogClaim{
 		EffortID: "unborn-eff", RunID: "run-1", ClaimID: unbornClaimID, Worktree: unbornWT, Branch: "unborn",
-	}}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "head") {
+	}
+	if m := memberFromClaim(context.Background(), claimRecord{home: umbrellaTestRunHome(t, unborn), claim: unborn}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "head") {
 		t.Fatalf("memberFromClaim on unborn repo = %+v, want empty HeadSHA naming head", m)
 	}
 

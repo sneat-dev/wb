@@ -848,6 +848,11 @@ func claimRecordSupersedesMember(candidate, current claimRecord) bool {
 	return candidate.claim.ClaimID > current.claim.ClaimID
 }
 
+// resolveClaimRelocation resolves a claim's current checkout location through
+// its relocation-receipt journal; a seam so tests can inject resolution
+// failures without forging a journal.
+var resolveClaimRelocation = resolveRelocationChain
+
 func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 	member := umbrella.Member{
 		Task:       rec.claim.Task,
@@ -866,10 +871,25 @@ func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 		member.State = rec.terminal.Disposition
 	}
 
-	// 1. Checkout still exists at the claim's recorded worktree path: require
-	//    full read-only identity corroboration and use the checkout's live HEAD
-	//    (covering continued work after finalize).
-	if worktree := strings.TrimSpace(rec.claim.Worktree); worktree != "" {
+	// 0. claim.Worktree is immutable; `wb worktree relocate` and repository
+	//    relocations record later moves separately. Resolve the corroborated
+	//    relocation chain first so a moved checkout is never mistaken for a
+	//    removed one (which would fall back to a stale terminal head).
+	worktree := strings.TrimSpace(rec.claim.Worktree)
+	if worktree != "" {
+		resolved, err := resolveClaimRelocation(rec.home, rec.claim)
+		if err != nil {
+			member.BlockingReason = fmt.Sprintf("unverifiable checkout location: relocation chain: %v", err)
+			return member
+		}
+		worktree = resolved.worktree
+		member.Repository = resolved.repository
+	}
+
+	// 1. Checkout still exists at the claim's current (relocation-resolved)
+	//    worktree path: require full read-only identity corroboration and use
+	//    the checkout's live HEAD (covering continued work after finalize).
+	if worktree != "" {
 		_, statErr := os.Stat(worktree)
 		if statErr == nil {
 			proj, projErr := readWorkLogProjectionForReadOnlyClaim(worktree)

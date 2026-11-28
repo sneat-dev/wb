@@ -1300,6 +1300,9 @@ func TestUmbrellaCheckoutIdentityCorroborationFailsClosed(t *testing.T) {
 			c := baseClaim(wt)
 			fake := runnertest.New(t)
 			rec := tc.setup(t, wt, &c, fake)
+			if rec.home == "" {
+				rec.home = umbrellaTestRunHome(t, rec.claim)
+			}
 			member := memberFromClaim(withGitRunner(context.Background(), fake), rec)
 			if member.HeadSHA != "" || member.ReadyToClose {
 				t.Fatalf("case %q accepted uncorroborated member: %+v", tc.name, member)
@@ -1319,5 +1322,86 @@ func TestUmbrellaCheckoutIdentityCorroborationFailsClosed(t *testing.T) {
 				t.Fatalf("case %q verified = %+v, want refused with %q", tc.name, verified, tc.wantReasonPart)
 			}
 		})
+	}
+}
+
+// umbrellaTestRunHome returns a WB home holding the claim's (empty) Work Log
+// run directory, so relocation-chain resolution finds no receipts and keeps
+// the claim's immutable path, as it does for a never-relocated claim.
+func umbrellaTestRunHome(t *testing.T, claim workLogClaim) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// A relocated checkout is found through its relocation chain: the claim's
+// immutable path P no longer exists, but continued work at the relocated path
+// Q is the member's final head, never the stale terminal head; and an
+// unresolvable chain is unverifiable instead of "checkout removed".
+//
+//nolint:paralleltest // replaces the package-level resolveClaimRelocation seam
+func TestUmbrellaMemberFollowsRelocationChain(t *testing.T) {
+	shaA := strings.Repeat("a", 40)
+	shaB := strings.Repeat("b", 40)
+	restore := resolveClaimRelocation
+	t.Cleanup(func() { resolveClaimRelocation = restore })
+
+	original := filepath.Join(t.TempDir(), "original") // never created: moved away
+	relocated := filepath.Join(t.TempDir(), "relocated")
+	if err := os.MkdirAll(relocated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claim := workLogClaim{
+		Version: 2, EffortID: "eff-r", RunID: "run-r", ClaimID: strings.Repeat("2", 64),
+		Task: "task-r", Repository: "acme/app", Worktree: original, Branch: "feat/moved",
+		Base: "main", BaseSHA: shaA, Lifecycle: "terminal", RecordedAt: time.Now().UTC(),
+	}
+	writeUmbrellaTestJSON(t, filepath.Join(relocated, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+		Version: 1, EffortID: claim.EffortID, RunID: claim.RunID, ClaimID: claim.ClaimID, Lifecycle: "terminal",
+	})
+	if err := os.WriteFile(filepath.Join(relocated, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	terminal := &workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "not_landed"}
+	rec := claimRecord{home: t.TempDir(), claim: claim, terminal: terminal}
+
+	var gotHome string
+	resolveClaimRelocation = func(home string, c workLogClaim) (workLogRelocationResolution, error) {
+		gotHome = home
+		if c.ClaimID != claim.ClaimID {
+			t.Fatalf("resolved claim %q, want %q", c.ClaimID, claim.ClaimID)
+		}
+		return workLogRelocationResolution{repository: "acme/moved", worktree: relocated}, nil
+	}
+	fake := runnertest.New(t)
+	fake.ExpectArgv([]string{"git", "-C", relocated, "symbolic-ref", "--quiet", "--short", "HEAD"},
+		runner.Result{CombinedOutput: claim.Branch + "\n"}, nil)
+	fake.ExpectArgv([]string{"git", "-C", relocated, "rev-parse", "HEAD"},
+		runner.Result{CombinedOutput: shaB + "\n"}, nil)
+	member := memberFromClaim(withGitRunner(context.Background(), fake), rec)
+	if gotHome != rec.home {
+		t.Fatalf("relocation resolved against home %q, want %q", gotHome, rec.home)
+	}
+	if member.HeadSHA != shaB || member.BlockingReason != "" {
+		t.Fatalf("relocated member = %+v, want continued head B %q (not terminal A)", member, shaB)
+	}
+	if member.Repository != "acme/moved" {
+		t.Fatalf("relocated member repository = %q, want the relocation's destination", member.Repository)
+	}
+
+	// An unresolvable relocation chain must refuse, not fall back to terminal A.
+	resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) {
+		return workLogRelocationResolution{}, errors.New("relocation receipt r1 does not continue the immutable claim path")
+	}
+	noGit := runnertest.New(t)
+	member = memberFromClaim(withGitRunner(context.Background(), noGit), rec)
+	if member.HeadSHA != "" || !strings.Contains(member.BlockingReason, "relocation chain") {
+		t.Fatalf("unresolvable relocation member = %+v, want unverifiable relocation chain", member)
+	}
+	if noGit.CallCount() != 0 {
+		t.Fatalf("unresolvable relocation ran %d git calls, want 0", noGit.CallCount())
 	}
 }
