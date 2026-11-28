@@ -1405,3 +1405,68 @@ func TestUmbrellaMemberFollowsRelocationChain(t *testing.T) {
 		t.Fatalf("unresolvable relocation ran %d git calls, want 0", noGit.CallCount())
 	}
 }
+
+// An interrupted relocation leaves a durable intent without its completion
+// receipt; the checkout (and work newer than its terminal record) may already
+// sit at the destination, so the member is unverifiable rather than falling
+// back to the stale terminal head. Uses a real pending-intent journal and the
+// production resolver.
+func TestUmbrellaMemberRefusesPendingRelocationIntent(t *testing.T) {
+	t.Parallel()
+	claim, source, destination := wtLogCovRelocationClaim(t)
+	shaA := strings.Repeat("a", 40)
+	claim.Lifecycle = "terminal"
+	home := t.TempDir()
+	run, _, err := openWorkLogRun(home, claim.EffortID, claim.RunID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtLogCovWriteRelocationFile(t, run, relocationIntentName(claim.ClaimID, "op-1"), workLogRelocationIntent{
+		Version: 1, Type: workLogRelocationIntentType, OperationID: "op-1",
+		ClaimID: claim.ClaimID, Task: claim.Task, Repository: claim.Repository, Branch: claim.Branch,
+		HeadSHA: shaA, Source: source, Destination: destination, To: "local", At: time.Now().UTC(),
+	})
+	_ = run.Close()
+	terminal := &workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "not_landed"}
+	noGit := runnertest.New(t)
+	member := memberFromClaim(withGitRunner(context.Background(), noGit), claimRecord{home: home, claim: claim, terminal: terminal})
+	if member.HeadSHA != "" || !strings.Contains(member.BlockingReason, "relocation op-1 is pending") {
+		t.Fatalf("member with pending relocation = %+v, want unverifiable pending relocation", member)
+	}
+	if noGit.CallCount() != 0 {
+		t.Fatalf("pending relocation ran %d git calls, want 0", noGit.CallCount())
+	}
+}
+
+// The settled resolver refuses when the claim's Work Log run or its
+// relocation journal cannot be read.
+func TestResolveSettledRelocationChainReadFailures(t *testing.T) {
+	t.Parallel()
+	claim, source, destination := wtLogCovRelocationClaim(t)
+	if _, err := resolveSettledRelocationChain(t.TempDir(), claim); err == nil {
+		t.Fatal("missing Work Log run was accepted")
+	}
+	home := t.TempDir()
+	run, _, err := openWorkLogRun(home, claim.EffortID, claim.RunID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtLogCovWriteRelocationFile(t, run, relocationIntentName(claim.ClaimID, "op-other"), workLogRelocationIntent{
+		Version: 1, Type: workLogRelocationIntentType, OperationID: "op-1",
+		ClaimID: claim.ClaimID, Task: claim.Task, Repository: claim.Repository, Branch: claim.Branch,
+		HeadSHA: "head", Source: source, Destination: destination, To: "local", At: time.Now().UTC(),
+	})
+	_ = run.Close()
+	if _, err := resolveSettledRelocationChain(home, claim); err == nil {
+		t.Fatal("misnamed relocation intent was accepted")
+	}
+	// A never-relocated claim with a run directory resolves to its own path.
+	plain := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(plain, "worklogs", claim.EffortID, "runs", claim.RunID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveSettledRelocationChain(plain, claim)
+	if err != nil || resolved.worktree != filepath.Clean(claim.Worktree) {
+		t.Fatalf("never-relocated claim resolved to (%+v, %v), want its own path", resolved, err)
+	}
+}

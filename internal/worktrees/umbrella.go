@@ -851,7 +851,34 @@ func claimRecordSupersedesMember(candidate, current claimRecord) bool {
 // resolveClaimRelocation resolves a claim's current checkout location through
 // its relocation-receipt journal; a seam so tests can inject resolution
 // failures without forging a journal.
-var resolveClaimRelocation = resolveRelocationChain
+var resolveClaimRelocation = resolveSettledRelocationChain
+
+// resolveSettledRelocationChain resolves the claim's completed relocation
+// chain, refusing while any relocation intent has no completion receipt: an
+// interrupted move may already have placed the checkout (and work newer than
+// its terminal record) at a destination the completed chain does not name.
+func resolveSettledRelocationChain(home string, claim workLogClaim) (workLogRelocationResolution, error) {
+	run, runPath, err := openWorkLogRun(home, claim.EffortID, claim.RunID, false)
+	if err != nil {
+		return workLogRelocationResolution{}, err
+	}
+	journal, err := openRelocationJournal(run, runPath, claim)
+	_ = run.Close()
+	if err != nil {
+		return workLogRelocationResolution{}, err
+	}
+	pending := make([]string, 0, len(journal.intents))
+	for operationID := range journal.intents {
+		if _, completed := journal.receipts[operationID]; !completed {
+			pending = append(pending, operationID)
+		}
+	}
+	if len(pending) > 0 {
+		sort.Strings(pending)
+		return workLogRelocationResolution{}, fmt.Errorf("relocation %s is pending (interrupted move); finish or recover it before closing", strings.Join(pending, ", "))
+	}
+	return resolveRelocationChain(home, claim)
+}
 
 func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 	member := umbrella.Member{
