@@ -90,7 +90,8 @@ func inspectBash(command, sessionCwd, projectsRoot string) *finding {
 // and any other real deny later on the line — was never reached. This scan
 // runs first and, if it finds anything, deny wins outright: inspectBashCall
 // never even considers a rewrite. It also carries the masked-exit-status
-// policy (pipeline.go), which needs the whole command line at once.
+// policy (pipeline.go) and the unpinned-git-write policy (pinned.go), which
+// need the whole command line at once.
 func inspectBashDenyOnly(command, sessionCwd, projectsRoot string) *finding {
 	workingDirectory := ""
 	if absolute, ok := absolutePath(sessionCwd); ok {
@@ -99,7 +100,10 @@ func inspectBashDenyOnly(command, sessionCwd, projectsRoot string) *finding {
 	if result := inspectBashDepth(command, workingDirectory, projectsRoot, 0, false, true); result != nil {
 		return result
 	}
-	return inspectMaskedPipelines(command)
+	if result := inspectMaskedPipelines(command); result != nil {
+		return result
+	}
+	return inspectUnpinnedGitWrites(command, workingDirectory, projectsRoot)
 }
 
 // programName is the name every recogniser is keyed by: the last path
