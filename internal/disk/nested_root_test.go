@@ -245,8 +245,14 @@ func TestDiskResolvesEqualSymlinkedAndUnreadableRoots(t *testing.T) {
 	if second := byName["second"]; len(second.SameAs) != 1 || !strings.HasPrefix(second.SameAs[0], "first") || second.ApparentBytes != 0 {
 		t.Fatalf("equal root = %#v", second)
 	}
-	if os.Geteuid() != 0 && !byName["first"].Partial {
-		t.Fatal("an unreadable subtree did not mark the category partial")
+	if os.Geteuid() != 0 {
+		first := byName["first"]
+		if !first.Partial {
+			t.Fatal("an unreadable subtree did not mark the category partial")
+		}
+		if len(first.Unreadable) != 1 || !strings.Contains(first.Unreadable[0], locked) {
+			t.Fatalf("partial category did not name unreadable path %q: %v", locked, first.Unreadable)
+		}
 	}
 	if len(report.Skipped) == 0 || !strings.Contains(strings.Join(report.Skipped, " "), "loop") {
 		t.Fatalf("a root that cannot be statted was not reported: %v", report.Skipped)

@@ -4,7 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/unixcompat"
 )
 
 func writeFile(t *testing.T, path string, size int) {
@@ -244,6 +247,76 @@ func TestAddSumsTwoMeasurements(t *testing.T) {
 	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2})
 	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3}) {
 		t.Fatalf("total = %#v", total)
+	}
+}
+
+func TestAddKeepsFirstUnreadablePath(t *testing.T) {
+	t.Parallel()
+	first := Usage{Unreadable: 1, FirstUnreadable: "/a: permission denied"}
+	second := Usage{Unreadable: 2, FirstUnreadable: "/b: permission denied"}
+
+	combined := first.Add(second)
+	if combined.Unreadable != 3 || combined.FirstUnreadable != "/a: permission denied" {
+		t.Fatalf("Add kept wrong first unreadable: %#v", combined)
+	}
+
+	fromEmpty := (Usage{}).Add(second)
+	if fromEmpty.Unreadable != 2 || fromEmpty.FirstUnreadable != "/b: permission denied" {
+		t.Fatalf("Add from empty did not take other's first unreadable: %#v", fromEmpty)
+	}
+}
+
+func TestMeasureRecordsFirstUnreadableSubdirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can read chmod 000 directories")
+	}
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "readable.bin"), 1024)
+	blockedA := filepath.Join(root, "blocked-a")
+	blockedB := filepath.Join(root, "blocked-b")
+	for _, dir := range []string{blockedA, blockedB} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "hidden.bin"), 512)
+		if err := os.Chmod(dir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+
+	usage, err := Measure(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Measure failed: %v", err)
+	}
+	if usage.Unreadable != 2 {
+		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
+	}
+	if usage.FirstUnreadable != blockedA+": permission denied" {
+		t.Fatalf("FirstUnreadable = %q, want it to contain %q", usage.FirstUnreadable, blockedA)
+	}
+}
+
+func TestMeasureStatRecordsFirstUnreadableStatFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	first := filepath.Join(root, "a.bin")
+	second := filepath.Join(root, "b.bin")
+	writeFile(t, first, 256)
+	writeFile(t, second, 256)
+
+	usage, _, err := measureStat(context.Background(), root, nil, func(string, *unix.Stat_t) error {
+		return os.ErrPermission
+	})
+	if err != nil {
+		t.Fatalf("measureStat failed: %v", err)
+	}
+	if usage.Unreadable != 2 {
+		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
+	}
+	if !strings.Contains(usage.FirstUnreadable, first) || !strings.Contains(usage.FirstUnreadable, os.ErrPermission.Error()) {
+		t.Fatalf("FirstUnreadable = %q, want path %q and permission error", usage.FirstUnreadable, first)
 	}
 }
 

@@ -80,6 +80,9 @@ type Category struct {
 	// Partial is true when part of a root could not be read: the bytes are a
 	// lower bound.
 	Partial bool `yaml:"partial,omitempty" json:"partial,omitempty"`
+	// Unreadable holds one line per partially read root, naming an example
+	// path that could not be read.
+	Unreadable []string `yaml:"unreadable,omitempty" json:"unreadable,omitempty"`
 	// SameAs names an earlier category that resolves to the same directory,
 	// which owns its bytes; this one is not measured again.
 	SameAs []string `yaml:"same_as,omitempty" json:"same_as,omitempty"`
@@ -216,7 +219,11 @@ func collectWithDiscovery(ctx context.Context, options Options, userHomeDir func
 				continue
 			}
 			category.ApparentBytes += usage.ApparentBytes
-			category.Partial = category.Partial || usage.Unreadable > 0
+			if usage.Unreadable > 0 {
+				category.Partial = true
+				category.Unreadable = append(category.Unreadable,
+					fmt.Sprintf("%s: %d unreadable, e.g. %s", root, usage.Unreadable, usage.FirstUnreadable))
+			}
 			measured[group.name] = append(measured[group.name], root)
 		}
 		if len(category.Roots) == 0 && len(category.SameAs) == 0 {
@@ -558,6 +565,11 @@ func Render(report Report) string {
 	}
 	for _, skipped := range report.Skipped {
 		fmt.Fprintf(&out, "  ! unmeasured %s\n", skipped)
+	}
+	for _, category := range report.Categories {
+		for _, unreadable := range category.Unreadable {
+			fmt.Fprintf(&out, "  ! partial %s: %s\n", category.Name, unreadable)
+		}
 	}
 	return out.String()
 }
