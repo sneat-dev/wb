@@ -19,18 +19,25 @@ import (
 // which in the recorded case was a writable WB worktree too, just not the one
 // the command was meant for; only the command can say which checkout it means.
 // The cwd does scope the policy: it applies only while the shell sits in a
-// linked Git worktree (which WB worktrees are), where the recorded push ran and where the next call may
-// mean a sibling worktree. A canonical clone keeps its own policy (add and
-// commit there are refused outright; a push from it is routine).
+// linked Git worktree (which WB worktrees are), where the recorded push ran
+// and where the next call may mean a sibling worktree. A canonical clone keeps
+// its own policy (add and commit there are refused outright; a push from it
+// is routine).
 //
 // A cd counts only when it moves the shell the git runs in: not one side of a
-// pipe, a backgrounded command, a subshell or a group that ran in a child
-// shell or may not have run, and a cd behind && or ||, or inside an if or a
-// loop, pins only the rest of its && chain. `cd -`, popd, a bare pushd and a
-// stack index name no place. GIT_DIR/GIT_WORK_TREE and env -C or sudo -D
-// pin too. Like the other policies it reads commands through shell.go and
-// fails open: a target written as a variable (`cd "$WT"`, `git -C "$repo"`) or
-// with `~` counts as pinned, and a git inside a shell -c payload is not read.
+// pipe, a backgrounded command, or a subshell or child-shell group after it
+// closes. A cd behind && or inside an if or a loop pins only the rest of its
+// && chain. A || anywhere after a cd in the same && / || list unpins the rest
+// of the line, because it may be running because the cd failed (`cd /abs ||
+// true; git commit`); that refuses the careful `cd /abs || exit 1; git push`
+// too, and the refusal names the `cd /abs && git push` fix. A `;` or newline
+// after a cd keeps the pin. `cd -`, popd, a bare pushd and a stack index name
+// no place. GIT_DIR/GIT_WORK_TREE pin too; env -C and sudo -D are not read, so
+// they draw the refusal and its fix. A cd inside unquoted backticks is read as
+// if it ran in this shell (a known limitation; agents write `$( )`). Like the
+// other policies it reads commands through shell.go and fails open: a target
+// written as a variable (`cd "$WT"`, `git -C "$repo"`) or with `~` counts as
+// pinned, and a git inside a shell -c payload is not read.
 
 // unpinnedGitWrites are the git subcommands the lesson's occurrence ran in
 // the wrong checkout.
@@ -61,19 +68,19 @@ type pinWalk struct {
 	// moved it to a named place.
 	pinned bool
 	// chain, when set, is the state for the rest of an && chain: a cd that
-	// may not have run pins only the commands that run because it did, and a
-	// command after || runs in the state the failed command left.
+	// may not have run pins only the commands that run because it did.
 	chain *bool
-	// failed is the state a command after || runs in: the one before the
-	// command it follows.
-	failed bool
+	// listCd records a cd in the current and-or list (commands joined by &&
+	// and ||). A || after it may be running because that cd failed, so it
+	// unpins the rest of the line: ambiguity reads as unpinned.
+	listCd bool
 }
 
 // firstUnpinnedGitWrite walks command's simple commands in order, keeping
 // whether the shell is pinned at each one, and returns the first watched git
 // write that runs unpinned. pinned is the state at the start of command.
 func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
-	walk := &pinWalk{pinned: pinned, failed: pinned}
+	walk := &pinWalk{pinned: pinned}
 	for _, current := range splitSegments(command) {
 		if subcommand, found := walk.segment(current); found {
 			return subcommand, true
@@ -86,21 +93,23 @@ func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
 func (w *pinWalk) segment(current segment) (string, bool) {
 	var closed bool
 	w.open, w.pinned, closed = syncPinScopes(w.open, current.Scope, w.pinned)
-	switch {
-	case closed:
+	if closed {
 		w.chain = nil
-	case current.Separator == "&&":
-	case current.Separator == "||":
-		failed := w.failed
-		w.chain = &failed
+	}
+	switch current.Separator {
+	case "&&":
+	case "||":
+		if w.listCd {
+			unpinned := false
+			w.chain, w.pinned = &unpinned, false
+		}
 	default:
-		w.chain = nil
+		w.chain, w.listCd = nil, false
 	}
 	state := w.pinned
 	if w.chain != nil {
 		state = *w.chain
 	}
-	w.failed = state
 	// A substitution runs in a child shell that starts where this command
 	// is, and a cd inside it never reaches this shell.
 	for _, body := range current.Substitutions {
@@ -122,6 +131,7 @@ func (w *pinWalk) segment(current segment) (string, bool) {
 			return "", false
 		}
 		next := directoryAfter(name, words[1:], state)
+		w.listCd = true
 		if current.Separator == "&&" || current.Separator == "||" || current.Behind || w.compounds > 0 {
 			// It may or may not have run, so once its chain ends the shell
 			// is pinned only if it is either way.
@@ -131,8 +141,7 @@ func (w *pinWalk) segment(current segment) (string, bool) {
 		}
 		w.pinned, w.chain = next, nil
 	case "git":
-		prefix := current.Words[:len(current.Words)-len(words)]
-		state = state || assignmentsPin(stripped.Assignments) || prefixChangesDirectory(prefix)
+		state = state || assignmentsPin(stripped.Assignments)
 		return unpinnedGitWrite(words[1:], state)
 	}
 	return "", false
@@ -155,7 +164,8 @@ func (w *pinWalk) trackCompounds(words []string) {
 
 // syncPinScopes is syncScopes for the pinned state, which a group loses on
 // exit when it ran in a child shell (a subshell, or a piped or backgrounded
-// group) or may not have run at all (a conditional group or a function body).
+// group). A conditional group or a function body may or may not have run, so
+// after it the shell is pinned only if it is either way.
 // closed reports that the command is outside a group the previous one was in.
 func syncPinScopes(open []openScope, scope []*scopeFrame, pinned bool) ([]openScope, bool, bool) {
 	keep := 0
@@ -164,9 +174,12 @@ func syncPinScopes(open []openScope, scope []*scopeFrame, pinned bool) ([]openSc
 	}
 	closed := keep < len(open)
 	for index := len(open) - 1; index >= keep; index-- {
-		frame := open[index].frame
-		if frame.Subshell || frame.Piped || frame.Background || frame.Conditional {
-			pinned = open[index].before
+		frame, before := open[index].frame, open[index].before
+		switch {
+		case frame.Subshell || frame.Piped || frame.Background:
+			pinned = before
+		case frame.Conditional:
+			pinned = before && pinned
 		}
 	}
 	open = open[:keep]
@@ -191,8 +204,8 @@ func isStackEntry(word string) bool {
 // directoryAfter reports whether the shell is pinned after a cd, pushd or
 // popd. A bare cd goes home. `cd -`, a stack index, a bare pushd (which swaps
 // the top two entries) and popd go to a place the command does not name.
-// `pushd -n` changes no directory. A relative target keeps the state it is
-// relative to.
+// `pushd -n` and `cd --help` change no directory. A relative target keeps
+// the state it is relative to, and a word after `--` is a target.
 func directoryAfter(name string, arguments []string, pinned bool) bool {
 	switch {
 	case name == "popd":
@@ -200,8 +213,15 @@ func directoryAfter(name string, arguments []string, pinned bool) bool {
 	case name == "pushd" && containsWord(arguments, "-n"):
 		return pinned
 	}
-	for _, argument := range arguments {
+	for index, argument := range arguments {
 		switch {
+		case argument == "--":
+			if index+1 < len(arguments) {
+				return pinned || pinsDirectory(arguments[index+1])
+			}
+			return name == "cd"
+		case argument == "--help":
+			return pinned
 		case argument == "-" || isStackEntry(argument):
 			return false
 		case strings.HasPrefix(argument, "-"):
@@ -219,21 +239,6 @@ func assignmentsPin(assignments []string) bool {
 		name, value := splitAssignment(assignment)
 		if (name == "GIT_DIR" || name == "GIT_WORK_TREE") && pinsDirectory(value) {
 			return true
-		}
-	}
-	return false
-}
-
-// prefixChangesDirectory reports a wrapper option that moves the command to a
-// named place first: env -C/--chdir, sudo -D/--chdir.
-func prefixChangesDirectory(prefix []string) bool {
-	for index, word := range prefix {
-		name, value, attached := strings.Cut(word, "=")
-		switch {
-		case attached && name == "--chdir":
-			return pinsDirectory(value)
-		case (word == "-C" || word == "-D" || word == "--chdir") && index+1 < len(prefix):
-			return pinsDirectory(prefix[index+1])
 		}
 	}
 	return false

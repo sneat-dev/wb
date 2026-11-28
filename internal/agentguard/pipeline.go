@@ -293,14 +293,21 @@ func gitPublishingVerb(arguments []string) (verbMatch, bool) {
 // value when it is not attached with "=" (git tag --help, git 2.43).
 var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "--format", "--cleanup")
 
+// gitTagOptions are git tag's value-taking options, for the help check.
+var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
+
 // gitTagListFlags put git tag in list or verify mode, which changes no tag.
-var gitTagListFlags = setOf("--help", "--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
+var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
 
 // gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
 // deletes a tag. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
-// verify, and -h or --help prints help; a tag name with none of them creates
-// one; `-d` deletes.
+// verify; a tag name with none of them creates one; `-d` deletes. -h or
+// --help anywhere among the options (`git tag -d --help`, `-dh`) only prints
+// help.
 func gitTagChangesTags(arguments []string) bool {
+	if gitTagOptions.has(arguments, setOf("--help"), "h") {
+		return false
+	}
 	named, listing := false, false
 	for index := 0; index < len(arguments); index++ {
 		word := arguments[index]
@@ -332,14 +339,14 @@ func gitTagChangesTags(arguments []string) bool {
 }
 
 // gitTagShortCluster reads one git tag short-option cluster: -d deletes; -l,
-// -n and -v list or verify, and -h prints help; -m, -F and -u take the rest of the cluster as
+// -n and -v list or verify; -m, -F and -u take the rest of the cluster as
 // their value, or the next word when they end it.
 func gitTagShortCluster(letters string) (deletes, lists, takesNext bool) {
 	for position, letter := range letters {
 		switch letter {
 		case 'd':
 			return true, lists, false
-		case 'l', 'n', 'v', 'h':
+		case 'l', 'n', 'v':
 			lists = true
 		case 'm', 'F', 'u':
 			return false, lists, position == len(letters)-1

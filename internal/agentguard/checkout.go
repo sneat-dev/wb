@@ -20,6 +20,18 @@
 // allow: an unparseable payload, an unrecognised tool, a path that cannot be
 // resolved, a shell construct the conservative scanner does not model, a
 // panic. Callers must preserve that property — see Inspect.
+//
+// # Threat model: honest mistakes, not evasion
+//
+// The guard catches the mistakes an honest agent makes (a pipe on a verb
+// whose status it then trusts, a cd that leaked from another call), in the
+// shapes it actually writes. It is not a sandbox against an agent that sets
+// out to evade it: a flag spelled to dodge a check (`--dry-run=false`,
+// `--no-dry-run` after `-n`), `git --config-env`, an option gh accepts that
+// the tables do not list, and anything built at run time are out of scope.
+// Every refusal costs an agent a turn, so where a shape is ambiguous a policy
+// either allows it or refuses it with an exact fix, whichever is simpler, and
+// never grows a parser to settle it.
 package agentguard
 
 import (

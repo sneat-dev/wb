@@ -572,8 +572,8 @@ func TestSplitSegmentsTreatsPipeAmpersandAndAPipeContinuationAsPipes(t *testing.
 		{"newline after pipe ampersand", "a |&\n b", []segment{{Words: []string{"a"}, Piped: true}, {Words: []string{"b"}, Separator: "|&"}}},
 		{"a lone ampersand still backgrounds", "a & b", []segment{{Words: []string{"a"}, Background: true}, {Words: []string{"b"}, Separator: "&"}}},
 		{"a command after && is behind it", "a && b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}}},
-		{"a command after || on the next line is behind it", "a ||\n\n b\nc", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "\n", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
-		{"a command after && and a comment is behind it", "a && # why\n b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "\n", Behind: true}}},
+		{"a command after || on the next line is behind it and keeps the operator", "a ||\n\n b\nc", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "||", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
+		{"a command after && and a comment is behind it and keeps the operator", "a && # why\n b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}}},
 		{"a command on the line after a finished one is not", "a && b\n c", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
 		{"a newline after a heredoc line after the pipe", "a | cat <<EOF\nbody\nEOF\nb", []segment{{Words: []string{"a"}, Piped: true}, {Words: []string{"cat"}, Separator: "|"}, {Words: []string{"b"}, Separator: "\n"}}},
 	}
@@ -1114,5 +1114,25 @@ func TestMaskedPipelineNeverRefusesGitsOwnHelpOrVersion(t *testing.T) {
 		if decision := inspectPipeline(t, command); decision.Deny {
 			t.Errorf("Inspect(%q) refused a call that only prints git's help or version:\n%s", command, decision.Reason)
 		}
+	}
+}
+
+func TestGitTagHelpIsNeverRefusedEvenNextToADelete(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"git tag -d --help | head", "git tag --delete --help | head", "git tag -dh | head", "git tag -h -d v1 | head"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a git tag help request:\n%s", command, decision.Reason)
+		}
+	}
+	if decision := inspectPipeline(t, "git tag -d v1 -m -h | tail"); !decision.Deny {
+		t.Error("an -h that is -m's value was read as help and let a tag deletion through")
+	}
+}
+
+func TestMaskedPipelineReadsAHeredocCommitMessageAsText(t *testing.T) {
+	t.Parallel()
+	command := "git -C /tmp/r commit -m \"$(cat <<'EOF'\nfix: refuse \"cd /tmp; git push origin v1 | tail\"\nEOF\n)\""
+	if decision := inspectPipeline(t, command); decision.Deny {
+		t.Errorf("Inspect(%q) read a quoted commit message as a piped push:\n%s", command, decision.Reason)
 	}
 }

@@ -2621,7 +2621,11 @@ What it never refuses:
 
 - any read, of anything, anywhere;
 - any write inside a linked worktree, including one nested inside a canonical
-  clone such as `.claude/worktrees/<name>`;
+  clone such as `.claude/worktrees/<name>`, except a `git add`, `git commit` or
+  `git push` that does not name its checkout in the same command (`git -C
+  <absolute path>`, or an earlier `cd <absolute path> &&`): the working
+  directory is shared between tool calls, and a sibling call's `cd` once sent
+  a push to the wrong worktree;
 - inside a canonical clone: `git fetch`, `git merge --ff-only`, `git pull
   --ff-only`, `git status`, `git log`, `git show`, `git ls-tree`, `git diff`,
   `git push`, `git apply --check`, `git clean --dry-run`, `git stash list`, and

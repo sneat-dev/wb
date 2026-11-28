@@ -180,7 +180,6 @@ func TestACdThatCertainlyRanBeforeTheGitWritePinsIt(t *testing.T) {
 	repositories := newFixture(t)
 	for _, command := range []string{
 		"test -f x && cd /abs && git commit -m x",
-		"cd /abs || exit 1; git push",
 		"if true; then cd /abs && git push; fi",
 		"cd /abs && if true; then cd sub; fi; git push",
 		"{ cd /abs; }; git push",
@@ -234,15 +233,12 @@ func TestAGitWriteInsideAQuotedSubstitutionMustNameItsCheckout(t *testing.T) {
 	}
 }
 
-func TestTheEnvironmentAndWrapperSpellingsOfAChangedDirectoryPinAGitWrite(t *testing.T) {
+func TestGitDirAndWorkTreeAssignmentsPinAGitWriteButWrapperChdirOptionsDoNot(t *testing.T) {
 	t.Parallel()
 	repositories := newFixture(t)
 	for _, command := range []string{
 		"GIT_DIR=/abs/.git GIT_WORK_TREE=/abs git commit -m x",
 		"GIT_WORK_TREE=$WT git add -A",
-		"env -C /abs git push",
-		"env --chdir=/abs git push",
-		"sudo -D /abs git push",
 	} {
 		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
 			t.Errorf("Inspect(%q) refused a git write whose environment or wrapper names its checkout:\n%s", command, decision.Reason)
@@ -251,11 +247,80 @@ func TestTheEnvironmentAndWrapperSpellingsOfAChangedDirectoryPinAGitWrite(t *tes
 	for _, command := range []string{
 		"GIT_DIR=.git git commit -m x",
 		"GIT_TRACE=1 git push",
-		"env -C relative git push",
-		"env --chdir=relative git push",
+		// env -C and sudo -D are not read: the refusal names the plain fix.
+		"env -C /abs git push",
+		"env -iC /abs git push",
+		"env --chdir=/abs git push",
+		"sudo -D /abs git push",
 	} {
 		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
 			t.Errorf("Inspect(%q) treated a relative or unrelated prefix as pinning the git write", command)
+		}
+	}
+}
+
+func TestAHeredocCommitMessageIsTextEvenWithQuotesSubstitutionsAndBackticks(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	body := "$(cat <<'EOF'\nfix: refuse \"cd /tmp; git push origin v1 | tail\"\n\nRun `git push` or $(git commit) by hand; \"a | b\".\nEOF\n)"
+	for _, command := range []string{
+		"cd " + repositories.Worktree + " && git commit -m \"" + body + "\"",
+		"git -C " + repositories.Worktree + " commit -m \"" + body + "\"",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) read a heredoc commit message as commands:\n%s", command, decision.Reason)
+		}
+	}
+	if decision := inspectInWorktree(t, repositories, `msg="$(echo "a; git push origin v1")"`); decision.Deny {
+		t.Errorf("a quote inside a quoted substitution closed the outer string:\n%s", decision.Reason)
+	}
+	if decision := inspectInWorktree(t, repositories, `msg="$(echo "a; cd /abs; true")" && git push`); !decision.Deny {
+		t.Error("a cd inside a quoted substitution pinned the git push after it")
+	}
+}
+
+func TestAMultiLineChainKeepsItsOperatorsAndAFailedCdNeverPins(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"cd /abs ||\ngit push",
+		"cd /abs || true; git commit -m x",
+		"cd /abs || exit 1; git push",
+		"cd /abs || true\ngit commit -m x",
+		"false && cd /abs && true || git push",
+		"test -d /abs && cd /abs && make || git push",
+		"cd /abs && false || git push",
+		"cd /abs && { popd; } && git push",
+		"cd /abs && { cd -; }; git push",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) allowed a git write that runs when the cd may have failed or been undone", command)
+		}
+	}
+	for _, command := range []string{
+		"test -f x && cd /abs &&\ngit commit -m x",
+		"if true; then\n  cd /abs &&\n  git push\nfi",
+		"cd /abs\ngit add -A\ngit commit -m x",
+		"cd /abs\ngit diff --cached --quiet || git commit -m x",
+		"cd /abs &&\n\n  git push",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a multi-line chain a cd had pinned:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestCdHelpAndAnOperandAfterDoubleDashAreReadAsTheyRun(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{"cd --help; git push", "cd -- -rel && git push"} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) treated a cd that names no place as pinning", command)
+		}
+	}
+	for _, command := range []string{"cd /abs && cd -- sub && git push", "cd -- /abs && git push", "cd -- && git -C projects/wb push"} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a git write a cd had pinned:\n%s", command, decision.Reason)
 		}
 	}
 }

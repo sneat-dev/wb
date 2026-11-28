@@ -136,7 +136,13 @@ func (r *shellReader) read() []segment {
 				continue
 			}
 			behind := r.behindAcrossNewline()
-			r.endSegment("\n")
+			// `a &&` then a newline: the next line still follows && (or ||),
+			// so it keeps that separator rather than reading as a fresh line.
+			separator := "\n"
+			if behind && (r.current.Separator == "&&" || r.current.Separator == "||") {
+				separator = r.current.Separator
+			}
+			r.endSegment(separator)
 			r.current.Behind = behind
 			r.consumeHeredocBodies()
 		case '<':
@@ -226,7 +232,10 @@ func (r *shellReader) readSingleQuoted() {
 func (r *shellReader) readDoubleQuoted() {
 	r.index++
 	r.hasWord = true
-	for r.index < len(r.input) && r.input[r.index] != '"' {
+	// A quote inside a recorded $( ) or backtick substitution belongs to the
+	// substitution's body (`"$(cat <<'EOF' … "quoted" … EOF)"`), not to this
+	// string, so it does not close it.
+	for r.index < len(r.input) && (r.input[r.index] != '"' || r.index < r.quotedSubstitutionEnd) {
 		if r.input[r.index] == '\\' && r.index+1 < len(r.input) {
 			r.index++
 			r.word.WriteByte(r.input[r.index])
