@@ -2,6 +2,7 @@ package diskusage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -242,9 +243,10 @@ func TestMeasureStopsWhenTheContextIsCancelled(t *testing.T) {
 
 func TestAddSumsTwoMeasurements(t *testing.T) {
 	t.Parallel()
-	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1}
-	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2})
-	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3}) {
+	// The first-unreadable detail describes one tree, so a sum carries none.
+	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1, Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "EIO"}
+	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2, Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"})
+	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3, Unreadable: 3}) {
 		t.Fatalf("total = %#v", total)
 	}
 }
@@ -256,6 +258,9 @@ func TestCauseOfDropsTheRepeatedPath(t *testing.T) {
 	wrapped := &os.PathError{Op: "open", Path: "/x/locked", Err: os.ErrPermission}
 	if got := causeOf(wrapped); got != "permission denied" {
 		t.Fatalf("cause of a path error = %q", got)
+	}
+	if got := causeOf(fmt.Errorf("walk: %w", wrapped)); got != "permission denied" {
+		t.Fatalf("cause of a wrapped path error = %q", got)
 	}
 	if got := causeOf(os.ErrPermission); got != "permission denied" {
 		t.Fatalf("cause of a bare error = %q", got)

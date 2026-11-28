@@ -527,7 +527,7 @@ func findings(report Report, minimumRatio float64, skippedSizes bool) []string {
 			"only %s of %s available (%.1f%%, floor %.0f%%) on the filesystem holding %s; wb disk prune plans what can go",
 			diskusage.Human(report.Filesystem.AvailableBytes),
 			diskusage.Human(report.Filesystem.TotalBytes),
-			ratio*100, minimumRatio*100, report.Filesystem.Path))
+			ratio*100, minimumRatio*100, printable(report.Filesystem.Path)))
 	}
 	if skippedSizes {
 		return found
@@ -541,7 +541,7 @@ func findings(report Report, minimumRatio float64, skippedSizes bool) []string {
 		if category.Name == "legacy-wb-home" && category.UnsharedBytes > 0 {
 			found = append(found, fmt.Sprintf(
 				"%s in the retired %s is not WB state and no verb manages it; a person decides what to keep (its legacy checkouts are under worktrees, retired with wb clean)",
-				diskusage.Human(category.UnsharedBytes), category.Roots[0]))
+				diskusage.Human(category.UnsharedBytes), printable(category.Roots[0])))
 		}
 	}
 	if len(report.Skipped) > 0 {
@@ -558,7 +558,7 @@ func Render(report Report) string {
 	var out strings.Builder
 	fs := report.Filesystem
 	fmt.Fprintf(&out, "Filesystem %s: %s available of %s (%.1f%% free)\n",
-		fs.Path, diskusage.Human(fs.AvailableBytes), diskusage.Human(fs.TotalBytes),
+		printable(fs.Path), diskusage.Human(fs.AvailableBytes), diskusage.Human(fs.TotalBytes),
 		fs.AvailableRatio()*100)
 	fmt.Fprintf(&out, "WB-attributed: %s reclaimable\n\n", diskusage.Human(report.AttributedBytes))
 

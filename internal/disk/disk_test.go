@@ -265,3 +265,19 @@ func TestScratchWbPathMustBeARealOwnedDirectory(t *testing.T) {
 		t.Fatalf("a missing temp directory produced roots: %v", roots)
 	}
 }
+
+// Paths in the header and in findings are quoted when they could fake a
+// report line.
+func TestRenderQuotesPathsInTheHeaderAndFindings(t *testing.T) {
+	t.Parallel()
+	odd := "/vol\n  - fake"
+	report := Report{
+		Filesystem: Filesystem{Path: odd, TotalBytes: 100, AvailableBytes: 1},
+		Categories: []Category{{Name: "legacy-wb-home", Kind: "state", Roots: []string{odd}, UnsharedBytes: 10}},
+	}
+	report.Findings = findings(report, 0.10, false)
+	rendered := Render(report)
+	if strings.Contains(rendered, odd) || strings.Count(rendered, `"/vol\n  - fake"`) != 3 {
+		t.Fatalf("an odd path was printed raw:\n%s", rendered)
+	}
+}
