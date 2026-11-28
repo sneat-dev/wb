@@ -127,3 +127,135 @@ func TestUnpinnedGitRefusalNamesTheFixAndTheCurrentCheckout(t *testing.T) {
 		}
 	}
 }
+
+func inspectInWorktree(t *testing.T, repositories fixture, command string) Decision {
+	t.Helper()
+	return Inspect(bashCall(command, repositories.Worktree), Options{ProjectsRoot: repositories.ProjectsRoot})
+}
+
+func TestGitHelpOrVersionBeforeTheVerbIsNeverRefused(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"git --help push | head", "git -h push | head", "git --version push", "git -v commit",
+		"git --help commit", "git -h add", "git -C /tmp/r --help push | head", "git -c color.ui=never -h commit",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a call that only prints git's help or version:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestACdThatDidNotMoveThisShellDoesNotPinTheGitWriteAfterIt(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"cd /abs | cat; git push",
+		"echo x | cd /abs; git push",
+		"cd /abs & git push",
+		"{ cd /abs; } | cat; git push",
+		"{ cd /abs; } & git push",
+		"f() { cd /abs; }; git push",
+		"false && cd /abs; git push",
+		"if false; then cd /abs; fi; git push",
+		"cd /abs || git push",
+		"test -d /abs && cd /abs || git push",
+		"(cd /abs && true) && git push",
+		"cd /tmp && pushd; git push",
+		"cd /tmp && pushd +1; git push",
+		"cd /tmp && cd -1; git push",
+		"pushd -n /abs && git push",
+		"pushd /abs && make && popd && git push",
+		"pushd /abs; popd; git push",
+		`x="$(cd /abs)"; git push`,
+	} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) treated a cd that never moved this shell as pinning the git write", command)
+		}
+	}
+}
+
+func TestACdThatCertainlyRanBeforeTheGitWritePinsIt(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"test -f x && cd /abs && git commit -m x",
+		"cd /abs || exit 1; git push",
+		"if true; then cd /abs && git push; fi",
+		"cd /abs && if true; then cd sub; fi; git push",
+		"{ cd /abs; }; git push",
+		"{ cd /abs; git push; } 2>&1",
+		"pushd /abs && git push",
+		"cd /abs && pushd -n /other && git push",
+		"cd -- /abs && git push",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a git write a cd had already pinned:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestAValueThatLooksLikeHelpOrADryRunDoesNotExemptAnUnpinnedWrite(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"git add -- -newfile.txt",
+		"git commit -m --help",
+		"git commit -m -h",
+		"git commit --message --dry-run",
+		"git push -ono-ci origin task",
+		"git push -o --dry-run origin task",
+		"git push --push-option -n origin task",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) read an option's value as help or a dry run and let an unpinned write through", command)
+		}
+	}
+}
+
+func TestAGitWriteInsideAQuotedSubstitutionMustNameItsCheckout(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		`out="$(git push origin task 2>&1)"`,
+		"msg=\"`git commit -m fix 2>&1`\"",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) allowed an unpinned git write inside a quoted substitution", command)
+		}
+	}
+	for _, command := range []string{
+		`out="$(cd /abs && git push origin task 2>&1)"`,
+		`cd /abs && out="$(git push origin task 2>&1)"`,
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a pinned git write inside a quoted substitution:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestTheEnvironmentAndWrapperSpellingsOfAChangedDirectoryPinAGitWrite(t *testing.T) {
+	t.Parallel()
+	repositories := newFixture(t)
+	for _, command := range []string{
+		"GIT_DIR=/abs/.git GIT_WORK_TREE=/abs git commit -m x",
+		"GIT_WORK_TREE=$WT git add -A",
+		"env -C /abs git push",
+		"env --chdir=/abs git push",
+		"sudo -D /abs git push",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a git write whose environment or wrapper names its checkout:\n%s", command, decision.Reason)
+		}
+	}
+	for _, command := range []string{
+		"GIT_DIR=.git git commit -m x",
+		"GIT_TRACE=1 git push",
+		"env -C relative git push",
+		"env --chdir=relative git push",
+	} {
+		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
+			t.Errorf("Inspect(%q) treated a relative or unrelated prefix as pinning the git write", command)
+		}
+	}
+}

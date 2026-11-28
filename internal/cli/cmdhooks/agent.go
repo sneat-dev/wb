@@ -164,9 +164,23 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
     (outcome and refusals only), capture-then-parse for '--format json', or
     'set -o pipefail' earlier in the same shell (a child 'bash -c' needs its
     own; a subshell or '&&' branch does not count; reading PIPESTATUS does
-    not). A read-only verb, a verb that ends its pipeline, and any other
-    program are allowed. Not seen through: eval, script, $WB, function
-    wrappers, env -S, go run, renamed binaries, ssh. There is no override.
+    not). The same applies to 'git push', a 'git tag' that creates or
+    deletes a tag, and 'gh pr create'/'gh release create' (and their 'new'
+    aliases): a rejected push piped to 'tail' was reported as a pushed tag
+    (lesson l12). Fix: drop the pipe, then check the remote ('git ls-remote').
+    A read-only verb or listing ('git tag -l'), a dry run, help, a verb that
+    ends its pipeline, and any other program are allowed. Not seen through:
+    eval, script, $WB, function wrappers, env -S, go run, renamed binaries,
+    ssh. There is no override.
+  - Unpinned git write (Bash): inside a linked worktree, refuses 'git add',
+    'git commit' and 'git push' that do not name their checkout in the same
+    command: 'git -C <absolute path>', '--git-dir'/'--work-tree', GIT_DIR or
+    GIT_WORK_TREE, 'env -C', or an earlier 'cd <absolute path>' that certainly
+    moved this shell (not one behind '||', inside a closed subshell, a piped
+    or backgrounded command, or 'cd -'/popd). The working directory is shared
+    between tool calls, and a sibling call's cd once sent a 'git push' to the
+    wrong worktree (lesson worktree-isolation-includes-ambient-resources). A
+    variable or '~' target counts as pinned; help and dry runs are allowed.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for
 naming a write verb when its own words are shaped as a genuine help request
@@ -212,7 +226,8 @@ a guard that could fail closed would be a worse defect than the one it exists
 to prevent.
 
 It never blocks a read, and never blocks a linked worktree's ordinary work —
-including a worktree nested inside a canonical clone. In a canonical clone it
+including a worktree nested inside a canonical clone — beyond asking a git
+write to name its checkout. In a canonical clone it
 leaves the operations a clone exists for alone: git fetch, git merge
 --ff-only, git status, git log, git show, git ls-tree, and every other read.
 

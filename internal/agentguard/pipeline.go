@@ -270,18 +270,17 @@ func watchedVerb(words []string) (verbMatch, bool) {
 // gitPublishingVerb reports a `git push` that is not a dry run or a help
 // request, and a `git tag` that creates or deletes a tag rather than lists one.
 func gitPublishingVerb(arguments []string) (verbMatch, bool) {
-	invocation := parseGitGlobals(arguments, "")
-	rest := invocation.Arguments
-	if containsAny(rest, "--help", "-h") {
+	invocation, _, printsOnly := gitCommand(arguments)
+	if printsOnly {
 		return verbMatch{}, false
 	}
 	switch invocation.Subcommand {
 	case "push":
-		if containsWord(rest, "--dry-run") || containsShortFlag(rest, 'n') {
+		if gitWriteOnlyPrints("push", invocation.Arguments) {
 			return verbMatch{}, false
 		}
 	case "tag":
-		if !gitTagChangesTags(rest) {
+		if !gitTagChangesTags(invocation.Arguments) {
 			return verbMatch{}, false
 		}
 	default:
@@ -295,11 +294,12 @@ func gitPublishingVerb(arguments []string) (verbMatch, bool) {
 var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "--format", "--cleanup")
 
 // gitTagListFlags put git tag in list or verify mode, which changes no tag.
-var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
+var gitTagListFlags = setOf("--help", "--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
 
 // gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
 // deletes a tag. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
-// verify; a tag name with none of them creates one; `-d` deletes.
+// verify, and -h or --help prints help; a tag name with none of them creates
+// one; `-d` deletes.
 func gitTagChangesTags(arguments []string) bool {
 	named, listing := false, false
 	for index := 0; index < len(arguments); index++ {
@@ -332,14 +332,14 @@ func gitTagChangesTags(arguments []string) bool {
 }
 
 // gitTagShortCluster reads one git tag short-option cluster: -d deletes; -l,
-// -n and -v list or verify; -m, -F and -u take the rest of the cluster as
+// -n and -v list or verify, and -h prints help; -m, -F and -u take the rest of the cluster as
 // their value, or the next word when they end it.
 func gitTagShortCluster(letters string) (deletes, lists, takesNext bool) {
 	for position, letter := range letters {
 		switch letter {
 		case 'd':
 			return true, lists, false
-		case 'l', 'n', 'v':
+		case 'l', 'n', 'v', 'h':
 			lists = true
 		case 'm', 'F', 'u':
 			return false, lists, position == len(letters)-1
@@ -348,17 +348,35 @@ func gitTagShortCluster(letters string) (deletes, lists, takesNext bool) {
 	return false, lists, false
 }
 
-// ghPublishingVerb reports `gh pr create` and `gh release create`, found the
-// way gh finds a subcommand (see isGhPrMerge), unless a help flag or a dry run
-// asks only to print.
+// ghCreateOptions are the value-taking options of `gh pr create` and `gh
+// release create`, with the inherited --repo/-R (gh 2.100.0 --help).
+var ghCreateOptions = map[string]optionSpec{
+	"pr": {shortValues: "tbFBHlarmpTR", longValues: setOf("--title", "--body", "--body-file", "--base", "--head",
+		"--label", "--assignee", "--reviewer", "--milestone", "--project", "--template", "--repo", "--recover")},
+	"release": {shortValues: "nFtR", longValues: setOf("--notes", "--notes-file", "--target", "--title",
+		"--discussion-category", "--notes-start-tag", "--repo")},
+}
+
+// ghCreatePrintOnly are the options that make a create only print: help on
+// both, and the dry run only gh pr create has.
+var ghCreatePrintOnly = map[string]map[string]bool{
+	"pr":      setOf("--help", "--dry-run"),
+	"release": setOf("--help"),
+}
+
+// ghPublishingVerb reports `gh pr create` and `gh release create`, and their
+// built-in `new` aliases, found the way gh finds a subcommand (see
+// isGhPrMerge), unless a help flag or gh pr create's dry run, read as an
+// option and not as another option's value, asks only to print.
 func ghPublishingVerb(words []string) (verbMatch, bool) {
-	if containsAny(words, "--help", "-h", "--dry-run") {
-		return verbMatch{}, false
-	}
 	for _, group := range []string{"pr", "release"} {
-		if ghRunsSubcommand(words, group, "create") {
-			return verbMatch{statefulVerb: statefulVerb{Path: []string{group, "create"}}, Program: "gh"}, true
+		if !ghRunsSubcommand(words, group, "create") && !ghRunsSubcommand(words, group, "new") {
+			continue
 		}
+		if ghCreateOptions[group].has(words[1:], ghCreatePrintOnly[group], "h") {
+			return verbMatch{}, false
+		}
+		return verbMatch{statefulVerb: statefulVerb{Path: []string{group, "create"}}, Program: "gh"}, true
 	}
 	return verbMatch{}, false
 }

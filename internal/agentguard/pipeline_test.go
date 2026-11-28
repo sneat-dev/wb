@@ -1067,3 +1067,52 @@ func TestMaskedPipelineRefusalForAPublishingVerbNamesTheFixAndTheEffectCheck(t *
 		}
 	}
 }
+
+func TestMaskedPipelineReadsAFlagLookingValueAsAValueNotAsHelpOrADryRun(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"git push -ono-ci origin main | tail",
+		"git push -oenv=1 origin main | tail",
+		"git push -o --dry-run origin main | tail",
+		"git tag -a v1 -m -h | tail",
+		"git tag -a v1 -m --help | tail",
+		"gh pr create --title --help --body x | tail",
+		"gh pr create --title x --body --dry-run | tail",
+		"gh pr create -t -h | tail",
+		"gh release create v1 --notes -h | tail",
+		"gh release create v1 --dry-run | tail",
+		"gh pr create -- --help | tail",
+	} {
+		if decision := inspectPipeline(t, command); !decision.Deny {
+			t.Errorf("Inspect(%q) read an option's value as help or a dry run and let a masked publish through", command)
+		}
+	}
+	for _, command := range []string{"gh pr create -dh | tail", "gh release create v1 --help | tail", "git push -nv origin main | tail"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a real help or dry-run request:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestMaskedPipelineRefusesGhsBuiltInNewAliasesOfCreate(t *testing.T) {
+	t.Parallel()
+	for command, verb := range map[string]string{
+		"gh pr new --fill | tail -1":             "gh pr create",
+		"gh release new v1 --notes x | tail -1":  "gh release create",
+		"gh pr -R o/r new --fill 2>&1 | tail -1": "gh pr create",
+	} {
+		decision := inspectPipeline(t, command)
+		if !decision.Deny || !strings.Contains(decision.Reason, "`"+verb+"`") {
+			t.Errorf("Inspect(%q) = %+v, want a refusal naming `%s`", command, decision, verb)
+		}
+	}
+}
+
+func TestMaskedPipelineNeverRefusesGitsOwnHelpOrVersion(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"git --help push | head", "git -h tag | head", "git --version push | head", "git --version | head"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a call that only prints git's help or version:\n%s", command, decision.Reason)
+		}
+	}
+}

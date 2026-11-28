@@ -23,9 +23,14 @@ import (
 // mean a sibling worktree. A canonical clone keeps its own policy (add and
 // commit there are refused outright; a push from it is routine).
 //
-// Like the other policies it reads commands through shell.go and fails open:
-// a target written as a variable (`cd "$WT"`, `git -C "$repo"`) or with `~`
-// counts as pinned, and a git inside a shell -c payload is not read.
+// A cd counts only when it moves the shell the git runs in: not one side of a
+// pipe, a backgrounded command, a subshell or a group that ran in a child
+// shell or may not have run, and a cd behind && or ||, or inside an if or a
+// loop, pins only the rest of its && chain. `cd -`, popd, a bare pushd and a
+// stack index name no place. GIT_DIR/GIT_WORK_TREE and env -C or sudo -D
+// pin too. Like the other policies it reads commands through shell.go and
+// fails open: a target written as a variable (`cd "$WT"`, `git -C "$repo"`) or
+// with `~` counts as pinned, and a git inside a shell -c payload is not read.
 
 // unpinnedGitWrites are the git subcommands the lesson's occurrence ran in
 // the wrong checkout.
@@ -39,26 +44,136 @@ func inspectUnpinnedGitWrites(command, workingDirectory, projectsRoot string) *f
 	if location.Kind != KindLinked {
 		return nil
 	}
-	var open []openScope
-	pinned := false
-	for _, current := range splitSegments(command) {
-		// Leaving a subshell drops a cd made inside it, the same way it
-		// drops an option (see syncScopes).
-		open, pinned = syncScopes(open, current.Scope, pinned)
-		words := stripCommandPrefixes(current.Words).Words
-		if len(words) == 0 {
-			continue
-		}
-		switch programName(words[0]) {
-		case "cd", "pushd":
-			pinned = changeDirectoryPins(words[1:], pinned)
-		case "git":
-			if subcommand, unpinned := unpinnedGitWrite(words[1:], pinned); unpinned {
-				return &finding{Message: unpinnedGitRefusal(subcommand, location.Root)}
-			}
-		}
+	if subcommand, found := firstUnpinnedGitWrite(command, false); found {
+		return &finding{Message: unpinnedGitRefusal(subcommand, location.Root)}
 	}
 	return nil
+}
+
+// pinWalk is the state of a walk over one command line's simple commands.
+type pinWalk struct {
+	// open are the groups the walk is inside, each with the state it began in.
+	open []openScope
+	// compounds counts the if, case, for, while, until and select compound
+	// commands the walk is inside, whose bodies may or may not run.
+	compounds int
+	// pinned is the shell's own state: whether a cd that certainly ran has
+	// moved it to a named place.
+	pinned bool
+	// chain, when set, is the state for the rest of an && chain: a cd that
+	// may not have run pins only the commands that run because it did, and a
+	// command after || runs in the state the failed command left.
+	chain *bool
+	// failed is the state a command after || runs in: the one before the
+	// command it follows.
+	failed bool
+}
+
+// firstUnpinnedGitWrite walks command's simple commands in order, keeping
+// whether the shell is pinned at each one, and returns the first watched git
+// write that runs unpinned. pinned is the state at the start of command.
+func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
+	walk := &pinWalk{pinned: pinned, failed: pinned}
+	for _, current := range splitSegments(command) {
+		if subcommand, found := walk.segment(current); found {
+			return subcommand, true
+		}
+	}
+	return "", false
+}
+
+// segment reads one simple command.
+func (w *pinWalk) segment(current segment) (string, bool) {
+	var closed bool
+	w.open, w.pinned, closed = syncPinScopes(w.open, current.Scope, w.pinned)
+	switch {
+	case closed:
+		w.chain = nil
+	case current.Separator == "&&":
+	case current.Separator == "||":
+		failed := w.failed
+		w.chain = &failed
+	default:
+		w.chain = nil
+	}
+	state := w.pinned
+	if w.chain != nil {
+		state = *w.chain
+	}
+	w.failed = state
+	// A substitution runs in a child shell that starts where this command
+	// is, and a cd inside it never reaches this shell.
+	for _, body := range current.Substitutions {
+		if subcommand, found := firstUnpinnedGitWrite(body, state); found {
+			return subcommand, true
+		}
+	}
+	w.trackCompounds(current.Words)
+	stripped := stripCommandPrefixes(current.Words)
+	words := stripped.Words
+	if len(words) == 0 {
+		return "", false
+	}
+	switch name := programName(words[0]); name {
+	case "cd", "pushd", "popd":
+		// One side of a pipe, and a backgrounded command, run in a child
+		// shell: their cd never moves this one.
+		if current.Piped || current.Background || current.Separator == "|" || current.Separator == "|&" {
+			return "", false
+		}
+		next := directoryAfter(name, words[1:], state)
+		if current.Separator == "&&" || current.Separator == "||" || current.Behind || w.compounds > 0 {
+			// It may or may not have run, so once its chain ends the shell
+			// is pinned only if it is either way.
+			w.chain = &next
+			w.pinned = w.pinned && next
+			return "", false
+		}
+		w.pinned, w.chain = next, nil
+	case "git":
+		prefix := current.Words[:len(current.Words)-len(words)]
+		state = state || assignmentsPin(stripped.Assignments) || prefixChangesDirectory(prefix)
+		return unpinnedGitWrite(words[1:], state)
+	}
+	return "", false
+}
+
+// trackCompounds counts the compound commands the walk is inside, read the
+// way trackCompound reads them for the pipeline policy.
+func (w *pinWalk) trackCompounds(words []string) {
+	for len(words) > 1 && compoundLeaders[words[0]] {
+		words = words[1:]
+	}
+	switch {
+	case len(words) == 0:
+	case compoundOpeners[words[0]]:
+		w.compounds++
+	case compoundClosers[words[0]] && w.compounds > 0:
+		w.compounds--
+	}
+}
+
+// syncPinScopes is syncScopes for the pinned state, which a group loses on
+// exit when it ran in a child shell (a subshell, or a piped or backgrounded
+// group) or may not have run at all (a conditional group or a function body).
+// closed reports that the command is outside a group the previous one was in.
+func syncPinScopes(open []openScope, scope []*scopeFrame, pinned bool) ([]openScope, bool, bool) {
+	keep := 0
+	for keep < len(open) && keep < len(scope) && open[keep].frame == scope[keep] {
+		keep++
+	}
+	closed := keep < len(open)
+	for index := len(open) - 1; index >= keep; index-- {
+		frame := open[index].frame
+		if frame.Subshell || frame.Piped || frame.Background || frame.Conditional {
+			pinned = open[index].before
+		}
+	}
+	open = open[:keep]
+	for _, frame := range scope[keep:] {
+		open = append(open, openScope{frame: frame, before: pinned})
+	}
+	return open, pinned, closed
 }
 
 // pinsDirectory reports whether a directory word names one place whatever
@@ -68,38 +183,71 @@ func pinsDirectory(word string) bool {
 	return strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || strings.HasPrefix(word, "$")
 }
 
-// changeDirectoryPins reports whether the shell is pinned after `cd
-// <arguments>`. A bare cd goes home. `cd -` goes back to wherever the shell
-// was before, which is not known. A relative target keeps the state it is
+// isStackEntry reports a `+N` or `-N` directory-stack index.
+func isStackEntry(word string) bool {
+	return len(word) > 1 && (word[0] == '+' || word[0] == '-') && isAllDigits(word[1:])
+}
+
+// directoryAfter reports whether the shell is pinned after a cd, pushd or
+// popd. A bare cd goes home. `cd -`, a stack index, a bare pushd (which swaps
+// the top two entries) and popd go to a place the command does not name.
+// `pushd -n` changes no directory. A relative target keeps the state it is
 // relative to.
-func changeDirectoryPins(arguments []string, pinned bool) bool {
-	for _, argument := range arguments {
-		if argument == "-" {
-			return false
-		}
-		if strings.HasPrefix(argument, "-") {
-			continue
-		}
-		return pinned || pinsDirectory(argument)
+func directoryAfter(name string, arguments []string, pinned bool) bool {
+	switch {
+	case name == "popd":
+		return false
+	case name == "pushd" && containsWord(arguments, "-n"):
+		return pinned
 	}
-	return true
+	for _, argument := range arguments {
+		switch {
+		case argument == "-" || isStackEntry(argument):
+			return false
+		case strings.HasPrefix(argument, "-"):
+		default:
+			return pinned || pinsDirectory(argument)
+		}
+	}
+	return name == "cd"
+}
+
+// assignmentsPin reports a GIT_DIR or GIT_WORK_TREE assignment on the call
+// that names its place, the environment spelling of --git-dir and --work-tree.
+func assignmentsPin(assignments []string) bool {
+	for _, assignment := range assignments {
+		name, value := splitAssignment(assignment)
+		if (name == "GIT_DIR" || name == "GIT_WORK_TREE") && pinsDirectory(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// prefixChangesDirectory reports a wrapper option that moves the command to a
+// named place first: env -C/--chdir, sudo -D/--chdir.
+func prefixChangesDirectory(prefix []string) bool {
+	for index, word := range prefix {
+		name, value, attached := strings.Cut(word, "=")
+		switch {
+		case attached && name == "--chdir":
+			return pinsDirectory(value)
+		case (word == "-C" || word == "-D" || word == "--chdir") && index+1 < len(prefix):
+			return pinsDirectory(prefix[index+1])
+		}
+	}
+	return false
 }
 
 // unpinnedGitWrite reports the watched subcommand of `git <arguments>` when it
 // would run in an unpinned directory. -C, --git-dir and --work-tree pin it
-// when their value does.
+// when their value does. A call that only prints help or a version, or a dry
+// run, writes nothing and is never refused.
 func unpinnedGitWrite(arguments []string, pinned bool) (string, bool) {
-	invocation := parseGitGlobals(arguments, "")
-	rest := invocation.Arguments
-	if !unpinnedGitWrites[invocation.Subcommand] || containsAny(rest, "--help", "-h", "--dry-run") {
+	invocation, globals, printsOnly := gitCommand(arguments)
+	if !unpinnedGitWrites[invocation.Subcommand] || printsOnly || gitWriteOnlyPrints(invocation.Subcommand, invocation.Arguments) {
 		return "", false
 	}
-	// -n is a dry run for add and push; for commit it is --no-verify, which
-	// the hook-bypass policy refuses before this one runs.
-	if invocation.Subcommand != "commit" && containsShortFlag(rest, 'n') {
-		return "", false
-	}
-	globals := arguments[:len(arguments)-len(rest)-1]
 	for index, word := range globals {
 		name, value, attached := strings.Cut(word, "=")
 		switch {
