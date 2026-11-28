@@ -10,6 +10,7 @@ import (
 	"github.com/sneat-dev/wb/internal/githubobserver"
 
 	"github.com/sneat-dev/wb/internal/prmeta"
+	"github.com/sneat-dev/wb/internal/umbrella"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -68,12 +69,9 @@ func (mismatch *pullRequestBaseMismatchError) Error() string {
 // worktree's own cwd-inferred repository is never silently substituted.
 // openOrAdoptPullRequest adopts a matching-base pull request or creates one.
 // Draft creation records available worktree provenance in its body.
-func openOrAdoptPullRequest(ctx context.Context, worktree, repository, branch, base, title, body string, draft bool, options Options, closesIssues []int) (url string, adopted bool, err error) {
-	// Round 3, minor 6: the body field is read here too, only so an
-	// adopted (already-open) pull request's --closes lines can be applied
-	// to it below — the "body" this function otherwise takes as a
-	// parameter is used solely by the create calls further down, and was
-	// never previously applied to a pull request that already existed.
+func openOrAdoptPullRequest(ctx context.Context, worktree, repository, branch, base, title, body string, draft bool, options Options, closesIssues []int, umbrellaLink string, umbrellaRef umbrella.Ref) (url string, adopted bool, err error) {
+	// The body field is read here so an adopted (already-open) pull request
+	// receives any missing --closes and umbrella "Part of …" lines idempotently.
 	existing, listErr := githubRead(ctx, worktree, "pr", "list", "--repo", repository, "--head", branch,
 		"--state", "open", "--json", "url,baseRefName,body", "--jq", ".[0] | (.url + \"\\t\" + .baseRefName + \"\\t\" + (.body // \"\"))")
 	if listErr == nil {
@@ -88,8 +86,8 @@ func openOrAdoptPullRequest(ctx context.Context, worktree, repository, branch, b
 				if gotBase != base {
 					return "", false, &pullRequestBaseMismatchError{url: url, wantBase: base, gotBase: gotBase}
 				}
-				if len(closesIssues) > 0 {
-					if editErr := applyClosesToAdoptedPullRequest(ctx, worktree, repository, url, currentBody, closesIssues, options); editErr != nil {
+				if len(closesIssues) > 0 || umbrellaLink != "" {
+					if editErr := applyAdoptedPullRequestBody(ctx, worktree, repository, url, currentBody, closesIssues, umbrellaLink, umbrellaRef, options); editErr != nil {
 						return "", false, editErr
 					}
 				}

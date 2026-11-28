@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strconv"
+	"regexp"
 	"strings"
-	"time"
 )
 
 // VerifyMembers verifies each member's authoritative remote completion state
@@ -16,14 +15,14 @@ func (p *GitHubProvider) VerifyMembers(ctx context.Context, members []Member) []
 	return VerifyGitHubMembers(ctx, p.exec, members)
 }
 
-// VerifyGitHubMembers checks each member's authoritative remote state on GitHub:
-//   - (a) a PR bound to the branch is merged and its merge commit is on the
-//     repository's default branch (with no newer open PR or remote branch drift); or
-//   - (b) a refs/tags/retired/* or refs/tags/archive/* tag exists on the remote
-//     at the claim's last known head, and the branch itself is gone or unchanged.
+// VerifyGitHubMembers verifies each member with a single containment question
+// answered by GitHub: is the member's final head SHA contained in
+//   - (a) the repository's default branch, or
+//   - (b) a remote refs/heads/retired/*, refs/tags/retired/*, or
+//     refs/tags/archive/* ref whose name includes the claim's task or branch slug.
 //
-// Any member that is neither, or whose remote state cannot be fetched, is
-// returned with ReadyToClose=false and a BlockingReason naming the cause.
+// Any missing head SHA, gh error, unexpected compare status, or unparsable
+// response refuses the member.
 func VerifyGitHubMembers(ctx context.Context, exec GitHubExecutor, members []Member) []Member {
 	if len(members) == 0 {
 		return nil
@@ -34,6 +33,7 @@ func VerifyGitHubMembers(ctx context.Context, exec GitHubExecutor, members []Mem
 	v := &gitHubMemberVerifier{
 		exec:            exec,
 		defaultBranches: make(map[string]string),
+		matchingRefs:    make(map[string][]string),
 	}
 	result := make([]Member, len(members))
 	for i, member := range members {
@@ -45,6 +45,7 @@ func VerifyGitHubMembers(ctx context.Context, exec GitHubExecutor, members []Mem
 type gitHubMemberVerifier struct {
 	exec            GitHubExecutor
 	defaultBranches map[string]string
+	matchingRefs    map[string][]string
 }
 
 type githubRepoPayload struct {
@@ -52,38 +53,19 @@ type githubRepoPayload struct {
 }
 
 type githubGitRefPayload struct {
-	Ref    string `json:"ref"`
-	Object struct {
-		SHA  string `json:"sha"`
-		Type string `json:"type"`
-	} `json:"object"`
-}
-
-type githubTagObjectPayload struct {
-	Object struct {
-		SHA  string `json:"sha"`
-		Type string `json:"type"`
-	} `json:"object"`
-}
-
-type githubPRPayload struct {
-	Number         int    `json:"number"`
-	HTMLURL        string `json:"html_url"`
-	State          string `json:"state"`
-	Merged         bool   `json:"merged"`
-	MergedAt       string `json:"merged_at"`
-	MergeCommitSHA string `json:"merge_commit_sha"`
-	Head           struct {
-		Ref  string `json:"ref"`
-		SHA  string `json:"sha"`
-		Repo *struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
-	} `json:"head"`
+	Ref string `json:"ref"`
 }
 
 type githubComparePayload struct {
 	Status string `json:"status"`
+}
+
+var refSlugUnsafePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+var retiredArchiveRefPrefixes = []string{
+	"heads/retired/",
+	"tags/retired/",
+	"tags/archive/",
 }
 
 func (v *gitHubMemberVerifier) verify(ctx context.Context, member Member) Member {
@@ -95,15 +77,13 @@ func (v *gitHubMemberVerifier) verify(ctx context.Context, member Member) Member
 	verified.BlockingReason = ""
 
 	owner, repo, hasSlash := strings.Cut(strings.TrimSpace(member.Repository), "/")
-	branch := strings.TrimSpace(member.Branch)
-	if !hasSlash || owner == "" || repo == "" || strings.Contains(repo, "/") || branch == "" {
-		verified.BlockingReason = "missing repository or branch metadata"
+	if !hasSlash || owner == "" || repo == "" || strings.Contains(repo, "/") {
+		verified.BlockingReason = "missing or invalid repository metadata"
 		return verified
 	}
-
-	remoteSHA, branchGone, err := v.branchHead(ctx, owner, repo, branch)
-	if err != nil {
-		verified.BlockingReason = fmt.Sprintf("cannot fetch remote branch %s: %v", branch, err)
+	headSHA := strings.TrimSpace(member.HeadSHA)
+	if !isGitSHA(headSHA) {
+		verified.BlockingReason = "missing final head SHA (unpushed or unverifiable)"
 		return verified
 	}
 
@@ -113,69 +93,40 @@ func (v *gitHubMemberVerifier) verify(ctx context.Context, member Member) Member
 		return verified
 	}
 
-	// (a) PR bound to this branch is merged and its merge commit is on default_branch.
-	mergedPR, openPR, prErr := v.findBranchPR(ctx, owner, repo, member)
-	if prErr != nil {
-		verified.BlockingReason = fmt.Sprintf("cannot fetch pull request state: %v", prErr)
+	// (a) Check containment in the repository's default branch.
+	defaultStatus, err := v.compareStatus(ctx, owner, repo, defBranch, headSHA)
+	if err != nil {
+		verified.BlockingReason = fmt.Sprintf("cannot verify final head %s against %s: %v", shortSHA(headSHA), defBranch, err)
 		return verified
 	}
-	if openPR != nil {
-		verified.PullRequest = openPR.Number
-		verified.PullRequestURL = openPR.HTMLURL
-	} else if mergedPR != nil {
-		verified.PullRequest = mergedPR.Number
-		verified.PullRequestURL = mergedPR.HTMLURL
-		if !branchGone && mergedPR.Head.SHA != "" && remoteSHA != mergedPR.Head.SHA {
-			verified.BlockingReason = fmt.Sprintf("remote branch %s moved past merged PR #%d head", branch, mergedPR.Number)
-		} else {
-			onDefault, cmpErr := v.commitOnBranch(ctx, owner, repo, mergedPR.MergeCommitSHA, defBranch)
-			if cmpErr != nil {
-				verified.BlockingReason = fmt.Sprintf("cannot verify merge commit %s on %s: %v", shortSHA(mergedPR.MergeCommitSHA), defBranch, cmpErr)
-				return verified
-			}
-			if onDefault {
-				verified.State = "landed"
-				verified.LandedSHA = mergedPR.MergeCommitSHA
-				verified.ReadyToClose = true
-				return verified
-			}
-			verified.BlockingReason = fmt.Sprintf("PR #%d merge commit %s is not on default branch %s", mergedPR.Number, shortSHA(mergedPR.MergeCommitSHA), defBranch)
-		}
+	if isContainedStatus(defaultStatus) {
+		verified.State = "landed in " + defBranch
+		verified.LandedSHA = headSHA
+		verified.ReadyToClose = true
+		return verified
 	}
 
-	// (b) refs/tags/retired/* or refs/tags/archive/* on remote at claim's last
-	// known head, and the branch itself is gone or unchanged.
-	lastHead := ""
-	if isGitSHA(member.HeadSHA) {
-		lastHead = member.HeadSHA
-	} else if !branchGone && isGitSHA(remoteSHA) && remoteSHA != member.BaseSHA {
-		lastHead = remoteSHA
-	}
-	if lastHead != "" && (branchGone || remoteSHA == lastHead) {
-		tagRef, tagErr := v.findArchiveTag(ctx, owner, repo, lastHead)
-		if tagErr != nil {
-			verified.BlockingReason = fmt.Sprintf("cannot fetch archive tags: %v", tagErr)
+	// (b) Check containment in matching remote retired/archive refs.
+	if slugs := memberRefSlugs(member); len(slugs) > 0 {
+		archiveRef, err := v.findContainingArchiveRef(ctx, owner, repo, headSHA, slugs)
+		if err != nil {
+			verified.BlockingReason = fmt.Sprintf("cannot verify final head %s against retired/archive refs: %v", shortSHA(headSHA), err)
 			return verified
 		}
-		if tagRef != "" {
-			verified.State = "archived"
-			verified.ArchiveRef = tagRef
-			verified.RestorePointer = tagRef
+		if archiveRef != "" {
+			shortRef := strings.TrimPrefix(strings.TrimPrefix(archiveRef, "refs/heads/"), "refs/tags/")
+			verified.State = "archived at " + shortRef
+			verified.ArchiveRef = archiveRef
+			verified.RestorePointer = archiveRef
 			verified.ReadyToClose = true
-			verified.BlockingReason = ""
 			return verified
 		}
 	}
 
-	if verified.BlockingReason == "" {
-		switch {
-		case openPR != nil:
-			verified.BlockingReason = fmt.Sprintf("PR #%d is still open (not merged onto %s)", openPR.Number, defBranch)
-		case !branchGone && isGitSHA(member.HeadSHA) && remoteSHA != member.HeadSHA:
-			verified.BlockingReason = fmt.Sprintf("remote branch %s moved past last known head %s", branch, shortSHA(member.HeadSHA))
-		default:
-			verified.BlockingReason = fmt.Sprintf("branch %s has no merged PR on %s and no retired/archive tag at last known head", branch, defBranch)
-		}
+	if defaultStatus == "diverged" {
+		verified.BlockingReason = fmt.Sprintf("final head %s diverged from %s and is not contained in %s or any retired/archive ref (squash-merged? archive it with wb worktree retire --preserve tag)", shortSHA(headSHA), defBranch, defBranch)
+	} else {
+		verified.BlockingReason = fmt.Sprintf("final head %s is not contained in %s or any retired/archive ref (squash-merged? archive it with wb worktree retire --preserve tag)", shortSHA(headSHA), defBranch)
 	}
 	return verified
 }
@@ -201,160 +152,110 @@ func (v *gitHubMemberVerifier) defaultBranch(ctx context.Context, owner, repo st
 	return branch, nil
 }
 
-func (v *gitHubMemberVerifier) branchHead(ctx context.Context, owner, repo, branch string) (string, bool, error) {
-	res := v.exec(ctx, "api", fmt.Sprintf("repos/%s/%s/git/ref/heads/%s", owner, repo, branch))
-	if res.Err != nil {
-		if isGitHubNotFound(res) {
-			return "", true, nil
-		}
-		return "", false, fmt.Errorf("%s", commandErrorDetail(res))
-	}
-	var payload githubGitRefPayload
-	if err := json.Unmarshal(res.Stdout, &payload); err != nil {
-		return "", false, err
-	}
-	sha := strings.TrimSpace(payload.Object.SHA)
-	if !isGitSHA(sha) {
-		return "", false, fmt.Errorf("invalid remote branch head SHA %q", payload.Object.SHA)
-	}
-	return sha, false, nil
-}
-
-func (v *gitHubMemberVerifier) findBranchPR(ctx context.Context, owner, repo string, member Member) (merged, open *githubPRPayload, err error) {
-	fullRepo := owner + "/" + repo
-	if member.PullRequest > 0 {
-		res := v.exec(ctx, "api", fmt.Sprintf("repos/%s/%s/pulls/%s", owner, repo, strconv.Itoa(member.PullRequest)))
-		if res.Err != nil {
-			return nil, nil, fmt.Errorf("%s", commandErrorDetail(res))
-		}
-		var pr githubPRPayload
-		if err := json.Unmarshal(res.Stdout, &pr); err != nil {
-			return nil, nil, err
-		}
-		if !prMatchesBranch(pr, fullRepo, member.Branch) {
-			return nil, nil, nil
-		}
-		if strings.EqualFold(pr.State, "open") {
-			return nil, &pr, nil
-		}
-		if prCoversClaim(pr, member) {
-			return &pr, nil, nil
-		}
-		return nil, nil, nil
-	}
-
-	endpoint := fmt.Sprintf("repos/%s/%s/pulls?state=all&head=%s&per_page=100", owner, repo, url.QueryEscape(owner+":"+member.Branch))
+func (v *gitHubMemberVerifier) compareStatus(ctx context.Context, owner, repo, baseRef, headSHA string) (string, error) {
+	endpoint := fmt.Sprintf("repos/%s/%s/compare/%s...%s", owner, repo, escapeRefPath(baseRef), url.PathEscape(headSHA))
 	res := v.exec(ctx, "api", endpoint)
 	if res.Err != nil {
-		return nil, nil, fmt.Errorf("%s", commandErrorDetail(res))
-	}
-	var prs []githubPRPayload
-	if err := json.Unmarshal(res.Stdout, &prs); err != nil {
-		return nil, nil, err
-	}
-	var bestMerged *githubPRPayload
-	var bestMergedAt time.Time
-	for i := range prs {
-		pr := prs[i]
-		if !prMatchesBranch(pr, fullRepo, member.Branch) {
-			continue
-		}
-		if strings.EqualFold(pr.State, "open") {
-			copyPR := pr
-			return nil, &copyPR, nil
-		}
-		if !prCoversClaim(pr, member) {
-			continue
-		}
-		mergedAt, _ := time.Parse(time.RFC3339, strings.TrimSpace(pr.MergedAt))
-		if bestMerged == nil || mergedAt.After(bestMergedAt) || (mergedAt.Equal(bestMergedAt) && pr.Number > bestMerged.Number) {
-			copyPR := pr
-			bestMerged = &copyPR
-			bestMergedAt = mergedAt
-		}
-	}
-	return bestMerged, nil, nil
-}
-
-func (v *gitHubMemberVerifier) commitOnBranch(ctx context.Context, owner, repo, commit, branch string) (bool, error) {
-	endpoint := fmt.Sprintf("repos/%s/%s/compare/%s...%s", owner, repo, url.PathEscape(commit), url.PathEscape(branch))
-	res := v.exec(ctx, "api", endpoint)
-	if res.Err != nil {
-		return false, fmt.Errorf("%s", commandErrorDetail(res))
+		return "", fmt.Errorf("%s", commandErrorDetail(res))
 	}
 	var cmp githubComparePayload
 	if err := json.Unmarshal(res.Stdout, &cmp); err != nil {
-		return false, err
+		return "", err
 	}
-	return cmp.Status == "identical" || cmp.Status == "ahead", nil
+	switch cmp.Status {
+	case "identical", "behind", "ahead", "diverged":
+		return cmp.Status, nil
+	default:
+		return "", fmt.Errorf("unexpected compare status %q", cmp.Status)
+	}
 }
 
-func (v *gitHubMemberVerifier) findArchiveTag(ctx context.Context, owner, repo, targetSHA string) (string, error) {
-	for _, prefix := range []string{"tags/retired/", "tags/archive/"} {
-		res := v.exec(ctx, "api", fmt.Sprintf("repos/%s/%s/git/matching-refs/%s", owner, repo, prefix))
-		if res.Err != nil {
-			if isGitHubNotFound(res) {
-				continue
-			}
-			return "", fmt.Errorf("%s", commandErrorDetail(res))
-		}
-		var refs []githubGitRefPayload
-		if err := json.Unmarshal(res.Stdout, &refs); err != nil {
+func (v *gitHubMemberVerifier) findContainingArchiveRef(ctx context.Context, owner, repo, headSHA string, slugs []string) (string, error) {
+	for _, prefix := range retiredArchiveRefPrefixes {
+		refs, err := v.listMatchingRefs(ctx, owner, repo, prefix)
+		if err != nil {
 			return "", err
 		}
-		for _, ref := range refs {
-			if !strings.HasPrefix(ref.Ref, "refs/"+prefix) {
+		for _, refName := range refs {
+			suffix := strings.TrimPrefix(refName, "refs/"+prefix)
+			if !refSuffixMatchesSlugs(suffix, slugs) {
 				continue
 			}
-			commitSHA := strings.TrimSpace(ref.Object.SHA)
-			if ref.Object.Type == "tag" {
-				tagRes := v.exec(ctx, "api", fmt.Sprintf("repos/%s/%s/git/tags/%s", owner, repo, commitSHA))
-				if tagRes.Err != nil {
-					return "", fmt.Errorf("%s", commandErrorDetail(tagRes))
-				}
-				var tagObj githubTagObjectPayload
-				if err := json.Unmarshal(tagRes.Stdout, &tagObj); err != nil {
-					return "", err
-				}
-				commitSHA = strings.TrimSpace(tagObj.Object.SHA)
+			status, cmpErr := v.compareStatus(ctx, owner, repo, refName, headSHA)
+			if cmpErr != nil {
+				return "", cmpErr
 			}
-			if commitSHA == targetSHA {
-				return ref.Ref, nil
+			if isContainedStatus(status) {
+				return refName, nil
 			}
 		}
 	}
 	return "", nil
 }
 
-func prMatchesBranch(pr githubPRPayload, repository, branch string) bool {
-	if pr.Head.Ref != branch {
-		return false
+func (v *gitHubMemberVerifier) listMatchingRefs(ctx context.Context, owner, repo, prefix string) ([]string, error) {
+	key := strings.ToLower(owner+"/"+repo) + "\x00" + prefix
+	if cached, ok := v.matchingRefs[key]; ok {
+		return cached, nil
 	}
-	if pr.Head.Repo != nil && strings.TrimSpace(pr.Head.Repo.FullName) != "" &&
-		!strings.EqualFold(strings.TrimSpace(pr.Head.Repo.FullName), repository) {
-		return false
+	res := v.exec(ctx, "api", fmt.Sprintf("repos/%s/%s/git/matching-refs/%s", owner, repo, prefix))
+	if res.Err != nil {
+		return nil, fmt.Errorf("%s", commandErrorDetail(res))
 	}
-	return true
-}
-
-func prCoversClaim(pr githubPRPayload, member Member) bool {
-	if (!pr.Merged && strings.TrimSpace(pr.MergedAt) == "") || !isGitSHA(strings.TrimSpace(pr.MergeCommitSHA)) {
-		return false
+	var payload []githubGitRefPayload
+	if err := json.Unmarshal(res.Stdout, &payload); err != nil {
+		return nil, err
 	}
-	if !member.RecordedAt.IsZero() && strings.TrimSpace(pr.MergedAt) != "" {
-		if mergedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(pr.MergedAt)); err == nil && mergedAt.Before(member.RecordedAt) {
-			return false
+	fullPrefix := "refs/" + prefix
+	refs := make([]string, 0, len(payload))
+	for _, item := range payload {
+		if strings.HasPrefix(item.Ref, fullPrefix) {
+			refs = append(refs, item.Ref)
 		}
 	}
-	return true
+	v.matchingRefs[key] = refs
+	return refs, nil
 }
 
-func isGitHubNotFound(res CommandResult) bool {
-	if res.Err == nil {
-		return false
+func isContainedStatus(status string) bool {
+	return status == "identical" || status == "behind"
+}
+
+func escapeRefPath(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
 	}
-	combined := string(res.Stderr) + "\n" + string(res.Stdout) + "\n" + res.Err.Error()
-	return strings.Contains(combined, "404") || strings.Contains(combined, "Not Found")
+	return strings.Join(parts, "/")
+}
+
+func memberRefSlugs(member Member) []string {
+	seen := map[string]bool{}
+	var slugs []string
+	add := func(raw string) {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		slugs = append(slugs, s)
+	}
+	for _, raw := range []string{member.Task, member.Branch} {
+		add(raw)
+		flat := strings.Trim(refSlugUnsafePattern.ReplaceAllString(strings.ReplaceAll(raw, "/", "-"), "-"), "-.")
+		add(flat)
+	}
+	return slugs
+}
+
+func refSuffixMatchesSlugs(suffix string, slugs []string) bool {
+	lower := strings.ToLower(suffix)
+	for _, slug := range slugs {
+		if strings.Contains(lower, slug) {
+			return true
+		}
+	}
+	return false
 }
 
 func isGitSHA(value string) bool {

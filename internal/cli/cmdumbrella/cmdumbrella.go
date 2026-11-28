@@ -291,7 +291,7 @@ func emitCloseRefusal(command *cobra.Command, runtime shared.Runtime, format str
 			return err
 		}
 	}
-	return runtime.ExitError(shared.ExitUsage, doc.Reason)
+	return runtime.ExitError(shared.ExitFindings, doc.Reason)
 }
 
 func encodeJSON(out io.Writer, value any) error {

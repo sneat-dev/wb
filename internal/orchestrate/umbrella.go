@@ -83,17 +83,25 @@ func worktreeMergeIntegrationArgs(projectsRoot string, sources []WorktreeMergeSo
 	return []string{"merge", "--no-edit", "-m", msg, sha}
 }
 
-func pullRequestBodyWithUmbrella(projectsRoot, worktree, body string, providers *umbrella.Registry) (string, string, error) {
+func pullRequestUmbrellaLink(projectsRoot, worktree string, providers *umbrella.Registry) (string, umbrella.Ref, error) {
 	raw := worktrees.UmbrellaForWorktree(projectsRoot, worktree)
 	if raw == "" {
-		return body, "", nil
+		return "", umbrella.Ref{}, nil
 	}
 	ref, err := umbrella.Parse(raw, "")
 	if err != nil {
-		return body, "", err
+		return "", umbrella.Ref{}, err
 	}
 	link, err := resolveUmbrellaProviders(providers).RenderLink(ref)
 	if err != nil {
+		return "", umbrella.Ref{}, err
+	}
+	return link, ref, nil
+}
+
+func pullRequestBodyWithUmbrella(projectsRoot, worktree, body string, providers *umbrella.Registry) (string, string, error) {
+	link, ref, err := pullRequestUmbrellaLink(projectsRoot, worktree, providers)
+	if err != nil || link == "" {
 		return body, "", err
 	}
 	return umbrella.WithPartOf(body, link, ref), ref.String(), nil

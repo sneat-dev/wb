@@ -456,6 +456,88 @@ func TestSetTaskUmbrellaRacingHandoffEndsWithOneReference(t *testing.T) {
 	}
 }
 
+func TestInterruptedHandoffThenSetUmbrellaThenRetrySucceeds(t *testing.T) {
+	t.Parallel()
+	// Round-3 Finding #4 regression:
+	// Handoff writes immutable successor claim without copying mutable umbrella
+	// metadata, then fails before publishing the projection. Changing the effort
+	// umbrella via SetTaskUmbrella and retrying the same handoff rebuilds
+	// byte-identical successor content and advances the projection cleanly.
+	projectsRoot := t.TempDir()
+	home, err := wbhome.Root(projectsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// Seed a legacy claim carrying claim.Umbrella (no umbrella.json yet) so we
+	// also verify legacy umbrella preservation across handoff.
+	refA := umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#101"}
+	refB := umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#202"}
+	c := makeUmbrellaTestClaim(t, projectsRoot, "retry-handoff", "acme/app", "retry-br", refA.String(), now)
+	head := strings.Repeat("b", 40)
+	proj := workLogProjection{Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active"}
+	writeUmbrellaTestJSON(t, filepath.Join(c.Worktree, workLogProjectionDirectory, workLogProjectionName), proj)
+
+	// 1. First handoff attempt seals predecessor and writes immutable successor S,
+	// then fails right before publishing the successor projection.
+	portsFail := defaultTransferClaimPorts()
+	portsFail.corroborate = func(string, string, workLogProjection, workLogClaim) error { return nil }
+	portsFail.writeProjection = func(string, workLogProjection) error {
+		return errors.New("injected interruption before projection")
+	}
+	if err := portsFail.transferWorkLogClaim(home, c.Worktree, head, "handoff", "agent-next", ClaimExecutionIdentity{Model: "unknown"}); err == nil {
+		t.Fatal("expected injected projection failure")
+	}
+	// Legacy umbrella was preserved in worklogs/<effort>/umbrella.json.
+	if got := UmbrellaForTask(projectsRoot, "retry-handoff"); got != refA.String() {
+		t.Fatalf("after interrupted legacy handoff, UmbrellaForTask = %q, want %q", got, refA.String())
+	}
+
+	// 2. Change umbrella from A to B while handoff is interrupted.
+	if _, err := SetTaskUmbrella(context.Background(), projectsRoot, "retry-handoff", refB); err != nil {
+		t.Fatalf("SetTaskUmbrella(refB): %v", err)
+	}
+
+	// 3. Retry the exact same handoff — must succeed with byte-identical immutable successor S!
+	portsOK := defaultTransferClaimPorts()
+	portsOK.corroborate = func(string, string, workLogProjection, workLogClaim) error { return nil }
+	portsOK.writeProjection = func(worktree string, p workLogProjection) error {
+		writeUmbrellaTestJSON(t, filepath.Join(worktree, workLogProjectionDirectory, workLogProjectionName), p)
+		return nil
+	}
+	if err := portsOK.transferWorkLogClaim(home, c.Worktree, head, "handoff", "agent-next", ClaimExecutionIdentity{Model: "unknown"}); err != nil {
+		t.Fatalf("retried transferWorkLogClaim after umbrella change failed: %v", err)
+	}
+
+	nextProj, err := readWorkLogProjection(c.Worktree)
+	if err != nil || nextProj.ClaimID == c.ClaimID {
+		t.Fatalf("expected advanced successor projection, got (%+v, %v)", nextProj, err)
+	}
+	succRaw, err := os.ReadFile(filepath.Join(home, "worklogs", c.EffortID, "runs", c.RunID, "claims", nextProj.ClaimID+".json"))
+	if err != nil {
+		t.Fatalf("read successor claim: %v", err)
+	}
+	var succClaim workLogClaim
+	if err := json.Unmarshal(succRaw, &succClaim); err != nil {
+		t.Fatalf("decode successor claim: %v", err)
+	}
+	if succClaim.Umbrella != "" {
+		t.Fatalf("successor claim must not embed mutable umbrella ref, got %q", succClaim.Umbrella)
+	}
+	if got := effectiveClaimUmbrella(home, succClaim); got != refB.String() {
+		t.Fatalf("effectiveClaimUmbrella(successor) after retry = %q, want %q", got, refB.String())
+	}
+	if got := UmbrellaForTask(projectsRoot, "retry-handoff"); got != refB.String() {
+		t.Fatalf("UmbrellaForTask after retry = %q, want %q", got, refB.String())
+	}
+	if membersB, err := UmbrellaMembers(projectsRoot, refB); err != nil || len(membersB) != 1 || membersB[0].ClaimID != nextProj.ClaimID {
+		t.Fatalf("UmbrellaMembers(refB) = (%+v, %v), want successor %s", membersB, err, nextProj.ClaimID)
+	}
+	if membersA, err := UmbrellaMembers(projectsRoot, refA); err != nil || len(membersA) != 0 {
+		t.Fatalf("UmbrellaMembers(refA) = (%+v, %v), want empty", membersA, err)
+	}
+}
+
 func TestSetTaskUmbrellaWriteFailureBeforeAndAfterRenameLeavesConsistentFile(t *testing.T) {
 	t.Parallel()
 	// Round-2 Finding #6 regression:

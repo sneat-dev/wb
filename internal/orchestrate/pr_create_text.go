@@ -6,6 +6,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/umbrella"
 )
 
 // wipSubjectPattern recognizes a work-in-progress commit subject in any of
@@ -68,15 +70,23 @@ func pullRequestCreateTitle(subjects []string) string {
 // substitutes for a body: overriding what the pull request is called says
 // nothing about what it contains.
 func pullRequestCreateBody(options PullRequestCreateOptions, worktree string, subjects []string) (string, error) {
+	body, _, _, err := pullRequestCreateBodyWithUmbrella(options, worktree, subjects)
+	return body, err
+}
+
+func pullRequestCreateBodyWithUmbrella(options PullRequestCreateOptions, worktree string, subjects []string) (string, string, umbrella.Ref, error) {
 	body, err := pullRequestCreateBodyWithoutCloses(options, worktree, subjects)
 	if err != nil {
-		return "", err
+		return "", "", umbrella.Ref{}, err
 	}
-	body, _, err = pullRequestBodyWithUmbrella(options.ProjectsRoot, worktree, body, options.UmbrellaProviders)
+	link, ref, err := pullRequestUmbrellaLink(options.ProjectsRoot, worktree, options.UmbrellaProviders)
 	if err != nil {
-		return "", err
+		return "", "", umbrella.Ref{}, err
 	}
-	return withClosesPrefix(body, options.Closes), nil
+	if link != "" {
+		body = umbrella.WithPartOf(body, link, ref)
+	}
+	return withClosesPrefix(body, options.Closes), link, ref, nil
 }
 
 func pullRequestCreateBodyWithoutCloses(options PullRequestCreateOptions, worktree string, subjects []string) (string, error) {

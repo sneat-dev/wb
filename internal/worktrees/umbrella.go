@@ -482,6 +482,16 @@ func ensureEffortUmbrella(home, effortID, rawRef, setBy string, now time.Time) e
 	return filewrite.WriteBytesAtomicAt(effortDir, effortUmbrellaFileName, encoded, 0o600)
 }
 
+func preserveLegacyEffortUmbrella(home string, claim workLogClaim, actor string) error {
+	if _, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella); err != nil {
+		return err
+	}
+	if legacy := strings.TrimSpace(claim.Umbrella); legacy != "" {
+		return ensureEffortUmbrella(home, claim.EffortID, legacy, actor, time.Now().UTC())
+	}
+	return nil
+}
+
 func currentUmbrellaActor() string {
 	return currentUmbrellaActorFrom(RegisteredIdentity)
 }
@@ -846,5 +856,24 @@ func memberFromClaim(rec claimRecord) umbrella.Member {
 	if member.HeadSHA == "" && rec.cleanup != nil && worktreeproof.IsGitObjectID(rec.cleanup.FinalCommit) {
 		member.HeadSHA = rec.cleanup.FinalCommit
 	}
+	if member.HeadSHA == "" && rec.terminal == nil && rec.claim.Worktree != "" {
+		if sha := activeWorktreeHeadSHA(rec.claim.Worktree, rec.claim.ClaimID); worktreeproof.IsGitObjectID(sha) {
+			member.HeadSHA = sha
+		}
+	}
 	return member
+}
+
+func activeWorktreeHeadSHA(worktree, claimID string) string {
+	if _, err := os.Stat(filepath.Join(worktree, ".git")); err != nil {
+		return ""
+	}
+	if proj, err := readWorkLogProjection(worktree); err == nil && proj.ClaimID != "" && proj.ClaimID != claimID {
+		return ""
+	}
+	head, err := git(context.Background(), worktree, "rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(head)
 }

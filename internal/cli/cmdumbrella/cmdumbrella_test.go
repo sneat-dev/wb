@@ -79,39 +79,33 @@ func fakeGitHubProviders(t *testing.T, state string, closeErr error, routes map[
 
 func readyRoutes(t *testing.T) map[string]umbrella.CommandResult {
 	t.Helper()
-	sha1 := strings.Repeat("1", 40)
-	sha2 := strings.Repeat("2", 40)
-	merge1 := "0123456789abcdef0123456789abcdef01234567"
-	merge2 := "2222222222222222222222222222222222222222"
-	now := time.Now().UTC().Format(time.RFC3339)
+	sha1 := "0123456789abcdef0123456789abcdef01234567"
+	sha2 := "2222222222222222222222222222222222222222"
+	shaRetired := strings.Repeat("1", 40)
 	return map[string]umbrella.CommandResult{
-		"api repos/sneat-co/backstage":                                                                   {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/sneat-co/backstage/git/ref/heads/cross-repo-umbrella-issue":                           {Stderr: []byte("404 Not Found"), Err: errors.New("404")},
-		"api repos/sneat-co/backstage/pulls/846":                                                         {Stdout: []byte(`{"number":846,"html_url":"https://github.com/sneat-co/backstage/pull/846","state":"closed","merged":true,"merged_at":"` + now + `","merge_commit_sha":"` + merge1 + `","head":{"ref":"cross-repo-umbrella-issue","sha":"` + sha1 + `","repo":{"full_name":"sneat-co/backstage"}}}`)},
-		"api repos/sneat-co/backstage/compare/" + merge1 + "...main":                                     {Stdout: []byte(`{"status":"ahead"}`)},
-		"api repos/trakhimenok/workbench":                                                                {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/trakhimenok/workbench/git/ref/heads/cross-repo-umbrella-issue":                        {Stderr: []byte("404 Not Found"), Err: errors.New("404")},
-		"api repos/trakhimenok/workbench/pulls/33":                                                       {Stdout: []byte(`{"number":33,"html_url":"https://github.com/trakhimenok/workbench/pull/33","state":"closed","merged":true,"merged_at":"` + now + `","merge_commit_sha":"` + merge2 + `","head":{"ref":"cross-repo-umbrella-issue","sha":"` + sha2 + `","repo":{"full_name":"trakhimenok/workbench"}}}`)},
-		"api repos/trakhimenok/workbench/compare/" + merge2 + "...main":                                  {Stdout: []byte(`{"status":"identical"}`)},
-		"api repos/sneat-dev/wb":                                                                         {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/sneat-dev/wb/git/ref/heads/cross-repo-umbrella-issue":                                 {Stderr: []byte("404 Not Found"), Err: errors.New("404")},
-		"api repos/sneat-dev/wb/pulls?state=all&head=sneat-dev%3Across-repo-umbrella-issue&per_page=100": {Stdout: []byte(`[]`)},
-		"api repos/sneat-dev/wb/git/matching-refs/tags/retired/":                                         {Stdout: []byte(`[{"ref":"refs/tags/retired/wb","object":{"sha":"` + sha1 + `","type":"commit"}}]`)},
-		"api repos/o/r":                               {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/o/r/git/ref/heads/feat":            {Stderr: []byte("404 Not Found"), Err: errors.New("404")},
-		"api repos/o/r/pulls/1":                       {Stdout: []byte(`{"number":1,"state":"closed","merged":true,"merged_at":"` + now + `","merge_commit_sha":"` + merge1 + `","head":{"ref":"feat","sha":"` + sha1 + `","repo":{"full_name":"o/r"}}}`)},
-		"api repos/o/r/compare/" + merge1 + "...main": {Stdout: []byte(`{"status":"identical"}`)},
+		"api repos/sneat-co/backstage":                                                                {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/sneat-co/backstage/compare/main..." + sha1:                                         {Stdout: []byte(`{"status":"behind"}`)},
+		"api repos/trakhimenok/workbench":                                                             {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/trakhimenok/workbench/compare/main..." + sha2:                                      {Stdout: []byte(`{"status":"identical"}`)},
+		"api repos/sneat-dev/wb":                                                                      {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/sneat-dev/wb/compare/main..." + shaRetired:                                         {Stdout: []byte(`{"status":"ahead"}`)},
+		"api repos/sneat-dev/wb/git/matching-refs/heads/retired/":                                     {Stdout: []byte(`[{"ref":"refs/heads/retired/cross-repo-umbrella-issue"}]`)},
+		"api repos/sneat-dev/wb/compare/refs/heads/retired/cross-repo-umbrella-issue..." + shaRetired: {Stdout: []byte(`{"status":"identical"}`)},
+		"api repos/o/r":                        {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/o/r/compare/main..." + sha1: {Stdout: []byte(`{"status":"identical"}`)},
 	}
 }
 
 func TestUmbrellaShowDisplaysStateMembersAndCloseOffer(t *testing.T) {
 	t.Parallel()
-	sha1 := strings.Repeat("1", 40)
+	sha1 := "0123456789abcdef0123456789abcdef01234567"
+	shaRetired := strings.Repeat("1", 40)
 	members := []umbrella.Member{
 		{
 			Task:        "cross-repo-umbrella-issue",
 			Repository:  "sneat-co/backstage",
 			Branch:      "cross-repo-umbrella-issue",
+			HeadSHA:     sha1,
 			PullRequest: 846,
 			State:       "active",
 		},
@@ -119,7 +113,7 @@ func TestUmbrellaShowDisplaysStateMembersAndCloseOffer(t *testing.T) {
 			Task:       "cross-repo-umbrella-issue",
 			Repository: "sneat-dev/wb",
 			Branch:     "cross-repo-umbrella-issue",
-			HeadSHA:    sha1,
+			HeadSHA:    shaRetired,
 			State:      "retired",
 		},
 	}
@@ -143,8 +137,10 @@ func TestUmbrellaShowDisplaysStateMembersAndCloseOffer(t *testing.T) {
 		"umbrella: github:sneat-co/backstage#845 (sneat-co/backstage#845)",
 		"state:    open",
 		"members:  2",
+		"landed in main",
 		"0123456789ab",
-		"refs/tags/retired/wb",
+		"archived at retired/cross-repo-umbrella-issue",
+		"refs/heads/retired/cross-repo-umbrella-issue",
 		"next: wb umbrella close sneat-co/backstage#845 --apply",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -186,13 +182,11 @@ func TestUmbrellaShowDisplaysStateMembersAndCloseOffer(t *testing.T) {
 		t.Fatalf("expected 'no recorded members', got:\n%s", out.String())
 	}
 
-	// Show with active (unmerged) member omits close offer.
+	// Show with active (uncontained) member omits close offer.
 	out.Reset()
 	cmdActive := New(testRuntime("/projects"), Dependencies{
 		Providers: fakeGitHubProviders(t, "open", nil, map[string]umbrella.CommandResult{
-			"api repos/o/r":                                           {Stdout: []byte(`{"default_branch":"main"}`)},
-			"api repos/o/r/git/ref/heads/wip":                         {Stderr: []byte("404"), Err: errors.New("404")},
-			"api repos/o/r/pulls?state=all&head=o%3Awip&per_page=100": {Stdout: []byte(`[]`)},
+			"api repos/o/r": {Stdout: []byte(`{"default_branch":"main"}`)},
 		}, nil),
 		Members: func(string, umbrella.Ref) ([]umbrella.Member, error) {
 			return []umbrella.Member{{Task: "t", Repository: "o/r", Branch: "wip", State: "active"}}, nil
@@ -223,9 +217,13 @@ func TestUmbrellaShowDisplaysStateMembersAndCloseOffer(t *testing.T) {
 
 func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 	t.Parallel()
+	sha1 := "0123456789abcdef0123456789abcdef01234567"
+	sha2 := "2222222222222222222222222222222222222222"
+	shaUnmerged := strings.Repeat("3", 40)
+	shaFetchErr := strings.Repeat("4", 40)
 	readyMembers := []umbrella.Member{
-		{Task: "cross-repo-umbrella-issue", Repository: "sneat-co/backstage", Branch: "cross-repo-umbrella-issue", PullRequest: 846, State: "active"},
-		{Task: "cross-repo-umbrella-issue", Repository: "trakhimenok/workbench", Branch: "cross-repo-umbrella-issue", PullRequest: 33, State: "active"},
+		{Task: "cross-repo-umbrella-issue", Repository: "sneat-co/backstage", Branch: "cross-repo-umbrella-issue", HeadSHA: sha1, PullRequest: 846, State: "active"},
+		{Task: "cross-repo-umbrella-issue", Repository: "trakhimenok/workbench", Branch: "cross-repo-umbrella-issue", HeadSHA: sha2, PullRequest: 33, State: "active"},
 	}
 
 	// 1. Dry run (default): does not post comment or close issue.
@@ -306,16 +304,18 @@ func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 		t.Fatalf("unexpected apply json: %+v (%v)", applyDoc, err)
 	}
 
-	// 3. Refuses while any member is neither merged nor archived remotely, or cannot be fetched.
+	// 3. Refuses with ExitFindings (1) while any member is uncontained or cannot be fetched.
 	blockingMembers := []umbrella.Member{
 		readyMembers[0],
-		{Task: "cross-repo-umbrella-issue", Repository: "trakhimenok/workbench", Branch: "unmerged-branch", State: "active"},
-		{Task: "cross-repo-umbrella-issue", Repository: "sneat-dev/wb", Branch: "fetch-err-branch", State: "active"},
+		{Task: "cross-repo-umbrella-issue", Repository: "trakhimenok/workbench", Branch: "unmerged-branch", HeadSHA: shaUnmerged, State: "active"},
+		{Task: "cross-repo-umbrella-issue", Repository: "sneat-dev/wb", Branch: "fetch-err-branch", HeadSHA: shaFetchErr, State: "active"},
 	}
 	routes := readyRoutes(t)
-	routes["api repos/trakhimenok/workbench/git/ref/heads/unmerged-branch"] = umbrella.CommandResult{Stderr: []byte("404"), Err: errors.New("404")}
-	routes["api repos/trakhimenok/workbench/pulls?state=all&head=trakhimenok%3Aunmerged-branch&per_page=100"] = umbrella.CommandResult{Stdout: []byte(`[]`)}
-	routes["api repos/sneat-dev/wb/git/ref/heads/fetch-err-branch"] = umbrella.CommandResult{Stderr: []byte("503 unavailable"), Err: errors.New("503")}
+	routes["api repos/trakhimenok/workbench/compare/main..."+shaUnmerged] = umbrella.CommandResult{Stdout: []byte(`{"status":"ahead"}`)}
+	routes["api repos/trakhimenok/workbench/git/matching-refs/heads/retired/"] = umbrella.CommandResult{Stdout: []byte(`[]`)}
+	routes["api repos/trakhimenok/workbench/git/matching-refs/tags/retired/"] = umbrella.CommandResult{Stdout: []byte(`[]`)}
+	routes["api repos/trakhimenok/workbench/git/matching-refs/tags/archive/"] = umbrella.CommandResult{Stdout: []byte(`[]`)}
+	routes["api repos/sneat-dev/wb/compare/main..."+shaFetchErr] = umbrella.CommandResult{Stderr: []byte("503 unavailable"), Err: errors.New("503")}
 	var blockedCalls [][]string
 	out.Reset()
 	cmdBlocked := New(testRuntime("/projects"), Dependencies{
@@ -326,8 +326,8 @@ func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 	cmdBlocked.SetArgs([]string{"close", "sneat-co/backstage#845", "--apply"})
 	err := cmdBlocked.Execute()
 	var exitErr *testExitError
-	if !errors.As(err, &exitErr) || exitErr.code != shared.ExitUsage {
-		t.Fatalf("blocked close error = %v, want ExitUsage", err)
+	if !errors.As(err, &exitErr) || exitErr.code != shared.ExitFindings {
+		t.Fatalf("blocked close error = %v, want ExitFindings (%d)", err, shared.ExitFindings)
 	}
 	for _, call := range blockedCalls {
 		if strings.Contains(strings.Join(call, " "), "--method") {
@@ -340,7 +340,7 @@ func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 		}
 	}
 
-	// 4. Refuses already-closed umbrella (JSON mode too).
+	// 4. Refuses already-closed umbrella with ExitFindings (JSON mode too).
 	out.Reset()
 	cmdAlreadyClosed := New(testRuntime("/projects"), Dependencies{
 		Providers: fakeGitHubProviders(t, "closed", nil, readyRoutes(t), nil),
@@ -348,11 +348,11 @@ func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 	})
 	cmdAlreadyClosed.SetOut(&out)
 	cmdAlreadyClosed.SetArgs([]string{"close", "sneat-co/backstage#845", "--format", "json"})
-	if err := cmdAlreadyClosed.Execute(); err == nil || !strings.Contains(err.Error(), "already closed") {
-		t.Fatalf("already closed error = %v", err)
+	if err := cmdAlreadyClosed.Execute(); !errors.As(err, &exitErr) || exitErr.code != shared.ExitFindings || !strings.Contains(err.Error(), "already closed") {
+		t.Fatalf("already closed error = %v, want ExitFindings", err)
 	}
 
-	// 5. Refuses umbrella with no recorded members.
+	// 5. Refuses umbrella with no recorded members with ExitFindings.
 	out.Reset()
 	cmdNoMembers := New(testRuntime("/projects"), Dependencies{
 		Providers: fakeGitHubProviders(t, "open", nil, nil, nil),
@@ -360,8 +360,8 @@ func TestUmbrellaCloseDryRunApplyAndRefusals(t *testing.T) {
 	})
 	cmdNoMembers.SetOut(&out)
 	cmdNoMembers.SetArgs([]string{"close", "sneat-co/backstage#845"})
-	if err := cmdNoMembers.Execute(); err == nil || !strings.Contains(err.Error(), "no recorded members") {
-		t.Fatalf("no members error = %v", err)
+	if err := cmdNoMembers.Execute(); !errors.As(err, &exitErr) || exitErr.code != shared.ExitFindings || !strings.Contains(err.Error(), "no recorded members") {
+		t.Fatalf("no members error = %v, want ExitFindings", err)
 	}
 
 	// 6. Propagates provider Close error on --apply.
@@ -383,8 +383,6 @@ func TestUmbrellaCloseRound2RegressionsWithFakeGHRunner(t *testing.T) {
 	baseSHA := strings.Repeat("0", 40)
 	sha1 := strings.Repeat("1", 40)
 	sha2 := strings.Repeat("2", 40)
-	merge1 := strings.Repeat("a", 40)
-	merge2 := strings.Repeat("b", 40)
 	t0 := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(5 * time.Minute)
 	t2 := t0.Add(10 * time.Minute)
@@ -435,11 +433,18 @@ func TestUmbrellaCloseRound2RegressionsWithFakeGHRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Only PR #10 (merged at t1, BEFORE c2 was handed off at t2) exists -> MUST refuse close.
+	// Successor finalized at sha2 (newer than older merged commit sha1), but sha2 is NOT contained in main -> MUST refuse close.
+	term2 := worktreeclaims.TerminalRecord{
+		Claim: c2, FinalCommit: sha2, Disposition: "landed", SealedAt: t3,
+	}
+	term2.Lifecycle = "terminal"
+	writeJSON(filepath.Join(home1, "worklogs", "handoff-task", "runs", "run-1", "terminals", c2ID+".json"), term2)
 	routes1 := map[string]umbrella.CommandResult{
-		"api repos/acme/app":                                                       {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/acme/app/git/ref/heads/handoff-task":                            {Stdout: []byte(`{"object":{"sha":"` + sha2 + `","type":"commit"}}`)},
-		"api repos/acme/app/pulls?state=all&head=acme%3Ahandoff-task&per_page=100": {Stdout: []byte(`[{"number":10,"state":"closed","merged_at":"` + t1.Format(time.RFC3339) + `","merge_commit_sha":"` + merge1 + `","head":{"ref":"handoff-task","sha":"` + sha1 + `","repo":{"full_name":"acme/app"}}}]`)},
+		"api repos/acme/app":                                  {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/acme/app/compare/main..." + sha2:           {Stdout: []byte(`{"status":"ahead"}`)},
+		"api repos/acme/app/git/matching-refs/heads/retired/": {Stdout: []byte(`[]`)},
+		"api repos/acme/app/git/matching-refs/tags/retired/":  {Stdout: []byte(`[]`)},
+		"api repos/acme/app/git/matching-refs/tags/archive/":  {Stdout: []byte(`[]`)},
 	}
 	cmd1 := New(testRuntime(root1), Dependencies{
 		Providers: fakeGitHubProviders(t, "open", nil, routes1, nil),
@@ -448,17 +453,11 @@ func TestUmbrellaCloseRound2RegressionsWithFakeGHRunner(t *testing.T) {
 	cmd1.SetOut(&bytes.Buffer{})
 	cmd1.SetArgs([]string{"close", "sneat-co/backstage#845"})
 	if err := cmd1.Execute(); err == nil {
-		t.Fatal("umbrella close succeeded for handed-off successor before its own PR merged")
+		t.Fatal("umbrella close succeeded for handed-off successor before its final head was contained in main")
 	}
 
-	// Once successor's own PR #11 merges at t3 onto main -> close succeeds.
-	routes1["api repos/acme/app/pulls?state=all&head=acme%3Ahandoff-task&per_page=100"] = umbrella.CommandResult{
-		Stdout: []byte(`[
-			{"number":10,"state":"closed","merged_at":"` + t1.Format(time.RFC3339) + `","merge_commit_sha":"` + merge1 + `","head":{"ref":"handoff-task","sha":"` + sha1 + `","repo":{"full_name":"acme/app"}}},
-			{"number":11,"html_url":"https://github.com/acme/app/pull/11","state":"closed","merged_at":"` + t3.Format(time.RFC3339) + `","merge_commit_sha":"` + merge2 + `","head":{"ref":"handoff-task","sha":"` + sha2 + `","repo":{"full_name":"acme/app"}}}
-		]`),
-	}
-	routes1["api repos/acme/app/compare/"+merge2+"...main"] = umbrella.CommandResult{Stdout: []byte(`{"status":"ahead"}`)}
+	// Once successor's final head sha2 is contained in main -> close succeeds.
+	routes1["api repos/acme/app/compare/main..."+sha2] = umbrella.CommandResult{Stdout: []byte(`{"status":"behind"}`)}
 	cmd1After := New(testRuntime(root1), Dependencies{
 		Providers: fakeGitHubProviders(t, "open", nil, routes1, nil),
 		Members:   worktrees.UmbrellaMembers,
@@ -466,7 +465,7 @@ func TestUmbrellaCloseRound2RegressionsWithFakeGHRunner(t *testing.T) {
 	cmd1After.SetOut(&bytes.Buffer{})
 	cmd1After.SetArgs([]string{"close", "sneat-co/backstage#845", "--apply"})
 	if err := cmd1After.Execute(); err != nil {
-		t.Fatalf("umbrella close failed after successor PR merged: %v", err)
+		t.Fatalf("umbrella close failed after successor final head was contained in main: %v", err)
 	}
 
 	// Regression #2 & #3: repeated claim ID across runs + stale retirement receipt cannot permit close.
@@ -517,10 +516,10 @@ func TestUmbrellaCloseRound2RegressionsWithFakeGHRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	routes2 := map[string]umbrella.CommandResult{
-		"api repos/acme/app":                                                      {Stdout: []byte(`{"default_branch":"main"}`)},
-		"api repos/acme/app/git/ref/heads/repeat-task":                            {Stderr: []byte("404"), Err: errors.New("404")},
-		"api repos/acme/app/pulls?state=all&head=acme%3Arepeat-task&per_page=100": {Stdout: []byte(`[]`)},
-		"api repos/acme/app/git/matching-refs/tags/retired/":                      {Stdout: []byte(`[{"ref":"refs/tags/retired/repeat-task","object":{"sha":"` + sha1 + `","type":"commit"}}]`)},
+		"api repos/acme/app": {Stdout: []byte(`{"default_branch":"main"}`)},
+		"api repos/acme/app/git/matching-refs/heads/retired/": {Stdout: []byte(`[{"ref":"refs/heads/retired/repeat-task"}]`)},
+		"api repos/acme/app/git/matching-refs/tags/retired/":  {Stdout: []byte(`[{"ref":"refs/tags/retired/repeat-task"}]`)},
+		"api repos/acme/app/git/matching-refs/tags/archive/":  {Stdout: []byte(`[]`)},
 	}
 	cmd2 := New(testRuntime(root2), Dependencies{
 		Providers: fakeGitHubProviders(t, "open", nil, routes2, nil),
@@ -618,7 +617,7 @@ func TestUmbrellaCommandsRefuseUnknownRegistryAndErrors(t *testing.T) {
 	}
 
 	// Writer error paths for show, close, refusal.
-	ready := []umbrella.Member{{Task: "t", Repository: "o/r", Branch: "feat", PullRequest: 1, State: "active"}}
+	ready := []umbrella.Member{{Task: "t", Repository: "o/r", Branch: "feat", HeadSHA: "0123456789abcdef0123456789abcdef01234567", PullRequest: 1, State: "active"}}
 	for failAt := 1; failAt <= 4; failAt++ {
 		w := &nthFailWriter{failAt: failAt}
 		cmd := New(testRuntime("/projects"), Dependencies{

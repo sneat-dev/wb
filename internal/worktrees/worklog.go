@@ -2223,8 +2223,7 @@ func (p transferClaimPorts) transferWorkLogClaim(home, worktree, finalCommit, di
 	if err := p.corroborate(worktree, finalCommit, projection, claim); err != nil {
 		return err
 	}
-	effectiveRef, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
-	if err != nil {
+	if err := preserveLegacyEffortUmbrella(home, claim, successor); err != nil {
 		return err
 	}
 	successorClaimID := declaredSuccessorWorkLogClaimID(claim.ClaimID, successor, disposition, identity)
@@ -2236,7 +2235,6 @@ func (p transferClaimPorts) transferWorkLogClaim(home, worktree, finalCommit, di
 		return err
 	}
 	successorClaim := newSuccessorWorkLogClaim(claim, successorClaimID, sealedAt, successor, disposition, identity)
-	successorClaim.Umbrella = effectiveRef
 	claimName, outboxName, event, nextProjection := activeClaimPublication(successorClaim, disposition, projection)
 	if err := p.writeImmutable(claims, claimName, successorClaim, true); err != nil {
 		return fmt.Errorf("write immutable successor claim: %w", err)
@@ -2289,18 +2287,16 @@ func recoverFailedRecycleClaim(home, worktree, finalCommit string, prior workLog
 	if terminal.Disposition != "recycled" || terminal.FinalCommit != finalCommit || terminal.Lifecycle != "terminal" {
 		return fmt.Errorf("prior claim is not a matching recycled terminal")
 	}
-	effectiveRef, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
-	if err != nil {
-		return err
-	}
 	const recoveryAgent = "wb-recycle-recovery"
 	const recoveryVia = "recycle_failed"
+	if err := preserveLegacyEffortUmbrella(home, claim, recoveryAgent); err != nil {
+		return err
+	}
 	recoveryID := successorWorkLogClaimID(prior.ClaimID, recoveryAgent, recoveryVia)
 	recovery := newSuccessorWorkLogClaim(
 		claim, recoveryID, terminal.SealedAt, recoveryAgent, recoveryVia,
 		ClaimExecutionIdentity{Model: "unknown"},
 	)
-	recovery.Umbrella = effectiveRef
 	projection := workLogProjection{Version: 1, EffortID: prior.EffortID, RunID: prior.RunID}
 	claimName, outboxName, event, nextProjection := activeClaimPublication(recovery, recoveryVia, projection)
 	if err := writeJSONImmutableAt(claims, claimName, recovery, true); err != nil {
@@ -2336,6 +2332,7 @@ func newSuccessorWorkLogClaim(parent workLogClaim, claimID string, recordedAt ti
 	claim.Provider = strings.TrimSpace(identity.Provider)
 	claim.ParentClaimID = parent.ClaimID
 	claim.AcquiredVia = acquiredVia
+	claim.Umbrella = ""
 	return claim
 }
 

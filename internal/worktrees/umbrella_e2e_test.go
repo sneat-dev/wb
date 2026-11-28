@@ -319,6 +319,35 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	if got := UmbrellaForWorktree(hoRoot, hoWT); got != ref.String() {
 		t.Fatalf("UmbrellaForWorktree after recycle recovery = %q, want %q", got, ref.String())
 	}
+	// Changing the umbrella and retrying failed-recycle recovery rebuilds byte-identical recovery claim.
+	refUpdated := umbrella.Ref{Registry: "github", ID: "o/r#2"}
+	if _, err := SetTaskUmbrella(context.Background(), hoRoot, "rec-e2e", refUpdated); err != nil {
+		t.Fatalf("SetTaskUmbrella(rec-e2e, updated): %v", err)
+	}
+	if err := recoverFailedRecycleClaim(hoHome, hoWT, hoHead, recPrior); err != nil {
+		t.Fatalf("retry recoverFailedRecycleClaim after umbrella change: %v", err)
+	}
+	if got := UmbrellaForWorktree(hoRoot, hoWT); got != refUpdated.String() {
+		t.Fatalf("UmbrellaForWorktree after recycle recovery retry = %q, want %q", got, refUpdated.String())
+	}
+
+	// Active claim populates HeadSHA from its real git checkout; mismatched projection
+	// or unborn git repo leaves HeadSHA empty.
+	membersActive, err := UmbrellaMembers(hoRoot, refUpdated)
+	if err != nil || len(membersActive) != 1 || membersActive[0].HeadSHA != hoHead {
+		t.Fatalf("active member HeadSHA = (%+v, %v), want %s", membersActive, err, hoHead)
+	}
+	if got := activeWorktreeHeadSHA(hoWT, "different-claim-id"); got != "" {
+		t.Fatalf("activeWorktreeHeadSHA with mismatched projection = %q, want empty", got)
+	}
+	unbornWT := filepath.Join(hoRoot, "wt-unborn")
+	if err := os.MkdirAll(unbornWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, unbornWT, "init", "-b", "unborn")
+	if got := activeWorktreeHeadSHA(unbornWT, "any-claim"); got != "" {
+		t.Fatalf("activeWorktreeHeadSHA on unborn repo = %q, want empty", got)
+	}
 
 	// recordWorkLogWithPreparation initializes worklogs/<effort>/umbrella.json when options.Umbrella is set
 	// and propagates error when options.Umbrella is invalid.

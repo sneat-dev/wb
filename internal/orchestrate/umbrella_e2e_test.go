@@ -4,16 +4,92 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/umbrella"
+	"github.com/sneat-dev/wb/internal/worktreebranches"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
+
+func gitBackedGitHubExecutor(t *testing.T, bareRemote, slug, defaultBranch string) umbrella.GitHubExecutor {
+	t.Helper()
+	run := runner.Real{}
+	return func(ctx context.Context, args ...string) umbrella.CommandResult {
+		if len(args) != 2 || args[0] != "api" {
+			return umbrella.CommandResult{Stderr: []byte("unexpected gh call: " + strings.Join(args, " ")), Err: errors.New("unexpected call")}
+		}
+		endpoint := args[1]
+		repoPrefix := "repos/" + slug
+		if endpoint == repoPrefix {
+			return umbrella.CommandResult{Stdout: []byte(`{"default_branch":"` + defaultBranch + `"}`)}
+		}
+		if strings.HasPrefix(endpoint, repoPrefix+"/git/matching-refs/") {
+			prefix := strings.TrimPrefix(endpoint, repoPrefix+"/git/matching-refs/")
+			res, err := run.Run(ctx, bareRemote, "git", "for-each-ref", "--format=%(refname)", "refs/"+prefix)
+			if err != nil {
+				return umbrella.CommandResult{Stderr: []byte(res.Stderr), Err: err}
+			}
+			type refItem struct {
+				Ref string `json:"ref"`
+			}
+			var items []refItem
+			for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
+				if line = strings.TrimSpace(line); line != "" {
+					items = append(items, refItem{Ref: line})
+				}
+			}
+			raw, _ := json.Marshal(items)
+			return umbrella.CommandResult{Stdout: raw}
+		}
+		if strings.HasPrefix(endpoint, repoPrefix+"/compare/") {
+			pair := strings.TrimPrefix(endpoint, repoPrefix+"/compare/")
+			baseRef, headSHA, ok := strings.Cut(pair, "...")
+			if !ok {
+				return umbrella.CommandResult{Stderr: []byte("invalid compare pair"), Err: errors.New("invalid compare pair")}
+			}
+			baseCommit, err := run.Run(ctx, bareRemote, "git", "rev-parse", "--verify", baseRef+"^{commit}")
+			if err != nil {
+				return umbrella.CommandResult{Stderr: []byte("unknown base ref: " + baseRef), Err: err}
+			}
+			headCommit, err := run.Run(ctx, bareRemote, "git", "rev-parse", "--verify", headSHA+"^{commit}")
+			if err != nil {
+				return umbrella.CommandResult{Stderr: []byte("unknown head commit: " + headSHA), Err: err}
+			}
+			if strings.TrimSpace(baseCommit.Stdout) == strings.TrimSpace(headCommit.Stdout) {
+				return umbrella.CommandResult{Stdout: []byte(`{"status":"identical"}`)}
+			}
+			counts, err := run.Run(ctx, bareRemote, "git", "rev-list", "--left-right", "--count", baseRef+"..."+headSHA)
+			if err != nil {
+				return umbrella.CommandResult{Stderr: []byte(counts.Stderr), Err: err}
+			}
+			fields := strings.Fields(counts.Stdout)
+			if len(fields) != 2 {
+				return umbrella.CommandResult{Stderr: []byte("unexpected rev-list output"), Err: errors.New("unexpected rev-list output")}
+			}
+			left, _ := strconv.Atoi(fields[0])
+			right, _ := strconv.Atoi(fields[1])
+			status := "diverged"
+			switch {
+			case left == 0 && right == 0:
+				status = "identical"
+			case right == 0:
+				status = "behind"
+			case left == 0:
+				status = "ahead"
+			}
+			return umbrella.CommandResult{Stdout: []byte(`{"status":"` + status + `"}`)}
+		}
+		return umbrella.CommandResult{Stderr: []byte("unexpected endpoint: " + endpoint), Err: errors.New("unexpected endpoint")}
+	}
+}
 
 //nolint:paralleltest // engine fixture installs process-wide hosted metadata scripts and t.Setenv.
 func TestE2EWorktreeMergeIntegrationCommitTrailerAndHandoffAfterLandWithoutCleanup(t *testing.T) {
@@ -45,7 +121,7 @@ func TestE2EWorktreeMergeIntegrationCommitTrailerAndHandoffAfterLandWithoutClean
 		t.Fatalf("integration merge commit lacks Wb-Umbrella trailer:\n%s", mergeMsg)
 	}
 
-	// Land without cleanup (--cleanup=false): posts informational status comments and carries trailer on target.
+	// Land directly without cleanup (--cleanup=false): posts informational status comments and carries trailer on target.
 	var posted []string
 	providers := umbrella.DefaultProviders(func(_ context.Context, args ...string) umbrella.CommandResult {
 		posted = append(posted, strings.Join(args, " "))
@@ -68,14 +144,29 @@ func TestE2EWorktreeMergeIntegrationCommitTrailerAndHandoffAfterLandWithoutClean
 	if len(posted) != 2 {
 		t.Fatalf("expected 2 umbrella status comments, got %d: %v", len(posted), posted)
 	}
-	// Verify the landed target commit itself carries the trailer.
 	targetMsg := runEngineGit(t, fixture.canonical, "log", "-1", "--format=%B", landed.LandingSHA)
 	if !strings.Contains(targetMsg, "Wb-Umbrella: github:sneat-co/backstage#845") {
 		t.Fatalf("landed target merge commit lacks Wb-Umbrella trailer:\n%s", targetMsg)
 	}
 
-	// Round-2 Finding #1 E2E regression: hand off the retained checkout, add unlanded work,
-	// and verify the successor stays unready (not closed by the old landing receipt) until its own PR merges!
+	// Real git containment verification immediately after direct batch landing (no PRs at all!):
+	// both members' source commits are merge-contained in origin/main -> ReadyToClose=true.
+	ghExec := gitBackedGitHubExecutor(t, fixture.repository.CloneURL, fixture.repository.Slug, "main")
+	membersAfterLand, err := worktrees.UmbrellaMembers(fixture.githubDir, ref)
+	if err != nil || len(membersAfterLand) != 2 {
+		t.Fatalf("UmbrellaMembers after land = (%+v, %v)", membersAfterLand, err)
+	}
+	verifiedAfterLand := umbrella.VerifyGitHubMembers(context.Background(), ghExec, membersAfterLand)
+	if !umbrella.AllMembersReady(verifiedAfterLand) {
+		t.Fatalf("direct batch landing should verify both members ready via main containment: %+v", verifiedAfterLand)
+	}
+	for _, m := range verifiedAfterLand {
+		if m.State != "landed in main" {
+			t.Fatalf("expected state 'landed in main', got %+v", m)
+		}
+	}
+
+	// Hand off retained checkout, commit additional unlanded work D, and verify closure is refused!
 	if _, err := worktrees.LogHandoff(context.Background(), worktrees.LogHandoffOptions{
 		ProjectsRoot: fixture.githubDir,
 		Worktree:     first.WorktreeDir,
@@ -93,33 +184,25 @@ func TestE2EWorktreeMergeIntegrationCommitTrailerAndHandoffAfterLandWithoutClean
 	runEngineGit(t, first.WorktreeDir, "commit", "-m", "feat: unlanded successor work")
 	successorHead := strings.TrimSpace(runEngineGit(t, first.WorktreeDir, "rev-parse", "HEAD"))
 
-	members, err := worktrees.UmbrellaMembers(fixture.githubDir, ref)
-	if err != nil || len(members) != 2 {
-		t.Fatalf("UmbrellaMembers = (%+v, %v)", members, err)
+	membersAfterHandoff, err := worktrees.UmbrellaMembers(fixture.githubDir, ref)
+	if err != nil || len(membersAfterHandoff) != 2 {
+		t.Fatalf("UmbrellaMembers after handoff = (%+v, %v)", membersAfterHandoff, err)
 	}
-	// Verify against fake gh where only an older PR merged before handoff and branch moved to successorHead -> refused!
-	oldMergeAt := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	fakeGH := func(_ context.Context, args ...string) umbrella.CommandResult {
-		key := strings.Join(args, " ")
-		switch key {
-		case "api repos/acme/repo":
-			return umbrella.CommandResult{Stdout: []byte(`{"default_branch":"main"}`)}
-		case "api repos/acme/repo/git/ref/heads/feature/umb-merge-a":
-			return umbrella.CommandResult{Stdout: []byte(`{"object":{"sha":"` + successorHead + `","type":"commit"}}`)}
-		case "api repos/acme/repo/pulls?state=all&head=acme%3Afeature%2Fumb-merge-a&per_page=100":
-			return umbrella.CommandResult{Stdout: []byte(`[{"number":10,"state":"closed","merged_at":"` + oldMergeAt + `","merge_commit_sha":"` + landed.LandingSHA + `","head":{"ref":"feature/umb-merge-a","sha":"` + receipt.Sources[0].SHA + `","repo":{"full_name":"acme/repo"}}}]`)}
-		case "api repos/acme/repo/git/ref/heads/feature/umb-merge-b":
-			return umbrella.CommandResult{Stderr: []byte("404"), Err: errors.New("404")}
-		case "api repos/acme/repo/pulls?state=all&head=acme%3Afeature%2Fumb-merge-b&per_page=100":
-			return umbrella.CommandResult{Stdout: []byte(`[{"number":11,"state":"closed","merged_at":"` + time.Now().UTC().Add(time.Minute).Format(time.RFC3339) + `","merge_commit_sha":"` + landed.LandingSHA + `","head":{"ref":"feature/umb-merge-b","sha":"` + receipt.Sources[1].SHA + `","repo":{"full_name":"acme/repo"}}}]`)}
-		case "api repos/acme/repo/compare/" + landed.LandingSHA + "...main":
-			return umbrella.CommandResult{Stdout: []byte(`{"status":"identical"}`)}
-		default:
-			return umbrella.CommandResult{Stderr: []byte("404"), Err: errors.New("404")}
-		}
+	// Unpushed follow-up commit -> refused!
+	verifiedUnpushed := umbrella.VerifyGitHubMembers(context.Background(), ghExec, membersAfterHandoff)
+	if umbrella.AllMembersReady(verifiedUnpushed) {
+		t.Fatalf("unpushed successor work was falsely marked ready: %+v", verifiedUnpushed)
 	}
-	verified := umbrella.VerifyGitHubMembers(context.Background(), fakeGH, members)
-	if umbrella.AllMembersReady(verified) {
-		t.Fatalf("handed-off successor with unlanded work was falsely marked ready: %+v", verified)
+
+	// Pushing follow-up commit to default branch-preserving retirement ref `refs/heads/retired/...`
+	// (as produced by `wb worktree retire --preserve branch`) proves containment and unlocks closure!
+	retiredBranch := worktreebranches.RetiredBranchDestination(time.Now().UTC(), "feature/umb-merge-a", successorHead)
+	runEngineGit(t, first.WorktreeDir, "push", "origin", "HEAD:refs/heads/"+retiredBranch)
+	verifiedRetired := umbrella.VerifyGitHubMembers(context.Background(), ghExec, membersAfterHandoff)
+	if !umbrella.AllMembersReady(verifiedRetired) {
+		t.Fatalf("branch-preserving retirement should verify ready: %+v", verifiedRetired)
+	}
+	if verifiedRetired[0].State != "archived at "+retiredBranch || verifiedRetired[0].RestorePointer != "refs/heads/"+retiredBranch {
+		t.Fatalf("retired member = %+v, want archived at %s", verifiedRetired[0], retiredBranch)
 	}
 }

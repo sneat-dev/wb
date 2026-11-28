@@ -383,14 +383,14 @@ func createPullRequest(ctx context.Context, options PullRequestCreateOptions) (P
 	}
 	result.Title = title
 
-	body, err := pullRequestCreateBody(options, worktree, subjects)
+	body, umbrellaLink, umbrellaRef, err := pullRequestCreateBodyWithUmbrella(options, worktree, subjects)
 	if err != nil {
 		return result, err
 	}
-	result.Umbrella = worktrees.UmbrellaForWorktree(options.ProjectsRoot, worktree)
+	result.Umbrella = umbrellaRef.String()
 
 	url, adopted, err := openOrAdoptPullRequest(ctx, worktree, repository, branch, base, title, body, options.Draft,
-		Options{Timeout: options.Timeout, Retry: options.Retry, run: options.run}, options.Closes)
+		Options{Timeout: options.Timeout, Retry: options.Retry, run: options.run}, options.Closes, umbrellaLink, umbrellaRef)
 	if err != nil {
 		var mismatch *pullRequestBaseMismatchError
 		if errors.As(err, &mismatch) {

@@ -98,6 +98,9 @@ func TestUmbrellaCommitTrailersAndPullRequestBodyPartOf(t *testing.T) {
 	if refStr != "github:sneat-co/backstage#845" || body != "Part of sneat-co/backstage#845\n\nChange summary" {
 		t.Fatalf("pullRequestBodyWithUmbrella = (%q, %q)", body, refStr)
 	}
+	if createBody, err := pullRequestCreateBody(PullRequestCreateOptions{ProjectsRoot: projectsRoot, Body: "Change summary", Closes: []int{42}, UmbrellaProviders: providers}, wtDir, nil); err != nil || createBody != "Closes #42\n\nPart of sneat-co/backstage#845\n\nChange summary" {
+		t.Fatalf("pullRequestCreateBody(umbrella+closes) = (%q, %v)", createBody, err)
+	}
 	if got, gotRef, err := pullRequestBodyWithUmbrella(projectsRoot, t.TempDir(), "Plain", providers); err != nil || got != "Plain" || gotRef != "" {
 		t.Fatalf("no-umbrella body = (%q, %q, %v)", got, gotRef, err)
 	}
