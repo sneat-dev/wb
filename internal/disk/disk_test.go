@@ -189,6 +189,38 @@ func TestRenderLeadsWithHeadroomAndShowsBothFigures(t *testing.T) {
 	}
 }
 
+func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
+	t.Parallel()
+	rendered := Render(Report{
+		Filesystem: Filesystem{Path: "/vol", TotalBytes: 200, AvailableBytes: 100},
+		Categories: []Category{
+			{
+				Name:    "go-build-cache",
+				Kind:    "cache",
+				Partial: true,
+				Unreadable: []UnreadableRoot{
+					{Root: "/cache", Count: 1, Path: "/cache/locked", Error: "permission denied"},
+					{Root: "/other", Count: 2, Path: "/other/x\n  - fake finding", Error: "EIO"},
+				},
+			},
+		},
+		Skipped: []string{"/broken: permission denied"},
+	})
+	want := "  ! partial go-build-cache: /cache: 1 unreadable, e.g. /cache/locked: permission denied\n"
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("partial line missing from render:\n%s", rendered)
+	}
+	quoted := "  ! partial go-build-cache: /other: 2 unreadable, e.g. \"/other/x\\n  - fake finding\": EIO\n"
+	if !strings.Contains(rendered, quoted) {
+		t.Fatalf("a path with a newline was not quoted:\n%s", rendered)
+	}
+	skippedIdx := strings.Index(rendered, "  ! unmeasured /broken: permission denied\n")
+	partialIdx := strings.Index(rendered, want)
+	if skippedIdx < 0 || partialIdx < skippedIdx {
+		t.Fatalf("partial line must follow skipped lines:\n%s", rendered)
+	}
+}
+
 func TestScratchRootsIncludeTheOwnedPathAndAdHocSiblings(t *testing.T) {
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)

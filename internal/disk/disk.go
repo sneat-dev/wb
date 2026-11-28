@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/discover"
@@ -80,9 +81,22 @@ type Category struct {
 	// Partial is true when part of a root could not be read: the bytes are a
 	// lower bound.
 	Partial bool `yaml:"partial,omitempty" json:"partial,omitempty"`
+	// Unreadable names, for each partially read root, how many entries could
+	// not be read and the first of them, so the permission can be fixed.
+	Unreadable []UnreadableRoot `yaml:"unreadable,omitempty" json:"unreadable,omitempty"`
 	// SameAs names an earlier category that resolves to the same directory,
 	// which owns its bytes; this one is not measured again.
 	SameAs []string `yaml:"same_as,omitempty" json:"same_as,omitempty"`
+}
+
+// UnreadableRoot is one root the walk could not read in full.
+type UnreadableRoot struct {
+	Root string `yaml:"root" json:"root"`
+	// Count is how many entries could not be read.
+	Count int64 `yaml:"count" json:"count"`
+	// Path and Error are the first of them and why.
+	Path  string `yaml:"path" json:"path"`
+	Error string `yaml:"error" json:"error"`
 }
 
 // Report is one machine's accounting.
@@ -216,7 +230,12 @@ func collectWithDiscovery(ctx context.Context, options Options, userHomeDir func
 				continue
 			}
 			category.ApparentBytes += usage.ApparentBytes
-			category.Partial = category.Partial || usage.Unreadable > 0
+			if usage.Unreadable > 0 {
+				category.Partial = true
+				category.Unreadable = append(category.Unreadable, UnreadableRoot{
+					Root: root, Count: usage.Unreadable, Path: usage.FirstUnreadablePath, Error: usage.FirstUnreadableError,
+				})
+			}
 			measured[group.name] = append(measured[group.name], root)
 		}
 		if len(category.Roots) == 0 && len(category.SameAs) == 0 {
@@ -559,7 +578,22 @@ func Render(report Report) string {
 	for _, skipped := range report.Skipped {
 		fmt.Fprintf(&out, "  ! unmeasured %s\n", skipped)
 	}
+	for _, category := range report.Categories {
+		for _, u := range category.Unreadable {
+			fmt.Fprintf(&out, "  ! partial %s: %s: %d unreadable, e.g. %s: %s\n",
+				category.Name, printable(u.Root), u.Count, printable(u.Path), u.Error)
+		}
+	}
 	return out.String()
+}
+
+// printable is path as is, or Go-quoted when it holds a character that could
+// fake a report line or drive the terminal (a newline, an escape).
+func printable(path string) string {
+	if quoted := strconv.QuoteToGraphic(path); quoted != `"`+path+`"` {
+		return quoted
+	}
+	return path
 }
 
 // Probe reports the capacity of the filesystem holding path, as wb disk
