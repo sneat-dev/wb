@@ -1470,3 +1470,63 @@ func TestResolveSettledRelocationChainReadFailures(t *testing.T) {
 		t.Fatalf("never-relocated claim resolved to (%+v, %v), want its own path", resolved, err)
 	}
 }
+
+// A relocation that starts after the first journal read and moves the
+// checkout away is caught by the re-read before any terminal fallback: a
+// pending intent or a changed location refuses instead of accepting the stale
+// terminal head.
+//
+//nolint:paralleltest // replaces the package-level resolveClaimRelocation seam
+func TestUmbrellaMemberRereadsRelocationBeforeTerminalFallback(t *testing.T) {
+	shaA := strings.Repeat("a", 40)
+	restore := resolveClaimRelocation
+	t.Cleanup(func() { resolveClaimRelocation = restore })
+	gone := filepath.Join(t.TempDir(), "moved-away") // never created: moved mid-inspection
+	claim := workLogClaim{
+		Version: 2, EffortID: "eff-c", RunID: "run-c", ClaimID: strings.Repeat("3", 64),
+		Task: "task-c", Repository: "acme/app", Worktree: gone, Branch: "feat/race",
+		Base: "main", BaseSHA: shaA, Lifecycle: "terminal", RecordedAt: time.Now().UTC(),
+	}
+	rec := claimRecord{home: t.TempDir(), claim: claim,
+		terminal: &workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "not_landed"}}
+	settled := workLogRelocationResolution{repository: claim.Repository, worktree: gone}
+
+	cases := []struct {
+		name   string
+		second func() (workLogRelocationResolution, error)
+		want   string
+	}{
+		{"intent recorded between reads", func() (workLogRelocationResolution, error) {
+			return workLogRelocationResolution{}, errors.New("relocation op-9 is pending (interrupted move)")
+		}, "relocation op-9 is pending"},
+		{"move completed between reads", func() (workLogRelocationResolution, error) {
+			return workLogRelocationResolution{repository: claim.Repository, worktree: "/elsewhere"}, nil
+		}, "relocated during inspection"},
+		{"repository moved between reads", func() (workLogRelocationResolution, error) {
+			return workLogRelocationResolution{repository: "acme/other", worktree: gone}, nil
+		}, "relocated during inspection"},
+	}
+	for _, tc := range cases {
+		calls := 0
+		resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) {
+			calls++
+			if calls == 1 {
+				return settled, nil
+			}
+			return tc.second()
+		}
+		member := memberFromClaim(withGitRunner(context.Background(), runnertest.New(t)), rec)
+		if member.HeadSHA != "" || !strings.Contains(member.BlockingReason, tc.want) {
+			t.Fatalf("%s: member = %+v, want refusal containing %q", tc.name, member, tc.want)
+		}
+		if calls != 2 {
+			t.Fatalf("%s: relocation resolved %d times, want 2 (initial + re-read)", tc.name, calls)
+		}
+	}
+
+	// A stable journal still allows the corroborated terminal fallback.
+	resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) { return settled, nil }
+	if member := memberFromClaim(withGitRunner(context.Background(), runnertest.New(t)), rec); member.HeadSHA != shaA {
+		t.Fatalf("stable journal member = %+v, want terminal head A", member)
+	}
+}

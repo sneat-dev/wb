@@ -967,8 +967,25 @@ func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 		}
 	}
 
-	// 2. Checkout no longer exists: prefer a corroborated cleanup record over
-	//    the terminal record, and never fall back to any uncorroborated SHA.
+	// 2. Checkout no longer exists. Re-read the relocation journal before
+	//    trusting recorded evidence: relocation writes its intent before it
+	//    moves the checkout, so a move that began after the first read and
+	//    made the checkout disappear is visible now (as a pending intent or a
+	//    changed location) and must refuse rather than fall back to a stale
+	//    terminal head.
+	if worktree != "" {
+		again, err := resolveClaimRelocation(rec.home, rec.claim)
+		if err != nil {
+			member.BlockingReason = fmt.Sprintf("unverifiable checkout location: relocation chain: %v", err)
+			return member
+		}
+		if again.worktree != worktree || again.repository != member.Repository {
+			member.BlockingReason = fmt.Sprintf("unverifiable checkout location: relocated during inspection (now %s); retry", again.worktree)
+			return member
+		}
+	}
+	//    Then prefer a corroborated cleanup record over the terminal record,
+	//    and never fall back to any uncorroborated SHA.
 	if rec.cleanup != nil {
 		if rec.cleanup.effortID != rec.claim.EffortID {
 			member.BlockingReason = fmt.Sprintf("unverifiable cleanup record: effort_id mismatch (cleanup %q, claim %q)", rec.cleanup.effortID, rec.claim.EffortID)
