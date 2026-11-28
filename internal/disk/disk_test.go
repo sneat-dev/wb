@@ -204,7 +204,7 @@ func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
 				},
 			},
 		},
-		Skipped: []string{"/broken: permission denied"},
+		Skipped: []string{"/broken: permission denied", "/odd\n  - fake finding: EIO"},
 	})
 	want := "  ! partial go-build-cache: /cache: 1 unreadable, e.g. /cache/locked: permission denied\n"
 	if !strings.Contains(rendered, want) {
@@ -213,6 +213,9 @@ func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
 	quoted := "  ! partial go-build-cache: /other: 2 unreadable, e.g. \"/other/x\\n  - fake finding\": EIO\n"
 	if !strings.Contains(rendered, quoted) {
 		t.Fatalf("a path with a newline was not quoted:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "  ! unmeasured \"/odd\\n  - fake finding: EIO\"\n") {
+		t.Fatalf("an unmeasured root with a newline was not quoted:\n%s", rendered)
 	}
 	skippedIdx := strings.Index(rendered, "  ! unmeasured /broken: permission denied\n")
 	partialIdx := strings.Index(rendered, want)

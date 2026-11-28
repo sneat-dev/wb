@@ -576,7 +576,7 @@ func Render(report Report) string {
 		}
 	}
 	for _, skipped := range report.Skipped {
-		fmt.Fprintf(&out, "  ! unmeasured %s\n", skipped)
+		fmt.Fprintf(&out, "  ! unmeasured %s\n", printable(skipped))
 	}
 	for _, category := range report.Categories {
 		for _, u := range category.Unreadable {
@@ -587,13 +587,13 @@ func Render(report Report) string {
 	return out.String()
 }
 
-// printable is path as is, or Go-quoted when it holds a character that could
+// printable is text as is, or Go-quoted when it holds a character that could
 // fake a report line or drive the terminal (a newline, an escape).
-func printable(path string) string {
-	if quoted := strconv.QuoteToGraphic(path); quoted != `"`+path+`"` {
+func printable(text string) string {
+	if quoted := strconv.QuoteToGraphic(text); quoted != `"`+text+`"` {
 		return quoted
 	}
-	return path
+	return text
 }
 
 // Probe reports the capacity of the filesystem holding path, as wb disk

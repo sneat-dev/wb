@@ -249,19 +249,16 @@ func TestAddSumsTwoMeasurements(t *testing.T) {
 	}
 }
 
-func TestAddKeepsFirstUnreadablePath(t *testing.T) {
+// The recorded cause drops the path a path error repeats, whoever runs the
+// tests.
+func TestCauseOfDropsTheRepeatedPath(t *testing.T) {
 	t.Parallel()
-	first := Usage{Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "permission denied"}
-	second := Usage{Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"}
-
-	combined := first.Add(second)
-	if combined.Unreadable != 3 || combined.FirstUnreadablePath != "/a" || combined.FirstUnreadableError != "permission denied" {
-		t.Fatalf("Add kept wrong first unreadable: %#v", combined)
+	wrapped := &os.PathError{Op: "open", Path: "/x/locked", Err: os.ErrPermission}
+	if got := causeOf(wrapped); got != "permission denied" {
+		t.Fatalf("cause of a path error = %q", got)
 	}
-
-	fromEmpty := (Usage{}).Add(second)
-	if fromEmpty.Unreadable != 2 || fromEmpty.FirstUnreadablePath != "/b" || fromEmpty.FirstUnreadableError != "EIO" {
-		t.Fatalf("Add from empty did not take other's first unreadable: %#v", fromEmpty)
+	if got := causeOf(os.ErrPermission); got != "permission denied" {
+		t.Fatalf("cause of a bare error = %q", got)
 	}
 }
 
