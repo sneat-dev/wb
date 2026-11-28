@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/unixcompat"
@@ -252,16 +251,16 @@ func TestAddSumsTwoMeasurements(t *testing.T) {
 
 func TestAddKeepsFirstUnreadablePath(t *testing.T) {
 	t.Parallel()
-	first := Usage{Unreadable: 1, FirstUnreadable: "/a: permission denied"}
-	second := Usage{Unreadable: 2, FirstUnreadable: "/b: permission denied"}
+	first := Usage{Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "permission denied"}
+	second := Usage{Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"}
 
 	combined := first.Add(second)
-	if combined.Unreadable != 3 || combined.FirstUnreadable != "/a: permission denied" {
+	if combined.Unreadable != 3 || combined.FirstUnreadablePath != "/a" || combined.FirstUnreadableError != "permission denied" {
 		t.Fatalf("Add kept wrong first unreadable: %#v", combined)
 	}
 
 	fromEmpty := (Usage{}).Add(second)
-	if fromEmpty.Unreadable != 2 || fromEmpty.FirstUnreadable != "/b: permission denied" {
+	if fromEmpty.Unreadable != 2 || fromEmpty.FirstUnreadablePath != "/b" || fromEmpty.FirstUnreadableError != "EIO" {
 		t.Fatalf("Add from empty did not take other's first unreadable: %#v", fromEmpty)
 	}
 }
@@ -293,8 +292,8 @@ func TestMeasureRecordsFirstUnreadableSubdirectory(t *testing.T) {
 	if usage.Unreadable != 2 {
 		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
 	}
-	if usage.FirstUnreadable != blockedA+": permission denied" {
-		t.Fatalf("FirstUnreadable = %q, want it to contain %q", usage.FirstUnreadable, blockedA)
+	if usage.FirstUnreadablePath != blockedA || usage.FirstUnreadableError != "permission denied" {
+		t.Fatalf("first unreadable = %q: %q, want %q: permission denied", usage.FirstUnreadablePath, usage.FirstUnreadableError, blockedA)
 	}
 }
 
@@ -315,8 +314,8 @@ func TestMeasureStatRecordsFirstUnreadableStatFailure(t *testing.T) {
 	if usage.Unreadable != 2 {
 		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
 	}
-	if !strings.Contains(usage.FirstUnreadable, first) || !strings.Contains(usage.FirstUnreadable, os.ErrPermission.Error()) {
-		t.Fatalf("FirstUnreadable = %q, want path %q and permission error", usage.FirstUnreadable, first)
+	if usage.FirstUnreadablePath != first || usage.FirstUnreadableError != os.ErrPermission.Error() {
+		t.Fatalf("first unreadable = %q: %q, want %q and a permission error", usage.FirstUnreadablePath, usage.FirstUnreadableError, first)
 	}
 }
 

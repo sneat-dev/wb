@@ -250,7 +250,7 @@ func TestDiskResolvesEqualSymlinkedAndUnreadableRoots(t *testing.T) {
 		if !first.Partial {
 			t.Fatal("an unreadable subtree did not mark the category partial")
 		}
-		if len(first.Unreadable) != 1 || !strings.Contains(first.Unreadable[0], locked) {
+		if len(first.Unreadable) != 1 || first.Unreadable[0] != (UnreadableRoot{Root: shared, Count: 1, Path: locked, Error: "permission denied"}) {
 			t.Fatalf("partial category did not name unreadable path %q: %v", locked, first.Unreadable)
 		}
 	}
