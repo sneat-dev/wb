@@ -853,31 +853,53 @@ func claimRecordSupersedesMember(candidate, current claimRecord) bool {
 // failures without forging a journal.
 var resolveClaimRelocation = resolveSettledRelocationChain
 
+// resolveCompletedRelocationChain walks the completed relocation receipts; a
+// seam so tests can fail it after the pending-intent check passes.
+var resolveCompletedRelocationChain = resolveRelocationChain
+
+// settledRelocation is a claim's resolved location plus the identity of the
+// relocation journal it was resolved from (every intent and completion
+// operation ID), so two resolutions can be compared for an intervening move
+// even when it was reversed back to the same path.
+type settledRelocation struct {
+	workLogRelocationResolution
+	journalKey string
+}
+
 // resolveSettledRelocationChain resolves the claim's completed relocation
 // chain, refusing while any relocation intent has no completion receipt: an
 // interrupted move may already have placed the checkout (and work newer than
 // its terminal record) at a destination the completed chain does not name.
-func resolveSettledRelocationChain(home string, claim workLogClaim) (workLogRelocationResolution, error) {
+func resolveSettledRelocationChain(home string, claim workLogClaim) (settledRelocation, error) {
 	run, runPath, err := openWorkLogRun(home, claim.EffortID, claim.RunID, false)
 	if err != nil {
-		return workLogRelocationResolution{}, err
+		return settledRelocation{}, err
 	}
 	journal, err := openRelocationJournal(run, runPath, claim)
 	_ = run.Close()
 	if err != nil {
-		return workLogRelocationResolution{}, err
+		return settledRelocation{}, err
 	}
 	pending := make([]string, 0, len(journal.intents))
+	operations := make([]string, 0, len(journal.intents))
 	for operationID := range journal.intents {
+		operations = append(operations, operationID)
 		if _, completed := journal.receipts[operationID]; !completed {
 			pending = append(pending, operationID)
 		}
 	}
 	if len(pending) > 0 {
 		sort.Strings(pending)
-		return workLogRelocationResolution{}, fmt.Errorf("relocation %s is pending (interrupted move); finish or recover it before closing", strings.Join(pending, ", "))
+		return settledRelocation{}, fmt.Errorf("relocation %s is pending (interrupted move); finish or recover it before closing", strings.Join(pending, ", "))
 	}
-	return resolveRelocationChain(home, claim)
+	resolved, err := resolveCompletedRelocationChain(home, claim)
+	if err != nil {
+		return settledRelocation{}, err
+	}
+	// Every completion is bound to an intent (openRelocationJournal), so the
+	// sorted operation IDs identify the whole settled journal.
+	sort.Strings(operations)
+	return settledRelocation{workLogRelocationResolution: resolved, journalKey: strings.Join(operations, ",")}, nil
 }
 
 func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
@@ -903,6 +925,7 @@ func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 	//    relocation chain first so a moved checkout is never mistaken for a
 	//    removed one (which would fall back to a stale terminal head).
 	worktree := strings.TrimSpace(rec.claim.Worktree)
+	journalKey := ""
 	if worktree != "" {
 		resolved, err := resolveClaimRelocation(rec.home, rec.claim)
 		if err != nil {
@@ -911,6 +934,7 @@ func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 		}
 		worktree = resolved.worktree
 		member.Repository = resolved.repository
+		journalKey = resolved.journalKey
 	}
 
 	// 1. Checkout still exists at the claim's current (relocation-resolved)
@@ -979,7 +1003,7 @@ func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 			member.BlockingReason = fmt.Sprintf("unverifiable checkout location: relocation chain: %v", err)
 			return member
 		}
-		if again.worktree != worktree || again.repository != member.Repository {
+		if again.worktree != worktree || again.repository != member.Repository || again.journalKey != journalKey {
 			member.BlockingReason = fmt.Sprintf("unverifiable checkout location: relocated during inspection (now %s); retry", again.worktree)
 			return member
 		}

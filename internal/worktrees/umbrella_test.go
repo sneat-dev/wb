@@ -1369,12 +1369,12 @@ func TestUmbrellaMemberFollowsRelocationChain(t *testing.T) {
 	rec := claimRecord{home: t.TempDir(), claim: claim, terminal: terminal}
 
 	var gotHome string
-	resolveClaimRelocation = func(home string, c workLogClaim) (workLogRelocationResolution, error) {
+	resolveClaimRelocation = func(home string, c workLogClaim) (settledRelocation, error) {
 		gotHome = home
 		if c.ClaimID != claim.ClaimID {
 			t.Fatalf("resolved claim %q, want %q", c.ClaimID, claim.ClaimID)
 		}
-		return workLogRelocationResolution{repository: "acme/moved", worktree: relocated}, nil
+		return settledRelocation{workLogRelocationResolution: workLogRelocationResolution{repository: "acme/moved", worktree: relocated}}, nil
 	}
 	fake := runnertest.New(t)
 	fake.ExpectArgv([]string{"git", "-C", relocated, "symbolic-ref", "--quiet", "--short", "HEAD"},
@@ -1393,8 +1393,8 @@ func TestUmbrellaMemberFollowsRelocationChain(t *testing.T) {
 	}
 
 	// An unresolvable relocation chain must refuse, not fall back to terminal A.
-	resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) {
-		return workLogRelocationResolution{}, errors.New("relocation receipt r1 does not continue the immutable claim path")
+	resolveClaimRelocation = func(string, workLogClaim) (settledRelocation, error) {
+		return settledRelocation{}, errors.New("relocation receipt r1 does not continue the immutable claim path")
 	}
 	noGit := runnertest.New(t)
 	member = memberFromClaim(withGitRunner(context.Background(), noGit), rec)
@@ -1489,26 +1489,32 @@ func TestUmbrellaMemberRereadsRelocationBeforeTerminalFallback(t *testing.T) {
 	}
 	rec := claimRecord{home: t.TempDir(), claim: claim,
 		terminal: &workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "not_landed"}}
-	settled := workLogRelocationResolution{repository: claim.Repository, worktree: gone}
+	at := func(repository, worktree, key string) settledRelocation {
+		return settledRelocation{workLogRelocationResolution: workLogRelocationResolution{repository: repository, worktree: worktree}, journalKey: key}
+	}
+	settled := at(claim.Repository, gone, "")
 
 	cases := []struct {
 		name   string
-		second func() (workLogRelocationResolution, error)
+		second func() (settledRelocation, error)
 		want   string
 	}{
-		{"intent recorded between reads", func() (workLogRelocationResolution, error) {
-			return workLogRelocationResolution{}, errors.New("relocation op-9 is pending (interrupted move)")
+		{"intent recorded between reads", func() (settledRelocation, error) {
+			return settledRelocation{}, errors.New("relocation op-9 is pending (interrupted move)")
 		}, "relocation op-9 is pending"},
-		{"move completed between reads", func() (workLogRelocationResolution, error) {
-			return workLogRelocationResolution{repository: claim.Repository, worktree: "/elsewhere"}, nil
+		{"move completed between reads", func() (settledRelocation, error) {
+			return at(claim.Repository, "/elsewhere", "op-1"), nil
 		}, "relocated during inspection"},
-		{"repository moved between reads", func() (workLogRelocationResolution, error) {
-			return workLogRelocationResolution{repository: "acme/other", worktree: gone}, nil
+		{"repository moved between reads", func() (settledRelocation, error) {
+			return at("acme/other", gone, "op-1"), nil
+		}, "relocated during inspection"},
+		{"move and reversal (P->Q->P) between reads", func() (settledRelocation, error) {
+			return at(claim.Repository, gone, "op-1,op-2"), nil
 		}, "relocated during inspection"},
 	}
 	for _, tc := range cases {
 		calls := 0
-		resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) {
+		resolveClaimRelocation = func(string, workLogClaim) (settledRelocation, error) {
 			calls++
 			if calls == 1 {
 				return settled, nil
@@ -1525,8 +1531,24 @@ func TestUmbrellaMemberRereadsRelocationBeforeTerminalFallback(t *testing.T) {
 	}
 
 	// A stable journal still allows the corroborated terminal fallback.
-	resolveClaimRelocation = func(string, workLogClaim) (workLogRelocationResolution, error) { return settled, nil }
+	resolveClaimRelocation = func(string, workLogClaim) (settledRelocation, error) { return settled, nil }
 	if member := memberFromClaim(withGitRunner(context.Background(), runnertest.New(t)), rec); member.HeadSHA != shaA {
 		t.Fatalf("stable journal member = %+v, want terminal head A", member)
+	}
+}
+
+// A completed-chain failure after the pending check passes is propagated.
+//
+//nolint:paralleltest // replaces the package-level resolveCompletedRelocationChain seam
+func TestResolveSettledRelocationChainPropagatesChainFailure(t *testing.T) {
+	restore := resolveCompletedRelocationChain
+	t.Cleanup(func() { resolveCompletedRelocationChain = restore })
+	resolveCompletedRelocationChain = func(string, workLogClaim) (workLogRelocationResolution, error) {
+		return workLogRelocationResolution{}, errors.New("receipt does not continue the chain")
+	}
+	claim, _, _ := wtLogCovRelocationClaim(t)
+	home := umbrellaTestRunHome(t, claim)
+	if _, err := resolveSettledRelocationChain(home, claim); err == nil || !strings.Contains(err.Error(), "does not continue") {
+		t.Fatalf("resolveSettledRelocationChain err = %v, want the chain failure", err)
 	}
 }
