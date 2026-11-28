@@ -14,22 +14,29 @@ import (
 	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/runner/runnertest"
+	"github.com/sneat-dev/wb/internal/umbrella"
 )
 
 func TestPRCreatePublicationAdoptionContracts(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("publication refused")
+	umbRef := umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#845"}
 	for _, tc := range []struct {
 		name, list, output string
 		listErr, runErr    error
 		draft, adopt       bool
 		issues             []int
+		umbrellaLink       string
+		umbrellaRef        umbrella.Ref
 		edit, errText      string
 		wantURL            string
 	}{
 		{name: "adopt absent body", list: "https://example/pull/41\tmain", adopt: true},
 		{name: "adopt existing closes", list: "https://example/pull/41\tmain\tCloses #7", adopt: true, issues: []int{7}},
 		{name: "edit missing closes", list: "https://example/pull/41\tmain\tbody", adopt: true, issues: []int{7}, edit: "Closes #7\n\nbody"},
+		{name: "adopt appends missing umbrella link preserving body", list: "https://example/pull/41\tmain\texisting notes", adopt: true, umbrellaLink: "sneat-co/backstage#845", umbrellaRef: umbRef, edit: "Part of sneat-co/backstage#845\n\nexisting notes"},
+		{name: "adopt idempotent when umbrella link already present", list: "https://example/pull/41\tmain\tPart of sneat-co/backstage#845\n\nexisting notes", adopt: true, umbrellaLink: "sneat-co/backstage#845", umbrellaRef: umbRef},
+		{name: "adopt applies closes and umbrella together", list: "https://example/pull/41\tmain\texisting notes", adopt: true, issues: []int{7}, umbrellaLink: "sneat-co/backstage#845", umbrellaRef: umbRef, edit: "Closes #7\n\nPart of sneat-co/backstage#845\n\nexisting notes"},
 		{name: "edit refusal", list: "https://example/pull/41\tmain\tbody", issues: []int{7}, edit: "Closes #7\n\nbody", runErr: sentinel},
 		{name: "base mismatch", list: "https://example/pull/41\tdevelop\tbody", errText: "pull request https://example/pull/41 is already open against develop, not main"},
 		{name: "list refusal falls back", listErr: sentinel, output: "notice\nhttps://example/pull/41\n\n"},
@@ -84,7 +91,7 @@ func TestPRCreatePublicationAdoptionContracts(t *testing.T) {
 					return c.Op == "RunOpts" && c.Dir == dir && c.Opts.CaptureCombined && reflect.DeepEqual(c.Argv(), mutation)
 				}, runner.Result{CombinedOutput: tc.output}, tc.runErr)
 			}
-			url, adopted, err := openOrAdoptPullRequest(ctx, dir, "acme/app", "feature", "main", "title", "body", tc.draft, Options{run: fake, Timeout: time.Second}, tc.issues)
+			url, adopted, err := openOrAdoptPullRequest(ctx, dir, "acme/app", "feature", "main", "title", "body", tc.draft, Options{run: fake, Timeout: time.Second}, tc.issues, tc.umbrellaLink, tc.umbrellaRef)
 			if reads != 1 {
 				t.Fatalf("reads=%d", reads)
 			}

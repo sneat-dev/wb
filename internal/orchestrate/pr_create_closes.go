@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/sneat-dev/wb/internal/umbrella"
 )
 
 // dedupeIssues removes duplicate issue numbers, keeping first-seen order.
@@ -229,11 +231,22 @@ func missingClosesIssues(body string, issues []int) []int {
 // create` was only ever passed to the create call, never applied to one
 // just adopted. A no-op when nothing is missing, so a second run is safe.
 func applyClosesToAdoptedPullRequest(ctx context.Context, worktree, repository, url, currentBody string, issues []int, options Options) error {
-	missing := missingClosesIssues(currentBody, issues)
-	if len(missing) == 0 {
+	return applyAdoptedPullRequestBody(ctx, worktree, repository, url, currentBody, issues, "", umbrella.Ref{}, options)
+}
+
+func applyAdoptedPullRequestBody(ctx context.Context, worktree, repository, url, currentBody string, issues []int, umbrellaLink string, umbrellaRef umbrella.Ref, options Options) error {
+	newBody := currentBody
+	if umbrellaLink != "" {
+		newBody = umbrella.WithPartOf(newBody, umbrellaLink, umbrellaRef)
+	}
+	if len(issues) > 0 {
+		if missing := missingClosesIssues(newBody, issues); len(missing) > 0 {
+			newBody = withClosesPrefix(newBody, missing)
+		}
+	}
+	if newBody == currentBody {
 		return nil
 	}
-	newBody := withClosesPrefix(currentBody, missing)
 	_, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "gh", "pr", "edit", url, "--repo", repository, "--body", newBody)
 	return err
 }
