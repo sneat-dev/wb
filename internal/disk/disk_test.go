@@ -204,7 +204,7 @@ func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
 				},
 			},
 		},
-		Skipped: []string{"/broken: permission denied"},
+		Skipped: []string{"/broken: permission denied", "/odd\n  - fake finding: EIO"},
 	})
 	want := "  ! partial go-build-cache: /cache: 1 unreadable, e.g. /cache/locked: permission denied\n"
 	if !strings.Contains(rendered, want) {
@@ -213,6 +213,9 @@ func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
 	quoted := "  ! partial go-build-cache: /other: 2 unreadable, e.g. \"/other/x\\n  - fake finding\": EIO\n"
 	if !strings.Contains(rendered, quoted) {
 		t.Fatalf("a path with a newline was not quoted:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "  ! unmeasured \"/odd\\n  - fake finding: EIO\"\n") {
+		t.Fatalf("an unmeasured root with a newline was not quoted:\n%s", rendered)
 	}
 	skippedIdx := strings.Index(rendered, "  ! unmeasured /broken: permission denied\n")
 	partialIdx := strings.Index(rendered, want)
@@ -260,5 +263,21 @@ func TestScratchWbPathMustBeARealOwnedDirectory(t *testing.T) {
 	}
 	if roots := scratchRootsIn(filepath.Join(temp, "absent")); len(roots) != 0 {
 		t.Fatalf("a missing temp directory produced roots: %v", roots)
+	}
+}
+
+// Paths in the header and in findings are quoted when they could fake a
+// report line.
+func TestRenderQuotesPathsInTheHeaderAndFindings(t *testing.T) {
+	t.Parallel()
+	odd := "/vol\n  - fake"
+	report := Report{
+		Filesystem: Filesystem{Path: odd, TotalBytes: 100, AvailableBytes: 1},
+		Categories: []Category{{Name: "legacy-wb-home", Kind: "state", Roots: []string{odd}, UnsharedBytes: 10}},
+	}
+	report.Findings = findings(report, 0.10, false)
+	rendered := Render(report)
+	if strings.Contains(rendered, odd) || strings.Count(rendered, `"/vol\n  - fake"`) != 3 {
+		t.Fatalf("an odd path was printed raw:\n%s", rendered)
 	}
 }

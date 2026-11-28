@@ -2,6 +2,7 @@ package diskusage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -242,26 +243,27 @@ func TestMeasureStopsWhenTheContextIsCancelled(t *testing.T) {
 
 func TestAddSumsTwoMeasurements(t *testing.T) {
 	t.Parallel()
-	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1}
-	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2})
-	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3}) {
+	// The first-unreadable detail describes one tree, so a sum carries none.
+	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1, Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "EIO"}
+	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2, Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"})
+	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3, Unreadable: 3}) {
 		t.Fatalf("total = %#v", total)
 	}
 }
 
-func TestAddKeepsFirstUnreadablePath(t *testing.T) {
+// The recorded cause drops the path a path error repeats, whoever runs the
+// tests.
+func TestCauseOfDropsTheRepeatedPath(t *testing.T) {
 	t.Parallel()
-	first := Usage{Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "permission denied"}
-	second := Usage{Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"}
-
-	combined := first.Add(second)
-	if combined.Unreadable != 3 || combined.FirstUnreadablePath != "/a" || combined.FirstUnreadableError != "permission denied" {
-		t.Fatalf("Add kept wrong first unreadable: %#v", combined)
+	wrapped := &os.PathError{Op: "open", Path: "/x/locked", Err: os.ErrPermission}
+	if got := causeOf(wrapped); got != "permission denied" {
+		t.Fatalf("cause of a path error = %q", got)
 	}
-
-	fromEmpty := (Usage{}).Add(second)
-	if fromEmpty.Unreadable != 2 || fromEmpty.FirstUnreadablePath != "/b" || fromEmpty.FirstUnreadableError != "EIO" {
-		t.Fatalf("Add from empty did not take other's first unreadable: %#v", fromEmpty)
+	if got := causeOf(fmt.Errorf("walk: %w", wrapped)); got != "permission denied" {
+		t.Fatalf("cause of a wrapped path error = %q", got)
+	}
+	if got := causeOf(os.ErrPermission); got != "permission denied" {
+		t.Fatalf("cause of a bare error = %q", got)
 	}
 }
 

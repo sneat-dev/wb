@@ -43,19 +43,14 @@ type Usage struct {
 
 // Add sums two measurements. Summing per-tree measurements is only exact when
 // the trees share no inodes with each other; use a Walk when they might.
+// The first-unreadable fields describe one tree and stay empty in a sum.
 func (u Usage) Add(other Usage) Usage {
-	path, cause := u.FirstUnreadablePath, u.FirstUnreadableError
-	if path == "" {
-		path, cause = other.FirstUnreadablePath, other.FirstUnreadableError
-	}
 	return Usage{
-		ApparentBytes:        u.ApparentBytes + other.ApparentBytes,
-		UnsharedBytes:        u.UnsharedBytes + other.UnsharedBytes,
-		SharedBytes:          u.SharedBytes + other.SharedBytes,
-		Files:                u.Files + other.Files,
-		Unreadable:           u.Unreadable + other.Unreadable,
-		FirstUnreadablePath:  path,
-		FirstUnreadableError: cause,
+		ApparentBytes: u.ApparentBytes + other.ApparentBytes,
+		UnsharedBytes: u.UnsharedBytes + other.UnsharedBytes,
+		SharedBytes:   u.SharedBytes + other.SharedBytes,
+		Files:         u.Files + other.Files,
+		Unreadable:    u.Unreadable + other.Unreadable,
 	}
 }
 
@@ -73,6 +68,15 @@ type seenInode struct {
 	seen   uint64
 }
 
+// causeOf is err without the path a path error already names.
+func causeOf(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err.Error()
+	}
+	return err.Error()
+}
+
 func measure(ctx context.Context, root string, exclude []string) (Usage, map[inodeKey]*seenInode, error) {
 	return measureStat(ctx, root, exclude, unix.Lstat)
 }
@@ -84,12 +88,7 @@ func measureStat(ctx context.Context, root string, exclude []string, lstat func(
 	recordUnreadable := func(path string, err error) {
 		unreadable++
 		if firstPath == "" {
-			// A path error already names the path; keep only its cause.
-			var pathErr *fs.PathError
-			if errors.As(err, &pathErr) {
-				err = pathErr.Err
-			}
-			firstPath, firstError = path, err.Error()
+			firstPath, firstError = path, causeOf(err)
 		}
 	}
 	excluded := make(map[string]bool, len(exclude))
