@@ -83,7 +83,11 @@ func (v *gitHubMemberVerifier) verify(ctx context.Context, member Member) Member
 	}
 	headSHA := strings.TrimSpace(member.HeadSHA)
 	if !isGitSHA(headSHA) {
-		verified.BlockingReason = "missing final head SHA (unpushed or unverifiable)"
+		if reason := strings.TrimSpace(member.BlockingReason); reason != "" {
+			verified.BlockingReason = reason
+		} else {
+			verified.BlockingReason = "missing final head SHA (unpushed or unverifiable)"
+		}
 		return verified
 	}
 

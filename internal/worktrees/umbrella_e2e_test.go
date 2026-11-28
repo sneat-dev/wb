@@ -147,7 +147,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	}
 
 	// 4. buildMembersFromClaims sorting across multiple tasks.
-	sorted := buildMembersFromClaims([]claimRecord{
+	sorted := buildMembersFromClaims(context.Background(), []claimRecord{
 		{claim: workLogClaim{Task: "z-task", Repository: "o/b", ClaimID: strings.Repeat("1", 64)}},
 		{claim: workLogClaim{Task: "a-task", Repository: "o/a", ClaimID: strings.Repeat("2", 64)}},
 	})
@@ -332,21 +332,29 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	}
 
 	// Active claim populates HeadSHA from its real git checkout; mismatched projection
-	// or unborn git repo leaves HeadSHA empty.
+	// or unborn git repo leaves HeadSHA empty with a blocking reason.
 	membersActive, err := UmbrellaMembers(hoRoot, refUpdated)
 	if err != nil || len(membersActive) != 1 || membersActive[0].HeadSHA != hoHead {
 		t.Fatalf("active member HeadSHA = (%+v, %v), want %s", membersActive, err, hoHead)
 	}
-	if got := activeWorktreeHeadSHA(hoWT, "different-claim-id"); got != "" {
-		t.Fatalf("activeWorktreeHeadSHA with mismatched projection = %q, want empty", got)
+	if m := memberFromClaim(context.Background(), claimRecord{claim: workLogClaim{
+		EffortID: "rec-e2e", RunID: "run-1", ClaimID: "different-claim-id", Worktree: hoWT, Branch: "ho-br",
+	}}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "claim_id") {
+		t.Fatalf("memberFromClaim with mismatched projection = %+v, want empty HeadSHA naming claim_id", m)
 	}
 	unbornWT := filepath.Join(hoRoot, "wt-unborn")
 	if err := os.MkdirAll(unbornWT, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gitTest(t, unbornWT, "init", "-b", "unborn")
-	if got := activeWorktreeHeadSHA(unbornWT, "any-claim"); got != "" {
-		t.Fatalf("activeWorktreeHeadSHA on unborn repo = %q, want empty", got)
+	unbornClaimID := strings.Repeat("7", 64)
+	writeUmbrellaTestJSON(t, filepath.Join(unbornWT, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+		Version: 1, EffortID: "unborn-eff", RunID: "run-1", ClaimID: unbornClaimID, Lifecycle: "active",
+	})
+	if m := memberFromClaim(context.Background(), claimRecord{claim: workLogClaim{
+		EffortID: "unborn-eff", RunID: "run-1", ClaimID: unbornClaimID, Worktree: unbornWT, Branch: "unborn",
+	}}); m.HeadSHA != "" || !strings.Contains(m.BlockingReason, "head") {
+		t.Fatalf("memberFromClaim on unborn repo = %+v, want empty HeadSHA naming head", m)
 	}
 
 	// recordWorkLogWithPreparation initializes worklogs/<effort>/umbrella.json when options.Umbrella is set
@@ -374,5 +382,96 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	}
 	if got := UmbrellaForWorktree(hoRoot, createWT); got != ref.String() {
 		t.Fatalf("UmbrellaForWorktree after create = %q, want %q", got, ref.String())
+	}
+}
+
+func TestE2EUmbrellaFinalHeadContinuationCleanupAndIdentity(t *testing.T) {
+	t.Parallel()
+	projectsRoot := t.TempDir()
+	home, err := wbhome.Root(projectsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#1027"}
+
+	initGitWT := func(dir, branch string) string {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitTest(t, dir, "init", "-b", branch)
+		gitTest(t, dir, "config", "user.email", "t@example.com")
+		gitTest(t, dir, "config", "user.name", "Test")
+		if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitTest(t, dir, "add", "base.txt")
+		gitTest(t, dir, "commit", "-m", "base")
+		return gitTestOutput(t, dir, "rev-parse", "HEAD")
+	}
+
+	// 1. Finalize at A (on main), then commit B in the retained checkout:
+	//    UmbrellaMembers MUST select B (not A), and close refuses until B is contained.
+	wtCont := filepath.Join(projectsRoot, "wt-cont")
+	shaA := initGitWT(wtCont, "feat/cont")
+	now := time.Now().UTC()
+	contID := worktreeclaims.WorkLogClaimID("cont-e2e", worktreeclaims.CreationResult{
+		Repository: "acme/app", WorktreeDir: wtCont, Branch: "feat/cont", Base: "main", BaseSHA: shaA,
+	})
+	contClaim := workLogClaim{
+		Version: 2, EffortID: "cont-e2e", RunID: "run-1", ClaimID: contID, Task: "cont-e2e",
+		Repository: "acme/app", Worktree: wtCont, Branch: "feat/cont", Base: "main", BaseSHA: shaA,
+		Lifecycle: "active", RecordedAt: now, Model: "unknown", ModelProvenance: modelProvenanceUnknown,
+	}
+	writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "cont-e2e", "runs", "run-1", "claims", contID+".json"), contClaim)
+	termA := workLogTerminalRecord{Claim: contClaim, FinalCommit: shaA, Disposition: "not_landed", SealedAt: now.Add(time.Second)}
+	termA.Lifecycle = "terminal"
+	writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "cont-e2e", "runs", "run-1", "terminals", contID+".json"), termA)
+	writeUmbrellaTestJSON(t, filepath.Join(wtCont, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+		Version: 1, EffortID: "cont-e2e", RunID: "run-1", ClaimID: contID, Lifecycle: "terminal",
+	})
+	if _, err := SetTaskUmbrella(context.Background(), projectsRoot, "cont-e2e", ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtCont, "impl.txt"), []byte("implementation B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, wtCont, "add", "impl.txt")
+	gitTest(t, wtCont, "commit", "-m", "commit B after finalize")
+	shaB := gitTestOutput(t, wtCont, "rev-parse", "HEAD")
+
+	members, err := UmbrellaMembers(projectsRoot, ref)
+	if err != nil || len(members) != 1 || members[0].HeadSHA != shaB {
+		t.Fatalf("retained finalized continuation = (%+v, %v), want HeadSHA=%s", members, err, shaB)
+	}
+
+	// Switching the retained checkout to another branch (e.g. main) makes it unverifiable.
+	gitTest(t, wtCont, "checkout", "-b", "main")
+	switched, err := UmbrellaMembers(projectsRoot, ref)
+	if err != nil || len(switched) != 1 || switched[0].HeadSHA != "" || !strings.Contains(switched[0].BlockingReason, "branch") {
+		t.Fatalf("switched-branch checkout = (%+v, %v), want unverifiable naming branch", switched, err)
+	}
+
+	// Reusing the checkout path with a fresh git checkout at main without projection is unverifiable.
+	if err := os.RemoveAll(wtCont); err != nil {
+		t.Fatal(err)
+	}
+	initGitWT(wtCont, "main")
+	reused, err := UmbrellaMembers(projectsRoot, ref)
+	if err != nil || len(reused) != 1 || reused[0].HeadSHA != "" || !strings.Contains(reused[0].BlockingReason, "projection") {
+		t.Fatalf("reused path at main = (%+v, %v), want unverifiable naming projection", reused, err)
+	}
+
+	// 2. Finalize at A, rebase/land at C, cleanup (checkout removed + cleanup record at C):
+	//    UmbrellaMembers selects cleanup FinalCommit C over obsolete terminal A.
+	if err := os.RemoveAll(wtCont); err != nil {
+		t.Fatal(err)
+	}
+	shaC := strings.Repeat("c", 40)
+	writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "cont-e2e", "runs", "run-1", "cleanups", contID+".json"), workLogCleanupRecord{
+		Version: 1, ClaimID: contID, TerminalFinalCommit: shaA, FinalCommit: shaC, CleanedAt: now.Add(2 * time.Second),
+	})
+	cleaned, err := UmbrellaMembers(projectsRoot, ref)
+	if err != nil || len(cleaned) != 1 || cleaned[0].HeadSHA != shaC {
+		t.Fatalf("cleaned claim with both terminal and cleanup = (%+v, %v), want HeadSHA=%s", cleaned, err, shaC)
 	}
 }

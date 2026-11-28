@@ -330,6 +330,10 @@ func UmbrellaForPullRequest(projectsRoot, repository string, pullRequest int, he
 // projectsRoot. Readiness to close is always determined separately from
 // authoritative remote state, never from local receipts.
 func UmbrellaMembers(projectsRoot string, ref umbrella.Ref) ([]umbrella.Member, error) {
+	return umbrellaMembersWithContext(context.Background(), projectsRoot, ref)
+}
+
+func umbrellaMembersWithContext(ctx context.Context, projectsRoot string, ref umbrella.Ref) ([]umbrella.Member, error) {
 	if ref.IsZero() {
 		return nil, fmt.Errorf("umbrella reference is required")
 	}
@@ -344,7 +348,7 @@ func UmbrellaMembers(projectsRoot string, ref umbrella.Ref) ([]umbrella.Member, 
 			matched = append(matched, rec)
 		}
 	}
-	return buildMembersFromClaims(matched), nil
+	return buildMembersFromClaims(ctx, matched), nil
 }
 
 // TaskUmbrellaMembers returns the umbrella reference (if any) and every
@@ -364,7 +368,13 @@ func TaskUmbrellaMembers(projectsRoot, task string) (string, []umbrella.Member, 
 			}
 		}
 	}
-	return umbrellaRef, buildMembersFromClaims(matched), nil
+	return umbrellaRef, buildMembersFromClaims(context.Background(), matched), nil
+}
+
+type claimCleanupRecord struct {
+	effortID string
+	runID    string
+	record   workLogCleanupRecord
 }
 
 type claimRecord struct {
@@ -373,7 +383,7 @@ type claimRecord struct {
 	umbrella string
 	pr       *worktreeclaims.ClaimPullRequestBinding
 	terminal *workLogTerminalRecord
-	cleanup  *workLogCleanupRecord
+	cleanup  *claimCleanupRecord
 }
 
 func canonicalTypedUmbrellaRef(raw string) (string, error) {
@@ -711,10 +721,14 @@ func collectClaimsInRun(home, effort, run, effortUmbrella string, hasEffortUmbre
 			cleanPath := filepath.Join(cleanupsPath, claimID+".json")
 			var clean workLogCleanupRecord
 			if cleanErr := readJSONAt(cleanupsDir, claimID+".json", &clean); cleanErr == nil {
-				if err := corroborateCleanupForClaim(claim, clean); err != nil {
+				if err := corroborateCleanupForClaim(claim, rec.terminal, clean); err != nil {
 					return nil, fmt.Errorf("validate work-log cleanup %s: %w", cleanPath, err)
 				}
-				rec.cleanup = &clean
+				rec.cleanup = &claimCleanupRecord{
+					effortID: effort,
+					runID:    run,
+					record:   clean,
+				}
 			} else if !errors.Is(cleanErr, os.ErrNotExist) {
 				return nil, fmt.Errorf("read work-log cleanup %s: %w", cleanPath, cleanErr)
 			}
@@ -740,9 +754,12 @@ func corroborateTerminalForClaim(claim workLogClaim, term workLogTerminalRecord)
 	return nil
 }
 
-func corroborateCleanupForClaim(claim workLogClaim, clean workLogCleanupRecord) error {
+func corroborateCleanupForClaim(claim workLogClaim, term *workLogTerminalRecord, clean workLogCleanupRecord) error {
 	if clean.ClaimID != claim.ClaimID || !worktreeproof.IsGitObjectID(clean.FinalCommit) || clean.CleanedAt.IsZero() {
 		return fmt.Errorf("cleanup identity does not match claim %s", claim.ClaimID)
+	}
+	if term != nil && clean.TerminalFinalCommit != "" && clean.TerminalFinalCommit != term.FinalCommit {
+		return fmt.Errorf("cleanup terminal_final_commit %q does not match terminal %q for claim %s", clean.TerminalFinalCommit, term.FinalCommit, claim.ClaimID)
 	}
 	return nil
 }
@@ -763,7 +780,7 @@ func claimKeyFor(rec claimRecord) claimIdentityKey {
 	}
 }
 
-func buildMembersFromClaims(records []claimRecord) []umbrella.Member {
+func buildMembersFromClaims(ctx context.Context, records []claimRecord) []umbrella.Member {
 	if len(records) == 0 {
 		return nil
 	}
@@ -805,7 +822,7 @@ func buildMembersFromClaims(records []claimRecord) []umbrella.Member {
 
 	members := make([]umbrella.Member, 0, len(selected))
 	for _, rec := range selected {
-		members = append(members, memberFromClaim(rec))
+		members = append(members, memberFromClaim(ctx, rec))
 	}
 	sort.Slice(members, func(i, j int) bool {
 		if members[i].Task != members[j].Task {
@@ -831,7 +848,7 @@ func claimRecordSupersedesMember(candidate, current claimRecord) bool {
 	return candidate.claim.ClaimID > current.claim.ClaimID
 }
 
-func memberFromClaim(rec claimRecord) umbrella.Member {
+func memberFromClaim(ctx context.Context, rec claimRecord) umbrella.Member {
 	member := umbrella.Member{
 		Task:       rec.claim.Task,
 		Repository: rec.claim.Repository,
@@ -845,35 +862,90 @@ func memberFromClaim(rec claimRecord) umbrella.Member {
 		member.PullRequest = rec.pr.PullRequest
 		member.PullRequestURL = rec.pr.URL
 	}
-	if rec.terminal != nil {
-		if rec.terminal.Disposition != "" {
-			member.State = rec.terminal.Disposition
+	if rec.terminal != nil && rec.terminal.Disposition != "" {
+		member.State = rec.terminal.Disposition
+	}
+
+	// 1. Checkout still exists at the claim's recorded worktree path: require
+	//    full read-only identity corroboration and use the checkout's live HEAD
+	//    (covering continued work after finalize).
+	if worktree := strings.TrimSpace(rec.claim.Worktree); worktree != "" {
+		_, statErr := os.Stat(worktree)
+		if statErr == nil {
+			proj, projErr := readWorkLogProjectionForReadOnlyClaim(worktree)
+			if projErr != nil {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout projection: %v", projErr)
+				return member
+			}
+			if proj.EffortID != rec.claim.EffortID {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout identity: effort_id mismatch (checkout %q, claim %q)", proj.EffortID, rec.claim.EffortID)
+				return member
+			}
+			if proj.RunID != rec.claim.RunID {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout identity: run_id mismatch (checkout %q, claim %q)", proj.RunID, rec.claim.RunID)
+				return member
+			}
+			if proj.ClaimID != rec.claim.ClaimID {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout identity: claim_id mismatch (checkout %q, claim %q)", proj.ClaimID, rec.claim.ClaimID)
+				return member
+			}
+			if _, gitMetaErr := os.Stat(filepath.Join(worktree, ".git")); gitMetaErr != nil {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout git metadata: %v", gitMetaErr)
+				return member
+			}
+			liveBranch, branchErr := git(ctx, worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
+			if branchErr != nil {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout identity: branch lookup failed: %v", branchErr)
+				return member
+			}
+			if liveBranch == "" || liveBranch != rec.claim.Branch {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout identity: branch mismatch (checkout %q, claim %q)", liveBranch, rec.claim.Branch)
+				return member
+			}
+			head, headErr := git(ctx, worktree, "rev-parse", "HEAD")
+			if headErr != nil {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout head: %v", headErr)
+				return member
+			}
+			if !worktreeproof.IsGitObjectID(head) {
+				member.BlockingReason = fmt.Sprintf("unverifiable checkout head: invalid commit %q", head)
+				return member
+			}
+			member.HeadSHA = head
+			return member
 		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			member.BlockingReason = fmt.Sprintf("unverifiable checkout path: %v", statErr)
+			return member
+		}
+	}
+
+	// 2. Checkout no longer exists: prefer a corroborated cleanup record over
+	//    the terminal record, and never fall back to any uncorroborated SHA.
+	if rec.cleanup != nil {
+		if rec.cleanup.effortID != rec.claim.EffortID {
+			member.BlockingReason = fmt.Sprintf("unverifiable cleanup record: effort_id mismatch (cleanup %q, claim %q)", rec.cleanup.effortID, rec.claim.EffortID)
+			return member
+		}
+		if rec.cleanup.runID != rec.claim.RunID {
+			member.BlockingReason = fmt.Sprintf("unverifiable cleanup record: run_id mismatch (cleanup %q, claim %q)", rec.cleanup.runID, rec.claim.RunID)
+			return member
+		}
+		if err := corroborateCleanupForClaim(rec.claim, rec.terminal, rec.cleanup.record); err != nil {
+			member.BlockingReason = fmt.Sprintf("unverifiable cleanup record: %v", err)
+			return member
+		}
+		member.HeadSHA = rec.cleanup.record.FinalCommit
+		return member
+	}
+	if rec.terminal != nil {
 		if worktreeproof.IsGitObjectID(rec.terminal.FinalCommit) {
 			member.HeadSHA = rec.terminal.FinalCommit
+			return member
 		}
+		member.BlockingReason = fmt.Sprintf("unverifiable terminal record: invalid final_commit %q", rec.terminal.FinalCommit)
+		return member
 	}
-	if member.HeadSHA == "" && rec.cleanup != nil && worktreeproof.IsGitObjectID(rec.cleanup.FinalCommit) {
-		member.HeadSHA = rec.cleanup.FinalCommit
-	}
-	if member.HeadSHA == "" && rec.terminal == nil && rec.claim.Worktree != "" {
-		if sha := activeWorktreeHeadSHA(rec.claim.Worktree, rec.claim.ClaimID); worktreeproof.IsGitObjectID(sha) {
-			member.HeadSHA = sha
-		}
-	}
+	member.BlockingReason = "unverifiable member: checkout missing and no cleanup or terminal final_commit recorded"
 	return member
-}
-
-func activeWorktreeHeadSHA(worktree, claimID string) string {
-	if _, err := os.Stat(filepath.Join(worktree, ".git")); err != nil {
-		return ""
-	}
-	if proj, err := readWorkLogProjection(worktree); err == nil && proj.ClaimID != "" && proj.ClaimID != claimID {
-		return ""
-	}
-	head, err := git(context.Background(), worktree, "rev-parse", "HEAD")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(head)
 }

@@ -134,6 +134,8 @@ func TestVerifyGitHubMembersContainmentScenarios(t *testing.T) {
 		{Task: "sha256-task", Repository: "acme/app", Branch: "feat/sha256", HeadSHA: sha64, State: "active"},
 		// Missing final head SHA.
 		{Task: "no-sha-task", Repository: "acme/app", Branch: "feat/no-sha", State: "active"},
+		// Unverifiable checkout reason preserved when head SHA is missing.
+		{Task: "unverifiable-task", Repository: "acme/app", Branch: "feat/unverifiable", State: "active", BlockingReason: "unverifiable checkout identity: branch mismatch"},
 		// Invalid repository metadata.
 		{Task: "bad-repo", Repository: "invalid", HeadSHA: shaDirect},
 		// Empty task and branch, not on default branch -> skips matching-refs and refuses.
@@ -177,10 +179,13 @@ func TestVerifyGitHubMembersContainmentScenarios(t *testing.T) {
 	if got[7].ReadyToClose || !strings.Contains(got[7].BlockingReason, "i/o timeout") {
 		t.Fatalf("transport error must refuse, got %+v", got[7])
 	}
-	for _, idx := range []int{9, 10, 11} {
+	for _, idx := range []int{9, 10, 11, 12} {
 		if got[idx].ReadyToClose || got[idx].BlockingReason == "" {
 			t.Fatalf("member[%d] (%s) unexpectedly ready or lacked reason: %+v", idx, got[idx].Task, got[idx])
 		}
+	}
+	if got[10].BlockingReason != "unverifiable checkout identity: branch mismatch" {
+		t.Fatalf("unverifiable-task BlockingReason = %q, want preserved reason", got[10].BlockingReason)
 	}
 }
 

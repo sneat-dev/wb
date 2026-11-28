@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/filewrite"
+	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/runner/runnertest"
 	"github.com/sneat-dev/wb/internal/umbrella"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
@@ -865,6 +867,21 @@ func TestCollectClaimsFailsClosedOnCorruptMetadata(t *testing.T) {
 				_ = os.WriteFile(p, []byte("{"), 0o600)
 			},
 		},
+		{
+			name: "cleanup terminal_final_commit mismatch",
+			setup: func(home string, c workLogClaim) {
+				term := workLogTerminalRecord{Claim: c, FinalCommit: strings.Repeat("a", 40), Disposition: "landed", SealedAt: now}
+				term.Lifecycle = "terminal"
+				writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "t", "runs", "run-1", "terminals", c.ClaimID+".json"), term)
+				writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "t", "runs", "run-1", "cleanups", c.ClaimID+".json"), workLogCleanupRecord{
+					Version:             1,
+					ClaimID:             c.ClaimID,
+					TerminalFinalCommit: strings.Repeat("d", 40),
+					FinalCommit:         strings.Repeat("e", 40),
+					CleanedAt:           now.Add(time.Second),
+				})
+			},
+		},
 	}
 
 	for _, tc := range badEntries {
@@ -896,5 +913,411 @@ func TestCollectClaimsFailsClosedOnCorruptMetadata(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("failAt=%d ignored Readdirnames error", failAt)
 		}
+	}
+}
+
+func TestUmbrellaFinalHeadContinuationAndCleanupPrecedence(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	ref := umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#1027"}
+	shaA := strings.Repeat("a", 40)
+	shaB := strings.Repeat("b", 40)
+	shaC := strings.Repeat("c", 40)
+
+	t.Run("retained terminal checkout uses current HEAD B over terminal A", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		home, err := wbhome.Root(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim := makeUmbrellaTestClaim(t, root, "cont-task", "acme/app", "feat/cont", "", now)
+		if _, err := SetTaskUmbrella(context.Background(), root, "cont-task", ref); err != nil {
+			t.Fatal(err)
+		}
+		// Finalize failure at base A while checkout remains on disk.
+		term := workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "not_landed", SealedAt: now.Add(time.Second)}
+		term.Lifecycle = "terminal"
+		writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID, "terminals", claim.ClaimID+".json"), term)
+		// Also attach a matching cleanup record at A to verify live checkout still wins if retained.
+		writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID, "cleanups", claim.ClaimID+".json"), workLogCleanupRecord{
+			Version: 1, ClaimID: claim.ClaimID, TerminalFinalCommit: shaA, FinalCommit: shaA, CleanedAt: now.Add(2 * time.Second),
+		})
+		writeUmbrellaTestJSON(t, filepath.Join(claim.Worktree, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+			Version: 1, EffortID: claim.EffortID, RunID: claim.RunID, ClaimID: claim.ClaimID, Lifecycle: "terminal",
+		})
+		if err := os.WriteFile(filepath.Join(claim.Worktree, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		fake := runnertest.New(t)
+		fake.ExpectArgv([]string{"git", "-C", claim.Worktree, "symbolic-ref", "--quiet", "--short", "HEAD"},
+			runner.Result{CombinedOutput: claim.Branch + "\n"}, nil)
+		fake.ExpectArgv([]string{"git", "-C", claim.Worktree, "rev-parse", "HEAD"},
+			runner.Result{CombinedOutput: shaB + "\n"}, nil)
+
+		members, err := umbrellaMembersWithContext(withGitRunner(context.Background(), fake), root, ref)
+		if err != nil || len(members) != 1 {
+			t.Fatalf("umbrellaMembersWithContext = (%+v, %v), want 1 member", members, err)
+		}
+		if members[0].HeadSHA != shaB {
+			t.Fatalf("retained terminal checkout HeadSHA = %q, want continued commit B %q (not terminal A %q)", members[0].HeadSHA, shaB, shaA)
+		}
+
+		// A is already on main, but B is NOT yet contained -> close MUST refuse.
+		routes := map[string]umbrella.CommandResult{
+			"api repos/acme/app":                                  {Stdout: []byte(`{"default_branch":"main"}`)},
+			"api repos/acme/app/compare/main..." + shaA:           {Stdout: []byte(`{"status":"identical"}`)},
+			"api repos/acme/app/compare/main..." + shaB:           {Stdout: []byte(`{"status":"ahead"}`)},
+			"api repos/acme/app/git/matching-refs/heads/retired/": {Stdout: []byte(`[]`)},
+			"api repos/acme/app/git/matching-refs/tags/retired/":  {Stdout: []byte(`[]`)},
+			"api repos/acme/app/git/matching-refs/tags/archive/":  {Stdout: []byte(`[]`)},
+		}
+		ghExec := func(_ context.Context, args ...string) umbrella.CommandResult {
+			return routes[strings.Join(args, " ")]
+		}
+		verifiedBefore := umbrella.VerifyGitHubMembers(context.Background(), ghExec, members)
+		if umbrella.AllMembersReady(verifiedBefore) {
+			t.Fatalf("close permitted while continued commit B was unlanded: %+v", verifiedBefore)
+		}
+
+		// Once B is contained in main -> close succeeds.
+		routes["api repos/acme/app/compare/main..."+shaB] = umbrella.CommandResult{Stdout: []byte(`{"status":"behind"}`)}
+		verifiedAfter := umbrella.VerifyGitHubMembers(context.Background(), ghExec, members)
+		if !umbrella.AllMembersReady(verifiedAfter) || verifiedAfter[0].LandedSHA != shaB {
+			t.Fatalf("close failed after continued commit B landed: %+v", verifiedAfter)
+		}
+	})
+
+	t.Run("removed checkout with both terminal A and cleanup C prefers cleanup C", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		home, err := wbhome.Root(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim := makeUmbrellaTestClaim(t, root, "rebase-task", "acme/app", "feat/rebase", "", now)
+		if _, err := SetTaskUmbrella(context.Background(), root, "rebase-task", ref); err != nil {
+			t.Fatal(err)
+		}
+		// Finalize at A, then rebase->land->cleanup records landed replacement C on the SAME claim.
+		term := workLogTerminalRecord{Claim: claim, FinalCommit: shaA, Disposition: "landed", SealedAt: now.Add(time.Second)}
+		term.Lifecycle = "terminal"
+		writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID, "terminals", claim.ClaimID+".json"), term)
+		writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID, "cleanups", claim.ClaimID+".json"), workLogCleanupRecord{
+			Version: 1, ClaimID: claim.ClaimID, TerminalFinalCommit: shaA, FinalCommit: shaC, CleanedAt: now.Add(2 * time.Second),
+		})
+
+		members, err := UmbrellaMembers(root, ref)
+		if err != nil || len(members) != 1 {
+			t.Fatalf("UmbrellaMembers = (%+v, %v), want 1 member", members, err)
+		}
+		if members[0].HeadSHA != shaC || members[0].State != "landed" {
+			t.Fatalf("member = %+v, want cleanup FinalCommit %q and state landed", members[0], shaC)
+		}
+
+		// Obsolete terminal A diverged from main, but cleanup replacement C is contained -> close succeeds!
+		routes := map[string]umbrella.CommandResult{
+			"api repos/acme/app":                        {Stdout: []byte(`{"default_branch":"main"}`)},
+			"api repos/acme/app/compare/main..." + shaA: {Stdout: []byte(`{"status":"diverged"}`)},
+			"api repos/acme/app/compare/main..." + shaC: {Stdout: []byte(`{"status":"behind"}`)},
+		}
+		verified := umbrella.VerifyGitHubMembers(context.Background(), func(_ context.Context, args ...string) umbrella.CommandResult {
+			return routes[strings.Join(args, " ")]
+		}, members)
+		if !umbrella.AllMembersReady(verified) || verified[0].LandedSHA != shaC {
+			t.Fatalf("cleanup replacement C should verify ready: %+v", verified)
+		}
+	})
+}
+
+func TestUmbrellaCheckoutIdentityCorroborationFailsClosed(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	shaA := strings.Repeat("a", 40)
+	shaMain := strings.Repeat("f", 40)
+	baseClaim := func(wt string) workLogClaim {
+		return workLogClaim{
+			Version:    2,
+			EffortID:   "eff-1",
+			RunID:      "run-1",
+			ClaimID:    strings.Repeat("1", 64),
+			Task:       "task-1",
+			Repository: "acme/app",
+			Worktree:   wt,
+			Branch:     "feat/expected",
+			Base:       "main",
+			BaseSHA:    shaA,
+			Lifecycle:  "active",
+			RecordedAt: now,
+		}
+	}
+
+	cases := []struct {
+		name           string
+		setup          func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord
+		wantReasonPart string
+		wantGitCalls   int
+	}{
+		{
+			name: "missing projection",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				if err := os.MkdirAll(wt, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "projection",
+			wantGitCalls:   0,
+		},
+		{
+			name: "corrupt projection",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				p := filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName)
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{corrupt"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "projection",
+			wantGitCalls:   0,
+		},
+		{
+			name: "reused path at main without projection",
+			setup: func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord {
+				if err := os.MkdirAll(wt, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake/main\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fake.ExpectArgv([]string{"git", "-C", wt, "rev-parse", "HEAD"}, runner.Result{CombinedOutput: shaMain + "\n"}, nil)
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "projection",
+			wantGitCalls:   0,
+		},
+		{
+			name: "effort_id mismatch",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: "other-effort", RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "effort_id",
+			wantGitCalls:   0,
+		},
+		{
+			name: "run_id mismatch",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: "run-999", ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "run_id",
+			wantGitCalls:   0,
+		},
+		{
+			name: "claim_id mismatch",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: strings.Repeat("2", 64), Lifecycle: "active",
+				})
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "claim_id",
+			wantGitCalls:   0,
+		},
+		{
+			name: "missing git metadata",
+			setup: func(t *testing.T, wt string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "git metadata",
+			wantGitCalls:   0,
+		},
+		{
+			name: "branch lookup failure (detached HEAD)",
+			setup: func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fake.ExpectArgv([]string{"git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"},
+					runner.Result{}, errors.New("exit status 1"))
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "branch",
+			wantGitCalls:   1,
+		},
+		{
+			name: "branch mismatch (switched to main)",
+			setup: func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fake.ExpectArgv([]string{"git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"},
+					runner.Result{CombinedOutput: "main\n"}, nil)
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "branch",
+			wantGitCalls:   1,
+		},
+		{
+			name: "rev-parse HEAD error",
+			setup: func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fake.ExpectArgv([]string{"git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"},
+					runner.Result{CombinedOutput: c.Branch + "\n"}, nil)
+				fake.ExpectArgv([]string{"git", "-C", wt, "rev-parse", "HEAD"},
+					runner.Result{CombinedOutput: "fatal: ambiguous argument 'HEAD'\n"}, errors.New("exit 128"))
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "head",
+			wantGitCalls:   2,
+		},
+		{
+			name: "rev-parse HEAD non-SHA output",
+			setup: func(t *testing.T, wt string, c *workLogClaim, fake *runnertest.Fake) claimRecord {
+				writeUmbrellaTestJSON(t, filepath.Join(wt, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
+					Version: 1, EffortID: c.EffortID, RunID: c.RunID, ClaimID: c.ClaimID, Lifecycle: "active",
+				})
+				if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /fake\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fake.ExpectArgv([]string{"git", "-C", wt, "symbolic-ref", "--quiet", "--short", "HEAD"},
+					runner.Result{CombinedOutput: c.Branch + "\n"}, nil)
+				fake.ExpectArgv([]string{"git", "-C", wt, "rev-parse", "HEAD"},
+					runner.Result{CombinedOutput: "not-a-sha\n"}, nil)
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "head",
+			wantGitCalls:   2,
+		},
+		{
+			name: "stat error on invalid worktree path",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				c.Worktree = "bad\x00worktree"
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "checkout path",
+			wantGitCalls:   0,
+		},
+		{
+			name: "cleanup effort_id mismatch",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				return claimRecord{
+					claim: *c,
+					cleanup: &claimCleanupRecord{
+						effortID: "other-effort",
+						runID:    c.RunID,
+						record:   workLogCleanupRecord{ClaimID: c.ClaimID, FinalCommit: shaMain, CleanedAt: now},
+					},
+				}
+			},
+			wantReasonPart: "effort_id",
+			wantGitCalls:   0,
+		},
+		{
+			name: "cleanup run_id mismatch",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				return claimRecord{
+					claim: *c,
+					cleanup: &claimCleanupRecord{
+						effortID: c.EffortID,
+						runID:    "other-run",
+						record:   workLogCleanupRecord{ClaimID: c.ClaimID, FinalCommit: shaMain, CleanedAt: now},
+					},
+				}
+			},
+			wantReasonPart: "run_id",
+			wantGitCalls:   0,
+		},
+		{
+			name: "cleanup claim_id mismatch",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				return claimRecord{
+					claim: *c,
+					cleanup: &claimCleanupRecord{
+						effortID: c.EffortID,
+						runID:    c.RunID,
+						record:   workLogCleanupRecord{ClaimID: strings.Repeat("9", 64), FinalCommit: shaMain, CleanedAt: now},
+					},
+				}
+			},
+			wantReasonPart: "cleanup",
+			wantGitCalls:   0,
+		},
+		{
+			name: "terminal invalid final_commit",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				term := workLogTerminalRecord{Claim: *c, FinalCommit: "", Disposition: "not_landed", SealedAt: now}
+				term.Lifecycle = "terminal"
+				return claimRecord{claim: *c, terminal: &term}
+			},
+			wantReasonPart: "final_commit",
+			wantGitCalls:   0,
+		},
+		{
+			name: "missing checkout without cleanup or terminal",
+			setup: func(_ *testing.T, _ string, c *workLogClaim, _ *runnertest.Fake) claimRecord {
+				return claimRecord{claim: *c}
+			},
+			wantReasonPart: "checkout missing",
+			wantGitCalls:   0,
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			wt := filepath.Join(t.TempDir(), "wt")
+			c := baseClaim(wt)
+			fake := runnertest.New(t)
+			rec := tc.setup(t, wt, &c, fake)
+			member := memberFromClaim(withGitRunner(context.Background(), fake), rec)
+			if member.HeadSHA != "" || member.ReadyToClose {
+				t.Fatalf("case %q accepted uncorroborated member: %+v", tc.name, member)
+			}
+			if !strings.Contains(member.BlockingReason, tc.wantReasonPart) {
+				t.Fatalf("case %q BlockingReason = %q, want substring %q", tc.name, member.BlockingReason, tc.wantReasonPart)
+			}
+			if got := fake.CallCount(); got != tc.wantGitCalls {
+				t.Fatalf("case %q made %d git calls, want %d", tc.name, got, tc.wantGitCalls)
+			}
+			// Verify remote verification refuses without making any GitHub calls and preserves the failed-field reason.
+			verified := umbrella.VerifyGitHubMembers(context.Background(), func(_ context.Context, args ...string) umbrella.CommandResult {
+				t.Fatalf("case %q unexpectedly called GitHub: %v", tc.name, args)
+				return umbrella.CommandResult{}
+			}, []umbrella.Member{member})
+			if len(verified) != 1 || verified[0].ReadyToClose || !strings.Contains(verified[0].BlockingReason, tc.wantReasonPart) {
+				t.Fatalf("case %q verified = %+v, want refused with %q", tc.name, verified, tc.wantReasonPart)
+			}
+		})
 	}
 }
