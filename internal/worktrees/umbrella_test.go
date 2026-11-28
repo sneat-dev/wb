@@ -827,6 +827,12 @@ func TestCollectClaimsFailsClosedOnCorruptMetadata(t *testing.T) {
 			},
 		},
 		{
+			name: "invalid PR binding for an existing claim",
+			setup: func(home string, c workLogClaim) {
+				_ = os.WriteFile(filepath.Join(home, "worklogs", "t", "runs", "run-1", "claims", c.ClaimID+worktreeclaims.PullRequestBindingSuffix), []byte("{}"), 0o600)
+			},
+		},
+		{
 			name: "orphaned PR binding",
 			setup: func(home string, _ workLogClaim) {
 				_ = os.WriteFile(filepath.Join(home, "worklogs", "t", "runs", "run-1", "claims", strings.Repeat("1", 64)+worktreeclaims.PullRequestBindingSuffix), []byte("{}"), 0o600)
@@ -1550,5 +1556,61 @@ func TestResolveSettledRelocationChainPropagatesChainFailure(t *testing.T) {
 	home := umbrellaTestRunHome(t, claim)
 	if _, err := resolveSettledRelocationChain(home, claim); err == nil || !strings.Contains(err.Error(), "does not continue") {
 		t.Fatalf("resolveSettledRelocationChain err = %v, want the chain failure", err)
+	}
+}
+
+// Umbrella lookups by task or pull request report "no umbrella" when the WB
+// home cannot be resolved, rather than guessing.
+func TestUmbrellaLookupsRefuseUnresolvableHome(t *testing.T) {
+	t.Parallel()
+	if got := UmbrellaForTask("bad\x00root", "task"); got != "" {
+		t.Fatalf("UmbrellaForTask with unresolvable home = %q, want empty", got)
+	}
+	if ref, task, ok := UmbrellaForPullRequest("bad\x00root", "acme/app", 1, "acme/app", "feat", nil); ok || task != "" || ref != (umbrella.Ref{}) {
+		t.Fatalf("UmbrellaForPullRequest with unresolvable home = (%v, %q, %v), want none", ref, task, ok)
+	}
+}
+
+// The production settled resolver keys the journal by its operations: a real
+// bound P->Q->P round trip resolves to the original endpoint P with a key that
+// differs from the never-relocated journal, and repeated reads agree.
+func TestResolveSettledRelocationChainKeysRoundTrip(t *testing.T) {
+	t.Parallel()
+	claim, source, destination := wtLogCovRelocationClaim(t)
+	home := t.TempDir()
+	_, runPath, err := openWorkLogRun(home, claim.EffortID, claim.RunID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := resolveSettledRelocationChain(home, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(runPath, "relocations"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fixture := repositoryRelocationReceiptFixture{home: home, claim: claim, directory: filepath.Join(runPath, "relocations")}
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	out := workLogRelocationIntent{Version: 1, Type: workLogRelocationIntentType, OperationID: "op-1",
+		ClaimID: claim.ClaimID, Task: claim.Task, Repository: claim.Repository, Branch: claim.Branch,
+		HeadSHA: strings.Repeat("b", 40), Source: source, Destination: destination, To: "local", At: at}
+	back := out
+	back.OperationID, back.Source, back.Destination, back.At = "op-2", destination, source, at.Add(time.Minute)
+	journalTailWriteBoundPair(t, fixture, out)
+	journalTailWriteBoundPair(t, fixture, back)
+
+	after, err := resolveSettledRelocationChain(home, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.worktree != before.worktree || after.repository != before.repository {
+		t.Fatalf("round trip endpoint = (%s, %s), want original (%s, %s)", after.worktree, after.repository, before.worktree, before.repository)
+	}
+	if after.journalKey == before.journalKey || after.journalKey != "op-1,op-2" {
+		t.Fatalf("round trip journal key = %q (before %q), want a changed key op-1,op-2", after.journalKey, before.journalKey)
+	}
+	again, err := resolveSettledRelocationChain(home, claim)
+	if err != nil || again.journalKey != after.journalKey {
+		t.Fatalf("repeated read key = (%q, %v), want stable %q", again.journalKey, err, after.journalKey)
 	}
 }
