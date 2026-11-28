@@ -32,4 +32,11 @@ func TestUmbrellaRootCommandWiringAndFlags(t *testing.T) {
 	if code != exitUsage || !strings.Contains(stderr.String(), "synchestra") {
 		t.Fatalf("wb umbrella show synchestra:effort-1 -> exit %d stderr=%q, want exit %d naming synchestra", code, stderr.String(), exitUsage)
 	}
+	// Bare non-GitHub ref exercises DefaultRegistry wiring and refuses cleanly with exit 2.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--projects-root", t.TempDir(), "umbrella", "show", "not-github-ref"}, &stdout, &stderr)
+	if code != exitUsage {
+		t.Fatalf("wb umbrella show not-github-ref -> exit %d stderr=%q, want exit %d", code, stderr.String(), exitUsage)
+	}
 }

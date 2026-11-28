@@ -90,7 +90,6 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	writeUmbrellaTestJSON(t, filepath.Join(wtActive, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
 		Version: 1, EffortID: "task-a", RunID: "run-1", ClaimID: claimID, Lifecycle: "active",
 	})
-	// Active claim path in resolveTaskForUmbrellaSet & UmbrellaForWorktree.
 	if got := UmbrellaForWorktree(projectsRoot, wtActive); got != "github:acme/app#10" {
 		t.Fatalf("UmbrellaForWorktree active = %q", got)
 	}
@@ -124,20 +123,11 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	if task, err := resolveTaskForUmbrellaSet(context.Background(), home, wtActive); err != nil || task != "task-manifest" {
 		t.Fatalf("resolveTaskForUmbrellaSet manifest = (%q, %v)", task, err)
 	}
-	// Default "" resolves "." (in a WB worktree returns its task; in a non-worktree returns error).
 	if task, err := resolveTaskForUmbrellaSet(context.Background(), t.TempDir(), ""); err == nil && task == "" {
 		t.Fatal("resolveTaskForUmbrellaSet empty target returned empty task with nil error")
 	}
 
-	// 3. RecordPullRequestLandedSHA edge cases: empty/non-positive, existing PR update, unmatched repo, bad projectsRoot.
-	RecordPullRequestLandedSHA(projectsRoot, "acme/app", 0, "acme/app", "feat-a", headSHA)
-	RecordPullRequestLandedSHA(projectsRoot, "acme/app", 5, "acme/app", "feat-a", "")
-	RecordPullRequestLandedSHA("", "acme/app", 5, "acme/app", "feat-a", headSHA)
-	RecordPullRequestLandedSHA(projectsRoot, "acme/app", 5, "acme/app", "feat-a", headSHA)
-	// Update existing binding second time to hit `if rec.pr != nil`.
-	RecordPullRequestLandedSHA(projectsRoot, "acme/app", 5, "acme/app", "feat-a", strings.Repeat("e", 40))
-
-	// 4. UmbrellaForPullRequest & UmbrellaForTask edge cases (unmatched, invalid umbrella string, bad root).
+	// 3. UmbrellaForPullRequest & UmbrellaForTask edge cases.
 	makeUmbrellaTestClaim(t, projectsRoot, "bad-umb", "acme/bad", "bad-br", "github:invalid", time.Now().UTC())
 	makeUmbrellaTestClaim(t, projectsRoot, "no-umb", "acme/none", "none-br", "", time.Now().UTC())
 	if _, _, ok := UmbrellaForPullRequest(projectsRoot, "acme/bad", 1, "acme/bad", "bad-br", []string{"bad-umb"}); ok {
@@ -156,7 +146,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatalf("no-umbrella task = %q", got)
 	}
 
-	// 5. buildMembersFromClaims sorting across multiple tasks.
+	// 4. buildMembersFromClaims sorting across multiple tasks.
 	sorted := buildMembersFromClaims([]claimRecord{
 		{claim: workLogClaim{Task: "z-task", Repository: "o/b", ClaimID: strings.Repeat("1", 64)}},
 		{claim: workLogClaim{Task: "a-task", Repository: "o/a", ClaimID: strings.Repeat("2", 64)}},
@@ -165,7 +155,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatalf("sorted members = %+v", sorted)
 	}
 
-	// 6. collectClaimsInHome ignores missing runs/claims and atomic-write scratch files,
+	// 5. collectClaimsInHome allows missing runs/claims and atomic-write scratch files,
 	// and fails closed on malformed or unreadable claim entries.
 	makeUmbrellaTestClaim(t, projectsRoot, "extra", "acme/extra", "ex", "github:acme/app#10", time.Now().UTC())
 	if err := os.MkdirAll(filepath.Join(home, "worklogs", "no-runs"), 0o700); err != nil {
@@ -190,19 +180,8 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatalf("collectClaimsInHome should refuse malformed claim %s, got %v", badClaimPath, err)
 	}
 	_ = os.Remove(badClaimPath)
-	unreadableID := strings.Repeat("e", 64)
-	unreadablePath := filepath.Join(extraClaimsDir, unreadableID+".json")
-	if err := os.WriteFile(unreadablePath, []byte("{}"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(unreadablePath, 0o600) })
-	if _, err := collectClaimsInHome(home); err == nil || !strings.Contains(err.Error(), unreadablePath) {
-		t.Fatalf("collectClaimsInHome should refuse unreadable claim %s, got %v", unreadablePath, err)
-	}
-	_ = os.Chmod(unreadablePath, 0o600)
-	_ = os.Remove(unreadablePath)
 
-	// Corrupt worklogs path (regular file instead of dir) propagates errors across all callers.
+	// Corrupt worklogs path propagates errors across callers.
 	badRoot := t.TempDir()
 	badHome, err := wbhome.Root(badRoot)
 	if err != nil {
@@ -224,21 +203,6 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	if _, _, err := TaskUmbrellaMembers(badRoot, "t"); err == nil {
 		t.Fatal("TaskUmbrellaMembers ignored unreadable worklogs")
 	}
-	if _, _, err := UmbrellaReadyToClose(badRoot, ref); err == nil {
-		t.Fatal("UmbrellaReadyToClose ignored unreadable worklogs")
-	}
-	if _, err := SetTaskUmbrella(context.Background(), "", "t", ref); err == nil {
-		t.Fatal("SetTaskUmbrella accepted empty projectsRoot")
-	}
-	// Passing badRoot (where worklogs is a file) exercises error returns in read helpers,
-	// and a NUL path exercises wbhome.Root / wbhome.Resolve error branches.
-	if got := UmbrellaForTask(badRoot, "t"); got != "" {
-		t.Fatalf("UmbrellaForTask(badRoot) = %q", got)
-	}
-	if _, _, ok := UmbrellaForPullRequest(badRoot, "o/r", 1, "o/r", "b", nil); ok {
-		t.Fatal("UmbrellaForPullRequest(badRoot) succeeded")
-	}
-	RecordPullRequestLandedSHA(badRoot, "o/r", 1, "o/r", "b", headSHA)
 	if _, err := SetTaskUmbrella(context.Background(), "bad\x00root", "t", ref); err == nil {
 		t.Fatal("SetTaskUmbrella accepted NUL projectsRoot")
 	}
@@ -246,7 +210,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatal("collectAllClaims accepted NUL projectsRoot")
 	}
 
-	// FormatWorktreeInfoText includes manifest umbrella when present.
+	// FormatWorktreeInfoText and LoadWorkLogView surface umbrella.
 	infoText := FormatWorktreeInfoText(WorkLogView{
 		Worktree: wtActive,
 		Manifest: &Manifest{EffortID: "task-a", EffortKind: "feature", Repository: "acme/app", Branch: "feat-a", Base: "main", BaseSHA: headSHA, Provenance: "created", Umbrella: "github:acme/app#10"},
@@ -254,8 +218,6 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	if !strings.Contains(infoText, "umbrella: github:acme/app#10") {
 		t.Fatalf("FormatWorktreeInfoText missing umbrella:\n%s", infoText)
 	}
-
-	// LoadWorkLogView surfaces umbrella from active and terminal claims.
 	writeUmbrellaTestJSON(t, filepath.Join(wtActive, workLogProjectionDirectory, workLogProjectionName), workLogProjection{
 		Version: 1, EffortID: "task-a", RunID: "run-1", ClaimID: claimID, Lifecycle: "active",
 	})
@@ -267,35 +229,6 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	})
 	if view, err := LoadWorkLogView(context.Background(), LoadWorkLogOptions{ProjectsRoot: projectsRoot, Worktree: wtActive}); err != nil || view.Claim == nil || view.Claim.Umbrella != "github:acme/app#10" {
 		t.Fatalf("LoadWorkLogView terminal umbrella = (%+v, %v)", view.Claim, err)
-	}
-
-	// activeWorkLogClaimAtPath validates valid and rejects malformed .umbrella.json and .landed.json sidecars.
-	sidecarRoot := t.TempDir()
-	sidecarHome, _ := wbhome.Root(sidecarRoot)
-	scClaim := makeUmbrellaTestClaim(t, sidecarRoot, "sc-task", "acme/app", "sc-br", "", time.Now().UTC())
-	scClaimsDir := filepath.Join(sidecarHome, "worklogs", "sc-task", "runs", "run-1", "claims")
-	writeUmbrellaTestJSON(t, filepath.Join(scClaimsDir, scClaim.ClaimID+worktreeclaims.UmbrellaBindingSuffix), worktreeclaims.ClaimUmbrellaBinding{
-		Umbrella: "github:acme/app#10", RecordedAt: time.Now().UTC(),
-	})
-	writeUmbrellaTestJSON(t, filepath.Join(scClaimsDir, scClaim.ClaimID+worktreeclaims.LandingBindingSuffix), worktreeclaims.ClaimLandingBinding{
-		ClaimID: scClaim.ClaimID, Task: scClaim.Task, Repository: scClaim.Repository,
-		Target: "main", LandedSHA: headSHA, RecordedAt: time.Now().UTC(),
-	})
-	if found, err := activeWorkLogClaimAtPath(sidecarHome, "/other/worktree", map[string]bool{"sc-task": true}); err != nil || found != nil {
-		t.Fatalf("activeWorkLogClaimAtPath with valid umbrella+landing sidecars = (%+v, %v)", found, err)
-	}
-	writeUmbrellaTestJSON(t, filepath.Join(scClaimsDir, scClaim.ClaimID+worktreeclaims.LandingBindingSuffix), worktreeclaims.ClaimLandingBinding{
-		ClaimID: scClaim.ClaimID,
-	})
-	if _, err := activeWorkLogClaimAtPath(sidecarHome, "/other/worktree", map[string]bool{"sc-task": true}); err == nil {
-		t.Fatal("activeWorkLogClaimAtPath accepted invalid landing sidecar")
-	}
-	_ = os.Remove(filepath.Join(scClaimsDir, scClaim.ClaimID+worktreeclaims.LandingBindingSuffix))
-	writeUmbrellaTestJSON(t, filepath.Join(scClaimsDir, scClaim.ClaimID+worktreeclaims.UmbrellaBindingSuffix), worktreeclaims.ClaimUmbrellaBinding{
-		Umbrella: "invalid",
-	})
-	if _, err := activeWorkLogClaimAtPath(sidecarHome, "/other/worktree", map[string]bool{"sc-task": true}); err == nil {
-		t.Fatal("activeWorkLogClaimAtPath accepted invalid umbrella sidecar")
 	}
 
 	// retireCommitMessage appends Wb-Umbrella trailer with default or explicit message.
@@ -312,20 +245,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatalf("retireCommitMessage invalid umbrella = %q", got)
 	}
 
-	// Unwritable claims dir fails SetTaskUmbrella cleanly.
-	roRoot := t.TempDir()
-	makeUmbrellaTestClaim(t, roRoot, "ro-task", "acme/ro", "ro", "", time.Now().UTC())
-	roHome, _ := wbhome.Root(roRoot)
-	roClaims := filepath.Join(roHome, "worklogs", "ro-task", "runs", "run-1", "claims")
-	if err := os.Chmod(roClaims, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(roClaims, 0o700) })
-	if _, err := SetTaskUmbrella(context.Background(), roRoot, "ro-task", ref); err == nil {
-		t.Fatal("SetTaskUmbrella succeeded on read-only claims dir")
-	}
-
-	// Real-git handoff and failed-recycle recovery inherit effective umbrella from sidecar.
+	// Real-git handoff and failed-recycle recovery read authoritative worklogs/<effort>/umbrella.json.
 	hoRoot := t.TempDir()
 	hoHome, err := wbhome.Root(hoRoot)
 	if err != nil {
@@ -371,7 +291,7 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 		t.Fatalf("UmbrellaForWorktree after real-git handoff = %q, want %q", got, ref.String())
 	}
 
-	// Failed-recycle recovery also inherits effective umbrella and refuses corrupt sidecar.
+	// Failed-recycle recovery reads effort umbrella.json and refuses corrupt umbrella.json.
 	recClaimID := worktreeclaims.WorkLogClaimID("rec-e2e", worktreeclaims.CreationResult{
 		Repository: "acme/app", WorktreeDir: hoWT, Branch: "ho-br", Base: "main", BaseSHA: hoHead,
 	})
@@ -386,17 +306,44 @@ func TestE2EUmbrellaWorktreeResolutionAndEdgeCases(t *testing.T) {
 	recTerm.Lifecycle = "terminal"
 	writeUmbrellaTestJSON(t, filepath.Join(hoHome, "worklogs", "rec-e2e", "runs", "run-1", "terminals", recClaimID+".json"), recTerm)
 	recPrior := workLogProjection{Version: 1, EffortID: "rec-e2e", RunID: "run-1", ClaimID: recClaimID, Lifecycle: "active"}
-	writeUmbrellaTestJSON(t, filepath.Join(recClaimsDir, recClaimID+worktreeclaims.UmbrellaBindingSuffix), worktreeclaims.ClaimUmbrellaBinding{Umbrella: "invalid"})
+	writeUmbrellaTestJSON(t, filepath.Join(hoHome, "worklogs", "rec-e2e", effortUmbrellaFileName), EffortUmbrella{Version: 1, Ref: "invalid"})
 	if err := recoverFailedRecycleClaim(hoHome, hoWT, hoHead, recPrior); err == nil {
-		t.Fatal("recoverFailedRecycleClaim accepted corrupt umbrella sidecar")
+		t.Fatal("recoverFailedRecycleClaim accepted corrupt umbrella.json")
 	}
-	writeUmbrellaTestJSON(t, filepath.Join(recClaimsDir, recClaimID+worktreeclaims.UmbrellaBindingSuffix), worktreeclaims.ClaimUmbrellaBinding{
-		Umbrella: ref.String(), RecordedAt: time.Now().UTC(),
+	writeUmbrellaTestJSON(t, filepath.Join(hoHome, "worklogs", "rec-e2e", effortUmbrellaFileName), EffortUmbrella{
+		Version: 1, Ref: ref.String(), SetAt: time.Now().UTC(), SetBy: "wb",
 	})
 	if err := recoverFailedRecycleClaim(hoHome, hoWT, hoHead, recPrior); err != nil {
 		t.Fatalf("recoverFailedRecycleClaim: %v", err)
 	}
 	if got := UmbrellaForWorktree(hoRoot, hoWT); got != ref.String() {
 		t.Fatalf("UmbrellaForWorktree after recycle recovery = %q, want %q", got, ref.String())
+	}
+
+	// recordWorkLogWithPreparation initializes worklogs/<effort>/umbrella.json when options.Umbrella is set
+	// and propagates error when options.Umbrella is invalid.
+	createWT := filepath.Join(hoRoot, "wt-create-umb")
+	if err := os.MkdirAll(createWT, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, createWT, "init", "-b", "cr-br")
+	gitTest(t, createWT, "config", "user.email", "t@example.com")
+	gitTest(t, createWT, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(createWT, "c.txt"), []byte("c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, createWT, "add", "c.txt")
+	gitTest(t, createWT, "commit", "-m", "init")
+	crHead, _ := git(context.Background(), createWT, "rev-parse", "HEAD")
+	crHead = strings.TrimSpace(crHead)
+	crRes := CreateResult{Repository: "acme/app", WorktreeDir: createWT, Branch: "cr-br", Base: "main", BaseSHA: crHead}
+	if _, err := recordWorkLogWithHooks(hoHome, "cr-bad-umb", crRes, WorkLogOptions{Model: "unknown", Umbrella: "not-typed"}, workLogPublicationHooks{}); err == nil {
+		t.Fatal("recordWorkLogWithHooks accepted invalid Umbrella")
+	}
+	if _, err := recordWorkLogWithHooks(hoHome, "cr-good-umb", crRes, WorkLogOptions{Model: "unknown", Umbrella: ref.String()}, workLogPublicationHooks{}); err != nil {
+		t.Fatalf("recordWorkLogWithHooks with valid Umbrella: %v", err)
+	}
+	if got := UmbrellaForWorktree(hoRoot, createWT); got != ref.String() {
+		t.Fatalf("UmbrellaForWorktree after create = %q, want %q", got, ref.String())
 	}
 }

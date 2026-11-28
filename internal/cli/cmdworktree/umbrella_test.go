@@ -229,14 +229,13 @@ func TestWorktreeSetUmbrellaAndSummaryAndLifecycleStatus(t *testing.T) {
 		"umbrella: github:sneat-co/backstage#845",
 		"## sneat-co/backstage",
 		"## trakhimenok/workbench",
-		"all umbrella members finished; close with: wb umbrella close sneat-co/backstage#845 --apply",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("summary output missing %q:\n%s", want, out.String())
 		}
 	}
 
-	// 3. postUmbrellaStatusAndOfferClose posts status and prints close offer (and warns on error).
+	// 3. postUmbrellaStatus posts status (and warns on error).
 	var posted []string
 	providers := umbrella.DefaultProviders(func(_ context.Context, args ...string) umbrella.CommandResult {
 		posted = append(posted, strings.Join(args, " "))
@@ -246,13 +245,13 @@ func TestWorktreeSetUmbrellaAndSummaryAndLifecycleStatus(t *testing.T) {
 	dummy := &cobra.Command{}
 	dummy.SetOut(&statusOut)
 	dummy.SetErr(&statusErr)
-	postUmbrellaStatusAndOfferClose(context.Background(), dummy, projectsRoot, providers, "text", umbrella.StatusUpdate{
+	postUmbrellaStatus(context.Background(), dummy, projectsRoot, providers, umbrella.StatusUpdate{
 		Task:       "cross-task",
 		Repository: "sneat-co/backstage",
 		Outcome:    "retired",
 		LandedSHA:  strings.Repeat("b", 40),
 	}, "")
-	if len(posted) != 1 || !strings.Contains(statusOut.String(), "wb umbrella close sneat-co/backstage#845 --apply") {
+	if len(posted) != 1 || !strings.Contains(posted[0], "retired") {
 		t.Fatalf("posted=%v stdout=%q", posted, statusOut.String())
 	}
 
@@ -260,7 +259,7 @@ func TestWorktreeSetUmbrellaAndSummaryAndLifecycleStatus(t *testing.T) {
 	failProviders := umbrella.DefaultProviders(func(context.Context, ...string) umbrella.CommandResult {
 		return umbrella.CommandResult{Stderr: []byte("boom"), Err: errors.New("exit 1")}
 	})
-	postUmbrellaStatusAndOfferClose(context.Background(), dummy, projectsRoot, failProviders, "text", umbrella.StatusUpdate{
+	postUmbrellaStatus(context.Background(), dummy, projectsRoot, failProviders, umbrella.StatusUpdate{
 		Task:       "cross-task",
 		Repository: "sneat-co/backstage",
 		Outcome:    "archived",
@@ -270,20 +269,18 @@ func TestWorktreeSetUmbrellaAndSummaryAndLifecycleStatus(t *testing.T) {
 		t.Fatalf("expected warning on stderr, got %q", statusErr.String())
 	}
 
-	// writeWorktreeMergeReceipt displays umbrella and close offer.
+	// writeWorktreeMergeReceipt displays umbrella.
 	var receiptOut bytes.Buffer
 	err := writeWorktreeMergeReceipt(&receiptOut, "text", orchestrate.WorktreeMergeReceipt{
-		Status:               orchestrate.WorktreeMergeComplete,
-		Repository:           "sneat-co/backstage",
-		Target:               "main",
-		Umbrella:             "github:sneat-co/backstage#845",
-		UmbrellaCloseCommand: "wb umbrella close sneat-co/backstage#845 --apply",
+		Status:     orchestrate.WorktreeMergeComplete,
+		Repository: "sneat-co/backstage",
+		Target:     "main",
+		Umbrella:   "github:sneat-co/backstage#845",
 	})
 	if err != nil {
 		t.Fatalf("writeWorktreeMergeReceipt: %v", err)
 	}
-	if !strings.Contains(receiptOut.String(), "umbrella: github:sneat-co/backstage#845") ||
-		!strings.Contains(receiptOut.String(), "wb umbrella close sneat-co/backstage#845 --apply") {
+	if !strings.Contains(receiptOut.String(), "umbrella: github:sneat-co/backstage#845") {
 		t.Fatalf("receipt output = %q", receiptOut.String())
 	}
 
@@ -370,30 +367,21 @@ func TestCmdWorktreeUmbrellaRemainingBranches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(badRepo, ".wb", "worktrees.yaml"), []byte("version: 99\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolveUmbrellaWithProviders(context.Background(), projectsRoot, []string{"o/badcfg"}, "o/r#1", fakeProv); err == nil {
+	if _, err := resolveUmbrellaWithProviders(context.Background(), projectsRoot, []string{"o/badcfg"}, "SYNC-1", fakeProv); err == nil {
 		t.Fatal("resolveUmbrellaWithProviders ignored invalid repo config")
 	}
 
-	// postUmbrellaStatusAndOfferClose: invalid umbrella ref returns silently; nil providers with canceled ctx warns.
+	// postUmbrellaStatus: invalid umbrella ref returns silently; nil providers with canceled ctx warns.
 	var errBuf bytes.Buffer
 	dummy := &cobra.Command{}
 	dummy.SetOut(&bytes.Buffer{})
 	dummy.SetErr(&errBuf)
-	postUmbrellaStatusAndOfferClose(context.Background(), dummy, projectsRoot, fakeProv, "text", umbrella.StatusUpdate{Task: "t", Repository: "o/r", Outcome: "retired"}, "bad-ref")
+	postUmbrellaStatus(context.Background(), dummy, projectsRoot, fakeProv, umbrella.StatusUpdate{Task: "t", Repository: "o/r", Outcome: "retired"}, "bad-ref")
 	ctxCancel, cancel := context.WithCancel(context.Background())
 	cancel()
-	postUmbrellaStatusAndOfferClose(ctxCancel, dummy, projectsRoot, nil, "json", umbrella.StatusUpdate{Task: "t", Repository: "o/r", Outcome: "retired"}, "github:o/r#1")
+	postUmbrellaStatus(ctxCancel, dummy, projectsRoot, nil, umbrella.StatusUpdate{Task: "t", Repository: "o/r", Outcome: "retired"}, "github:o/r#1")
 	if !strings.Contains(errBuf.String(), "warning: failed to post status") {
 		t.Fatalf("expected stderr warning on canceled default provider, got %q", errBuf.String())
-	}
-
-	// writeUmbrellaCloseOffer: invalid ref and unready umbrella both return nil with no output.
-	var offerOut bytes.Buffer
-	if err := writeUmbrellaCloseOffer(&offerOut, projectsRoot, "bad-ref"); err != nil || offerOut.Len() != 0 {
-		t.Fatalf("writeUmbrellaCloseOffer bad-ref = (%v, %q)", err, offerOut.String())
-	}
-	if err := writeUmbrellaCloseOffer(&offerOut, projectsRoot, "github:o/r#1"); err != nil || offerOut.Len() != 0 {
-		t.Fatalf("writeUmbrellaCloseOffer unready = (%v, %q)", err, offerOut.String())
 	}
 
 	// NewSet: JSON output with prompt + umbrella, and text writer failure on umbrella line.
@@ -449,20 +437,19 @@ func TestCmdWorktreeUmbrellaRemainingBranches(t *testing.T) {
 		t.Fatalf("summary fallback = (%v, %q)", err, out.String())
 	}
 	recorded := []umbrella.Member{
-		{Task: "t", Repository: "o/r2", State: "archived", PullRequest: 5, LandedSHA: strings.Repeat("f", 40), RestorePointer: "o/.retired:ref"},
+		{Task: "t", Repository: "o/r2", State: "retired", PullRequest: 5, HeadSHA: strings.Repeat("f", 40)},
 	}
 	live := []worktrees.ListResult{{Task: "t", Repository: "o/r1", Branch: "b", Base: "main", HeadSHA: "abc", Clean: true}}
 	activeSweepWrites(t, 25, func(w *activeLimitedWriter) error {
 		return writeInventorySummary(w, "t", live, false, "github:o/r#9", recorded)
 	})
 
-	// writeWorktreeMergeReceipt writer errors on umbrella and close-offer lines.
+	// writeWorktreeMergeReceipt writer errors on umbrella line.
 	receipt := orchestrate.WorktreeMergeReceipt{
-		Status:               orchestrate.WorktreeMergeComplete,
-		Repository:           "o/r",
-		Target:               "main",
-		Umbrella:             "github:o/r#9",
-		UmbrellaCloseCommand: "wb umbrella close o/r#9 --apply",
+		Status:     orchestrate.WorktreeMergeComplete,
+		Repository: "o/r",
+		Target:     "main",
+		Umbrella:   "github:o/r#9",
 	}
 	activeSweepWrites(t, 3, func(w *activeLimitedWriter) error {
 		return writeWorktreeMergeReceipt(w, "text", receipt)
@@ -557,13 +544,15 @@ func TestExplicitTypedUmbrellaBypassesConflictingRepositoryDefaults(t *testing.T
 	fakeProv := umbrella.DefaultProviders(func(context.Context, ...string) umbrella.CommandResult {
 		return umbrella.CommandResult{Stdout: []byte(`{"state":"open"}`)}
 	})
-	// Bare reference across conflicting repos still refuses.
+	// Bare non-GitHub reference across conflicting repos still refuses.
 	if _, err := resolveUmbrellaWithProviders(context.Background(), projectsRoot, []string{"acme/one", "acme/two"}, "effort-1", fakeProv); err == nil || !strings.Contains(err.Error(), "disagree on umbrella.default_registry") {
 		t.Fatalf("bare ref across conflicting repos error = %v", err)
 	}
-	// Explicit typed reference bypasses default resolution and succeeds!
-	ref, err := resolveUmbrellaWithProviders(context.Background(), projectsRoot, []string{"acme/one", "acme/two"}, "github:acme/one#42", fakeProv)
-	if err != nil || ref.String() != "github:acme/one#42" {
-		t.Fatalf("explicit ref across conflicting repos = (%+v, %v), want github:acme/one#42", ref, err)
+	// Both explicit typed AND bare GitHub references bypass default resolution and succeed (Round-2 Minor #7).
+	for _, rawRef := range []string{"github:acme/one#42", "acme/one#42"} {
+		ref, err := resolveUmbrellaWithProviders(context.Background(), projectsRoot, []string{"acme/one", "acme/two"}, rawRef, fakeProv)
+		if err != nil || ref.String() != "github:acme/one#42" {
+			t.Fatalf("ref %q across conflicting repos = (%+v, %v), want github:acme/one#42", rawRef, ref, err)
+		}
 	}
 }

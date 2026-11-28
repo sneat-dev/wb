@@ -79,6 +79,17 @@ func HasExplicitRegistry(raw string) bool {
 	return strings.Contains(strings.TrimSpace(raw), ":")
 }
 
+// NeedsDefaultRegistry reports whether parsing raw depends on a configured
+// default registry. Explicit "<registry>:<id>" references and bare GitHub
+// references ("owner/repo#N") resolve without consulting default-registry config.
+func NeedsDefaultRegistry(raw string) bool {
+	if HasExplicitRegistry(raw) {
+		return false
+	}
+	_, _, _, err := ParseGitHubID(strings.TrimSpace(raw))
+	return err != nil
+}
+
 // Parse parses a typed "<registry>:<id>" reference or a bare "<id>". Bare
 // GitHub-shaped references ("owner/repo#N") always resolve to RegistryGitHub;
 // other bare identifiers use defaultRegistry (or DefaultRegistry when empty).

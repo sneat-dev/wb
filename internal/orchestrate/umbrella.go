@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
@@ -104,7 +103,6 @@ func reportPullRequestLandedUmbrella(ctx context.Context, options PullRequestLan
 	if result == nil {
 		return
 	}
-	worktrees.RecordPullRequestLandedSHA(options.ProjectsRoot, options.Repository, result.PullRequest, headRepo, result.HeadRef, result.MergeSHA)
 	ref, task, ok := worktrees.UmbrellaForPullRequest(options.ProjectsRoot, options.Repository, result.PullRequest, headRepo, result.HeadRef, result.CleanedTasks)
 	if !ok {
 		return
@@ -122,43 +120,12 @@ func reportPullRequestLandedUmbrella(ctx context.Context, options PullRequestLan
 	} else {
 		result.Evidence["umbrella_status"] = "posted"
 	}
-	if ready, _, err := worktrees.UmbrellaReadyToClose(options.ProjectsRoot, ref); err == nil && ready {
-		result.UmbrellaCloseCommand = umbrella.CloseCommand(ref)
-	}
-}
-
-func recordWorktreeMergeLandedClaims(projectsRoot string, receipt WorktreeMergeReceipt) {
-	if receipt.LandingSHA == "" {
-		return
-	}
-	prNum := 0
-	if receipt.PullRequest != "" {
-		if numStr, err := githubchecks.PullRequestNumber(receipt.PullRequest); err == nil && numStr != "" {
-			if parsed, convErr := strconv.Atoi(numStr); convErr == nil && parsed > 0 {
-				prNum = parsed
-			}
-		}
-	}
-	for _, source := range receipt.Sources {
-		_ = worktrees.RecordClaimLanding(
-			projectsRoot,
-			receipt.Repository,
-			source.Task,
-			source.Worktree,
-			source.Branch,
-			receipt.Target,
-			receipt.LandingSHA,
-			prNum,
-			receipt.PullRequest,
-		)
-	}
 }
 
 func reportWorktreeMergeLandedUmbrella(ctx context.Context, projectsRoot string, providers *umbrella.Registry, receipt *WorktreeMergeReceipt) {
 	if receipt == nil || receipt.LandingSHA == "" {
 		return
 	}
-	recordWorktreeMergeLandedClaims(projectsRoot, *receipt)
 	reg := resolveUmbrellaProviders(providers)
 	prLabel := ""
 	if receipt.PullRequest != "" {
@@ -200,9 +167,6 @@ func reportWorktreeMergeLandedUmbrella(ctx context.Context, projectsRoot string,
 				Code:    "umbrella-status-error",
 				Message: fmt.Sprintf("failed to post landed status to umbrella %s: %v", ref.String(), err),
 			})
-		}
-		if ready, _, readyErr := worktrees.UmbrellaReadyToClose(projectsRoot, ref); readyErr == nil && ready && receipt.UmbrellaCloseCommand == "" {
-			receipt.UmbrellaCloseCommand = umbrella.CloseCommand(ref)
 		}
 	}
 }

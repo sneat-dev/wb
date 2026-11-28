@@ -113,7 +113,7 @@ wb umbrella show github:sneat-co/backstage#845 --format json`,
 			if err != nil {
 				return err
 			}
-			ready := allMembersReady(members)
+			ready := umbrella.AllMembersReady(members)
 			doc := ShowDocument{
 				Ref:          info.Ref.String(),
 				Registry:     info.Ref.Registry,
@@ -234,7 +234,7 @@ wb umbrella close github:sneat-co/backstage#845 --format json`,
 
 func loadUmbrellaState(ctx context.Context, runtime shared.Runtime, deps Dependencies, raw string) (umbrella.Ref, umbrella.Info, []umbrella.Member, error) {
 	defaultRegistry := ""
-	if !umbrella.HasExplicitRegistry(raw) {
+	if umbrella.NeedsDefaultRegistry(raw) {
 		var err error
 		defaultRegistry, err = deps.resolveDefaultRegistry()
 		if err != nil {
@@ -257,19 +257,8 @@ func loadUmbrellaState(ctx context.Context, runtime shared.Runtime, deps Depende
 	if err != nil {
 		return umbrella.Ref{}, umbrella.Info{}, nil, err
 	}
+	members = providers.VerifyMembers(ctx, info.Ref, members)
 	return info.Ref, info, members, nil
-}
-
-func allMembersReady(members []umbrella.Member) bool {
-	if len(members) == 0 {
-		return false
-	}
-	for _, member := range members {
-		if !member.ReadyToClose {
-			return false
-		}
-	}
-	return true
 }
 
 func nonNilMembers(members []umbrella.Member) []umbrella.Member {

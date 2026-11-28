@@ -16,8 +16,18 @@ import (
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreeproof"
-	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
+
+const effortUmbrellaFileName = "umbrella.json"
+
+// EffortUmbrella is the single authoritative umbrella attachment stored at
+// <home>/worklogs/<effort>/umbrella.json.
+type EffortUmbrella struct {
+	Version int       `json:"version"`
+	Ref     string    `json:"ref"`
+	SetAt   time.Time `json:"set_at"`
+	SetBy   string    `json:"set_by,omitempty"`
+}
 
 // SetUmbrellaResult summarizes attaching an umbrella reference to a task.
 type SetUmbrellaResult struct {
@@ -85,9 +95,10 @@ func ResolveUmbrellaDefaultRegistryForSlugs(projectsRoot string, slugs []string)
 	return ResolveUmbrellaDefaultRegistry(paths...)
 }
 
-// SetTaskUmbrella attaches a validated canonical umbrella reference to every
-// recorded Work Log claim of a task under one per-task operation lock. Target
-// may be a linked worktree path (including ".") or a task name.
+// SetTaskUmbrella attaches a validated canonical umbrella reference to the
+// effort(s) matching target by atomically writing worklogs/<effort>/umbrella.json
+// under the effort's Work Log lock. Target may be a linked worktree path
+// (including "."), a task name, or an effort ID.
 func SetTaskUmbrella(ctx context.Context, projectsRoot, target string, ref umbrella.Ref) (SetUmbrellaResult, error) {
 	return setTaskUmbrellaWithHooks(ctx, projectsRoot, target, ref, nil, nil)
 }
@@ -97,117 +108,104 @@ func setTaskUmbrellaWithHooks(
 	projectsRoot, target string,
 	ref umbrella.Ref,
 	afterLock func(),
-	writeSidecar func(dir, name string, data []byte) error,
+	writeFile func(dir *os.File, name string, data []byte) error,
 ) (SetUmbrellaResult, error) {
-	if ref.IsZero() {
-		return SetUmbrellaResult{}, fmt.Errorf("umbrella reference is required")
-	}
-	if err := worktreeclaims.ValidateUmbrellaBindingFields(worktreeclaims.ClaimUmbrellaBinding{Umbrella: ref.String()}); err != nil {
+	canonical, err := canonicalTypedUmbrellaRef(ref.String())
+	if err != nil {
 		return SetUmbrellaResult{}, err
 	}
 	home, err := wbhome.Root(projectsRoot)
 	if err != nil {
 		return SetUmbrellaResult{}, err
 	}
-	taskName, err := resolveTaskForUmbrellaSet(ctx, home, target)
+	targetName, err := resolveTaskForUmbrellaSet(ctx, home, target)
 	if err != nil {
 		return SetUmbrellaResult{}, err
 	}
-	if !validSafeSegment(taskName) {
-		return SetUmbrellaResult{}, fmt.Errorf("invalid task name %q", taskName)
-	}
-	operation, err := prepareOperationRoot(home, taskName, nil)
-	if err != nil {
-		return SetUmbrellaResult{}, fmt.Errorf("prepare task lock for %s: %w", taskName, err)
-	}
-	defer operation.close()
-	lock, err := acquireLockAt(operation.Directory, taskName)
-	if err != nil {
-		return SetUmbrellaResult{}, fmt.Errorf("lock task %s for umbrella update: %w", taskName, err)
-	}
-	defer func() { _ = lock.release() }()
-	if afterLock != nil {
-		afterLock()
+	if !validSafeSegment(targetName) {
+		return SetUmbrellaResult{}, fmt.Errorf("invalid task name %q", targetName)
 	}
 
 	records, err := collectClaimsInHome(home)
 	if err != nil {
 		return SetUmbrellaResult{}, err
 	}
-	var matching []claimRecord
-	for _, rec := range records {
-		if rec.claim.Task == taskName || rec.claim.EffortID == taskName {
-			matching = append(matching, rec)
-		}
-	}
-	if len(matching) == 0 {
-		return SetUmbrellaResult{}, fmt.Errorf("no work-log claims found for task %q", taskName)
-	}
-	sort.Slice(matching, func(i, j int) bool {
-		if matching[i].claimsDir != matching[j].claimsDir {
-			return matching[i].claimsDir < matching[j].claimsDir
-		}
-		return matching[i].claim.ClaimID < matching[j].claim.ClaimID
-	})
-
-	if writeSidecar == nil {
-		writeSidecar = func(dir, name string, data []byte) error {
-			return filewrite.WriteBytesAtomic(dir, name, data, 0o600)
-		}
-	}
-
-	now := time.Now().UTC()
-	binding := worktreeclaims.ClaimUmbrellaBinding{Umbrella: ref.String(), RecordedAt: now}
-	encoded, _ := json.MarshalIndent(binding, "", "  ")
-	encoded = append(encoded, '\n')
-
-	type priorSidecar struct {
-		rec         claimRecord
-		sidecarName string
-		prev        *worktreeclaims.ClaimUmbrellaBinding
-	}
-	updated := make([]priorSidecar, 0, len(matching))
+	effortSet := map[string]bool{}
 	repoSet := map[string]bool{}
-	for _, rec := range matching {
-		sidecarName := rec.claim.ClaimID + worktreeclaims.UmbrellaBindingSuffix
-		if writeErr := writeSidecar(rec.claimsDir, sidecarName, encoded); writeErr != nil {
-			var partial []string
-			for _, u := range updated {
-				var rbErr error
-				if u.prev != nil {
-					prevEncoded, _ := json.MarshalIndent(u.prev, "", "  ")
-					rbErr = writeSidecar(u.rec.claimsDir, u.sidecarName, append(prevEncoded, '\n'))
-				} else {
-					rbErr = os.Remove(filepath.Join(u.rec.claimsDir, u.sidecarName))
-				}
-				if rbErr != nil {
-					partial = append(partial, fmt.Sprintf("%s (%s)", u.rec.claim.ClaimID, u.rec.claim.Repository))
-				}
+	matchedClaims := 0
+	displayTask := targetName
+	for _, rec := range records {
+		if rec.claim.Task == targetName || rec.claim.EffortID == targetName {
+			if matchedClaims == 0 && rec.claim.Task != "" {
+				displayTask = rec.claim.Task
 			}
-			if len(partial) > 0 {
-				return SetUmbrellaResult{}, fmt.Errorf("record umbrella binding for %s (%s): %w; rollback incomplete, partially updated claims: %s",
-					taskName, rec.claim.Repository, writeErr, strings.Join(partial, ", "))
+			matchedClaims++
+			effortSet[rec.claim.EffortID] = true
+			if rec.claim.Repository != "" {
+				repoSet[rec.claim.Repository] = true
 			}
-			return SetUmbrellaResult{}, fmt.Errorf("record umbrella binding for %s (%s): %w", taskName, rec.claim.Repository, writeErr)
-		}
-		updated = append(updated, priorSidecar{
-			rec:         rec,
-			sidecarName: sidecarName,
-			prev:        rec.umbrellaSidecar,
-		})
-		if rec.claim.Repository != "" {
-			repoSet[rec.claim.Repository] = true
 		}
 	}
+	if matchedClaims == 0 {
+		return SetUmbrellaResult{}, fmt.Errorf("no work-log claims found for task %q", targetName)
+	}
+	efforts := make([]string, 0, len(effortSet))
+	for effort := range effortSet {
+		efforts = append(efforts, effort)
+	}
+	sort.Strings(efforts)
+
+	type heldEffort struct {
+		effort string
+		dir    *os.File
+		unlock func()
+	}
+	held := make([]heldEffort, 0, len(efforts))
+	defer func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			held[i].unlock()
+			_ = held[i].dir.Close()
+		}
+	}()
+	for _, effort := range efforts {
+		effortDir, _, unlock, lockErr := openLockedWorkLogEffort(home, effort)
+		if lockErr != nil {
+			return SetUmbrellaResult{}, fmt.Errorf("lock effort %s for umbrella update: %w", effort, lockErr)
+		}
+		held = append(held, heldEffort{effort: effort, dir: effortDir, unlock: unlock})
+	}
+	if afterLock != nil {
+		afterLock()
+	}
+
+	if writeFile == nil {
+		writeFile = func(dir *os.File, name string, data []byte) error {
+			return filewrite.WriteBytesAtomicAt(dir, name, data, 0o600)
+		}
+	}
+	doc := EffortUmbrella{
+		Version: 1,
+		Ref:     canonical,
+		SetAt:   time.Now().UTC(),
+		SetBy:   currentUmbrellaActor(),
+	}
+	encoded, _ := json.MarshalIndent(doc, "", "  ")
+	encoded = append(encoded, '\n')
+	for _, h := range held {
+		if writeErr := writeFile(h.dir, effortUmbrellaFileName, encoded); writeErr != nil {
+			return SetUmbrellaResult{}, fmt.Errorf("record effort umbrella for %s: %w", h.effort, writeErr)
+		}
+	}
+
 	repos := make([]string, 0, len(repoSet))
 	for repo := range repoSet {
 		repos = append(repos, repo)
 	}
 	sort.Strings(repos)
 	return SetUmbrellaResult{
-		Task:         taskName,
-		Umbrella:     ref.String(),
-		Claims:       len(updated),
+		Task:         displayTask,
+		Umbrella:     canonical,
+		Claims:       matchedClaims,
 		Repositories: repos,
 	}, nil
 }
@@ -220,11 +218,11 @@ func resolveTaskForUmbrellaSet(ctx context.Context, home, target string) (string
 	if info, statErr := os.Stat(trimmed); statErr == nil && info.IsDir() {
 		root, rootErr := RepositoryRootFor(ctx, trimmed)
 		if rootErr == nil {
-			if claim, _, _, claimErr := activeWorkLogClaimReadOnly(home, root); claimErr == nil && claim.Task != "" {
-				return claim.Task, nil
+			if claim, _, _, claimErr := activeWorkLogClaimReadOnly(home, root); claimErr == nil && claim.EffortID != "" {
+				return claim.EffortID, nil
 			}
-			if terminal, termErr := readWorkLogTerminalRecordReadOnly(home, root); termErr == nil && terminal != nil && terminal.Task != "" {
-				return terminal.Task, nil
+			if terminal, termErr := readWorkLogTerminalRecordReadOnly(home, root); termErr == nil && terminal != nil && terminal.EffortID != "" {
+				return terminal.EffortID, nil
 			}
 			if manifest, manifestErr := ReadManifest(root); manifestErr == nil && manifest.EffortID != "" {
 				return manifest.EffortID, nil
@@ -236,7 +234,8 @@ func resolveTaskForUmbrellaSet(ctx context.Context, home, target string) (string
 }
 
 // UmbrellaForWorktree returns the canonical umbrella reference bound to
-// worktree's active claim, terminal claim, or manifest, or "".
+// worktree's effort (worklogs/<effort>/umbrella.json), falling back to its
+// claim or manifest only when the effort file does not yet exist.
 func UmbrellaForWorktree(projectsRoot, worktree string) string {
 	if home, err := wbhome.Root(projectsRoot); err == nil {
 		if claim, _, _, claimErr := activeWorkLogClaimReadOnly(home, worktree); claimErr == nil {
@@ -255,8 +254,8 @@ func UmbrellaForWorktree(projectsRoot, worktree string) string {
 	return ""
 }
 
-// UmbrellaForTask returns the canonical umbrella reference recorded on any
-// claim belonging to task, or "".
+// UmbrellaForTask returns the canonical umbrella reference for task or effort,
+// or "".
 func UmbrellaForTask(projectsRoot, task string) string {
 	task = strings.TrimSpace(task)
 	if task == "" {
@@ -326,117 +325,10 @@ func UmbrellaForPullRequest(projectsRoot, repository string, pullRequest int, he
 	return umbrella.Ref{}, "", false
 }
 
-// RecordPullRequestLandedSHA records the verified merge commit SHA onto the
-// pull-request binding sidecar of matching claims so umbrella status and close
-// checks retain exact landing proof even when --keep is used. Explicit PR
-// bindings are matched first and never overwritten for a different PR number;
-// branch fallback applies only to claims with no PR binding when headRepo
-// matches repository.
-func RecordPullRequestLandedSHA(projectsRoot, repository string, pullRequest int, headRepo, headRef, landedSHA string) {
-	landedSHA = strings.TrimSpace(landedSHA)
-	if landedSHA == "" || !worktreeproof.IsGitObjectID(landedSHA) || pullRequest <= 0 || strings.TrimSpace(repository) == "" {
-		return
-	}
-	records, err := collectAllClaims(projectsRoot)
-	if err != nil {
-		return
-	}
-	// 1. Match explicit PR bindings first.
-	matchedExplicit := false
-	for _, rec := range records {
-		if rec.pr != nil && strings.EqualFold(rec.pr.Repository, repository) && rec.pr.PullRequest == pullRequest {
-			binding := *rec.pr
-			binding.LandedSHA = landedSHA
-			encoded, _ := json.MarshalIndent(binding, "", "  ")
-			_ = filewrite.WriteBytesAtomic(rec.claimsDir, rec.claim.ClaimID+worktreeclaims.PullRequestBindingSuffix, append(encoded, '\n'), 0o600)
-			matchedExplicit = true
-		}
-	}
-	if matchedExplicit {
-		return
-	}
-	// 2. Branch fallback only for unbound claims with matching head repository.
-	if headRef == "" || headRepo == "" || !strings.EqualFold(headRepo, repository) {
-		return
-	}
-	for _, rec := range records {
-		if rec.pr != nil || !strings.EqualFold(rec.claim.Repository, repository) || rec.claim.Branch != headRef {
-			continue
-		}
-		if rec.terminal != nil && rec.terminal.SuccessorClaimID != "" {
-			continue
-		}
-		binding := worktreeclaims.ClaimPullRequestBinding{
-			Repository:  rec.claim.Repository,
-			PullRequest: pullRequest,
-			URL:         fmt.Sprintf("https://github.com/%s/pull/%d", rec.claim.Repository, pullRequest),
-			LandedSHA:   landedSHA,
-			RecordedAt:  time.Now().UTC(),
-		}
-		encoded, _ := json.MarshalIndent(binding, "", "  ")
-		_ = filewrite.WriteBytesAtomic(rec.claimsDir, rec.claim.ClaimID+worktreeclaims.PullRequestBindingSuffix, append(encoded, '\n'), 0o600)
-	}
-}
-
-// RecordClaimLanding persists claim-bound landing proof independently of
-// worktree cleanup so `wb worktree land --cleanup=false` makes every landed
-// source claim eligible for `wb umbrella close`.
-func RecordClaimLanding(projectsRoot, repository, task, worktree, branch, target, landedSHA string, pullRequest int, pullRequestURL string) error {
-	landedSHA = strings.TrimSpace(landedSHA)
-	if !worktreeproof.IsGitObjectID(landedSHA) {
-		return fmt.Errorf("invalid landed commit %q", landedSHA)
-	}
-	records, err := collectAllClaims(projectsRoot)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	for _, rec := range records {
-		if !strings.EqualFold(rec.claim.Repository, repository) {
-			continue
-		}
-		if rec.claim.Task != task && rec.claim.EffortID != task {
-			continue
-		}
-		if worktree != "" && filepath.Clean(rec.claim.Worktree) != filepath.Clean(worktree) {
-			continue
-		}
-		if branch != "" && rec.claim.Branch != branch {
-			continue
-		}
-		if rec.terminal != nil && rec.terminal.SuccessorClaimID != "" {
-			continue
-		}
-		effectiveTarget := strings.TrimSpace(target)
-		if effectiveTarget == "" {
-			effectiveTarget = rec.claim.Base
-		}
-		binding := worktreeclaims.ClaimLandingBinding{
-			ClaimID:        rec.claim.ClaimID,
-			Task:           rec.claim.Task,
-			Repository:     rec.claim.Repository,
-			Target:         effectiveTarget,
-			LandedSHA:      landedSHA,
-			PullRequest:    pullRequest,
-			PullRequestURL: strings.TrimSpace(pullRequestURL),
-			RecordedAt:     now,
-		}
-		if err := worktreeclaims.ValidateLandingBindingFields(binding); err != nil {
-			return err
-		}
-		encoded, _ := json.MarshalIndent(binding, "", "  ")
-		if err := filewrite.WriteBytesAtomic(rec.claimsDir, rec.claim.ClaimID+worktreeclaims.LandingBindingSuffix, append(encoded, '\n'), 0o600); err != nil {
-			return fmt.Errorf("record landing binding for %s (%s): %w", rec.claim.Task, rec.claim.Repository, err)
-		}
-	}
-	return nil
-}
-
-// UmbrellaMembers returns every recorded member (task, repository, PR, state,
-// landed SHA / archive restore pointer, and close eligibility) associated with
-// ref across all WB homes under projectsRoot. It refuses if any membership
-// evidence cannot be completely validated or if a member task has split
-// umbrella references across its claims.
+// UmbrellaMembers returns every recorded member (task, repository, branch, PR,
+// and local head metadata) associated with ref across all WB homes under
+// projectsRoot. Readiness to close is always determined separately from
+// authoritative remote state, never from local receipts.
 func UmbrellaMembers(projectsRoot string, ref umbrella.Ref) ([]umbrella.Member, error) {
 	if ref.IsZero() {
 		return nil, fmt.Errorf("umbrella reference is required")
@@ -447,24 +339,16 @@ func UmbrellaMembers(projectsRoot string, ref umbrella.Ref) ([]umbrella.Member, 
 	}
 	target := ref.String()
 	matched := make([]claimRecord, 0)
-	matchedTasks := map[string]bool{}
 	for _, rec := range records {
 		if strings.EqualFold(rec.umbrella, target) {
 			matched = append(matched, rec)
-			matchedTasks[rec.claim.Task] = true
-		}
-	}
-	for _, rec := range records {
-		if matchedTasks[rec.claim.Task] && !strings.EqualFold(rec.umbrella, target) {
-			return nil, fmt.Errorf("inconsistent umbrella attachments for task %s: claim %s (%s) has %q, expected %q",
-				rec.claim.Task, filepath.Join(rec.claimsDir, rec.claim.ClaimID+".json"), rec.claim.Repository, rec.umbrella, target)
 		}
 	}
 	return buildMembersFromClaims(matched), nil
 }
 
 // TaskUmbrellaMembers returns the umbrella reference (if any) and every
-// recorded member of task (including already-landed or archived ones).
+// recorded member of task or effort.
 func TaskUmbrellaMembers(projectsRoot, task string) (string, []umbrella.Member, error) {
 	records, err := collectAllClaims(projectsRoot)
 	if err != nil {
@@ -483,81 +367,140 @@ func TaskUmbrellaMembers(projectsRoot, task string) (string, []umbrella.Member, 
 	return umbrellaRef, buildMembersFromClaims(matched), nil
 }
 
-// UmbrellaReadyToClose reports whether ref has at least one recorded member
-// and every recorded member has landed or been archived with a restore pointer.
-func UmbrellaReadyToClose(projectsRoot string, ref umbrella.Ref) (bool, []umbrella.Member, error) {
-	members, err := UmbrellaMembers(projectsRoot, ref)
-	if err != nil {
-		return false, nil, err
-	}
-	if len(members) == 0 {
-		return false, members, nil
-	}
-	for _, member := range members {
-		if !member.ReadyToClose {
-			return false, members, nil
-		}
-	}
-	return true, members, nil
-}
-
 type claimRecord struct {
-	home            string
-	runDir          string
-	claimsDir       string
-	claim           workLogClaim
-	umbrella        string
-	umbrellaSidecar *worktreeclaims.ClaimUmbrellaBinding
-	pr              *worktreeclaims.ClaimPullRequestBinding
-	landing         *worktreeclaims.ClaimLandingBinding
-	terminal        *workLogTerminalRecord
-	cleanup         *workLogCleanupRecord
-	retire          *worktreeretire.Transaction
+	home     string
+	claim    workLogClaim
+	umbrella string
+	pr       *worktreeclaims.ClaimPullRequestBinding
+	terminal *workLogTerminalRecord
+	cleanup  *workLogCleanupRecord
 }
 
-// effectiveUmbrella returns the validated effective umbrella reference for
-// claim (sidecar wins over claim.Umbrella). Any unreadable or invalid sidecar
-// returns an error naming the sidecar path.
-func effectiveUmbrella(home string, claim workLogClaim) (string, error) {
-	if !validSafeSegment(claim.EffortID) || !validSafeSegment(claim.RunID) || !validClaimID(claim.ClaimID) {
-		return strings.TrimSpace(claim.Umbrella), nil
+func canonicalTypedUmbrellaRef(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !umbrella.HasExplicitRegistry(trimmed) {
+		return "", fmt.Errorf("umbrella reference %q must be a typed <registry>:<id> reference", raw)
 	}
-	runDir, runPath, err := openWorkLogRun(home, claim.EffortID, claim.RunID, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return strings.TrimSpace(claim.Umbrella), nil
-	}
+	ref, err := umbrella.Parse(trimmed, "")
 	if err != nil {
-		return "", fmt.Errorf("open work-log run %s: %w", filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID), err)
+		return "", err
 	}
-	defer func() { _ = runDir.Close() }()
-	claimsDir, err := openPrivateChild(runDir, "claims", false)
-	if errors.Is(err, os.ErrNotExist) {
-		return strings.TrimSpace(claim.Umbrella), nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("open work-log claims %s: %w", filepath.Join(runPath, "claims"), err)
-	}
-	defer func() { _ = claimsDir.Close() }()
-	return effectiveUmbrellaAt(claimsDir, filepath.Join(runPath, "claims"), claim)
+	return ref.String(), nil
 }
 
-func effectiveUmbrellaAt(claimsDir *os.File, claimsPath string, claim workLogClaim) (string, error) {
-	binding, found, err := worktreeclaims.ReadValidatedUmbrellaBinding(claimsDir, claim, readJSONAt)
+func validateEffortUmbrella(doc EffortUmbrella) (string, error) {
+	if doc.Version != 1 || doc.SetAt.IsZero() {
+		return "", fmt.Errorf("invalid effort umbrella metadata")
+	}
+	return canonicalTypedUmbrellaRef(doc.Ref)
+}
+
+func readEffortUmbrellaAt(effortDir *os.File, effortPath string) (string, bool, error) {
+	var doc EffortUmbrella
+	if err := readJSONAt(effortDir, effortUmbrellaFileName, &doc); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("read effort umbrella %s: %w", filepath.Join(effortPath, effortUmbrellaFileName), err)
+	}
+	canonical, err := validateEffortUmbrella(doc)
 	if err != nil {
-		return "", fmt.Errorf("validate umbrella binding %s: %w", filepath.Join(claimsPath, claim.ClaimID+worktreeclaims.UmbrellaBindingSuffix), err)
+		return "", false, fmt.Errorf("validate effort umbrella %s: %w", filepath.Join(effortPath, effortUmbrellaFileName), err)
+	}
+	return canonical, true, nil
+}
+
+func effectiveEffortUmbrella(home, effortID, fallback string) (string, error) {
+	if !validSafeSegment(effortID) {
+		return strings.TrimSpace(fallback), nil
+	}
+	effortDir, effortPath, err := openWorkLogEffort(home, effortID, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return strings.TrimSpace(fallback), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("open work-log effort %s: %w", filepath.Join(home, "worklogs", effortID), err)
+	}
+	defer func() { _ = effortDir.Close() }()
+	ref, found, err := readEffortUmbrellaAt(effortDir, effortPath)
+	if err != nil {
+		return "", err
 	}
 	if found {
-		return strings.TrimSpace(binding.Umbrella), nil
+		return ref, nil
 	}
-	return strings.TrimSpace(claim.Umbrella), nil
+	return strings.TrimSpace(fallback), nil
 }
 
 func effectiveClaimUmbrella(home string, claim workLogClaim) string {
-	ref, err := effectiveUmbrella(home, claim)
+	ref, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
 	if err != nil {
 		return ""
 	}
 	return ref
+}
+
+func openLockedWorkLogEffort(home, effortID string) (*os.File, string, func(), error) {
+	effortDir, effortPath, err := openWorkLogEffort(home, effortID, false)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	unlock, err := lockClaim(effortDir, "umbrella")
+	if err != nil {
+		_ = effortDir.Close()
+		return nil, "", nil, err
+	}
+	return effortDir, effortPath, unlock, nil
+}
+
+func ensureEffortUmbrella(home, effortID, rawRef, setBy string, now time.Time) error {
+	canonical, err := canonicalTypedUmbrellaRef(rawRef)
+	if err != nil {
+		return err
+	}
+	effortDir, effortPath, unlock, err := openLockedWorkLogEffort(home, effortID)
+	if err != nil {
+		return fmt.Errorf("lock effort %s for umbrella initialization: %w", effortID, err)
+	}
+	defer func() {
+		unlock()
+		_ = effortDir.Close()
+	}()
+	if _, found, readErr := readEffortUmbrellaAt(effortDir, effortPath); readErr != nil {
+		return readErr
+	} else if found {
+		return nil
+	}
+	doc := EffortUmbrella{
+		Version: 1,
+		Ref:     canonical,
+		SetAt:   now.UTC(),
+		SetBy:   setBy,
+	}
+	encoded, _ := json.MarshalIndent(doc, "", "  ")
+	encoded = append(encoded, '\n')
+	return filewrite.WriteBytesAtomicAt(effortDir, effortUmbrellaFileName, encoded, 0o600)
+}
+
+func currentUmbrellaActor() string {
+	return currentUmbrellaActorFrom(RegisteredIdentity)
+}
+
+func currentUmbrellaActorFrom(resolve func() (AgentIdentity, bool)) string {
+	if id, ok := resolve(); ok && strings.TrimSpace(id.AgentID) != "" {
+		return strings.TrimSpace(id.AgentID)
+	}
+	return "wb"
+}
+
+func umbrellaCreatorActor(options WorkLogOptions) string {
+	if actor := strings.TrimSpace(options.AgentID); actor != "" {
+		return actor
+	}
+	if actor := strings.TrimSpace(options.Initiator); actor != "" {
+		return actor
+	}
+	return currentUmbrellaActor()
 }
 
 func collectAllClaims(projectsRoot string) ([]claimRecord, error) {
@@ -619,6 +562,11 @@ func collectClaimsInHomeWithReadNames(home string, readNames func(*os.File) ([]s
 		if openErr != nil {
 			return nil, fmt.Errorf("open work-log effort directory %s: %w", effortPath, openErr)
 		}
+		effortUmbrella, hasEffortUmbrella, umbErr := readEffortUmbrellaAt(effortDir, effortPath)
+		if umbErr != nil {
+			_ = effortDir.Close()
+			return nil, umbErr
+		}
 		runsPath := filepath.Join(effortPath, "runs")
 		runsDir, runsErr := openPrivateChild(effortDir, "runs", false)
 		_ = effortDir.Close()
@@ -644,7 +592,7 @@ func collectClaimsInHomeWithReadNames(home string, readNames func(*os.File) ([]s
 				_ = runsDir.Close()
 				return nil, fmt.Errorf("open work-log run directory %s: %w", runPath, runOpenErr)
 			}
-			runRecords, collectErr := collectClaimsInRun(home, effort, run, runDir, runPath, readNames)
+			runRecords, collectErr := collectClaimsInRun(home, effort, run, effortUmbrella, hasEffortUmbrella, runDir, runPath, readNames)
 			_ = runDir.Close()
 			if collectErr != nil {
 				_ = runsDir.Close()
@@ -657,7 +605,7 @@ func collectClaimsInHomeWithReadNames(home string, readNames func(*os.File) ([]s
 	return records, nil
 }
 
-func collectClaimsInRun(home, effort, run string, runDir *os.File, runPath string, readNames func(*os.File) ([]string, error)) ([]claimRecord, error) {
+func collectClaimsInRun(home, effort, run, effortUmbrella string, hasEffortUmbrella bool, runDir *os.File, runPath string, readNames func(*os.File) ([]string, error)) ([]claimRecord, error) {
 	claimsPath := filepath.Join(runPath, "claims")
 	claimsDir, err := openPrivateChild(runDir, "claims", false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -707,18 +655,6 @@ func collectClaimsInRun(home, effort, run string, runDir *os.File, runPath strin
 			}
 			continue
 		}
-		if strings.HasSuffix(name, worktreeclaims.UmbrellaBindingSuffix) {
-			if err := worktreeclaims.ValidateUmbrellaBindingEntry(claimsDir, name, claimFiles, readJSONAt); err != nil {
-				return nil, fmt.Errorf("validate umbrella binding %s: %w", entryPath, err)
-			}
-			continue
-		}
-		if strings.HasSuffix(name, worktreeclaims.LandingBindingSuffix) {
-			if err := worktreeclaims.ValidateLandingBindingEntry(claimsDir, name, claimFiles, readJSONAt); err != nil {
-				return nil, fmt.Errorf("validate landing binding %s: %w", entryPath, err)
-			}
-			continue
-		}
 		claimID := strings.TrimSuffix(name, ".json")
 		if name != claimID+".json" || !validClaimID(claimID) {
 			return nil, fmt.Errorf("unsafe work-log claim entry %s", entryPath)
@@ -732,33 +668,20 @@ func collectClaimsInRun(home, effort, run string, runDir *os.File, runPath strin
 			return nil, fmt.Errorf("corroborate work-log claim identity %s: mismatched claim_id, effort_id, run_id, task, or repository", entryPath)
 		}
 
-		umbrellaRef := strings.TrimSpace(claim.Umbrella)
-		var umbrellaSidecar *worktreeclaims.ClaimUmbrellaBinding
-		if binding, found, sidecarErr := worktreeclaims.ReadValidatedUmbrellaBinding(claimsDir, claim, readJSONAt); sidecarErr != nil {
-			return nil, fmt.Errorf("validate umbrella binding %s: %w", filepath.Join(claimsPath, claimID+worktreeclaims.UmbrellaBindingSuffix), sidecarErr)
-		} else if found {
-			umbrellaRef = strings.TrimSpace(binding.Umbrella)
-			umbrellaSidecar = &binding
+		umbrellaRef := effortUmbrella
+		if !hasEffortUmbrella {
+			umbrellaRef = strings.TrimSpace(claim.Umbrella)
 		}
 		rec := claimRecord{
-			home:            home,
-			runDir:          runPath,
-			claimsDir:       claimsPath,
-			claim:           claim,
-			umbrella:        umbrellaRef,
-			umbrellaSidecar: umbrellaSidecar,
+			home:     home,
+			claim:    claim,
+			umbrella: umbrellaRef,
 		}
 
 		if pr, found, err := worktreeclaims.ReadValidatedPullRequestBinding(claimsDir, claim, readJSONAt); err != nil {
 			return nil, fmt.Errorf("validate pull request binding %s: %w", filepath.Join(claimsPath, claimID+worktreeclaims.PullRequestBindingSuffix), err)
 		} else if found {
 			rec.pr = &pr
-		}
-
-		if landing, found, err := worktreeclaims.ReadValidatedLandingBinding(claimsDir, claim, readJSONAt); err != nil {
-			return nil, fmt.Errorf("validate landing binding %s: %w", filepath.Join(claimsPath, claimID+worktreeclaims.LandingBindingSuffix), err)
-		} else if found {
-			rec.landing = &landing
 		}
 
 		if terminalsDir != nil {
@@ -787,18 +710,6 @@ func collectClaimsInRun(home, effort, run string, runDir *os.File, runPath strin
 			}
 		}
 
-		retirePath := worktreeretire.ReportPath(home, worktreeretire.Transaction{Task: claim.Task, Repository: claim.Repository})
-		if tx, retireErr := worktreeretire.ReadReport(retirePath); retireErr == nil {
-			if tx.Task != claim.Task || tx.Repository != claim.Repository {
-				return nil, fmt.Errorf("validate retirement receipt %s: mismatched task or repository", retirePath)
-			}
-			if tx.ClaimID == "" || tx.ClaimID == claimID {
-				rec.retire = &tx
-			}
-		} else if !errors.Is(retireErr, os.ErrNotExist) {
-			return nil, fmt.Errorf("read retirement receipt %s: %w", retirePath, retireErr)
-		}
-
 		records = append(records, rec)
 	}
 	return records, nil
@@ -816,9 +727,6 @@ func corroborateTerminalForClaim(claim workLogClaim, term workLogTerminalRecord)
 		term.SealedAt.IsZero() {
 		return fmt.Errorf("terminal identity does not match claim %s", claim.ClaimID)
 	}
-	if term.Landed != nil && !worktreeclaims.ValidLandedEvidence(term.Landed) {
-		return fmt.Errorf("terminal landed evidence for claim %s is invalid", claim.ClaimID)
-	}
 	return nil
 }
 
@@ -829,40 +737,65 @@ func corroborateCleanupForClaim(claim workLogClaim, clean workLogCleanupRecord) 
 	return nil
 }
 
+type claimIdentityKey struct {
+	home     string
+	effortID string
+	runID    string
+	claimID  string
+}
+
+func claimKeyFor(rec claimRecord) claimIdentityKey {
+	return claimIdentityKey{
+		home:     rec.home,
+		effortID: rec.claim.EffortID,
+		runID:    rec.claim.RunID,
+		claimID:  rec.claim.ClaimID,
+	}
+}
+
 func buildMembersFromClaims(records []claimRecord) []umbrella.Member {
 	if len(records) == 0 {
 		return nil
 	}
-	// Filter out handed-off predecessor claims whose successor claim is also present.
-	byID := make(map[string]claimRecord, len(records))
+	// Scope claim identity and handoff supersession by (home, effort, run, claimID)
+	// so historical handoffs in earlier runs can never hide active claims in later runs.
+	byKey := make(map[claimIdentityKey]claimRecord, len(records))
 	for _, rec := range records {
-		byID[rec.claim.ClaimID] = rec
+		byKey[claimKeyFor(rec)] = rec
 	}
-	superseded := map[string]bool{}
+	superseded := map[claimIdentityKey]bool{}
 	for _, rec := range records {
 		if rec.terminal != nil && rec.terminal.SuccessorClaimID != "" {
-			if _, hasSuccessor := byID[rec.terminal.SuccessorClaimID]; hasSuccessor {
-				superseded[rec.claim.ClaimID] = true
+			succKey := claimIdentityKey{
+				home:     rec.home,
+				effortID: rec.claim.EffortID,
+				runID:    rec.claim.RunID,
+				claimID:  rec.terminal.SuccessorClaimID,
+			}
+			if _, hasSuccessor := byKey[succKey]; hasSuccessor {
+				superseded[claimKeyFor(rec)] = true
 			}
 		}
 	}
-	// Deduplicate by (task, repository), keeping the latest recorded claim.
+
+	// Deduplicate by (task, repository), preferring active (non-terminal) claims
+	// over historical terminal claims, then latest RecordedAt.
 	type memberKey struct{ task, repo string }
-	latest := make(map[memberKey]claimRecord, len(records))
+	selected := make(map[memberKey]claimRecord, len(records))
 	for _, rec := range records {
-		if superseded[rec.claim.ClaimID] {
+		if superseded[claimKeyFor(rec)] {
 			continue
 		}
 		key := memberKey{task: rec.claim.Task, repo: rec.claim.Repository}
-		prev, exists := latest[key]
-		if !exists || rec.claim.RecordedAt.After(prev.claim.RecordedAt) {
-			latest[key] = rec
+		prev, exists := selected[key]
+		if !exists || claimRecordSupersedesMember(rec, prev) {
+			selected[key] = rec
 		}
 	}
 
-	members := make([]umbrella.Member, 0, len(latest))
-	for _, rec := range latest {
-		members = append(members, classifyClaimMember(rec))
+	members := make([]umbrella.Member, 0, len(selected))
+	for _, rec := range selected {
+		members = append(members, memberFromClaim(rec))
 	}
 	sort.Slice(members, func(i, j int) bool {
 		if members[i].Task != members[j].Task {
@@ -873,106 +806,45 @@ func buildMembersFromClaims(records []claimRecord) []umbrella.Member {
 	return members
 }
 
-func classifyClaimMember(rec claimRecord) umbrella.Member {
+func claimRecordSupersedesMember(candidate, current claimRecord) bool {
+	candActive := candidate.terminal == nil
+	currActive := current.terminal == nil
+	if candActive != currActive {
+		return candActive
+	}
+	if !candidate.claim.RecordedAt.Equal(current.claim.RecordedAt) {
+		return candidate.claim.RecordedAt.After(current.claim.RecordedAt)
+	}
+	if candidate.claim.RunID != current.claim.RunID {
+		return candidate.claim.RunID > current.claim.RunID
+	}
+	return candidate.claim.ClaimID > current.claim.ClaimID
+}
+
+func memberFromClaim(rec claimRecord) umbrella.Member {
 	member := umbrella.Member{
 		Task:       rec.claim.Task,
 		Repository: rec.claim.Repository,
 		Branch:     rec.claim.Branch,
 		ClaimID:    rec.claim.ClaimID,
+		BaseSHA:    rec.claim.BaseSHA,
+		RecordedAt: rec.claim.RecordedAt,
 		State:      "active",
 	}
 	if rec.pr != nil {
 		member.PullRequest = rec.pr.PullRequest
 		member.PullRequestURL = rec.pr.URL
-		if rec.pr.LandedSHA != "" {
-			member.State = "landed"
-			member.LandedSHA = rec.pr.LandedSHA
-			member.ReadyToClose = true
-		}
-	}
-	if rec.landing != nil {
-		member.State = "landed"
-		member.LandedSHA = rec.landing.LandedSHA
-		if rec.landing.PullRequest > 0 && member.PullRequest == 0 {
-			member.PullRequest = rec.landing.PullRequest
-			member.PullRequestURL = rec.landing.PullRequestURL
-		}
-		member.ReadyToClose = true
-	}
-	if rec.retire != nil && rec.retire.Phase == "complete" {
-		pointer := formatRetireRestorePointer(*rec.retire)
-		if pointer != "" {
-			member.State = "archived"
-			member.ArchiveRef = rec.retire.ArchiveRef
-			member.RestorePointer = pointer
-			member.ReadyToClose = true
-			return member
-		}
 	}
 	if rec.terminal != nil {
-		switch rec.terminal.Disposition {
-		case "landed":
-			if rec.terminal.Landed != nil && rec.terminal.Landed.LandedSHA != "" {
-				member.State = "landed"
-				member.LandedSHA = rec.terminal.Landed.LandedSHA
-				if rec.terminal.Landed.PullRequest > 0 && member.PullRequest == 0 {
-					member.PullRequest = rec.terminal.Landed.PullRequest
-				}
-				member.ReadyToClose = true
-				return member
-			}
-			if rec.cleanup != nil && rec.cleanup.FinalCommit != "" {
-				member.State = "landed"
-				member.LandedSHA = rec.cleanup.FinalCommit
-				member.ReadyToClose = true
-				return member
-			}
-			if !member.ReadyToClose {
-				member.State = "finalized"
-				member.BlockingReason = "finalized locally without verified landing proof on target"
-				return member
-			}
-		case "retired":
-			if !member.ReadyToClose {
-				member.State = "retired"
-				member.BlockingReason = "retired without a verified archive restore pointer"
-				return member
-			}
-		case "discarded":
-			if !member.ReadyToClose {
-				member.State = "discarded"
-				member.BlockingReason = "aborted (discarded) without a landed SHA or archive restore pointer"
-				return member
-			}
-		case "handoff", "not_landed", "orphaned", "removed":
-			if !member.ReadyToClose {
-				member.State = rec.terminal.Disposition
-				member.BlockingReason = fmt.Sprintf("disposition %q is neither landed nor archived with a restore pointer", rec.terminal.Disposition)
-				return member
-			}
-		default:
-			if !member.ReadyToClose {
-				member.State = rec.terminal.Disposition
-				member.BlockingReason = fmt.Sprintf("state %q is neither landed nor archived with a restore pointer", rec.terminal.Disposition)
-				return member
-			}
+		if rec.terminal.Disposition != "" {
+			member.State = rec.terminal.Disposition
+		}
+		if worktreeproof.IsGitObjectID(rec.terminal.FinalCommit) {
+			member.HeadSHA = rec.terminal.FinalCommit
 		}
 	}
-	if !member.ReadyToClose {
-		member.BlockingReason = "still active (not yet landed or archived)"
+	if member.HeadSHA == "" && rec.cleanup != nil && worktreeproof.IsGitObjectID(rec.cleanup.FinalCommit) {
+		member.HeadSHA = rec.cleanup.FinalCommit
 	}
 	return member
-}
-
-func formatRetireRestorePointer(tx worktreeretire.Transaction) string {
-	switch {
-	case tx.ArchiveRepository != "" && tx.ArchiveRef != "":
-		return tx.ArchiveRepository + ":" + tx.ArchiveRef
-	case tx.RetiredRef != "":
-		return worktreeretire.SourceRef(tx)
-	case tx.ArchiveRef != "":
-		return tx.ArchiveRef
-	default:
-		return ""
-	}
 }

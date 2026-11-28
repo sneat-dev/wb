@@ -428,7 +428,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 					if landedSHA == "" {
 						landedSHA = entry.HeadSHA
 					}
-					postUmbrellaStatusAndOfferClose(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, format, umbrella.StatusUpdate{
+					postUmbrellaStatus(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, umbrella.StatusUpdate{
 						Task:        entry.Task,
 						Repository:  entry.Repository,
 						PullRequest: prLabel,
@@ -576,7 +576,7 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 		} else if archiveRef == "" {
 			archiveRef = result.RetiredRef
 		}
-		postUmbrellaStatusAndOfferClose(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, format, umbrella.StatusUpdate{
+		postUmbrellaStatus(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, umbrella.StatusUpdate{
 			Task:       result.Task,
 			Repository: result.Repository,
 			Outcome:    "archived",

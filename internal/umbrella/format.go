@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var gitTrailerLinePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*: .+$`)
@@ -126,18 +127,35 @@ func FormatStatusLine(u StatusUpdate) string {
 
 // Member summarizes one recorded task/repository member of an umbrella.
 type Member struct {
-	Task           string `json:"task"`
-	Repository     string `json:"repository"`
-	Branch         string `json:"branch,omitempty"`
-	ClaimID        string `json:"claim_id,omitempty"`
-	PullRequest    int    `json:"pull_request,omitempty"`
-	PullRequestURL string `json:"pull_request_url,omitempty"`
-	State          string `json:"state"`
-	LandedSHA      string `json:"landed_sha,omitempty"`
-	ArchiveRef     string `json:"archive_ref,omitempty"`
-	RestorePointer string `json:"restore_pointer,omitempty"`
-	ReadyToClose   bool   `json:"ready_to_close"`
-	BlockingReason string `json:"blocking_reason,omitempty"`
+	Task           string    `json:"task"`
+	Repository     string    `json:"repository"`
+	Branch         string    `json:"branch,omitempty"`
+	ClaimID        string    `json:"claim_id,omitempty"`
+	HeadSHA        string    `json:"head_sha,omitempty"`
+	BaseSHA        string    `json:"base_sha,omitempty"`
+	RecordedAt     time.Time `json:"recorded_at,omitempty"`
+	PullRequest    int       `json:"pull_request,omitempty"`
+	PullRequestURL string    `json:"pull_request_url,omitempty"`
+	State          string    `json:"state"`
+	LandedSHA      string    `json:"landed_sha,omitempty"`
+	ArchiveRef     string    `json:"archive_ref,omitempty"`
+	RestorePointer string    `json:"restore_pointer,omitempty"`
+	ReadyToClose   bool      `json:"ready_to_close"`
+	BlockingReason string    `json:"blocking_reason,omitempty"`
+}
+
+// AllMembersReady reports whether members is non-empty and every member is
+// verified ready to close.
+func AllMembersReady(members []Member) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, member := range members {
+		if !member.ReadyToClose {
+			return false
+		}
+	}
+	return true
 }
 
 // FormatCloseSummary builds the final closing summary comment listing every

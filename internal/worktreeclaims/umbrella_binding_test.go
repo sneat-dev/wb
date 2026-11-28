@@ -7,27 +7,34 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/worktreesecure"
 )
 
-func TestValidateUmbrellaBindingFieldsAndEntry(t *testing.T) {
-	t.Parallel()
-	if err := ValidateUmbrellaBindingFields(ClaimUmbrellaBinding{Umbrella: "github:sneat-co/backstage#845"}); err != nil {
-		t.Fatalf("valid umbrella binding refused: %v", err)
+func writeBindingTestJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	raw, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, bad := range []string{"", "no-colon", "github:sneat-co/backstage #845", "github:a\nb"} {
-		if err := ValidateUmbrellaBindingFields(ClaimUmbrellaBinding{Umbrella: bad}); err == nil {
-			t.Fatalf("invalid umbrella %q accepted", bad)
-		}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
 	}
+}
 
+func TestReadValidatedPullRequestBindingAndOpenWorkLogEffort(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	claimID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	claim := Claim{Version: 2, EffortID: "effort", RunID: "run", ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage"}
-	writeTestJSON(t, filepath.Join(dir, claimID+".json"), claim)
-	writeTestJSON(t, filepath.Join(dir, claimID+UmbrellaBindingSuffix), ClaimUmbrellaBinding{
-		Umbrella:   "github:sneat-co/backstage#845",
-		RecordedAt: time.Now().UTC(),
-	})
+	claim := Claim{
+		Version:    2,
+		EffortID:   "effort",
+		RunID:      "run",
+		ClaimID:    claimID,
+		Task:       "effort",
+		Repository: "sneat-co/backstage",
+	}
+	writeBindingTestJSON(t, filepath.Join(dir, claimID+".json"), claim)
 
 	dirFile, err := os.Open(dir)
 	if err != nil {
@@ -36,328 +43,127 @@ func TestValidateUmbrellaBindingFieldsAndEntry(t *testing.T) {
 	t.Cleanup(func() { _ = dirFile.Close() })
 
 	readJSON := func(_ *os.File, name string, dest any) error {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return err
+		raw, readErr := os.ReadFile(filepath.Join(dir, name))
+		if readErr != nil {
+			return readErr
 		}
 		return json.Unmarshal(raw, dest)
 	}
-	files := map[string]bool{claimID + ".json": true, claimID + UmbrellaBindingSuffix: true}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, readJSON); err != nil {
-		t.Fatalf("ValidateUmbrellaBindingEntry valid = %v", err)
-	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, "bad"+UmbrellaBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("invalid claimID accepted")
-	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, map[string]bool{}, readJSON); err == nil {
-		t.Fatal("orphaned sidecar accepted")
-	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, nil); err == nil {
-		t.Fatal("nil reader accepted")
+
+	// Absent sidecar returns found=false, err=nil.
+	if _, found, err := ReadValidatedPullRequestBinding(dirFile, claim, readJSON); err != nil || found {
+		t.Fatalf("absent PR binding = (found=%v, err=%v), want (false, nil)", found, err)
 	}
 
-	// Corrupted sidecar JSON fails read.
-	if err := os.WriteFile(filepath.Join(dir, claimID+UmbrellaBindingSuffix), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("malformed sidecar JSON accepted")
-	}
-
-	// Missing RecordedAt fails validation.
-	writeTestJSON(t, filepath.Join(dir, claimID+UmbrellaBindingSuffix), ClaimUmbrellaBinding{Umbrella: "github:sneat-co/backstage#845"})
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("zero RecordedAt accepted")
-	}
-
-	// Claim read failure propagates.
-	writeTestJSON(t, filepath.Join(dir, claimID+UmbrellaBindingSuffix), ClaimUmbrellaBinding{
-		Umbrella:   "github:sneat-co/backstage#845",
-		RecordedAt: time.Now().UTC(),
+	// Valid sidecar succeeds.
+	writeBindingTestJSON(t, filepath.Join(dir, claimID+PullRequestBindingSuffix), ClaimPullRequestBinding{
+		Repository:  claim.Repository,
+		PullRequest: 42,
+		URL:         "https://github.com/sneat-co/backstage/pull/42",
+		RecordedAt:  time.Now().UTC(),
 	})
-	failClaim := func(f *os.File, name string, dest any) error {
-		if name == claimID+".json" {
-			return errors.New("claim read failed")
-		}
-		return readJSON(f, name, dest)
+	got, found, err := ReadValidatedPullRequestBinding(dirFile, claim, readJSON)
+	if err != nil || !found || got.PullRequest != 42 {
+		t.Fatalf("valid PR binding = (%+v, found=%v, err=%v)", got, found, err)
 	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, failClaim); err == nil {
+
+	// Mismatched repository is rejected.
+	writeBindingTestJSON(t, filepath.Join(dir, claimID+PullRequestBindingSuffix), ClaimPullRequestBinding{
+		Repository:  "other/repo",
+		PullRequest: 42,
+		URL:         "https://github.com/other/repo/pull/42",
+		RecordedAt:  time.Now().UTC(),
+	})
+	if _, _, err := ReadValidatedPullRequestBinding(dirFile, claim, readJSON); err == nil {
+		t.Fatal("mismatched repository PR binding accepted")
+	}
+
+	// Read error propagates.
+	failRead := func(*os.File, string, any) error { return errors.New("boom") }
+	if _, _, err := ReadValidatedPullRequestBinding(dirFile, claim, failRead); err == nil {
+		t.Fatal("read error ignored")
+	}
+
+	// readValidatedClaimPullRequestBinding checks claim identity and presence.
+	if err := readValidatedClaimPullRequestBinding(dirFile, claimID, failRead); err == nil {
 		t.Fatal("claim read error ignored")
 	}
-}
-
-func TestPublishAndTerminalHistoryValidateUmbrellaSidecars(t *testing.T) {
-	t.Parallel()
-	f := newSidecarPublicationFixture(t)
-	umbrellaPath := filepath.Join(filepath.Dir(f.bindingPath), f.first.ClaimID+UmbrellaBindingSuffix)
-	writeTestJSON(t, umbrellaPath, ClaimUmbrellaBinding{
-		Umbrella:   "github:sneat-co/backstage#845",
-		RecordedAt: time.Now().UTC(),
-	})
-
-	// Valid umbrella sidecar lets sibling publication proceed.
-	if _, err := f.ports.PublishClaim(f.home, f.run, f.runPath, f.next, PublicationHooks{}); err != nil {
-		t.Fatalf("PublishClaim with valid umbrella sidecar: %v", err)
-	}
-
-	// Unsafe umbrella sidecar (orphan) fails PublishClaim.
-	f2 := newSidecarPublicationFixture(t)
-	orphanPath := filepath.Join(filepath.Dir(f2.bindingPath), "invalid"+UmbrellaBindingSuffix)
-	writeTestJSON(t, orphanPath, ClaimUmbrellaBinding{Umbrella: "github:sneat-co/backstage#845", RecordedAt: time.Now().UTC()})
-	if _, err := f2.ports.PublishClaim(f2.home, f2.run, f2.runPath, f2.next, PublicationHooks{}); err == nil {
-		t.Fatal("PublishClaim accepted unsafe umbrella sidecar")
-	}
-
-	// Invalid umbrella sidecar body fails PublishClaim.
-	f3 := newSidecarPublicationFixture(t)
-	badPath := filepath.Join(filepath.Dir(f3.bindingPath), f3.first.ClaimID+UmbrellaBindingSuffix)
-	writeTestJSON(t, badPath, ClaimUmbrellaBinding{Umbrella: "invalid"})
-	if _, err := f3.ports.PublishClaim(f3.home, f3.run, f3.runPath, f3.next, PublicationHooks{}); err == nil {
-		t.Fatal("PublishClaim accepted invalid umbrella sidecar")
-	}
-
-	// Terminal history scan accepts valid umbrella sidecar and rejects orphan/invalid/reopen failures.
-	home, expectation, claim := terminalHistoryFixture(t)
-	addRemovedHistoryRun(t, home, expectation, claim)
-	claimsDir := filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID, "claims")
-	sidecar := filepath.Join(claimsDir, claim.ClaimID+UmbrellaBindingSuffix)
-	writeTestJSON(t, sidecar, ClaimUmbrellaBinding{Umbrella: "github:sneat-co/backstage#845", RecordedAt: time.Now().UTC()})
-	ports := terminalHistoryTestPorts()
-	if err := ports.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err != nil {
-		t.Fatalf("ValidateRemovedTerminalWorkLogs with valid umbrella sidecar: %v", err)
-	}
-
-	// Reopen failure on umbrella sidecar.
-	openClaimsCount := 0
-	failReopen := terminalHistoryTestPorts()
-	origOpen := failReopen.OpenChild
-	failReopen.OpenChild = func(parent *os.File, name string, create bool) (*os.File, error) {
-		if name == "claims" {
-			openClaimsCount++
-			if openClaimsCount == 2 {
-				return nil, errors.New("reopen claims failed")
-			}
-		}
-		return origOpen(parent, name, create)
-	}
-	if err := failReopen.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected reopen failure for umbrella sidecar")
-	}
-
-	// Corrupt umbrella sidecar fails terminal history validation.
-	writeTestJSON(t, sidecar, ClaimUmbrellaBinding{Umbrella: "broken"})
-	if err := ports.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected error for invalid umbrella sidecar")
-	}
-
-	// Orphan umbrella sidecar fails terminal history validation.
-	_ = os.Remove(sidecar)
-	writeTestJSON(t, filepath.Join(claimsDir, "bad"+UmbrellaBindingSuffix), ClaimUmbrellaBinding{Umbrella: "github:sneat-co/backstage#845", RecordedAt: time.Now().UTC()})
-	if err := ports.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected error for unsafe umbrella sidecar")
-	}
-}
-
-func TestValidateLandingBindingAndValidatedSidecarReaders(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	claimID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	otherID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	sha := "1111111111111111111111111111111111111111"
-	now := time.Now().UTC()
-
-	claim := Claim{Version: 2, EffortID: "effort", RunID: "run", ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage"}
-	writeTestJSON(t, filepath.Join(dir, claimID+".json"), claim)
-
-	dirFile, err := os.Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = dirFile.Close() })
-
-	readJSON := func(_ *os.File, name string, dest any) error {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(raw, dest)
-	}
-
-	// Missing sidecars return found=false, err=nil; direct internal validators fail with ErrNotExist.
-	if _, found, err := ReadValidatedPullRequestBinding(dirFile, claim, readJSON); err != nil || found {
-		t.Fatalf("missing PR binding = (%v, %v), want (false, nil)", found, err)
-	}
-	if _, found, err := ReadValidatedUmbrellaBinding(dirFile, claim, readJSON); err != nil || found {
-		t.Fatalf("missing umbrella binding = (%v, %v), want (false, nil)", found, err)
-	}
-	if _, found, err := ReadValidatedLandingBinding(dirFile, claim, readJSON); err != nil || found {
-		t.Fatalf("missing landing binding = (%v, %v), want (false, nil)", found, err)
-	}
-	files := map[string]bool{
-		claimID + ".json":                  true,
-		claimID + PullRequestBindingSuffix: true,
-		claimID + UmbrellaBindingSuffix:    true,
-		claimID + LandingBindingSuffix:     true,
-	}
-	if err := ValidatePullRequestBindingEntry(dirFile, claimID+PullRequestBindingSuffix, files, readJSON); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing PR entry err = %v, want ErrNotExist", err)
-	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, readJSON); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing umbrella entry err = %v, want ErrNotExist", err)
-	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, readJSON); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing landing entry err = %v, want ErrNotExist", err)
-	}
-
-	// Mismatched sibling claim ID fails all three entry validators.
 	badClaim := claim
-	badClaim.ClaimID = otherID
-	writeTestJSON(t, filepath.Join(dir, claimID+".json"), badClaim)
-	if err := ValidatePullRequestBindingEntry(dirFile, claimID+PullRequestBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("mismatched claimID accepted for PR binding")
+	badClaim.ClaimID = "other"
+	writeBindingTestJSON(t, filepath.Join(dir, claimID+".json"), badClaim)
+	if err := readValidatedClaimPullRequestBinding(dirFile, claimID, readJSON); err == nil {
+		t.Fatal("mismatched claim id accepted")
 	}
-	if err := ValidateUmbrellaBindingEntry(dirFile, claimID+UmbrellaBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("mismatched claimID accepted for umbrella binding")
-	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("mismatched claimID accepted for landing binding")
-	}
-	writeTestJSON(t, filepath.Join(dir, claimID+".json"), claim)
-
-	// Valid landing binding passes validation and reader.
-	validLanding := ClaimLandingBinding{
-		ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage",
-		Target: "main", LandedSHA: sha, PullRequest: 42,
-		PullRequestURL: "https://github.com/sneat-co/backstage/pull/42", RecordedAt: now,
-	}
-	if err := ValidateLandingBindingFields(validLanding); err != nil {
-		t.Fatalf("valid landing binding refused: %v", err)
-	}
-	writeTestJSON(t, filepath.Join(dir, claimID+LandingBindingSuffix), validLanding)
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, readJSON); err != nil {
-		t.Fatalf("ValidateLandingBindingEntry valid = %v", err)
-	}
-	gotLanding, found, err := ReadValidatedLandingBinding(dirFile, claim, readJSON)
-	if err != nil || !found || gotLanding.LandedSHA != sha {
-		t.Fatalf("ReadValidatedLandingBinding = (%+v, %v, %v)", gotLanding, found, err)
-	}
-
-	// Invalid landing binding fields / orphaned / nil reader / unreadable claim / mismatched identity.
-	if err := ValidateLandingBindingEntry(dirFile, "bad"+LandingBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("bad claimID landing accepted")
-	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, map[string]bool{}, readJSON); err == nil {
-		t.Fatal("orphaned landing accepted")
-	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, nil); err == nil {
-		t.Fatal("nil reader landing accepted")
-	}
-	failClaim := func(f *os.File, name string, dest any) error {
-		if name == claimID+".json" {
-			return errors.New("claim boom")
-		}
-		return readJSON(f, name, dest)
-	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, failClaim); err == nil {
-		t.Fatal("claim read error ignored for landing")
-	}
-	for _, bad := range []ClaimLandingBinding{
-		{ClaimID: otherID, Task: "effort", Repository: "sneat-co/backstage", Target: "main", LandedSHA: sha, RecordedAt: now},
-		{ClaimID: claimID, Task: "other", Repository: "sneat-co/backstage", Target: "main", LandedSHA: sha, RecordedAt: now},
-		{ClaimID: claimID, Task: "effort", Repository: "other/repo", Target: "main", LandedSHA: sha, RecordedAt: now},
-		{ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage", Target: "", LandedSHA: sha, RecordedAt: now},
-		{ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage", Target: "main", LandedSHA: "not-a-sha", RecordedAt: now},
-		{ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage", Target: "main", LandedSHA: sha, PullRequest: 42, PullRequestURL: "https://github.com/sneat-co/backstage/pull/99", RecordedAt: now},
-		{ClaimID: claimID, Task: "effort", Repository: "sneat-co/backstage", Target: "main", LandedSHA: sha},
-	} {
-		writeTestJSON(t, filepath.Join(dir, claimID+LandingBindingSuffix), bad)
-		if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, readJSON); err == nil {
-			t.Fatalf("invalid landing binding %+v accepted", bad)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, claimID+LandingBindingSuffix), []byte("{"), 0o600); err != nil {
+	writeBindingTestJSON(t, filepath.Join(dir, claimID+".json"), claim)
+	if err := os.Remove(filepath.Join(dir, claimID+PullRequestBindingSuffix)); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateLandingBindingEntry(dirFile, claimID+LandingBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("corrupt landing JSON accepted")
+	if err := readValidatedClaimPullRequestBinding(dirFile, claimID, readJSON); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing sidecar err = %v, want os.ErrNotExist", err)
 	}
 
-	// Non-SHA LandedSHA in PR binding is rejected, and ValidatePullRequestBindingEntry refuses bad/orphaned/nil inputs.
-	if err := ValidatePullRequestBindingEntry(dirFile, "bad"+PullRequestBindingSuffix, files, readJSON); err == nil {
-		t.Fatal("bad claimID PR binding accepted")
+	// OpenWorkLogEffort creates and reopens effort directory and rejects invalid segments.
+	valid := func(seg string) bool { return seg != "" && seg != "." && seg != ".." }
+	home := t.TempDir()
+	if _, _, err := OpenWorkLogEffort(home, "..", true, valid); err == nil {
+		t.Fatal("invalid effort accepted")
 	}
-	if err := ValidatePullRequestBindingFields(ClaimPullRequestBinding{
-		Repository: "sneat-co/backstage", PullRequest: 1, URL: "https://github.com/sneat-co/backstage/pull/1", LandedSHA: "bad-sha",
-	}); err == nil {
-		t.Fatal("non-SHA LandedSHA accepted in PR binding")
-	}
-
-	// PublishClaim and ValidateRemovedTerminalWorkLogs accept valid .landed.json and reject orphan/invalid/reopen errors.
-	f := newSidecarPublicationFixture(t)
-	landingPath := filepath.Join(filepath.Dir(f.bindingPath), f.first.ClaimID+LandingBindingSuffix)
-	writeTestJSON(t, landingPath, ClaimLandingBinding{
-		ClaimID: f.first.ClaimID, Task: f.first.Task, Repository: f.first.Repository,
-		Target: "main", LandedSHA: sha, RecordedAt: now,
-	})
-	if _, err := f.ports.PublishClaim(f.home, f.run, f.runPath, f.next, PublicationHooks{}); err != nil {
-		t.Fatalf("PublishClaim with valid landing sidecar: %v", err)
-	}
-	f2 := newSidecarPublicationFixture(t)
-	writeTestJSON(t, filepath.Join(filepath.Dir(f2.bindingPath), "invalid"+LandingBindingSuffix), validLanding)
-	if _, err := f2.ports.PublishClaim(f2.home, f2.run, f2.runPath, f2.next, PublicationHooks{}); err == nil {
-		t.Fatal("PublishClaim accepted unsafe landing sidecar")
-	}
-	f3 := newSidecarPublicationFixture(t)
-	writeTestJSON(t, filepath.Join(filepath.Dir(f3.bindingPath), f3.first.ClaimID+LandingBindingSuffix), ClaimLandingBinding{ClaimID: f3.first.ClaimID})
-	if _, err := f3.ports.PublishClaim(f3.home, f3.run, f3.runPath, f3.next, PublicationHooks{}); err == nil {
-		t.Fatal("PublishClaim accepted invalid landing sidecar")
-	}
-
-	home, expectation, histClaim := terminalHistoryFixture(t)
-	addRemovedHistoryRun(t, home, expectation, histClaim)
-	histClaimsDir := filepath.Join(home, "worklogs", histClaim.EffortID, "runs", histClaim.RunID, "claims")
-	histLanding := filepath.Join(histClaimsDir, histClaim.ClaimID+LandingBindingSuffix)
-	writeTestJSON(t, histLanding, ClaimLandingBinding{
-		ClaimID: histClaim.ClaimID, Task: histClaim.Task, Repository: histClaim.Repository,
-		Target: "main", LandedSHA: sha, RecordedAt: now,
-	})
-	histPorts := terminalHistoryTestPorts()
-	if err := histPorts.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err != nil {
-		t.Fatalf("ValidateRemovedTerminalWorkLogs with valid landing sidecar: %v", err)
-	}
-	openCount := 0
-	failReopen := terminalHistoryTestPorts()
-	origOpen := failReopen.OpenChild
-	failReopen.OpenChild = func(parent *os.File, name string, create bool) (*os.File, error) {
-		if name == "claims" {
-			openCount++
-			if openCount == 2 {
-				return nil, errors.New("reopen claims failed")
-			}
-		}
-		return origOpen(parent, name, create)
-	}
-	if err := failReopen.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected reopen failure for landing sidecar")
-	}
-	writeTestJSON(t, histLanding, ClaimLandingBinding{ClaimID: histClaim.ClaimID})
-	if err := histPorts.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected error for invalid landing sidecar in terminal history")
-	}
-	_ = os.Remove(histLanding)
-	writeTestJSON(t, filepath.Join(histClaimsDir, "bad"+LandingBindingSuffix), validLanding)
-	if err := histPorts.ValidateRemovedTerminalWorkLogs(home, []TerminalWorkLogExpectation{expectation}); err == nil {
-		t.Fatal("expected error for unsafe landing sidecar in terminal history")
-	}
-}
-
-func writeTestJSON(t *testing.T, path string, value any) {
-	t.Helper()
-	raw, err := json.Marshal(value)
+	effortDir, effortPath, err := OpenWorkLogEffort(home, "eff-1", true, valid)
 	if err != nil {
+		t.Fatalf("OpenWorkLogEffort(create=true): %v", err)
+	}
+	_ = effortDir.Close()
+	if effortPath != filepath.Join(home, "worklogs", "eff-1") {
+		t.Fatalf("effortPath = %q", effortPath)
+	}
+	reopened, _, err := OpenWorkLogEffort(home, "eff-1", false, valid)
+	if err != nil {
+		t.Fatalf("OpenWorkLogEffort(create=false): %v", err)
+	}
+	_ = reopened.Close()
+	if _, _, err := OpenWorkLogEffort(filepath.Join(home, "missing"), "eff-1", false, valid); err == nil {
+		t.Fatal("missing home accepted")
+	}
+	// Non-directory worklogs and non-directory effort fail cleanly.
+	badHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badHome, "worklogs"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if _, _, err := OpenWorkLogEffort(badHome, "eff-1", false, valid); err == nil {
+		t.Fatal("file worklogs accepted")
+	}
+	badEffortHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(badEffortHome, "worklogs"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badEffortHome, "worklogs", "eff-1"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := OpenWorkLogEffort(badEffortHome, "eff-1", false, valid); err == nil {
+		t.Fatal("file effort accepted")
+	}
+	var _ worktreesecure.ValidSegment = valid
+
+	// WriteCreationJournal records Umbrella onto the written manifest.
+	var wrote Manifest
+	wtDir := t.TempDir()
+	ports := Ports{
+		EnsureExclude: func(string, []string, string) error { return nil },
+		ReadBytesAt:   func(*os.File, string) ([]byte, error) { return nil, os.ErrNotExist },
+		EncodeManifest: func(m Manifest) ([]byte, error) {
+			wrote = m
+			return []byte("version: 1\n"), nil
+		},
+		WriteBytesImmutableAt: func(*os.File, string, []byte, os.FileMode, bool) error { return nil },
+		RecordOwner:           func(string, string, string, string, int) error { return nil },
+		CurrentPID:            func() int { return 1234 },
+	}
+	if err := ports.WriteCreationJournal("eff-1", "run-1", claimID, CreationResult{
+		Repository: "sneat-co/backstage", WorktreeDir: wtDir, Branch: "b", Base: "main", BaseSHA: "abc",
+	}, Options{Umbrella: "github:sneat-co/backstage#845"}, time.Now().UTC()); err != nil {
+		t.Fatalf("WriteCreationJournal: %v", err)
+	}
+	if wrote.Umbrella != "github:sneat-co/backstage#845" {
+		t.Fatalf("WriteCreationJournal manifest Umbrella = %q", wrote.Umbrella)
 	}
 }

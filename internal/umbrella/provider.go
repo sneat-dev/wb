@@ -128,3 +128,16 @@ func (r *Registry) RenderLink(ref Ref) (string, error) {
 	}
 	return provider.RenderLink(ref)
 }
+
+// VerifyMembers verifies each member's authoritative remote completion state
+// using the registered provider's GitHub executor when available.
+func (r *Registry) VerifyMembers(ctx context.Context, ref Ref, members []Member) []Member {
+	if p, err := r.Provider(ref.Registry); err == nil {
+		if v, ok := p.(interface {
+			VerifyMembers(context.Context, []Member) []Member
+		}); ok {
+			return v.VerifyMembers(ctx, members)
+		}
+	}
+	return VerifyGitHubMembers(ctx, nil, members)
+}

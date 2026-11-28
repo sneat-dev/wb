@@ -181,7 +181,7 @@ func TestReportPullRequestAndWorktreeMergeLandedUmbrella(t *testing.T) {
 		t.Fatalf("unmatched PR unexpectedly got umbrella %q", unmatchedPR.Umbrella)
 	}
 
-	// PR land posts cross-repo qualified PR link, records LandedSHA, and offers close command once all members landed!
+	// PR land posts cross-repo qualified PR link as an informational status comment.
 	prResult := PullRequestLandResult{
 		Repository:  "sneat-co/backstage",
 		PullRequest: 846,
@@ -199,9 +199,6 @@ func TestReportPullRequestAndWorktreeMergeLandedUmbrella(t *testing.T) {
 	}
 	if prResult.Evidence["umbrella_status"] != "posted" {
 		t.Fatalf("umbrella_status = %q", prResult.Evidence["umbrella_status"])
-	}
-	if prResult.UmbrellaCloseCommand != "wb umbrella close sneat-co/backstage#845 --apply" {
-		t.Fatalf("UmbrellaCloseCommand = %q", prResult.UmbrellaCloseCommand)
 	}
 	if len(posted) != 1 || !strings.Contains(posted[0], "repos/sneat-co/backstage/issues/845/comments") || !strings.Contains(posted[0], "PR sneat-co/backstage#846") {
 		t.Fatalf("posted comments = %v", posted)
@@ -227,13 +224,11 @@ func TestReportPullRequestAndWorktreeMergeLandedUmbrella(t *testing.T) {
 		t.Fatalf("expected umbrella_status_error, got %+v", prFail.Evidence)
 	}
 
-	// Worktree merge land on a FRESH claim (no preceding PR landing) persists claim-bound landing
-	// proof, posts cross-repo qualified PR link, and becomes close-eligible without cleanup!
+	// Worktree merge land posts cross-repo qualified PR status comment without creating any local landing sidecar.
 	freshRoot := t.TempDir()
 	wtFresh, _ := seedUmbrellaClaim(t, freshRoot, "fresh-task", "trakhimenok/workbench", "fresh-task", "github:sneat-co/backstage#900", 0)
 	posted = nil
 	reportWorktreeMergeLandedUmbrella(context.Background(), freshRoot, providers, nil)
-	recordWorktreeMergeLandedClaims(freshRoot, WorktreeMergeReceipt{})
 	wtBadOnly := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(wtBadOnly, ".wb", "local"), 0o700); err != nil {
 		t.Fatal(err)
@@ -255,15 +250,15 @@ func TestReportPullRequestAndWorktreeMergeLandedUmbrella(t *testing.T) {
 		},
 	}
 	reportWorktreeMergeLandedUmbrella(context.Background(), freshRoot, providers, &receipt)
-	if receipt.Umbrella != "github:sneat-co/backstage#900" || receipt.UmbrellaCloseCommand != "wb umbrella close sneat-co/backstage#900 --apply" {
-		t.Fatalf("fresh receipt umbrella fields = (%q, %q)", receipt.Umbrella, receipt.UmbrellaCloseCommand)
+	if receipt.Umbrella != "github:sneat-co/backstage#900" {
+		t.Fatalf("fresh receipt umbrella = %q", receipt.Umbrella)
 	}
 	if len(posted) != 1 || !strings.Contains(posted[0], "PR trakhimenok/workbench#314") {
 		t.Fatalf("worktree merge posted = %v, want cross-repo qualified PR trakhimenok/workbench#314", posted)
 	}
-	ready, members, err := worktrees.UmbrellaReadyToClose(freshRoot, umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#900"})
-	if err != nil || !ready || len(members) != 1 || members[0].State != "landed" || members[0].LandedSHA != strings.Repeat("9", 40) {
-		t.Fatalf("fresh worktree landing close readiness = (ready=%v, members=%+v, err=%v)", ready, members, err)
+	members, err := worktrees.UmbrellaMembers(freshRoot, umbrella.Ref{Registry: "github", ID: "sneat-co/backstage#900"})
+	if err != nil || len(members) != 1 || members[0].ReadyToClose {
+		t.Fatalf("local UmbrellaMembers must not mark member ReadyToClose without remote verification: (%+v, %v)", members, err)
 	}
 
 	// Worktree merge failure records finding without aborting.

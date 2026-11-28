@@ -155,10 +155,7 @@ wb worktree summary improve-login --github --format json`,
 					}
 				}
 			}
-			if err := writeInventorySummary(command.OutOrStdout(), args[0], outcome.Results, github, umbrellaRef, recordedMembers); err != nil {
-				return err
-			}
-			return writeUmbrellaCloseOffer(command.OutOrStdout(), flags.ProjectsRoot, umbrellaRef)
+			return writeInventorySummary(command.OutOrStdout(), args[0], outcome.Results, github, umbrellaRef, recordedMembers)
 		},
 	}
 	command.Annotations = map[string]string{"wb.dev/discovery-terms": "inspect progress status next action task work worktree branch pull request ready merge"}

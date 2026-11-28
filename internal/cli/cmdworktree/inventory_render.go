@@ -192,17 +192,12 @@ func writeInventorySummary(out io.Writer, task string, results []worktrees.ListR
 				return err
 			}
 		}
-		if member.LandedSHA != "" {
-			sha := member.LandedSHA
+		if member.HeadSHA != "" {
+			sha := member.HeadSHA
 			if len(sha) > 12 {
 				sha = sha[:12]
 			}
-			if _, err := fmt.Fprintf(out, "landed:   %s\n", sha); err != nil {
-				return err
-			}
-		}
-		if member.RestorePointer != "" {
-			if _, err := fmt.Fprintf(out, "archive:  %s\n", member.RestorePointer); err != nil {
+			if _, err := fmt.Fprintf(out, "head:     %s\n", sha); err != nil {
 				return err
 			}
 		}

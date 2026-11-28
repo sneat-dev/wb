@@ -316,12 +316,11 @@ type WorktreeMergeReceipt struct {
 	// guard ran. Recording it on the receipt is what lets `--format json`
 	// show a takeover's reason and prior owner, matching what `cmd/wb`'s help
 	// and ai/skills/wb-merge/SKILL.md promise.
-	LaneOwner            *landinglane.Record `json:"lane_owner,omitempty"`
-	Umbrella             string              `json:"umbrella,omitempty"`
-	UmbrellaCloseCommand string              `json:"umbrella_close_command,omitempty"`
-	ReceiptPath          string              `json:"receipt_path"`
-	CreatedAt            time.Time           `json:"created_at"`
-	UpdatedAt            time.Time           `json:"updated_at"`
+	LaneOwner   *landinglane.Record `json:"lane_owner,omitempty"`
+	Umbrella    string              `json:"umbrella,omitempty"`
+	ReceiptPath string              `json:"receipt_path"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
 }
 
 type WorktreeMergeLandOptions struct {

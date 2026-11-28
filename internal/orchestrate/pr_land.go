@@ -389,9 +389,6 @@ type PullRequestLandResult struct {
 	Promotion *PromotionReceipt `json:"promotion,omitempty"`
 	// Umbrella is the canonical typed umbrella reference updated by this landing.
 	Umbrella string `json:"umbrella,omitempty"`
-	// UmbrellaCloseCommand is printed when every recorded member of Umbrella
-	// has landed or been archived; WB never closes an umbrella automatically.
-	UmbrellaCloseCommand string `json:"umbrella_close_command,omitempty"`
 }
 
 // ExitCode maps the outcome onto WB's exit contract.

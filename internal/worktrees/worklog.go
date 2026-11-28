@@ -597,6 +597,11 @@ func recordWorkLogWithPreparation(home, task string, result CreateResult, option
 		return outcome, err
 	}
 	defer func() { _ = runDir.Close() }()
+	if initialUmbrella := strings.TrimSpace(options.Umbrella); initialUmbrella != "" {
+		if err := ensureEffortUmbrella(home, effort, initialUmbrella, umbrellaCreatorActor(options), now); err != nil {
+			return outcome, err
+		}
+	}
 	// A crash retry may need to recreate several derivatives from the same
 	// immutable claim. Fence that sequence so two retries cannot race while
 	// writing the projection, journal, and outbox.
@@ -867,7 +872,7 @@ func workLogOptionsForClaimExtensionObserved(home string, requested WorkLogOptio
 		requested.TaskSummary = claim.TaskSummary
 	}
 	if strings.TrimSpace(requested.Umbrella) == "" {
-		effectiveRef, effErr := effectiveUmbrella(home, claim)
+		effectiveRef, effErr := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
 		if effErr != nil {
 			return WorkLogOptions{}, effErr
 		}
@@ -2218,7 +2223,7 @@ func (p transferClaimPorts) transferWorkLogClaim(home, worktree, finalCommit, di
 	if err := p.corroborate(worktree, finalCommit, projection, claim); err != nil {
 		return err
 	}
-	effectiveRef, err := effectiveUmbrellaAt(claims, filepath.Join(locked.path, "claims"), claim)
+	effectiveRef, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
 	if err != nil {
 		return err
 	}
@@ -2284,7 +2289,7 @@ func recoverFailedRecycleClaim(home, worktree, finalCommit string, prior workLog
 	if terminal.Disposition != "recycled" || terminal.FinalCommit != finalCommit || terminal.Lifecycle != "terminal" {
 		return fmt.Errorf("prior claim is not a matching recycled terminal")
 	}
-	effectiveRef, err := effectiveUmbrellaAt(claims, filepath.Join(locked.path, "claims"), claim)
+	effectiveRef, err := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
 	if err != nil {
 		return err
 	}
@@ -2989,6 +2994,9 @@ func removeLegacyWorkLogProjection(worktree string) error {
 	return root.Sync()
 }
 
+func openWorkLogEffort(home, effort string, create bool) (*os.File, string, error) {
+	return worktreeclaims.OpenWorkLogEffort(home, effort, create, validSafeSegment)
+}
 func openWorkLogRun(home, effort, run string, create bool) (*os.File, string, error) {
 	return worktreeclaims.OpenWorkLogRun(home, effort, run, create, validSafeSegment)
 }

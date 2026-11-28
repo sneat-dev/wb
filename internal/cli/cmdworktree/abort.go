@@ -166,7 +166,7 @@ The default is a dry-run plan.`,
 					if entry.DirtyCapture != nil && entry.DirtyCapture.SHA256 != "" {
 						archiveRef = "dirty-capture:" + entry.DirtyCapture.SHA256
 					}
-					postUmbrellaStatusAndOfferClose(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, format, umbrella.StatusUpdate{
+					postUmbrellaStatus(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, umbrella.StatusUpdate{
 						Task:        entry.Task,
 						Repository:  entry.Repository,
 						PullRequest: prLabel,
