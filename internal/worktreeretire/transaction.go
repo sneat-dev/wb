@@ -47,6 +47,24 @@ type Transaction struct {
 	RunID             string    `json:"run_id"`
 	Phase             string    `json:"phase"`
 	ReportPath        string    `json:"report_path,omitempty"`
+	// SavedProofRef and SavedProofSHA record which freshly observed remote ref
+	// proved a saved-head retirement, and the commit it held. PinTagRef is the
+	// tag pushed at the exact head when --contained-in named that ref. All
+	// three are empty for every other retirement.
+	SavedProofRef string `json:"saved_proof_ref,omitempty"`
+	SavedProofSHA string `json:"saved_proof_sha,omitempty"`
+	PinTagRef     string `json:"pin_tag_ref,omitempty"`
+}
+
+// PreserveSaved is the receipt mode of a saved-head retirement: the work stays
+// on its remote branch and the local checkout alone is removed.
+const PreserveSaved = "saved"
+
+// SavedRetiredRef names the pin of a saved-head retirement:
+// retired/<date>-<task>-<sha12>. Unlike a preserved retirement it is keyed by
+// the task, because the remote branch it protects is kept.
+func SavedRetiredRef(now time.Time, task, sha string) string {
+	return "retired/" + now.UTC().Format("20060102") + "-" + task + "-" + worktreebranches.ShortSHA(sha)
 }
 
 func ArchiveRef(result Transaction) string {
@@ -62,7 +80,7 @@ func PreserveMode(result Transaction) string {
 }
 
 func SourceRef(result Transaction) string {
-	if PreserveMode(result) == "tag" {
+	if PreserveMode(result) == "tag" || PreserveMode(result) == PreserveSaved {
 		return "refs/tags/" + result.RetiredRef
 	}
 	return "refs/heads/" + result.RetiredRef
@@ -153,8 +171,11 @@ func readReportSnapshotWithOps(path string, ops reportReadOps) (ReportSnapshot, 
 }
 
 func validateReport(result *Transaction) error {
-	if result.Version != 1 || !worktreeproof.IsGitObjectID(result.SourceSHA) || (result.Preserve != "" && result.Preserve != "branch" && result.Preserve != "tag") {
+	if result.Version != 1 || !worktreeproof.IsGitObjectID(result.SourceSHA) || (result.Preserve != "" && result.Preserve != "branch" && result.Preserve != "tag" && result.Preserve != PreserveSaved) {
 		return fmt.Errorf("invalid retirement receipt")
+	}
+	if result.Preserve == PreserveSaved {
+		return validateSavedReport(result)
 	}
 	if result.DeleteIntentSHA != "" && (result.DeleteIntentSHA != result.OriginalRemoteSHA || !worktreeproof.IsGitObjectID(result.DeleteIntentSHA)) {
 		return fmt.Errorf("invalid retirement original-ref deletion intent")
@@ -178,6 +199,30 @@ func validateReport(result *Transaction) error {
 	date, err := time.Parse("20060102", stem[:8])
 	if err != nil || result.RetiredRef != worktreebranches.RetiredBranchDestination(date, result.Branch, result.SourceSHA) {
 		return fmt.Errorf("retirement receipt ref does not bind branch and commit")
+	}
+	return nil
+}
+
+// validateSavedReport checks a saved-head receipt: it carries no archive, no
+// original-ref deletion and no commit intent, and binds the pin name to the
+// task and the exact head.
+func validateSavedReport(result *Transaction) error {
+	if result.ArchiveRef != "" || result.ArchiveSHA != "" || result.DeleteIntentSHA != "" || result.IntentParentSHA != "" {
+		return fmt.Errorf("invalid saved retirement receipt")
+	}
+	if !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
+		return fmt.Errorf("saved retirement receipt does not record the ref that proved the save")
+	}
+	stem := strings.TrimPrefix(result.RetiredRef, "retired/")
+	if !strings.HasPrefix(result.RetiredRef, "retired/") || len(stem) < 9 {
+		return fmt.Errorf("invalid retired ref date")
+	}
+	date, err := time.Parse("20060102", stem[:8])
+	if err != nil || result.RetiredRef != SavedRetiredRef(date, result.Task, result.SourceSHA) {
+		return fmt.Errorf("retirement receipt ref does not bind task and commit")
+	}
+	if result.PinTagRef != "" && result.PinTagRef != "refs/tags/"+result.RetiredRef {
+		return fmt.Errorf("saved retirement pin tag does not match the retired ref")
 	}
 	return nil
 }

@@ -56,8 +56,8 @@ type PreserveDependencies struct {
 
 // NewRetire constructs `wb worktree retire`, the per-item transaction.
 func NewRetire(runtime shared.Runtime, deps RetireDependencies) *cobra.Command {
-	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt string
-	var apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
+	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn string
+	var saved, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
 	var peerEvidence, requireHosts []string
 	var olderThan time.Duration
 	var workers int
@@ -85,6 +85,21 @@ removes the checkout. An open pull request, changed remote ref, competing
 claim, or unavailable or public retirement repository refuses it; retry the
 same command to resume. A coordinated task is preserved one repository at a
 time with --filter.
+
+--saved retires only the LOCAL checkout of work that is already saved on
+origin: the worktree and its local branch go, the remote branch and every
+pull request stay, so an open pull request does not block it. It requires the
+exact head to be reachable from a freshly fetched remote ref (the branch's own
+origin branch, or the one named with --contained-in <remote-branch>, which
+also pushes refs/tags/retired/<date>-<task>-<sha12> at the exact head so a
+later force-push of that branch cannot lose the work), a clean tree (the
+worktrees.cache_dirs directories, default node_modules, .nx, dist, coverage,
+.astro and .codegraph, are ignored and discarded only after every other proof
+held), no stash entry created from this worktree, a sealed Work Log or one
+pushed as refs/wb/checkpoints/<task>, and an owner that is the invoking
+session or provably exited. WB never searches branches itself. The receipt
+records which ref proved the save. It cannot be combined with --preserve or
+--remote. wb clean prints this command for such checkouts.
 
 Preservation also accepts a recorded base that is not an ancestor of the live
 head, after all other claim, branch, path and custody proofs pass. It preserves
@@ -223,6 +238,9 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			if preserve != "" && len(args) != 1 {
 				return fmt.Errorf("--preserve retires exactly one task")
 			}
+			if (saved || containedIn != "") && len(args) != 1 {
+				return fmt.Errorf("--saved retires exactly one task")
+			}
 			return nil
 		},
 		RunE: func(command *cobra.Command, args []string) error {
@@ -256,8 +274,14 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				_, err = fmt.Fprintf(command.OutOrStdout(), "%s inert operation lock %s (landing %s in origin/%s at %s; audit %s)\n", state, outcome.LockPath, outcome.LandingSHA, outcome.Target, outcome.TargetSHA, outcome.AuditPath)
 				return err
 			}
+			if saved || containedIn != "" {
+				if preserve != "" || deleteRemote || resumeInterrupted || recoverStages || absorbedBy != "" || supersededBy != "" {
+					return fmt.Errorf("--saved and --contained-in retire the local checkout only; they cannot be combined with --preserve, --remote, --resume-interrupted, --recover-stages, --absorbed-by or --superseded-by")
+				}
+				return runPreserve(command, runtime, deps.Preserve, args[0], savedSelection{enabled: true, containedIn: containedIn}, message, apply, format)
+			}
 			if preserve != "" {
-				return runPreserve(command, runtime, deps.Preserve, args[0], preserve, message, apply, format)
+				return runPreserve(command, runtime, deps.Preserve, args[0], savedSelection{preserve: preserve}, message, apply, format)
 			}
 			flags := runtime.Flags()
 			if recoverStages {
@@ -477,6 +501,8 @@ quarantines only the exact held inode and completes the usual terminal flow.
 	command.Flags().StringVar(&supersededBy, "superseded-by", "", "use an explicit trusted-reviewer receipt to retire an intentionally superseded split branch")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().StringVar(&preserve, "preserve", "", "retire one task whose work did not land, preserving it as a retired/* branch or tag: branch or tag")
+	command.Flags().BoolVar(&saved, "saved", false, "retire only the local checkout of work saved on its own origin branch; the remote branch and pull requests stay")
+	command.Flags().StringVar(&containedIn, "contained-in", "", "with --saved: the remote branch that contains the head; also pushes a refs/tags/retired/ pin at the exact head")
 	command.Flags().StringVarP(&message, "message", "m", "", "with --preserve: source commit message when changes remain")
 	command.Flags().StringVar(&repository, "repo", "", "exact owner/name for a bare branch that no checkout holds")
 	command.Flags().BoolVar(&jsonShortcut, "json", false, "shorthand for --format=json")
@@ -543,7 +569,15 @@ func quietArtifacts(quiet bool, artifacts []worktrees.LifecycleArtifact) []workt
 
 // runPreserve retires one task whose work did not land, preserving it in
 // retired refs and the private retirement repository before removal.
-func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task, preserve, message string, apply bool, format string) error {
+// savedSelection is the retirement mode runPreserve drives: a preserve
+// namespace, or a saved-head retirement of the local checkout only.
+type savedSelection struct {
+	preserve    string
+	enabled     bool
+	containedIn string
+}
+
+func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task string, selection savedSelection, message string, apply bool, format string) error {
 	_, release, err := deps.Admit(command, apply)
 	if err != nil {
 		return err
@@ -552,7 +586,8 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	flags := runtime.Flags()
 	result, err := deps.Run(command.Context(), worktrees.RetireOptions{
 		ProjectsRoot: flags.ProjectsRoot, Task: task, Repository: flags.Filter,
-		Message: message, Preserve: preserve, Apply: apply,
+		Message: message, Preserve: selection.preserve, Apply: apply,
+		Saved: selection.enabled, ContainedIn: selection.containedIn,
 		RemoteOwnership: func(ctx context.Context, task string) error {
 			return deps.CheckOwnership(ctx, flags.ProjectsRoot, task)
 		},
@@ -563,13 +598,15 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	releaseLeaked := apply && result.Phase == "complete" && deps.ReleaseWhenComplete(command, flags.ProjectsRoot, task)
 	if format == "json" {
 		err = json.NewEncoder(command.OutOrStdout()).Encode(result)
+	} else if selection.enabled {
+		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase)
 	} else {
 		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s -> %s (archive %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.RetiredRef, result.ArchiveRef, result.Phase)
 	}
 	if err != nil {
 		return err
 	}
-	if apply && result.Phase == "complete" {
+	if apply && result.Phase == "complete" && !selection.enabled {
 		archiveRef := result.ArchiveRef
 		if result.ArchiveRepository != "" && result.ArchiveRef != "" {
 			archiveRef = result.ArchiveRepository + ":" + result.ArchiveRef

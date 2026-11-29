@@ -1,0 +1,1072 @@
+package worktrees
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sneat-dev/wb/internal/session"
+	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreecollab"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
+)
+
+var errSavedBoom = errors.New("injected saved failure")
+
+// savedFake is a scripted Git: hook sees every call first and may answer it.
+type savedFake struct {
+	hook  func(args []string) (string, bool, error)
+	calls [][]string
+}
+
+func (f *savedFake) git(_ context.Context, _ string, args ...string) (string, error) {
+	f.calls = append(f.calls, args)
+	if f.hook != nil {
+		if out, handled, err := f.hook(args); handled {
+			return out, err
+		}
+	}
+	switch args[0] {
+	case "branch":
+		return "topic", nil
+	case "rev-parse":
+		return strings.Repeat("a", 40), nil
+	}
+	return "", nil
+}
+
+type savedRecorder struct {
+	phases   []string
+	caches   []string
+	pinned   bool
+	sealed   bool
+	checkpt  bool
+	removed  bool
+	terminal *workLogTerminalRecord
+}
+
+func retireSavedFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFake, *savedRecorder) {
+	t.Helper()
+	options, ports := retireEntryFixture(t)
+	options.Saved = true
+	options.Now = func() time.Time { return time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC) }
+	head := strings.Repeat("a", 40)
+	ports.remoteSHA = func(context.Context, string, string, string) (string, error) { return strings.Repeat("b", 40), nil }
+	fake := &savedFake{}
+	ports.git = fake.git
+	recorder := &savedRecorder{}
+	ports.saved = retireSavedPorts{
+		checkCustody: func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+			return retireCustodyFence{mode: "legacy"}, nil
+		},
+		cacheDirs:    func() ([]string, error) { return []string{"node_modules"}, nil },
+		removeCaches: func(_ string, rel []string) error { recorder.caches = append(recorder.caches, rel...); return nil },
+		readTerminal: func(string, string) (*workLogTerminalRecord, error) { return recorder.terminal, nil },
+		sealWorkLog:  func(string, string, string) error { recorder.sealed = true; return nil },
+		checkpoint:   func(context.Context, string, string, string) error { recorder.checkpt = true; return nil },
+		publishPin:   func(context.Context, *RetireResult) error { recorder.pinned = true; return nil },
+		writeReport:  func(r RetireResult) error { recorder.phases = append(recorder.phases, r.Phase); return nil },
+		removeLocal: func(_ context.Context, _ *cleanupTaskHandle, _ ListResult, r *RetireResult, after func(string) error) error {
+			recorder.removed = true
+			r.Phase = "complete"
+			return nil
+		},
+	}
+	_ = head
+	return options, ports, fake, recorder
+}
+
+func TestSavedRetirementPlanReportsTheProofAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	options, ports, _, recorder := retireSavedFixture(t)
+	options.Apply = false
+	result, err := retireWithEntryPorts(context.Background(), options, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Phase != "planned" || result.Preserve != "saved" || result.SavedProofRef != "refs/heads/topic" || result.SavedProofSHA != strings.Repeat("b", 40) ||
+		result.RetiredRef != "retired/20261129-task-aaaaaaaaaaaa" || result.PinTagRef != "" || result.SourceSHA != strings.Repeat("a", 40) {
+		t.Fatalf("plan = %+v", result)
+	}
+	if recorder.removed || recorder.sealed || recorder.pinned || len(recorder.phases) != 0 {
+		t.Fatalf("plan mutated: %+v", recorder)
+	}
+}
+
+func TestSavedRetirementOnOwnUpstreamRemovesLocallyWithoutAPin(t *testing.T) {
+	t.Parallel()
+	options, ports, fake, recorder := retireSavedFixture(t)
+	options.Apply = true
+	// An open pull request must not matter: the check is never consulted.
+	options.OpenPullRequests = func(context.Context, string, string, string) (bool, error) {
+		return true, errors.New("open pull request consulted")
+	}
+	ports.checkPR = func(context.Context, ListResult, RetireOptions) error {
+		return errors.New("pull request check consulted")
+	}
+	result, err := retireWithEntryPorts(context.Background(), options, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Phase != "complete" || !recorder.removed || !recorder.sealed || recorder.pinned || recorder.checkpt {
+		t.Fatalf("result=%+v recorder=%+v", result, recorder)
+	}
+	if strings.Join(recorder.phases, ",") != "proof_verified,worklog_sealed,complete" {
+		t.Fatalf("phases = %v", recorder.phases)
+	}
+	for _, call := range fake.calls {
+		if call[0] == "push" || call[0] == "stash" && call[1] != "list" {
+			t.Fatalf("saved retirement ran %v", call)
+		}
+	}
+}
+
+func TestSavedRetirementContainedInPinsTheExactHeadAndRecordsTheProofRef(t *testing.T) {
+	t.Parallel()
+	options, ports, fake, recorder := retireSavedFixture(t)
+	options.Apply = true
+	options.ContainedIn = "stack-top"
+	fake.hook = nil
+	var observed string
+	ports.remoteSHA = func(_ context.Context, _, _, ref string) (string, error) {
+		observed = ref
+		return strings.Repeat("c", 40), nil
+	}
+	result, err := retireWithEntryPorts(context.Background(), options, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed != "refs/heads/stack-top" || result.SavedProofRef != "refs/heads/stack-top" || result.SavedProofSHA != strings.Repeat("c", 40) ||
+		result.PinTagRef != "refs/tags/retired/20261129-task-aaaaaaaaaaaa" || !recorder.pinned {
+		t.Fatalf("result=%+v observed=%q pinned=%v", result, observed, recorder.pinned)
+	}
+	if strings.Join(recorder.phases, ",") != "proof_verified,pinned,worklog_sealed,complete" {
+		t.Fatalf("phases = %v", recorder.phases)
+	}
+}
+
+func TestSavedRetirementDiscardsCacheDirectoriesOnlyAfterEveryProof(t *testing.T) {
+	t.Parallel()
+	options, ports, fake, recorder := retireSavedFixture(t)
+	options.Apply = true
+	fake.hook = func(args []string) (string, bool, error) {
+		if args[0] == "ls-files" {
+			return "node_modules/a.js\x00pkg/node_modules/b.js\x00.worktree.md", true, nil
+		}
+		return "", false, nil
+	}
+	sealOrder := []string{}
+	ports.saved.sealWorkLog = func(string, string, string) error { sealOrder = append(sealOrder, "seal"); return nil }
+	ports.saved.removeCaches = func(_ string, rel []string) error {
+		sealOrder = append(sealOrder, "discard")
+		recorder.caches = rel
+		return nil
+	}
+	if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(recorder.caches, ",") != "node_modules,pkg/node_modules" || strings.Join(sealOrder, ",") != "seal,discard" {
+		t.Fatalf("caches=%v order=%v", recorder.caches, sealOrder)
+	}
+}
+
+func TestSavedRetirementRefusesEachUnmetCondition(t *testing.T) {
+	t.Parallel()
+	notAncestor := func(args []string) (string, bool, error) {
+		if args[0] == "merge-base" {
+			return "", true, errSavedBoom
+		}
+		return "", false, nil
+	}
+	cases := []struct {
+		name   string
+		change func(*RetireOptions, *retireEntryPorts, *savedFake, *savedRecorder)
+		want   string
+	}{
+		{"owner", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.checkCustody = func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+				return retireCustodyFence{}, errSavedBoom
+			}
+		}, "saved retirement refused: the owner condition is not met"},
+		{"remote owner check missing", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) { o.RemoteOwnership = nil }, "authoritative remote owner check"},
+		{"remote owner preflight", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.RemoteOwnership = func(context.Context, string) error { return errSavedBoom }
+		}, "remote owner preflight"},
+		{"head not on origin", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return "", nil }
+		}, "saved retirement refused: head aaaaaaaaaaaa is not saved remotely: origin has no branch topic; name a remote branch that contains it with --contained-in"},
+		{"contained-in missing", func(o *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.ContainedIn = "top"
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return "", nil }
+		}, "origin has no branch top"},
+		{"contained-in invalid", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.ContainedIn = "bad..name"
+		}, "--contained-in \"bad..name\" is not a valid branch name"},
+		{"remote unreadable", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return "", errSavedBoom }
+		}, "is not proven saved"},
+		{"fetch fails", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "fetch" {
+					return "", true, errSavedBoom
+				}
+				return "", false, nil
+			}
+		}, "cannot fetch origin/topic"},
+		{"head not contained", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) { f.hook = notAncestor },
+			"head aaaaaaaaaaaa is not contained in the freshly fetched origin/topic at bbbbbbbbbbbb; name a remote branch"},
+		{"head not contained in named branch", func(o *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			o.ContainedIn = "top"
+			f.hook = notAncestor
+		}, "is not contained in the freshly fetched origin/top at bbbbbbbbbbbb"},
+		{"own stash", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "stash" {
+					return "WIP on other: x\nOn topic: parked", true, nil
+				}
+				return "", false, nil
+			}
+		}, "stash entry created from this worktree would be lost"},
+		{"stash unreadable", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "stash" {
+					return "", true, errSavedBoom
+				}
+				return "", false, nil
+			}
+		}, "cannot list stash entries"},
+		{"work log unreadable", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.readClaim = func(string, string) (workLogClaim, workLogProjection, error) {
+				return workLogClaim{}, workLogProjection{}, errSavedBoom
+			}
+		}, "saved retirement refused: the work log is not readable"},
+		{"claim mismatch", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.readClaim = func(string, string) (workLogClaim, workLogProjection, error) {
+				return workLogClaim{Task: "other"}, workLogProjection{}, nil
+			}
+		}, "does not bind"},
+		{"cache dirs unreadable", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.cacheDirs = func() ([]string, error) { return nil, errSavedBoom }
+		}, "injected saved failure"},
+		{"tracked change", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "diff" {
+					return "a.go\x00b.go", true, nil
+				}
+				return "", false, nil
+			}
+		}, "the checkout has tracked changes: a.go, b.go"},
+		{"untracked non-cache file", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "ls-files" && args[2] != "--ignored" {
+					return "z.txt\x00node_modules/x\x00a.txt", true, nil
+				}
+				return "", false, nil
+			}
+		}, "untracked or ignored files outside the cache directories: a.txt, z.txt"},
+		{"preserve combined", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) { o.Preserve = "tag" }, "cannot be combined with --preserve"},
+		{"inventory empty plan", func(o *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.Apply = false
+			p.inventory = func(context.Context, ListOptions) (ListOutcome, error) { return ListOutcome{}, nil }
+		}, "exactly one managed repository"},
+		{"projects root", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.absoluteRoot = func(string) (string, error) { return "", errSavedBoom }
+		}, "injected saved failure"},
+		{"no checkout and no receipt", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.inventory = func(context.Context, ListOptions) (ListOutcome, error) { return ListOutcome{}, nil }
+		}, "no managed checkout or retirement receipt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			options, ports, fake, recorder := retireSavedFixture(t)
+			options.Apply = true
+			tc.change(&options, &ports, fake, recorder)
+			_, err := retireWithEntryPorts(context.Background(), options, ports)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if recorder.removed || recorder.sealed || recorder.pinned || len(recorder.caches) != 0 {
+				t.Fatalf("a refused retirement mutated: %+v", recorder)
+			}
+		})
+	}
+}
+
+func TestSavedRetirementHonoursEveryBoundaryUnderTheLock(t *testing.T) {
+	t.Parallel()
+	nth := func(n int, fail error) func() error {
+		calls := 0
+		return func() error {
+			calls++
+			if calls == n {
+				return fail
+			}
+			return nil
+		}
+	}
+	cases := []struct {
+		name   string
+		change func(*RetireOptions, *retireEntryPorts, *savedFake, *savedRecorder)
+		want   string
+	}{
+		{"resolve", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.resolve = func(string) (wbhome.Resolution, error) { return wbhome.Resolution{}, errSavedBoom }
+		}, "injected saved failure"},
+		{"inventory", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.inventory = func(context.Context, ListOptions) (ListOutcome, error) { return ListOutcome{}, errSavedBoom }
+		}, "injected saved failure"},
+		{"prior receipt malformed", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.readReport = func(string) (RetireResult, error) { return RetireResult{}, errSavedBoom }
+		}, "injected saved failure"},
+		{"prior receipt conflicts", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.readReport = func(string) (RetireResult, error) { return RetireResult{Preserve: "branch"}, nil }
+		}, "receipt conflicts with current checkout"},
+		{"task lock", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.acquireTask = func(string, string) (*cleanupTaskHandle, error) { return nil, errSavedBoom }
+		}, "acquire retirement task lock"},
+		{"held task", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.validateTask = func(*cleanupTaskHandle) error { return errSavedBoom }
+		}, "injected saved failure"},
+		{"remote owner recheck", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(2, errSavedBoom)
+			o.RemoteOwnership = func(context.Context, string) error { return fail() }
+		}, "remote owner recheck"},
+		{"open held checkout", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.openWorktree = func(*cleanupTaskHandle, CleanupResult) (*cleanupWorktreeHandle, error) { return nil, errSavedBoom }
+		}, "injected saved failure"},
+		{"validate held checkout", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.validateHeld = func(*cleanupWorktreeHandle) error { return errSavedBoom }
+		}, "injected saved failure"},
+		{"owner views", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.ownerViews = func(string) ([]OwnerView, error) { return nil, errSavedBoom }
+		}, "injected saved failure"},
+		{"custody under lock", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(2, errSavedBoom)
+			p.saved.checkCustody = func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+				return retireCustodyFence{mode: "legacy"}, fail()
+			}
+		}, "the owner condition is not met"},
+		{"custody changed under lock", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			calls := 0
+			p.saved.checkCustody = func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+				calls++
+				return retireCustodyFence{mode: "legacy", epoch: uint64(calls)}, nil
+			}
+		}, "custody changed while acquiring the checkout lock"},
+		{"head moved", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "rev-parse" {
+					return "moved", true, nil
+				}
+				return "", false, nil
+			}
+		}, "checkout HEAD changed"},
+		{"branch moved", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "branch" {
+					return "other", true, nil
+				}
+				return "", false, nil
+			}
+		}, "checkout branch changed"},
+		{"proof lost under lock", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			calls := 0
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) {
+				calls++
+				if calls == 2 {
+					return "", nil
+				}
+				return strings.Repeat("b", 40), nil
+			}
+		}, "is not saved remotely"},
+		{"stash appears under lock", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			calls := 0
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "stash" {
+					calls++
+					if calls == 2 {
+						return "On topic: late", true, nil
+					}
+				}
+				return "", false, nil
+			}
+		}, "stash entry created from this worktree"},
+		{"checkout dirtied under lock", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			calls := 0
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "diff" {
+					calls++
+					if calls == 2 {
+						return "late.go", true, nil
+					}
+				}
+				return "", false, nil
+			}
+		}, "the checkout has tracked changes: late.go"},
+		{"first receipt write", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.writeReport = func(RetireResult) error { return errSavedBoom }
+		}, "injected saved failure"},
+		{"pin publish", func(o *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.ContainedIn = "top"
+			p.saved.publishPin = func(context.Context, *RetireResult) error { return errSavedBoom }
+		}, "injected saved failure"},
+		{"pinned receipt write", func(o *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.ContainedIn = "top"
+			fail := nth(2, errSavedBoom)
+			p.saved.writeReport = func(RetireResult) error { return fail() }
+		}, "injected saved failure"},
+		{"sealed receipt write", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(2, errSavedBoom)
+			p.saved.writeReport = func(RetireResult) error { return fail() }
+		}, "injected saved failure"},
+		{"interrupted after seal", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			o.afterPhase = func(phase string) error {
+				if phase == "worklog_sealed" {
+					return errSavedBoom
+				}
+				return nil
+			}
+		}, "injected saved failure"},
+		{"remote owner final recheck", func(o *RetireOptions, _ *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(3, errSavedBoom)
+			o.RemoteOwnership = func(context.Context, string) error { return fail() }
+		}, "final recheck"},
+		{"custody final", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(3, errSavedBoom)
+			p.saved.checkCustody = func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+				return retireCustodyFence{mode: "legacy"}, fail()
+			}
+		}, "the owner condition is not met"},
+		{"custody changed before deletion", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			calls := 0
+			p.saved.checkCustody = func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
+				calls++
+				if calls == 3 {
+					return retireCustodyFence{mode: "other"}, nil
+				}
+				return retireCustodyFence{mode: "legacy"}, nil
+			}
+		}, "custody changed before deletion"},
+		{"cache removal", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.removeCaches = func(string, []string) error { return errSavedBoom }
+		}, "discard cache directories"},
+		{"not clean after discard", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "status" {
+					return "?? left", true, nil
+				}
+				return "", false, nil
+			}
+		}, "not clean after discarding cache directories"},
+		{"local removal", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error {
+				return errSavedBoom
+			}
+		}, "injected saved failure"},
+		{"final receipt write", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(3, errSavedBoom)
+			p.saved.writeReport = func(RetireResult) error { return fail() }
+		}, "injected saved failure"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			options, ports, fake, recorder := retireSavedFixture(t)
+			options.Apply = true
+			tc.change(&options, &ports, fake, recorder)
+			_, err := retireWithEntryPorts(context.Background(), options, ports)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSavedRetirementResumesAPriorReceiptKeepingItsPinName(t *testing.T) {
+	t.Parallel()
+	options, ports, _, recorder := retireSavedFixture(t)
+	options.Apply = true
+	options.ContainedIn = "top"
+	var first RetireResult
+	ports.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error {
+		return errSavedBoom
+	}
+	first, _ = retireWithEntryPorts(context.Background(), options, ports)
+	if first.Phase != "worklog_sealed" {
+		t.Fatalf("interrupted receipt = %+v", first)
+	}
+	ports.readReport = func(string) (RetireResult, error) { return first, nil }
+	later := options
+	later.Now = func() time.Time { return time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC) }
+	ports.saved.removeLocal = func(_ context.Context, _ *cleanupTaskHandle, _ ListResult, r *RetireResult, _ func(string) error) error {
+		recorder.removed = true
+		r.Phase = "complete"
+		return nil
+	}
+	result, err := retireWithEntryPorts(context.Background(), later, ports)
+	if err != nil || result.RetiredRef != first.RetiredRef || result.Phase != "complete" || !recorder.removed {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestSavedRetirementWorkLogConditionAcceptsSealedOrCheckpointOnly(t *testing.T) {
+	t.Parallel()
+	head := strings.Repeat("a", 40)
+	t.Run("already sealed at the head is left alone", func(t *testing.T) {
+		t.Parallel()
+		options, ports, _, recorder := retireSavedFixture(t)
+		options.Apply = true
+		recorder.terminal = &workLogTerminalRecord{FinalCommit: head}
+		if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || recorder.sealed || recorder.checkpt {
+			t.Fatalf("err=%v recorder=%+v", err, recorder)
+		}
+	})
+	t.Run("sealed at another commit is sealed again", func(t *testing.T) {
+		t.Parallel()
+		options, ports, _, recorder := retireSavedFixture(t)
+		options.Apply = true
+		recorder.terminal = &workLogTerminalRecord{FinalCommit: "older"}
+		if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || !recorder.sealed {
+			t.Fatalf("err=%v recorder=%+v", err, recorder)
+		}
+	})
+	t.Run("unsealable log falls back to the pushed checkpoint", func(t *testing.T) {
+		t.Parallel()
+		options, ports, _, recorder := retireSavedFixture(t)
+		options.Apply = true
+		ports.saved.sealWorkLog = func(string, string, string) error { return errSavedBoom }
+		if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || !recorder.checkpt {
+			t.Fatalf("err=%v recorder=%+v", err, recorder)
+		}
+	})
+	t.Run("neither sealed nor checkpointed refuses naming both", func(t *testing.T) {
+		t.Parallel()
+		options, ports, _, recorder := retireSavedFixture(t)
+		options.Apply = true
+		ports.saved.readTerminal = func(string, string) (*workLogTerminalRecord, error) { return nil, errSavedBoom }
+		ports.saved.sealWorkLog = func(string, string, string) error { return errors.New("seal refused") }
+		ports.saved.checkpoint = func(context.Context, string, string, string) error { return errors.New("push refused") }
+		_, err := retireWithEntryPorts(context.Background(), options, ports)
+		if err == nil || !strings.Contains(err.Error(), "the work log is not sealed (seal refused) and was not pushed as the checkpoint ref (push refused)") || recorder.removed {
+			t.Fatalf("err=%v recorder=%+v", err, recorder)
+		}
+	})
+}
+
+func TestSavedCleanProofSeparatesCacheDirectoriesFromRealWork(t *testing.T) {
+	t.Parallel()
+	run := func(untracked, ignored string) func(context.Context, string, ...string) (string, error) {
+		return func(_ context.Context, _ string, args ...string) (string, error) {
+			switch {
+			case args[0] == "diff":
+				return "", nil
+			case strings.Contains(strings.Join(args, " "), "--ignored"):
+				return ignored, nil
+			}
+			return untracked, nil
+		}
+	}
+	roots, err := retireSavedCleanProof(context.Background(), run("a/node_modules/x.js\x00node_modules/y.js", "dist/\x00.wb-worklog/e.json\x00.wb/local/z\x00.wb-worklog.json"), "/w", []string{"node_modules", "dist"})
+	if err != nil || strings.Join(roots, ",") != "a/node_modules,dist,node_modules" {
+		t.Fatalf("roots=%v err=%v", roots, err)
+	}
+	// A collapsed ignored directory is expanded: WB's own metadata passes and
+	// anything else is named file by file.
+	expanding := func(_ context.Context, _ string, args ...string) (string, error) {
+		switch {
+		case args[0] == "diff":
+			return "", nil
+		case args[len(args)-2] == "--" && args[len(args)-1] == ".wb/":
+			return ".wb/local/state\x00", nil
+		case args[len(args)-2] == "--" && args[len(args)-1] == "build/":
+			return "build/out.js\x00build/map.js", nil
+		case strings.Contains(strings.Join(args, " "), "--directory"):
+			return ".wb/\x00dist/\x00build/", nil
+		}
+		return "", nil
+	}
+	if _, err := retireSavedCleanProof(context.Background(), expanding, "/w", []string{"dist"}); err == nil || !strings.Contains(err.Error(), "build/map.js, build/out.js") || strings.Contains(err.Error(), ".wb") {
+		t.Fatalf("ignored non-cache directory = %v", err)
+	}
+	// A nested repository is an untracked directory entry: it blocks, never expands.
+	if _, err := retireSavedCleanProof(context.Background(), run("nested/", ""), "/w", nil); err == nil || !strings.Contains(err.Error(), "nested/") {
+		t.Fatalf("nested repository = %v", err)
+	}
+	// An expansion that is itself collapsed (a nested repository inside an ignored directory) blocks.
+	nestedInside := func(_ context.Context, _ string, args ...string) (string, error) {
+		switch {
+		case args[0] == "diff":
+			return "", nil
+		case args[len(args)-2] == "--":
+			return "vendor/repo/", nil
+		case strings.Contains(strings.Join(args, " "), "--directory"):
+			return "vendor/", nil
+		}
+		return "", nil
+	}
+	if _, err := retireSavedCleanProof(context.Background(), nestedInside, "/w", nil); err == nil || !strings.Contains(err.Error(), "vendor/repo/") {
+		t.Fatalf("collapsed expansion = %v", err)
+	}
+	brokenExpansion := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[len(args)-2] == "--" {
+			return "", errSavedBoom
+		}
+		return expanding(context.Background(), "", args...)
+	}
+	if _, err := retireSavedCleanProof(context.Background(), brokenExpansion, "/w", []string{"dist"}); err == nil || !strings.Contains(err.Error(), "cannot inspect ignored files") {
+		t.Fatalf("expansion failure = %v", err)
+	}
+	failing := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] == "diff" {
+			return "", errSavedBoom
+		}
+		return "", nil
+	}
+	if _, err := retireSavedCleanProof(context.Background(), failing, "/w", nil); err == nil || !strings.Contains(err.Error(), "cannot inspect tracked changes") {
+		t.Fatalf("diff failure = %v", err)
+	}
+	listing := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] == "ls-files" {
+			return "", errSavedBoom
+		}
+		return "", nil
+	}
+	if _, err := retireSavedCleanProof(context.Background(), listing, "/w", nil); err == nil || !strings.Contains(err.Error(), "cannot inspect untracked files") {
+		t.Fatalf("ls-files failure = %v", err)
+	}
+}
+
+func TestRetireCacheRootFindsTheFirstCacheComponent(t *testing.T) {
+	t.Parallel()
+	caches := retireSavedCacheSet([]string{"node_modules", ".nx"})
+	for path, want := range map[string]string{
+		"node_modules/a":         "node_modules",
+		"pkg/.nx/cache/":         "pkg/.nx",
+		"a/node_modules/b/.nx/c": "a/node_modules",
+		"src/main.go":            "",
+		"node_modules_extra/x":   "",
+	} {
+		root, ok := retireCacheRoot(path, caches)
+		if root != want || ok != (want != "") {
+			t.Fatalf("retireCacheRoot(%q) = %q, %v; want %q", path, root, ok, want)
+		}
+	}
+}
+
+func TestRetireRemoveCacheDirsDiscardsExactDirectoriesAndNeverFollowsLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"node_modules/p", "pkg/dist"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "f"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireRemoveCacheDirs(root, []string{"node_modules", "pkg/dist", "linked", "absent"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"node_modules", "pkg/dist", "linked"} {
+		if _, err := os.Lstat(filepath.Join(root, gone)); !os.IsNotExist(err) {
+			t.Fatalf("%s remains: %v", gone, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Fatalf("a symlinked cache directory deleted its target: %v", err)
+	}
+	for _, bad := range []string{"..", "../escape", "/abs", "."} {
+		if err := retireRemoveCacheDirs(root, []string{bad}); err == nil || !strings.Contains(err.Error(), "outside the checkout") {
+			t.Fatalf("%q = %v", bad, err)
+		}
+	}
+	// An unreadable parent surfaces the Lstat failure rather than skipping.
+	blocked := filepath.Join(root, "blocked")
+	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireRemoveCacheDirs(root, []string{"blocked/child"}); err == nil {
+		t.Fatal("lstat through a file was ignored")
+	}
+	locked := filepath.Join(root, "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if os.Geteuid() != 0 {
+		if err := retireRemoveCacheDirs(root, []string{"locked/inner"}); err == nil {
+			t.Fatal("removal failure was ignored")
+		}
+	}
+}
+
+func TestRetireSavedCheckStashMatchesOnlyThisBranch(t *testing.T) {
+	t.Parallel()
+	entry := ListResult{Branch: "topic", WorktreeDir: "/w"}
+	for subject, refused := range map[string]bool{
+		"WIP on topic: abc msg":      true,
+		"On topic: named":            true,
+		"WIP on topic-two: abc msg":  false,
+		"On other: topic":            false,
+		"":                           false,
+		"WIP on other: x\nOn topic:": true,
+	} {
+		err := retireSavedCheckStash(context.Background(), func(context.Context, string, ...string) (string, error) { return subject, nil }, entry)
+		if (err != nil) != refused {
+			t.Fatalf("subject %q: err=%v refused=%v", subject, err, refused)
+		}
+	}
+}
+
+func TestRetirePushVerifiedCheckpointReadsTheRemoteRefBack(t *testing.T) {
+	t.Parallel()
+	ok := func(context.Context, PushRemoteCheckpointOptions) (RemoteCheckpointResult, error) {
+		return RemoteCheckpointResult{Ref: "refs/wb/checkpoints/task"}, nil
+	}
+	seen := func(sha string, err error) func(context.Context, string, string, string) (string, error) {
+		return func(context.Context, string, string, string) (string, error) { return sha, err }
+	}
+	if err := retirePushVerifiedCheckpointWith(context.Background(), "/w", "task", "h", ok, seen("h", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := retirePushVerifiedCheckpointWith(context.Background(), "/w", "task", "h", ok, seen("other", nil)); err == nil || !strings.Contains(err.Error(), "holds \"other\"") {
+		t.Fatalf("mismatch = %v", err)
+	}
+	if err := retirePushVerifiedCheckpointWith(context.Background(), "/w", "task", "h", ok, seen("", errSavedBoom)); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("observe = %v", err)
+	}
+	bad := func(context.Context, PushRemoteCheckpointOptions) (RemoteCheckpointResult, error) {
+		return RemoteCheckpointResult{}, errSavedBoom
+	}
+	if err := retirePushVerifiedCheckpointWith(context.Background(), "/w", "task", "h", bad, seen("h", nil)); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("push = %v", err)
+	}
+	if err := retirePushVerifiedCheckpoint(context.Background(), filepath.Join(t.TempDir(), "absent"), "task", strings.Repeat("a", 40)); err == nil {
+		t.Fatal("a checkpoint push from a missing checkout succeeded")
+	}
+}
+
+func TestProductionRetireSavedPortsAreWiredToTheRealBoundaries(t *testing.T) {
+	t.Parallel()
+	ports := productionRetireSavedPorts()
+	result := RetireResult{Canonical: filepath.Join(t.TempDir(), "absent"), Preserve: worktreeretire.PreserveSaved, RetiredRef: "retired/20261129-t-aaaaaaaaaaaa", SourceSHA: strings.Repeat("a", 40)}
+	if err := ports.publishPin(context.Background(), &result); err == nil {
+		t.Fatal("pin publish against a missing repository succeeded")
+	}
+	for name, fn := range map[string]bool{"custody": ports.checkCustody != nil, "cache": ports.cacheDirs != nil, "remove": ports.removeCaches != nil,
+		"terminal": ports.readTerminal != nil, "seal": ports.sealWorkLog != nil, "checkpoint": ports.checkpoint != nil,
+		"report": ports.writeReport != nil, "local": ports.removeLocal != nil} {
+		if !fn {
+			t.Fatalf("%s port is unset", name)
+		}
+	}
+}
+
+//nolint:paralleltest // replaces the process-wide user config location
+func TestConfiguredRetireCacheDirsReadsUserPolicyAndFallsBackToDefaults(t *testing.T) {
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	got, err := configuredRetireCacheDirs()
+	if err != nil || strings.Join(got, ",") != "node_modules,.nx,dist,coverage,.astro,.codegraph" {
+		t.Fatalf("defaults = %v, %v", got, err)
+	}
+	mustWriteBranchConfig(t, filepath.Join(configHome, "wb", "worktrees.yaml"), "version: 1\nworktrees:\n  cache_dirs: [build, .cache]\n")
+	got, err = configuredRetireCacheDirs()
+	if err != nil || strings.Join(got, ",") != "build,.cache" {
+		t.Fatalf("configured = %v, %v", got, err)
+	}
+	mustWriteBranchConfig(t, filepath.Join(configHome, "wb", "worktrees.yaml"), "version: 1\nworktrees:\n  branch_prefix: team/\n")
+	if got, err = configuredRetireCacheDirs(); err != nil || len(got) != 6 {
+		t.Fatalf("config without cache_dirs = %v, %v", got, err)
+	}
+	mustWriteBranchConfig(t, filepath.Join(configHome, "wb", "worktrees.yaml"), "version: 1\nworktrees:\n  cache_dirs: [a/b]\n")
+	if _, err = configuredRetireCacheDirs(); err == nil {
+		t.Fatal("an invalid cache_dirs entry was accepted")
+	}
+}
+
+func TestSavedCustodyAcceptsAnExitedOwnerOnlyWhenAskedAndProven(t *testing.T) {
+	t.Parallel()
+	checkout := custodyTestCheckout()
+	state := worktreecollab.State{Owner: "wbs-owner", OwnerEpoch: 3, Revision: 4}
+	base := func(allow bool, exited func(string, string) (bool, error)) retireCustodyPorts {
+		return retireCustodyPorts{
+			resolve:  func(context.Context, string, string) (worktreecollab.Checkout, error) { return checkout, nil },
+			load:     func(string, worktreecollab.Checkout) (worktreecollab.State, bool, error) { return state, true, nil },
+			identity: func() AgentIdentity { return AgentIdentity{Registered: true, WBSessionID: "wbs-invoker"} },
+			liveSession: func(string, string) error {
+				return errors.New("owner is live")
+			},
+			allowExitedOwner: allow, ownerExited: exited,
+		}
+	}
+	yes := func(string, string) (bool, error) { return true, nil }
+	no := func(string, string) (bool, error) { return false, nil }
+	fence, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, base(true, yes))
+	if err != nil || fence.mode != "collaboration" || fence.sessionID != "wbs-owner" || fence.epoch != 3 || fence.revision != 4 {
+		t.Fatalf("exited owner = %+v, %v", fence, err)
+	}
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, base(false, yes)); err == nil || !strings.Contains(err.Error(), "requires the corroborated current owner wbs-owner; invoking session is wbs-invoker") {
+		t.Fatalf("ordinary retirement accepted another owner: %v", err)
+	}
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, base(true, no)); err == nil || !strings.Contains(err.Error(), "requires the corroborated current owner") {
+		t.Fatalf("a live owner was displaced: %v", err)
+	}
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, base(true, func(string, string) (bool, error) { return false, errSavedBoom })); err == nil || !strings.Contains(err.Error(), "retirement current owner session") {
+		t.Fatalf("liveness failure = %v", err)
+	}
+	state.OwnerEpoch = 0
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, base(true, yes)); err == nil || !strings.Contains(err.Error(), "no audited owner epoch") {
+		t.Fatalf("unaudited owner = %v", err)
+	}
+}
+
+func TestRetireSessionProvablyExitedNeedsExactlyOneGoneSession(t *testing.T) {
+	t.Parallel()
+	view := func(id, state string) session.View {
+		return session.View{Record: session.Record{WBSessionID: id}, State: state}
+	}
+	list := func(views ...session.View) func(string) ([]session.View, error) {
+		return func(string) ([]session.View, error) { return views, nil }
+	}
+	for name, tc := range map[string]struct {
+		views []session.View
+		want  bool
+	}{
+		"gone":      {[]session.View{view("a", session.StateGone), view("b", session.StateLive)}, true},
+		"live":      {[]session.View{view("a", session.StateLive)}, false},
+		"unknown":   {[]session.View{view("a", session.StateUnknown)}, false},
+		"unlisted":  {[]session.View{view("b", session.StateGone)}, false},
+		"ambiguous": {[]session.View{view("a", session.StateGone), view("a", session.StateGone)}, false},
+	} {
+		got, err := retireSessionProvablyExitedWith("/h", "a", list(tc.views...))
+		if err != nil || got != tc.want {
+			t.Fatalf("%s = %v, %v", name, got, err)
+		}
+	}
+	if _, err := retireSessionProvablyExitedWith("/h", "a", func(string) ([]session.View, error) { return nil, errSavedBoom }); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("list failure = %v", err)
+	}
+	if got, err := retireSessionProvablyExited(t.TempDir(), "a"); err != nil || got {
+		t.Fatalf("empty registry = %v, %v", got, err)
+	}
+}
+
+func TestCorroborateSavedReceiptBindsEveryIdentityField(t *testing.T) {
+	t.Parallel()
+	planned := RetireResult{Preserve: "saved", Task: "t", Repository: "a/b", Worktree: "/w", Canonical: "/c", WorktreesRoot: "/r", Branch: "x",
+		SourceSHA: "s", SavedProofRef: "refs/heads/x", ClaimID: "c", EffortID: "e", RunID: "r", PinTagRef: "refs/tags/retired/p", Phase: "planned"}
+	if err := corroborateSavedReceipt(planned, planned); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*RetireResult){
+		"preserve": func(r *RetireResult) { r.Preserve = "tag" }, "complete": func(r *RetireResult) { r.Phase = "complete" },
+		"task": func(r *RetireResult) { r.Task = "o" }, "repository": func(r *RetireResult) { r.Repository = "o" },
+		"worktree": func(r *RetireResult) { r.Worktree = "o" }, "canonical": func(r *RetireResult) { r.Canonical = "o" },
+		"root": func(r *RetireResult) { r.WorktreesRoot = "o" }, "branch": func(r *RetireResult) { r.Branch = "o" },
+		"source": func(r *RetireResult) { r.SourceSHA = "o" }, "proof": func(r *RetireResult) { r.SavedProofRef = "o" },
+		"claim": func(r *RetireResult) { r.ClaimID = "o" }, "effort": func(r *RetireResult) { r.EffortID = "o" },
+		"run": func(r *RetireResult) { r.RunID = "o" }, "pin": func(r *RetireResult) { r.PinTagRef = "" },
+	} {
+		prior := planned
+		mutate(&prior)
+		if err := corroborateSavedReceipt(prior, planned); err == nil {
+			t.Fatalf("%s mismatch accepted", name)
+		}
+	}
+}
+
+func TestSavedOptionsNormalizeContainedInAndRefusePreserve(t *testing.T) {
+	t.Parallel()
+	got, err := normalizeRetireOptions(RetireOptions{Task: "t", ContainedIn: " origin/stack-top "})
+	if err != nil || !got.Saved || got.ContainedIn != "stack-top" || got.Preserve != "saved" {
+		t.Fatalf("normalized = %+v, %v", got, err)
+	}
+	if _, err := normalizeRetireOptions(RetireOptions{Task: "t", Saved: true, Preserve: "branch"}); err == nil || !strings.Contains(err.Error(), "cannot be combined with --preserve") {
+		t.Fatalf("saved+preserve = %v", err)
+	}
+}
+
+func TestSavedRemovedResumeFinishesOnlyTheLocalBranch(t *testing.T) {
+	t.Parallel()
+	build := func(t *testing.T) (string, RetireOptions, retireRemovedPorts, RetireResult) {
+		home, options, ports, result := retireRemovedFixture(t)
+		sha := strings.Repeat("a", 40)
+		result = RetireResult{Version: 1, Task: "task", Repository: "acme/app", Branch: "topic", Preserve: "saved", SourceSHA: sha,
+			Canonical: result.Canonical, Worktree: result.Worktree, WorktreesRoot: result.WorktreesRoot,
+			RetiredRef: "retired/20261129-task-aaaaaaaaaaaa", ClaimID: "claim", EffortID: "effort", RunID: "run",
+			Phase: "worklog_sealed", SavedProofRef: "refs/heads/topic", SavedProofSHA: strings.Repeat("b", 40)}
+		result.ReportPath = retireReportPath(home, result)
+		if err := os.MkdirAll(filepath.Dir(result.ReportPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(result.ReportPath, []byte("held"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ports.readReport = func(string) (RetireResult, error) { return result, nil }
+		ports.validateSavedClaim = func(string, RetireResult) error { return nil }
+		ports.archivePlan = func(context.Context, string, RetiredArchiveInspector) (RetiredArchivePlan, error) {
+			return RetiredArchivePlan{}, errors.New("a saved resume must not consult the archive")
+		}
+		return home, options, ports, result
+	}
+	home, options, ports, _ := build(t)
+	var written []string
+	ports.writeReport = func(r RetireResult) error { written = append(written, r.Phase); return nil }
+	deleted := false
+	ports.deleteBranch = func(context.Context, *canonicalRepository, RetireResult) error { deleted = true; return nil }
+	result, err := retireResumeRemovedWithPorts(context.Background(), home, options, ports)
+	if err != nil || result.Phase != "complete" || !deleted || strings.Join(written, ",") != "complete" {
+		t.Fatalf("result=%+v err=%v deleted=%v written=%v", result, err, deleted, written)
+	}
+	boom := errSavedBoom
+	for name, change := range map[string]func(*retireRemovedPorts){
+		"claim": func(p *retireRemovedPorts) { p.validateSavedClaim = func(string, RetireResult) error { return boom } },
+		"task lock": func(p *retireRemovedPorts) {
+			p.acquireTask = func(string, string) (*cleanupTaskHandle, error) { return nil, boom }
+		},
+		"held task":    func(p *retireRemovedPorts) { p.validateTask = func(*cleanupTaskHandle) error { return boom } },
+		"still exists": func(p *retireRemovedPorts) { p.lstat = func(string) (os.FileInfo, error) { return nil, nil } },
+		"registry": func(p *retireRemovedPorts) {
+			p.git = func(context.Context, string, ...string) (string, error) { return "", boom }
+		},
+		"registered": func(*retireRemovedPorts) {},
+		"canonical": func(p *retireRemovedPorts) {
+			p.openCanonical = func(string) (*canonicalRepository, error) { return nil, boom }
+		},
+		"branch probe": func(p *retireRemovedPorts) {
+			p.branchExists = func(context.Context, string, string) (bool, error) { return false, boom }
+		},
+		"branch moved": func(p *retireRemovedPorts) {
+			p.git = func(_ context.Context, _ string, args ...string) (string, error) {
+				if args[0] == "rev-parse" {
+					return "moved", nil
+				}
+				return "", nil
+			}
+		},
+		"branch delete": func(p *retireRemovedPorts) {
+			p.deleteBranch = func(context.Context, *canonicalRepository, RetireResult) error { return boom }
+		},
+		"receipt write": func(p *retireRemovedPorts) { p.writeReport = func(RetireResult) error { return boom } },
+	} {
+		loopHome, options, ports, result := build(t)
+		if name == "registered" {
+			ports.git = func(_ context.Context, _ string, args ...string) (string, error) {
+				return "worktree " + result.Worktree + "\n", nil
+			}
+		} else {
+			change(&ports)
+		}
+		if _, err := retireResumeRemovedWithPorts(context.Background(), loopHome, options, ports); err == nil {
+			t.Fatalf("%s: resume succeeded", name)
+		}
+	}
+	// A branch already gone needs no deletion.
+	home, options, ports, _ = build(t)
+	ports.branchExists = func(context.Context, string, string) (bool, error) { return false, nil }
+	ports.writeReport = func(RetireResult) error { return nil }
+	ports.deleteBranch = func(context.Context, *canonicalRepository, RetireResult) error {
+		return errors.New("deleted a missing branch")
+	}
+	if result, err := retireResumeRemovedWithPorts(context.Background(), home, options, ports); err != nil || result.Phase != "complete" {
+		t.Fatalf("missing branch = %+v, %v", result, err)
+	}
+}
+
+func TestSavedRetirementCustodyWiringRefusesAMissingCheckout(t *testing.T) {
+	t.Parallel()
+	_, err := retireCheckSavedCustody(context.Background(), t.TempDir(), t.TempDir(), ListResult{WorktreeDir: filepath.Join(t.TempDir(), "absent")})
+	if err == nil || !strings.Contains(err.Error(), "retirement custody checkout") {
+		t.Fatalf("custody on a missing checkout = %v", err)
+	}
+}
+
+func TestCleanNamesTheSavedRetirementCommandWhenTheHeadIsOnOrigin(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("a", 40)
+	base := ListResult{Task: "stack", Repository: "acme/app", Branch: "lane", HeadSHA: sha, RemoteHeadSHA: sha, Clean: true,
+		OpenPullRequest: &PullRequest{URL: "https://example.test/pr/1"}}
+	want := "wb worktree retire stack --filter acme/app --saved --apply"
+	open := classifyForGC(base, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now())
+	if open.Class != GCClassOpenPR || open.Eligible || open.SanctionedCommand != want || !strings.Contains(open.Reason, "its head is saved on origin/lane") {
+		t.Fatalf("open pull request row = %+v", open)
+	}
+	unmerged := base
+	unmerged.OpenPullRequest = nil
+	row := classifyForGC(unmerged, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now())
+	if row.Class != GCClassUnmerged || row.Eligible || row.SanctionedCommand != want {
+		t.Fatalf("unmerged row = %+v", row)
+	}
+	for name, mutate := range map[string]func(*ListResult){
+		"head ahead of origin": func(r *ListResult) { r.RemoteHeadSHA = strings.Repeat("b", 40) },
+		"no remote branch":     func(r *ListResult) { r.RemoteHeadSHA = "" },
+	} {
+		other := unmerged
+		mutate(&other)
+		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); strings.Contains(got.SanctionedCommand, "--saved") {
+			t.Fatalf("%s: offered %q", name, got.SanctionedCommand)
+		}
+	}
+}
+
+func TestSavedRemovedClaimBindsTheReceiptToItsImmutableClaim(t *testing.T) {
+	t.Parallel()
+	result := RetireResult{Task: "t", Repository: "a/b", Branch: "x", ClaimID: "c", EffortID: "e", RunID: "r", Worktree: "/w", SourceSHA: "s"}
+	claim := workLogClaim{Task: "t", Repository: "a/b", Branch: "x", ClaimID: "c", EffortID: "e", RunID: "r", Worktree: "/w/"}
+	ports := func(c workLogClaim, terminal workLogTerminalRecord, terminalErr error) retireSavedClaimPorts {
+		return retireSavedClaimPorts{
+			openRun: func(string, string, string, bool) (*os.File, string, error) {
+				file, err := os.Open(os.DevNull)
+				return file, "", err
+			},
+			readClaim:    func(*os.File, string) (workLogClaim, error) { return c, nil },
+			readTerminal: func(*os.File, string) (workLogTerminalRecord, error) { return terminal, terminalErr },
+		}
+	}
+	if err := retireValidateSavedRemovedClaimWith("/h", result, ports(claim, workLogTerminalRecord{FinalCommit: "s"}, nil)); err != nil {
+		t.Fatalf("sealed at the saved head = %v", err)
+	}
+	if err := retireValidateSavedRemovedClaimWith("/h", result, ports(claim, workLogTerminalRecord{}, os.ErrNotExist)); err != nil {
+		t.Fatalf("checkpoint alternative leaves no terminal: %v", err)
+	}
+	if err := retireValidateSavedRemovedClaimWith("/h", result, ports(claim, workLogTerminalRecord{FinalCommit: "other"}, nil)); err == nil || !strings.Contains(err.Error(), "immutable Work Log terminal") {
+		t.Fatalf("terminal at another commit = %v", err)
+	}
+	if err := retireValidateSavedRemovedClaimWith("/h", result, ports(claim, workLogTerminalRecord{}, errSavedBoom)); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("terminal unreadable = %v", err)
+	}
+	other := claim
+	other.Branch = "y"
+	if err := retireValidateSavedRemovedClaimWith("/h", result, ports(other, workLogTerminalRecord{}, nil)); err == nil || !strings.Contains(err.Error(), "immutable Work Log claim") {
+		t.Fatalf("claim mismatch = %v", err)
+	}
+	failing := ports(claim, workLogTerminalRecord{}, nil)
+	failing.openRun = func(string, string, string, bool) (*os.File, string, error) { return nil, "", errSavedBoom }
+	if err := retireValidateSavedRemovedClaimWith("/h", result, failing); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("run unreadable = %v", err)
+	}
+	unreadable := ports(claim, workLogTerminalRecord{}, nil)
+	unreadable.readClaim = func(*os.File, string) (workLogClaim, error) { return workLogClaim{}, errSavedBoom }
+	if err := retireValidateSavedRemovedClaimWith("/h", result, unreadable); !errors.Is(err, errSavedBoom) {
+		t.Fatalf("claim unreadable = %v", err)
+	}
+	if err := retireValidateSavedRemovedClaim(t.TempDir(), result); err == nil {
+		t.Fatal("a home with no Work Log validated a receipt")
+	}
+}

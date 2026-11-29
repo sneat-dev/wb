@@ -44,3 +44,95 @@ func TestTransactionReportReadPreservesNoFollowAndReadFailures(t *testing.T) {
 		t.Fatal("symlinked report was followed")
 	}
 }
+
+func savedTestReceipt(t *testing.T) Transaction {
+	t.Helper()
+	sha := strings.Repeat("b", 40)
+	result := Transaction{Version: 1, Task: "stack-top", Repository: "acme/app", Branch: "lane", Preserve: PreserveSaved,
+		SourceSHA: sha, Phase: SavedPhaseSealed, SavedProofRef: "refs/heads/top", SavedProofSHA: strings.Repeat("c", 40)}
+	result.RetiredRef = SavedRetiredRef(time.Date(2026, 11, 29, 3, 0, 0, 0, time.FixedZone("x", 7200)), result.Task, sha)
+	result.PinTagRef = "refs/tags/" + result.RetiredRef
+	result.ReportPath = ReportPath(t.TempDir(), result)
+	return result
+}
+
+func TestSavedRetiredRefNamesTaskDateAndTwelveHexOfTheHead(t *testing.T) {
+	t.Parallel()
+	got := SavedRetiredRef(time.Date(2026, 11, 29, 23, 30, 0, 0, time.FixedZone("x", -3600)), "stack-top", strings.Repeat("d", 40))
+	if want := "retired/20261130-stack-top-dddddddddddd"; got != want {
+		t.Fatalf("SavedRetiredRef = %q, want %q", got, want)
+	}
+	if SourceRef(Transaction{Preserve: PreserveSaved, RetiredRef: got}) != "refs/tags/"+got {
+		t.Fatal("a saved pin must publish as a tag")
+	}
+}
+
+func TestSavedReceiptRoundTripsAndKeepsTheProofRef(t *testing.T) {
+	t.Parallel()
+	result := savedTestReceipt(t)
+	if err := WriteReport(result); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadReport(result.ReportPath)
+	if err != nil || got.SavedProofRef != "refs/heads/top" || got.SavedProofSHA != result.SavedProofSHA || got.PinTagRef != result.PinTagRef {
+		t.Fatalf("read = (%+v, %v)", got, err)
+	}
+	result.PinTagRef = ""
+	if err := WriteReport(result); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadReport(result.ReportPath); err != nil {
+		t.Fatalf("receipt without a pin tag (own-upstream proof) = %v", err)
+	}
+}
+
+func TestSavedReceiptRefusesEveryInconsistency(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Transaction)
+		want   string
+	}{
+		{"archive ref", func(r *Transaction) { r.ArchiveRef = "retired/app/x" }, "invalid saved retirement receipt"},
+		{"archive sha", func(r *Transaction) { r.ArchiveSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
+		{"delete intent", func(r *Transaction) { r.DeleteIntentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
+		{"commit intent", func(r *Transaction) { r.IntentParentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
+		{"proof ref", func(r *Transaction) { r.SavedProofRef = "" }, "does not record the ref that proved the save"},
+		{"proof not a branch", func(r *Transaction) { r.SavedProofRef = "refs/tags/top" }, "does not record the ref that proved the save"},
+		{"proof sha", func(r *Transaction) { r.SavedProofSHA = "nope" }, "does not record the ref that proved the save"},
+		{"retired prefix", func(r *Transaction) { r.RetiredRef = "other/20261129-stack-top-bbbbbbbbbbbb" }, "invalid retired ref date"},
+		{"retired short", func(r *Transaction) { r.RetiredRef = "retired/2026" }, "invalid retired ref date"},
+		{"retired date", func(r *Transaction) { r.RetiredRef = "retired/notadate-stack-top-bbbbbbbbbbbb" }, "does not bind task and commit"},
+		{"retired task", func(r *Transaction) { r.RetiredRef = "retired/20261129-other-bbbbbbbbbbbb" }, "does not bind task and commit"},
+		{"pin tag", func(r *Transaction) { r.PinTagRef = "refs/tags/retired/other" }, "pin tag does not match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := savedTestReceipt(t)
+			tc.mutate(&result)
+			if err := WriteReport(result); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadReport(result.ReportPath); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ReadReport = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSavedReceiptAuthorizesRemovedResumeOnlyAfterTheWorkLogIsSealed(t *testing.T) {
+	t.Parallel()
+	result := savedTestReceipt(t)
+	for _, phase := range []string{SavedPhaseSealed, "complete"} {
+		result.Phase = phase
+		if err := ValidateRemovedReceipt(result, result.ReportPath, result.Task, ""); err != nil {
+			t.Fatalf("phase %s = %v", phase, err)
+		}
+	}
+	for _, phase := range []string{"planned", SavedPhaseVerified, SavedPhasePinned, "original_deleted"} {
+		result.Phase = phase
+		if err := ValidateRemovedReceipt(result, result.ReportPath, result.Task, ""); err == nil {
+			t.Fatalf("phase %s authorized a removed resume", phase)
+		}
+	}
+}

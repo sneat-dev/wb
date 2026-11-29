@@ -40,6 +40,11 @@ type retireCustodyPorts struct {
 	load        func(string, worktreecollab.Checkout) (worktreecollab.State, bool, error)
 	identity    func() AgentIdentity
 	liveSession func(string, string) error
+	// allowExitedOwner lets the invoking session retire a checkout whose
+	// recorded owner provably exited (ownerExited). Only saved-head
+	// retirement sets it.
+	allowExitedOwner bool
+	ownerExited      func(string, string) (bool, error)
 }
 
 func productionRetireCustodyPorts() retireCustodyPorts {
@@ -81,11 +86,23 @@ func retireCheckCustodyWith(ctx context.Context, projectsRoot, home string, entr
 	if !identity.Registered || strings.TrimSpace(identity.WBSessionID) == "" {
 		return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated registered invoking session as current owner")
 	}
+	exited := false
 	if state.Owner != identity.WBSessionID {
-		return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated current owner %s; invoking session is %s", state.Owner, identity.WBSessionID)
+		if ports.allowExitedOwner {
+			var err error
+			if exited, err = ports.ownerExited(home, state.Owner); err != nil {
+				return retireCustodyFence{}, fmt.Errorf("retirement current owner session: %w", err)
+			}
+		}
+		if !exited {
+			return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated current owner %s; invoking session is %s", state.Owner, identity.WBSessionID)
+		}
 	}
 	if state.OwnerEpoch == 0 || state.Revision == 0 {
 		return retireCustodyFence{}, fmt.Errorf("retirement custody authority has no audited owner epoch")
+	}
+	if exited {
+		return retireCustodyFence{mode: "collaboration", sessionID: state.Owner, epoch: state.OwnerEpoch, revision: state.Revision}, nil
 	}
 	if err := ports.liveSession(home, state.Owner); err != nil {
 		return retireCustodyFence{}, fmt.Errorf("retirement current owner session: %w", err)

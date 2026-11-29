@@ -30,6 +30,9 @@ func TestDecodePolicyShapesAndBranchValidator(t *testing.T) {
 		{"store whitespace", "version: 1\nworktrees:\n  store: ' central'\n", "store must not have surrounding whitespace", valid, false},
 		{"store unknown", "version: 1\nworktrees:\n  store: mystery\n", "store mode", valid, false},
 		{"root whitespace", "version: 1\nworktrees:\n  root: ' /tmp'\n", "root must not have surrounding whitespace", valid, false},
+		{"cache dirs", "version: 1\nworktrees:\n  cache_dirs: [node_modules, .nx]\n", "", valid, false},
+		{"cache dirs path", "version: 1\nworktrees:\n  cache_dirs: [a/b]\n", "cache_dirs entry", valid, false},
+		{"cache dirs empty entry", "version: 1\nworktrees:\n  cache_dirs: ['']\n", "cache_dirs entry", valid, false},
 		{"root empty", "version: 1\nworktrees:\n  root: ''\n", "root must not be empty", valid, false},
 		{"archive repository", "version: 1\nretirement:\n  archive_repository: ' bad'\n", "retirement.archive_repository", valid, false},
 		{"organization", "version: 1\nretirement:\n  organizations:\n    .hidden: {}\n", "invalid organization", valid, false},
@@ -88,6 +91,7 @@ func TestRepositoryPlacementPolicyRejectsEachMachineLocalSetting(t *testing.T) {
 		{"allowed branch prefix", "version: 1\nworktrees:\n  branch_prefix: team/\n", ""},
 		{"store", "version: 1\nworktrees:\n  store: central\n", "worktrees.store"},
 		{"root", "version: 1\nworktrees:\n  root: /tmp\n", "worktrees.root"},
+		{"cache dirs", "version: 1\nworktrees:\n  cache_dirs: [dist]\n", "worktrees.cache_dirs"},
 		{"archive", "version: 1\nretirement:\n  archive_repository: archive\n", "must not set retirement"},
 		{"organizations", "version: 1\nretirement:\n  organizations:\n    org: {}\n", "must not set retirement"},
 	} {
@@ -134,5 +138,18 @@ func TestDecodeUmbrellaDefaultRegistry(t *testing.T) {
 	}
 	if _, _, err := Decode("policy.yaml", []byte("version: 1\numbrella:\n  default_registry: \" Bad! \"\n"), func(string) bool { return true }); err == nil || !strings.Contains(err.Error(), "umbrella.default_registry") {
 		t.Fatalf("Decode invalid umbrella.default_registry = %v, want error", err)
+	}
+}
+
+func TestDefaultCacheDirsAreFreshAndNamed(t *testing.T) {
+	t.Parallel()
+	got := DefaultCacheDirs()
+	want := []string{"node_modules", ".nx", "dist", "coverage", ".astro", ".codegraph"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("DefaultCacheDirs() = %v, want %v", got, want)
+	}
+	got[0] = "mutated"
+	if DefaultCacheDirs()[0] != "node_modules" {
+		t.Fatal("DefaultCacheDirs shares its backing array")
 	}
 }
