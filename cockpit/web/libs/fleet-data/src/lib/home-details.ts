@@ -1,12 +1,12 @@
 // Home's sections that are not above the fold: the Cleanup line and its age
 // bars, Fleet health (shown only when something is wrong), and the throughput
 // numbers of the charts. Free functions over a model, memoised on it, in their
-// own entry point (`@cockpit/fleet-data/home-details`) so that the shell and the
+// own entry point (`@sneat/dev-desk-fleet-data/home-details`) so that the shell and the
 // first paint of Home do not carry them: Home imports it after it has rendered
 // (`import()`), and the list pages read the cleanup sets through it.
 
 import { CommandTarget, CopyCommand, SshRoute, cockpitExport, daemonStart, deskConnect, deskPush, deskStatus, fleetStatus, remoteEnroll, remotePublish, remotePublishDryRun, remoteStatus, selfUpdate } from './command-core'
-import type { FleetModel } from './fleet-model'
+import type { FleetModel } from '@sneat/dev-desk-fleet-data'
 import { buildRepositories } from './model-repositories'
 import { ageTermOf, idleOver30Days, wholeDays } from './match'
 import { AGE_TERMS } from './matcher'

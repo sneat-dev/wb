@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, InjectionToken, afterNextRender, computed, effect, inject, input, output, signal, viewChild } from '@angular/core'
-import type { AppLink } from '@cockpit/fleet-data'
+import type { AppLink } from '@sneat/dev-desk-fleet-data'
 import type { ChartEngine, ChartInstance } from './chart-engine'
 import { chartConfiguration } from './chart-config'
 import { ChartSpec, HorizontalBarsSpec, chartSummary, chartTable, cleanSpec, hasData } from './chart-spec'

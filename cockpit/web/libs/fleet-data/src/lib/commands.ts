@@ -2,7 +2,7 @@
 // per-entity and New task ones), as pure functions over the core in
 // `command-core.ts` (quoting, placeholders, targets and the few templates the
 // first page needs, which this module re-exports). Pages import this entry point
-// (`@cockpit/fleet-data/commands`) lazily.
+// (`@sneat/dev-desk-fleet-data/commands`) lazily.
 
 import { CommandTarget, CopyCommand, PLACEHOLDERS, Part, command, onThisMachine, wb } from './command-core'
 import { MatchEnv, matchesTerms } from './match'

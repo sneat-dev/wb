@@ -3,6 +3,10 @@
   "targetDefaults": {
     "@angular/build:application": {
       "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "@nx/angular:package": {
+      "cache": true,
       "dependsOn": ["^build"],
       "inputs": ["default", "^default"]
     },
@@ -37,6 +41,9 @@
     "@nx/angular:component": {
       "style": "css"
     }
+  },
+  "release": {
+    "projects": ["fleet-data"]
   },
   "analytics": false
 }

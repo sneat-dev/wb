@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { AppLink, linkTarget } from '@cockpit/fleet-data'
+import { AppLink, linkTarget } from '@sneat/dev-desk-fleet-data'
 import { CopyIcon } from './copy-icon'
 
 /**

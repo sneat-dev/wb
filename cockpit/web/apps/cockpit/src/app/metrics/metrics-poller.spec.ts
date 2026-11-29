@@ -1,11 +1,11 @@
 import { Component } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { FleetRequestError, MachineMetrics } from '@cockpit/fleet-data'
+import { FleetRequestError, MachineMetrics } from '@sneat/dev-desk-fleet-data'
 import { METRICS_INTERVAL_MS, METRICS_MAX_BACKOFF_MS, MetricsPoller, watchMetrics } from './metrics-poller'
 
 // The read itself is `readMachineMetrics` of the lazy client; the poller's own behaviour is under test here.
 const read = vi.hoisted(() => vi.fn<(machine: string, signal?: AbortSignal) => Promise<MachineMetrics>>())
-vi.mock('@cockpit/fleet-data/lazy-client', () => ({ readMachineMetrics: (_fetcher: typeof fetch, machine: string, signal?: AbortSignal) => read(machine, signal) }))
+vi.mock('@sneat/dev-desk-fleet-data/lazy-client', () => ({ readMachineMetrics: (_fetcher: typeof fetch, machine: string, signal?: AbortSignal) => read(machine, signal) }))
 
 function metrics(machine: string): MachineMetrics {
   return { machine, route: 'local', samples: [] }
@@ -13,7 +13,7 @@ function metrics(machine: string): MachineMetrics {
 
 describe('MetricsPoller', () => {
   // The poller loads the lazy client on its first read: load it now, so the fake clock below is not waiting on a module.
-  beforeAll(async () => void (await import('@cockpit/fleet-data/lazy-client')))
+  beforeAll(async () => void (await import('@sneat/dev-desk-fleet-data/lazy-client')))
 
   beforeEach(() => {
     vi.useFakeTimers()

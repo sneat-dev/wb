@@ -8,6 +8,22 @@ export default [
   {
     files: ['**/*.ts'],
     rules: {
+      '@nx/enforce-module-boundaries': [
+        'error',
+        {
+          enforceBuildableLibDependency: true,
+          // Secondary entry points live under src/lib/ (mapped via <entry>/ng-package.json) and
+          // import primary classes (FleetModel, FleetRequestError, ...) from the primary entry
+          // point so ng-packagr marks them external instead of duplicating them per bundle.
+          allow: ['^@sneat/dev-desk-fleet-data$'],
+          depConstraints: [
+            {
+              sourceTag: '*',
+              onlyDependOnLibsWithTags: ['*'],
+            },
+          ],
+        },
+      ],
       '@angular-eslint/directive-selector': [
         'error',
         {

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { formatAge } from '@cockpit/fleet-data'
+import { formatAge } from '@sneat/dev-desk-fleet-data'
 import { UiClock } from './ui-clock'
 
 /**

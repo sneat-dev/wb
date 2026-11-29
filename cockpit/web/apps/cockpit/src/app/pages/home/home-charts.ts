@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, ViewEncapsulation, computed, inject, input, signal } from '@angular/core'
-import { ThroughputSeries } from '@cockpit/fleet-data'
-import { ChartView, HorizontalBarsSpec, StackedBarsSpec } from '@cockpit/ui/chart'
+import { ThroughputSeries } from '@sneat/dev-desk-fleet-data'
+import { ChartView, HorizontalBarsSpec, StackedBarsSpec } from '@sneat/dev-desk-ui/chart'
 import { PHONE_QUERY } from './home-phone'
 import { spanText } from './home-time'
 

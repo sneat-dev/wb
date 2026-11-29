@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { CodeIndex } from '@cockpit/fleet-data'
+import { CodeIndex } from '@sneat/dev-desk-fleet-data'
 import { CodeIndexLabel } from './code-index-label'
 
 const NOW = Date.parse('2026-10-01T10:05:00Z')

@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core'
 import { ActivatedRoute } from '@angular/router'
-import { AppLink, ageLink, hrefOf } from '@cockpit/fleet-data'
-import { pullRequestCreate } from '@cockpit/fleet-data/commands'
-import { ActionActivation, ActionSlot, CopyCommandList, MachineChip, OwnerSignIn, PrChip, RelativeTime, SlotCopy, StateBadge, SyncBadges, copyLabel } from '@cockpit/ui/control'
-import { ChartSpec, ChartView, HorizontalBarsSpec, machineMetricSpecs } from '@cockpit/ui/chart'
+import { AppLink, ageLink, hrefOf } from '@sneat/dev-desk-fleet-data'
+import { pullRequestCreate } from '@sneat/dev-desk-fleet-data/commands'
+import { ActionActivation, ActionSlot, CopyCommandList, MachineChip, OwnerSignIn, PrChip, RelativeTime, SlotCopy, StateBadge, SyncBadges, copyLabel } from '@sneat/dev-desk-ui/control'
+import { ChartSpec, ChartView, HorizontalBarsSpec, machineMetricSpecs } from '@sneat/dev-desk-ui/chart'
 import {
   BADGE_ROWS,
   GALLERY_AGE_BUCKETS,

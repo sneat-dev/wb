@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
-import { PullRequest } from '@cockpit/fleet-data'
+import { PullRequest } from '@sneat/dev-desk-fleet-data'
 import { PrChip } from '../control/pr-chip'
 
 /** The pull request of a row: the control surface's chip for the first one, and how many more there are. */

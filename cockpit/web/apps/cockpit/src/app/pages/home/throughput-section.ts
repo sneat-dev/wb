@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, InjectionToken, computed, effect, inject, input, signal, untracked } from '@angular/core'
-import type { FleetModel } from '@cockpit/fleet-data'
+import type { FleetModel } from '@sneat/dev-desk-fleet-data'
 import { LazyMount } from './lazy-mount'
 
 /** The charts' chunk: the series (home-details) and the charts with Chart.js behind them, requested right after the first paint. */

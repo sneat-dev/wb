@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { FleetStore } from '@cockpit/fleet-data'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
 import { CommandPalette } from '../palette/command-palette'
 import { ShortcutSheet } from '../shortcuts/shortcut-sheet'
 import { OwnerPopover } from './owner-popover'

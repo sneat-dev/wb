@@ -1,8 +1,8 @@
 // The repositories of a model, merged by identity across machines: not needed by
 // the shell or the first paint of Home, so a function over the model in a lazy
-// entry point (`@cockpit/fleet-data/list`) rather than a getter of it.
+// entry point (`@sneat/dev-desk-fleet-data/list`) rather than a getter of it.
 
-import type { FleetModel } from './fleet-model'
+import type { FleetModel } from '@sneat/dev-desk-fleet-data'
 import { MergedRepository } from './repository-identity'
 import { mergeRepositories } from './repository-merge'
 

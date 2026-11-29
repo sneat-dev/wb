@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import type { FleetModel } from '@cockpit/fleet-data'
-import { buildThroughput } from '@cockpit/fleet-data/home-details'
+import type { FleetModel } from '@sneat/dev-desk-fleet-data'
+import { buildThroughput } from '@sneat/dev-desk-fleet-data/home-details'
 import { HomeCharts } from './home-charts'
 
 /**

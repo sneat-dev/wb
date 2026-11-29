@@ -1,4 +1,4 @@
-import { MachineView } from '@cockpit/fleet-data'
+import { MachineView } from '@sneat/dev-desk-fleet-data'
 
 /** A machine as a row says it: the name, and for a machine that is not this one one chip with what differs ("19 m · ssh"). */
 export interface MachineWords {
@@ -21,9 +21,9 @@ export function compactAge(observedAt: string | undefined, now: number): string 
 }
 
 /**
- * The machine rule of the lists (the machine cell of `@cockpit/ui/list`), for Home's rows: the name
+ * The machine rule of the lists (the machine cell of `@sneat/dev-desk-ui/list`), for Home's rows: the name
  * alone for this machine; for another one the name and a single chip.
- * Not `app-machine-cell`: even through its own entry point (`@cockpit/ui/machine-cell`) the component adds
+ * Not `app-machine-cell`: even through its own entry point (`@sneat/dev-desk-ui/machine-cell`) the component adds
  * about 1.7 kB (317.5 to 319.3 kB, measured 2026-10-02) to Home's first page, which these few lines do not;
  * use the component here only if Home's budget has the room.
  */

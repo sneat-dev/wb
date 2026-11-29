@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
-import { CodeIndex, formatAge } from '@cockpit/fleet-data'
-import { codeIndexText } from '@cockpit/fleet-data/list'
+import { CodeIndex, formatAge } from '@sneat/dev-desk-fleet-data'
+import { codeIndexText } from '@sneat/dev-desk-fleet-data/list'
 
 /**
  * The code-index freshness of a checkout: one label per configured indexer,

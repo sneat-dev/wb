@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FleetStore } from '@cockpit/fleet-data'
-import { fleetDocument, repository } from '@cockpit/fleet-data/testing'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { fleetDocument, repository } from '@sneat/dev-desk-fleet-data/testing'
 import { RepoName, RepositoryNames } from './repo-name'
 
 function render(inputs: Record<string, string>, repositories = fleetDocument().repositories) {

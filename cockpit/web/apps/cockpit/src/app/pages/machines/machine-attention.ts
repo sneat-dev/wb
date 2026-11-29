@@ -1,5 +1,5 @@
-import { FleetModel, HealthItem, PanelCommand } from '@cockpit/fleet-data'
-import { buildHealth } from '@cockpit/fleet-data/home-details'
+import { FleetModel, HealthItem, PanelCommand } from '@sneat/dev-desk-fleet-data'
+import { buildHealth } from '@sneat/dev-desk-fleet-data/home-details'
 
 /** One thing wrong with a machine, in words, and why there is nothing to copy when there is not. */
 export interface AttentionNote {

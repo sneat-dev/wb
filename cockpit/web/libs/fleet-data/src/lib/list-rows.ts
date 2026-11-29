@@ -2,44 +2,27 @@
 // lower-cased searchable values, chips and sort keys, so that typing in a
 // filter only walks precomputed strings. `applyListQuery` filters and sorts.
 
-import { type FleetModel, parseVersion } from './fleet-model'
+import { type FleetModel, parseVersion } from '@sneat/dev-desk-fleet-data'
 import { Agent, Machine, Worktree } from './fleet.types'
-import { MatchEnv, StepCounter, Subject, idleOver30Days, matchesTerms } from './match'
+import { MatchEnv, StepCounter, idleOver30Days, matchesTerms } from './match'
 import { Term, parseQuery } from './matcher'
 import { MergedRepository } from './repository-identity'
-import { TaskView, MachineView } from './view-types'
+import { ListResult, ListRow, MachineView, SortKey, TaskView } from './view-types'
 import { VOCABULARY, defaultDirection } from './filter-vocabulary'
 import { buildCleanup } from './home-details'
 import { buildRepositories } from './model-repositories'
 import { ListPageId, ListQuery, declaredFields } from './vocabulary'
 import { isRunning } from './fleet.types'
 
+export type { ListResult, ListRow, SortKey } from './view-types'
+
 /** A version as a string that sorts like the version: each number padded, so 0.9.0 sorts before 0.10.0. */
 export function versionKey(version: string | undefined): string | undefined {
   return parseVersion(version)?.map((part) => String(part).padStart(8, '0')).join('.')
 }
 
-export type SortKey = string | number | undefined
-
 /** `state` is matched whole: `state:idle` is not `state:idle-ish`. */
 export const EXACT_FIELDS: ReadonlySet<string> = new Set(['state'])
-
-export interface ListRow<T> {
-  /** The row's `sel` value on its page. */
-  id: string
-  item: T
-  subject: Subject
-  /** The machine ids the row belongs to, for the machine chips. */
-  machineIds: readonly string[]
-  /** The chips that hold for the row, except `idle30`, which depends on the clock. */
-  chips: ReadonlySet<string>
-  /**
-   * A task at risk whose last activity is outside the Needs you window: the list leaves it out unless the `older`
-   * chip is on or the filter asks for `state:at-risk`, as Home leaves it to Cleanup (`includesOlder`).
-   */
-  windowed?: boolean
-  sortKeys: Readonly<Record<string, SortKey>>
-}
 
 const lower = (values: readonly (string | undefined)[]): string[] => values.filter((value): value is string => value !== undefined).map((value) => value.toLowerCase())
 
@@ -225,12 +208,6 @@ function newestFirst(a: SortKey, b: SortKey): number {
   if (a === undefined) return 1
   if (b === undefined) return -1
   return a < b ? 1 : -1
-}
-
-export interface ListResult<T> {
-  rows: ListRow<T>[]
-  /** The number of rows before filtering: the "of 438". */
-  total: number
 }
 
 /**

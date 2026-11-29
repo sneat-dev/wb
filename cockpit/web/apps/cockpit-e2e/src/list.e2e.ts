@@ -1,4 +1,4 @@
-import { performanceFixture } from '@cockpit/fleet-data/testing'
+import { performanceFixture } from '@sneat/dev-desk-fleet-data/testing'
 import { expect, test, type Page } from '@playwright/test'
 import { checkedAt, watch } from './support'
 

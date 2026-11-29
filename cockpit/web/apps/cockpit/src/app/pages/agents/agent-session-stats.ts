@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core'
-import { FleetStore, FETCH } from '@cockpit/fleet-data'
-import { AgentSessionStatsBucket, AgentSessionStatsReport, readAgentSessionStats } from '@cockpit/fleet-data/lazy-client'
+import { FleetStore, FETCH } from '@sneat/dev-desk-fleet-data'
+import { AgentSessionStatsBucket, AgentSessionStatsReport, readAgentSessionStats } from '@sneat/dev-desk-fleet-data/lazy-client'
 
 /** Local, owner-only history of WB-dispatched work grouped by caller and repository. */
 @Component({
