@@ -5,17 +5,10 @@
   "prefix": "app",
   "sourceRoot": "libs/fleet-data/src",
   "tags": [],
-  "release": {
-    "version": {
-      "manifestRootsToUpdate": ["dist/{projectRoot}"],
-      "currentVersionResolver": "git-tag",
-      "fallbackCurrentVersionResolver": "disk"
-    }
-  },
   "targets": {
     "build": {
       "executor": "@nx/angular:package",
-      "outputs": ["{workspaceRoot}/dist/{projectRoot}"],
+      "outputs": ["{workspaceRoot}/dist-packages/fleet-data"],
       "options": {
         "project": "libs/fleet-data/ng-package.json",
         "tsConfig": "libs/fleet-data/tsconfig.lib.json"
@@ -30,7 +23,7 @@
     },
     "nx-release-publish": {
       "options": {
-        "packageRoot": "dist/{projectRoot}"
+        "packageRoot": "dist-packages/fleet-data"
       }
     },
     "lint": {

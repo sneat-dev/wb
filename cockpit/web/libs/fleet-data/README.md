@@ -18,6 +18,13 @@ Published to npm as `@sneat/dev-desk-fleet-data` by manually dispatching
 - `project: fleet-data`
 - `working-directory: cockpit/web`
 
+The workflow builds the package to `cockpit/web/dist-packages/fleet-data` (outside `dist/`, which
+`embed.go` embeds into wb) and runs `nx release publish`, which publishes the version that
+`libs/fleet-data/package.json` holds. Bump that version by hand, in a commit on `main`, before each
+publish. Nx release here never commits or tags and reads the current version from that file, not
+from git (`nx.json` `release`), so it can neither read nor create wb's own `v*` tags. npm never accepts a version twice, even after an unpublish, so a
+published version can never be reused; a bad release is fixed by publishing the next version.
+
 ## Entry points
 
 The shell and the first paint of Home import only what they render; everything else is behind an

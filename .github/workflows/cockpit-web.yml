@@ -104,6 +104,13 @@ jobs:
         working-directory: cockpit/web
         run: pnpm build
 
+      # The published @sneat/dev-desk-fleet-data package (ng-packagr, to
+      # dist-packages/fleet-data, outside the embedded dist/).
+      - name: Build fleet-data package
+        if: steps.changes.outputs.web == 'true'
+        working-directory: cockpit/web
+        run: pnpm nx build fleet-data
+
       # Runs the component-spec check, then the unit tests with the 100%
       # coverage thresholds.
       - name: Unit tests and coverage
