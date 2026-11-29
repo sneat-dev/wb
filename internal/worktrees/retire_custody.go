@@ -79,10 +79,13 @@ func retireCheckCustodyWith(ctx context.Context, projectsRoot, home string, entr
 	if err != nil {
 		return retireCustodyFence{}, fmt.Errorf("retirement custody authority: %w", err)
 	}
+	identity := ports.identity()
+	if !found && ports.allowExitedOwner {
+		return retireSavedLegacyCustody(entry, identity)
+	}
 	if !found {
 		return retireLegacyCustody(entry)
 	}
-	identity := ports.identity()
 	if !identity.Registered || strings.TrimSpace(identity.WBSessionID) == "" {
 		return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated registered invoking session as current owner")
 	}
@@ -115,6 +118,24 @@ func retireCheckCustodyWith(ctx context.Context, projectsRoot, home string, entr
 func retireLegacyCustody(entry ListResult) (retireCustodyFence, error) {
 	if err := retireCheckOwner(entry); err != nil {
 		return retireCustodyFence{}, err
+	}
+	return retireCustodyFence{mode: "legacy"}, nil
+}
+
+// retireSavedLegacyCustody is saved-head retirement's fail-closed legacy rule.
+// Ordinary retirement only refuses a different active PID, so a checkout with
+// no owner record, or one whose liveness is unknown, passes. Here at least one
+// owner must be on record and every one must be positively the invoking
+// process or provably exited (orphaned, which includes a zombie).
+func retireSavedLegacyCustody(entry ListResult, identity AgentIdentity) (retireCustodyFence, error) {
+	if len(entry.Owners) == 0 {
+		return retireCustodyFence{}, fmt.Errorf("no owner is on record for this checkout, so neither the invoking session nor an exited owner is proven")
+	}
+	for _, owner := range entry.Owners {
+		invoking := identity.PID > 0 && owner.PID == identity.PID
+		if !invoking && owner.PIDStatus != "orphaned" {
+			return retireCustodyFence{}, fmt.Errorf("owner PID %d is %q, not the invoking session or provably exited", owner.PID, owner.PIDStatus)
+		}
 	}
 	return retireCustodyFence{mode: "legacy"}, nil
 }

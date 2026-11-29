@@ -19,8 +19,9 @@ var errSavedBoom = errors.New("injected saved failure")
 
 // savedFake is a scripted Git: hook sees every call first and may answer it.
 type savedFake struct {
-	hook  func(args []string) (string, bool, error)
-	calls [][]string
+	hook    func(args []string) (string, bool, error)
+	calls   [][]string
+	fetched string
 }
 
 func (f *savedFake) git(_ context.Context, _ string, args ...string) (string, error) {
@@ -34,6 +35,12 @@ func (f *savedFake) git(_ context.Context, _ string, args ...string) (string, er
 	case "branch":
 		return "topic", nil
 	case "rev-parse":
+		if args[len(args)-1] == "FETCH_HEAD^{commit}" {
+			if f.fetched != "" {
+				return f.fetched, nil
+			}
+			return strings.Repeat("b", 40), nil
+		}
 		return strings.Repeat("a", 40), nil
 	}
 	return "", nil
@@ -63,8 +70,13 @@ func retireSavedFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFa
 		checkCustody: func(context.Context, string, string, ListResult) (retireCustodyFence, error) {
 			return retireCustodyFence{mode: "legacy"}, nil
 		},
-		cacheDirs:    func() ([]string, error) { return []string{"node_modules"}, nil },
-		removeCaches: func(_ string, rel []string) error { recorder.caches = append(recorder.caches, rel...); return nil },
+		cacheDirs: func() ([]string, error) { return []string{"node_modules"}, nil },
+		processCaches: func(_ string, rel []string, remove bool) error {
+			if remove {
+				recorder.caches = append(recorder.caches, rel...)
+			}
+			return nil
+		},
 		readTerminal: func(string, string) (*workLogTerminalRecord, error) { return recorder.terminal, nil },
 		sealWorkLog:  func(string, string, string) error { recorder.sealed = true; return nil },
 		checkpoint:   func(context.Context, string, string, string) error { recorder.checkpt = true; return nil },
@@ -131,6 +143,7 @@ func TestSavedRetirementContainedInPinsTheExactHeadAndRecordsTheProofRef(t *test
 	options.Apply = true
 	options.ContainedIn = "stack-top"
 	fake.hook = nil
+	fake.fetched = strings.Repeat("c", 40)
 	var observed string
 	ports.remoteSHA = func(_ context.Context, _, _, ref string) (string, error) {
 		observed = ref
@@ -153,17 +166,21 @@ func TestSavedRetirementDiscardsCacheDirectoriesOnlyAfterEveryProof(t *testing.T
 	t.Parallel()
 	options, ports, fake, recorder := retireSavedFixture(t)
 	options.Apply = true
+	discarded := false
 	fake.hook = func(args []string) (string, bool, error) {
-		if args[0] == "ls-files" {
+		if args[0] == "ls-files" && !discarded {
 			return "node_modules/a.js\x00pkg/node_modules/b.js\x00.worktree.md", true, nil
 		}
 		return "", false, nil
 	}
 	sealOrder := []string{}
 	ports.saved.sealWorkLog = func(string, string, string) error { sealOrder = append(sealOrder, "seal"); return nil }
-	ports.saved.removeCaches = func(_ string, rel []string) error {
-		sealOrder = append(sealOrder, "discard")
-		recorder.caches = rel
+	ports.saved.processCaches = func(_ string, rel []string, remove bool) error {
+		if remove {
+			discarded = true
+			sealOrder = append(sealOrder, "discard")
+			recorder.caches = rel
+		}
 		return nil
 	}
 	if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil {
@@ -297,18 +314,19 @@ func TestSavedRetirementRefusesEachUnmetCondition(t *testing.T) {
 	}
 }
 
+func nth(n int, fail error) func() error {
+	calls := 0
+	return func() error {
+		calls++
+		if calls == n {
+			return fail
+		}
+		return nil
+	}
+}
+
 func TestSavedRetirementHonoursEveryBoundaryUnderTheLock(t *testing.T) {
 	t.Parallel()
-	nth := func(n int, fail error) func() error {
-		calls := 0
-		return func() error {
-			calls++
-			if calls == n {
-				return fail
-			}
-			return nil
-		}
-	}
 	cases := []struct {
 		name   string
 		change func(*RetireOptions, *retireEntryPorts, *savedFake, *savedRecorder)
@@ -360,7 +378,7 @@ func TestSavedRetirementHonoursEveryBoundaryUnderTheLock(t *testing.T) {
 		}, "custody changed while acquiring the checkout lock"},
 		{"head moved", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
 			f.hook = func(args []string) (string, bool, error) {
-				if args[0] == "rev-parse" {
+				if args[0] == "rev-parse" && args[len(args)-1] != "FETCH_HEAD^{commit}" {
 					return "moved", true, nil
 				}
 				return "", false, nil
@@ -453,16 +471,89 @@ func TestSavedRetirementHonoursEveryBoundaryUnderTheLock(t *testing.T) {
 			}
 		}, "custody changed before deletion"},
 		{"cache removal", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
-			p.saved.removeCaches = func(string, []string) error { return errSavedBoom }
+			p.saved.processCaches = func(_ string, _ []string, remove bool) error {
+				if remove {
+					return errSavedBoom
+				}
+				return nil
+			}
 		}, "discard cache directories"},
-		{"not clean after discard", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+		{"cache verification", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			p.saved.processCaches = func(string, []string, bool) error { return errSavedBoom }
+		}, "injected saved failure"},
+		{"cache verification under lock", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
+			fail := nth(2, errSavedBoom)
+			p.saved.processCaches = func(string, []string, bool) error { return fail() }
+		}, "injected saved failure"},
+		{"ignored file created after sealing", func(_ *RetireOptions, p *retireEntryPorts, f *savedFake, r *savedRecorder) {
 			f.hook = func(args []string) (string, bool, error) {
-				if args[0] == "status" {
-					return "?? left", true, nil
+				if args[0] == "ls-files" && r.sealed && args[2] != "--ignored" {
+					return ".env", true, nil
 				}
 				return "", false, nil
 			}
-		}, "not clean after discarding cache directories"},
+		}, "outside the cache directories: .env"},
+		{"proof fails after discard", func(_ *RetireOptions, p *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			discarded := false
+			p.saved.processCaches = func(_ string, _ []string, remove bool) error {
+				discarded = discarded || remove
+				return nil
+			}
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "diff" && discarded {
+					return "", true, errSavedBoom
+				}
+				return "", false, nil
+			}
+		}, "injected saved failure"},
+		{"cache reappears after discard", func(_ *RetireOptions, p *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			discarded := false
+			p.saved.processCaches = func(_ string, _ []string, remove bool) error {
+				discarded = discarded || remove
+				return nil
+			}
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "ls-files" && discarded && args[2] != "--ignored" {
+					return "node_modules/x", true, nil
+				}
+				return "", false, nil
+			}
+		}, "cache directories reappeared after they were discarded: node_modules"},
+		{"proof lost at the destructive boundary", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, r *savedRecorder) {
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) {
+				if r.sealed {
+					return "", nil
+				}
+				return strings.Repeat("b", 40), nil
+			}
+		}, "is not saved remotely"},
+		{"stash at the destructive boundary", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, r *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "stash" && r.sealed {
+					return "On topic: late", true, nil
+				}
+				return "", false, nil
+			}
+		}, "stash entry created from this worktree"},
+		{"tracked change at the destructive boundary", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, r *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "diff" && r.sealed {
+					return "late.go", true, nil
+				}
+				return "", false, nil
+			}
+		}, "the checkout has tracked changes: late.go"},
+		{"force-push between observation and fetch", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.fetched = strings.Repeat("d", 40)
+		}, "origin/topic moved while it was fetched: observed bbbbbbbbbbbb, fetched dddddddddddd"},
+		{"fetched ref unresolvable", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake, _ *savedRecorder) {
+			f.hook = func(args []string) (string, bool, error) {
+				if args[0] == "rev-parse" && args[len(args)-1] == "FETCH_HEAD^{commit}" {
+					return "", true, errSavedBoom
+				}
+				return "", false, nil
+			}
+		}, "cannot resolve the fetched origin/topic"},
 		{"local removal", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake, _ *savedRecorder) {
 			p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error {
 				return errSavedBoom
@@ -658,60 +749,134 @@ func TestRetireCacheRootFindsTheFirstCacheComponent(t *testing.T) {
 	}
 }
 
-func TestRetireRemoveCacheDirsDiscardsExactDirectoriesAndNeverFollowsLinks(t *testing.T) {
+func writeSavedFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetireCacheDirsDiscardsExactDirectoriesAndReusesNoLinks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	for _, file := range []string{"node_modules/p/f", "node_modules/p/deep/g", "pkg/dist/f", "a/b/c/dist/f"} {
+		writeSavedFile(t, filepath.Join(root, file))
+	}
 	outside := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o600); err != nil {
+	writeSavedFile(t, filepath.Join(outside, "keep"))
+	// A link inside a cache directory is unlinked as a link, never followed.
+	if err := os.Symlink(outside, filepath.Join(root, "node_modules", "p", "escape")); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"node_modules/p", "pkg/dist"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, dir, "f"), []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	roots := []string{"node_modules", "pkg/dist", "a/b/c/dist", "absent", "absent/child", "a/gone/dist"}
+	if err := retireCacheDirs(root, roots, false); err != nil {
+		t.Fatalf("verification = %v", err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "node_modules")); err != nil {
+		t.Fatalf("verification deleted: %v", err)
+	}
+	if err := retireCacheDirs(root, roots, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := retireRemoveCacheDirs(root, []string{"node_modules", "pkg/dist", "linked", "absent"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, gone := range []string{"node_modules", "pkg/dist", "linked"} {
+	for _, gone := range []string{"node_modules", "pkg/dist"} {
 		if _, err := os.Lstat(filepath.Join(root, gone)); !os.IsNotExist(err) {
 			t.Fatalf("%s remains: %v", gone, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
-		t.Fatalf("a symlinked cache directory deleted its target: %v", err)
+		t.Fatalf("a link inside a cache directory deleted its target: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(root, "pkg")); err != nil {
+		t.Fatalf("only the cache directory may go: %v", err)
+	}
+}
+
+func TestRetireCacheDirsRefusesFilesAndLinksNamedLikeCaches(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeSavedFile(t, filepath.Join(root, "coverage"))
+	writeSavedFile(t, filepath.Join(root, "pkg", "dist"))
+	if err := os.Symlink(outside, filepath.Join(root, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	for _, relative := range []string{"coverage", "pkg/dist", "node_modules"} {
+		for _, remove := range []bool{false, true} {
+			err := retireCacheDirs(root, []string{relative}, remove)
+			if err == nil || !strings.Contains(err.Error(), "untracked work and is not discarded") {
+				t.Fatalf("%s remove=%v = %v", relative, remove, err)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(root, relative)); err != nil {
+			t.Fatalf("%s was deleted: %v", relative, err)
+		}
+	}
+}
+
+func TestRetireCacheDirsRefusesASymlinkedAncestorSwappedInAfterTheProof(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeSavedFile(t, filepath.Join(root, "pkg", "node_modules", "f"))
+	writeSavedFile(t, filepath.Join(outside, "node_modules", "precious"))
+	if err := retireCacheDirs(root, []string{"pkg/node_modules"}, false); err != nil {
+		t.Fatal(err)
+	}
+	// Another process replaces the verified ancestor with a link.
+	if err := os.RemoveAll(filepath.Join(root, "pkg")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "pkg")); err != nil {
+		t.Fatal(err)
+	}
+	err := retireCacheDirs(root, []string{"pkg/node_modules"}, true)
+	if err == nil || !strings.Contains(err.Error(), "symlinked or non-directory ancestor") {
+		t.Fatalf("swapped ancestor = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "node_modules", "precious")); err != nil {
+		t.Fatalf("the outside directory was deleted: %v", err)
+	}
+}
+
+func TestRetireCacheDirsRefusesEscapesAndSurfacesFilesystemFailures(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
 	for _, bad := range []string{"..", "../escape", "/abs", "."} {
-		if err := retireRemoveCacheDirs(root, []string{bad}); err == nil || !strings.Contains(err.Error(), "outside the checkout") {
+		if err := retireCacheDirs(root, []string{bad}, true); err == nil || !strings.Contains(err.Error(), "outside the checkout") {
 			t.Fatalf("%q = %v", bad, err)
 		}
 	}
-	// An unreadable parent surfaces the Lstat failure rather than skipping.
-	blocked := filepath.Join(root, "blocked")
-	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
+	if err := retireCacheDirs(filepath.Join(root, "absent"), nil, true); err == nil {
+		t.Fatal("a missing checkout was accepted")
+	}
+	writeSavedFile(t, filepath.Join(root, "blocked"))
+	if err := retireCacheDirs(root, []string{"blocked/child"}, true); err == nil || !strings.Contains(err.Error(), "symlinked or non-directory ancestor") {
+		t.Fatalf("file ancestor = %v", err)
+	}
+	if err := retireCacheDirs(root, []string{strings.Repeat("n", 300)}, true); err == nil {
+		t.Fatal("an unreadable name was ignored")
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	locked := filepath.Join(root, "node_modules")
+	writeSavedFile(t, filepath.Join(locked, "inner", "f"))
+	if err := os.Chmod(filepath.Join(locked, "inner"), 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := retireRemoveCacheDirs(root, []string{"blocked/child"}); err == nil {
-		t.Fatal("lstat through a file was ignored")
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(locked, "inner"), 0o755) })
+	if err := retireCacheDirs(root, []string{"node_modules"}, true); err == nil {
+		t.Fatal("an undeletable entry was ignored")
 	}
-	locked := filepath.Join(root, "locked")
-	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0o500); err != nil {
+	if err := os.Chmod(locked, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
-	if os.Geteuid() != 0 {
-		if err := retireRemoveCacheDirs(root, []string{"locked/inner"}); err == nil {
-			t.Fatal("removal failure was ignored")
-		}
+	if err := retireCacheDirs(root, []string{"node_modules"}, true); err == nil {
+		t.Fatal("an unopenable cache directory was ignored")
 	}
 }
 
@@ -768,7 +933,7 @@ func TestProductionRetireSavedPortsAreWiredToTheRealBoundaries(t *testing.T) {
 	if err := ports.publishPin(context.Background(), &result); err == nil {
 		t.Fatal("pin publish against a missing repository succeeded")
 	}
-	for name, fn := range map[string]bool{"custody": ports.checkCustody != nil, "cache": ports.cacheDirs != nil, "remove": ports.removeCaches != nil,
+	for name, fn := range map[string]bool{"custody": ports.checkCustody != nil, "cache": ports.cacheDirs != nil, "remove": ports.processCaches != nil,
 		"terminal": ports.readTerminal != nil, "seal": ports.sealWorkLog != nil, "checkpoint": ports.checkpoint != nil,
 		"report": ports.writeReport != nil, "local": ports.removeLocal != nil} {
 		if !fn {
@@ -920,6 +1085,7 @@ func TestSavedRemovedResumeFinishesOnlyTheLocalBranch(t *testing.T) {
 		}
 		ports.readReport = func(string) (RetireResult, error) { return result, nil }
 		ports.validateSavedClaim = func(string, RetireResult) error { return nil }
+		ports.remote.RemoteSHA = func(context.Context, string, string, string) (string, error) { return sha, nil }
 		ports.archivePlan = func(context.Context, string, RetiredArchiveInspector) (RetiredArchivePlan, error) {
 			return RetiredArchivePlan{}, errors.New("a saved resume must not consult the archive")
 		}
@@ -1068,5 +1234,120 @@ func TestSavedRemovedClaimBindsTheReceiptToItsImmutableClaim(t *testing.T) {
 	}
 	if err := retireValidateSavedRemovedClaim(t.TempDir(), result); err == nil {
 		t.Fatal("a home with no Work Log validated a receipt")
+	}
+}
+
+func TestSavedRemovedResumeRenewsTheSaveBeforeDeletingTheLocalBranch(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("a", 40)
+	setup := func(t *testing.T) (string, RetireOptions, retireRemovedPorts, *bool) {
+		home, options, ports, result := retireRemovedFixture(t)
+		result = RetireResult{Version: 1, Task: "task", Repository: "acme/app", Branch: "topic", Preserve: "saved", SourceSHA: sha,
+			Canonical: result.Canonical, Worktree: result.Worktree, WorktreesRoot: result.WorktreesRoot,
+			RetiredRef: "retired/20261129-task-aaaaaaaaaaaa", ClaimID: "claim", EffortID: "effort", RunID: "run",
+			Phase: "worklog_sealed", SavedProofRef: "refs/heads/topic", SavedProofSHA: strings.Repeat("b", 40),
+			PinTagRef: "refs/tags/retired/20261129-task-aaaaaaaaaaaa"}
+		result.ReportPath = retireReportPath(home, result)
+		if err := os.MkdirAll(filepath.Dir(result.ReportPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(result.ReportPath, []byte("held"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		deleted := false
+		ports.readReport = func(string) (RetireResult, error) { return result, nil }
+		ports.validateSavedClaim = func(string, RetireResult) error { return nil }
+		ports.writeReport = func(RetireResult) error { return nil }
+		ports.deleteBranch = func(context.Context, *canonicalRepository, RetireResult) error { deleted = true; return nil }
+		return home, options, ports, &deleted
+	}
+	remoteAt := func(refs map[string]string) func(context.Context, string, string, string) (string, error) {
+		return func(_ context.Context, _, _, ref string) (string, error) { return refs[ref], nil }
+	}
+	pin, checkpoint, branch := "refs/tags/retired/20261129-task-aaaaaaaaaaaa", "refs/wb/checkpoints/task", "refs/heads/topic"
+	for name, tc := range map[string]struct {
+		refs    map[string]string
+		fetched string
+		want    string
+	}{
+		"pin intact":                    {map[string]string{pin: sha}, "", ""},
+		"checkpoint intact":             {map[string]string{checkpoint: sha}, "", ""},
+		"saving branch still contains":  {map[string]string{branch: sha}, "", ""},
+		"nothing left on origin":        {map[string]string{}, "", "is not saved remotely"},
+		"pin moved and branch deleted":  {map[string]string{pin: strings.Repeat("c", 40)}, "", "is not saved remotely"},
+		"saving branch force-pushed":    {map[string]string{branch: strings.Repeat("c", 40)}, strings.Repeat("c", 40), "is not contained in the freshly fetched origin/topic"},
+		"force-push between the probes": {map[string]string{branch: sha}, strings.Repeat("c", 40), "moved while it was fetched"},
+	} {
+		home, options, ports, deleted := setup(t)
+		ports.remote.RemoteSHA = remoteAt(tc.refs)
+		ports.git = func(_ context.Context, _ string, args ...string) (string, error) {
+			switch {
+			case args[0] == "merge-base" && tc.want != "":
+				return "", errSavedBoom
+			case args[0] == "rev-parse" && args[len(args)-1] == "FETCH_HEAD^{commit}" && tc.fetched != "":
+				return tc.fetched, nil
+			case args[0] == "rev-parse":
+				return sha, nil
+			}
+			return "", nil
+		}
+		_, err := retireResumeRemovedWithPorts(context.Background(), home, options, ports)
+		if tc.want == "" && (err != nil || !*deleted) || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || *deleted) {
+			t.Fatalf("%s: err=%v deleted=%v", name, err, *deleted)
+		}
+	}
+	home, options, ports, deleted := setup(t)
+	options.RemoteOwnership = nil
+	if _, err := retireResumeRemovedWithPorts(context.Background(), home, options, ports); err == nil || !strings.Contains(err.Error(), "authoritative remote owner check") || *deleted {
+		t.Fatalf("missing ownership check = %v", err)
+	}
+	options.RemoteOwnership = func(context.Context, string) error { return errSavedBoom }
+	if _, err := retireResumeRemovedWithPorts(context.Background(), home, options, ports); err == nil || !strings.Contains(err.Error(), "remote owner recheck") || *deleted {
+		t.Fatalf("failing ownership check = %v", err)
+	}
+}
+
+func TestSavedLegacyCustodyFailsClosedWithoutPositiveOwnerEvidence(t *testing.T) {
+	t.Parallel()
+	mine := AgentIdentity{PID: 4242}
+	owner := func(pid int, status string) OwnerView {
+		return OwnerView{OwnerRegistration: OwnerRegistration{PID: pid}, PIDStatus: status}
+	}
+	for name, tc := range map[string]struct {
+		owners   []OwnerView
+		identity AgentIdentity
+		want     string
+	}{
+		"invoking process":        {[]OwnerView{owner(4242, "active")}, mine, ""},
+		"orphaned owner":          {[]OwnerView{owner(7, "orphaned")}, mine, ""},
+		"invoking and orphaned":   {[]OwnerView{owner(4242, "active"), owner(7, "orphaned")}, mine, ""},
+		"no owner on record":      {nil, mine, "no owner is on record"},
+		"unknown liveness":        {[]OwnerView{owner(7, "unknown")}, mine, `owner PID 7 is "unknown"`},
+		"another active owner":    {[]OwnerView{owner(7, "active")}, mine, `owner PID 7 is "active"`},
+		"orphan beside an active": {[]OwnerView{owner(7, "orphaned"), owner(8, "active")}, mine, `owner PID 8 is "active"`},
+		"unidentified invoker":    {[]OwnerView{owner(0, "active")}, AgentIdentity{}, `owner PID 0 is "active"`},
+	} {
+		fence, err := retireSavedLegacyCustody(ListResult{Owners: tc.owners}, tc.identity)
+		if tc.want == "" && (err != nil || fence.mode != "legacy") || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s: fence=%+v err=%v", name, fence, err)
+		}
+	}
+	// Saved mode routes absent collaboration state to the fail-closed rule;
+	// the ordinary mode keeps the historical fallback.
+	ports := retireCustodyPorts{
+		resolve: func(context.Context, string, string) (worktreecollab.Checkout, error) {
+			return custodyTestCheckout(), nil
+		},
+		load: func(string, worktreecollab.Checkout) (worktreecollab.State, bool, error) {
+			return worktreecollab.State{}, false, nil
+		},
+		identity: func() AgentIdentity { return mine },
+	}
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, ports); err != nil {
+		t.Fatalf("ordinary legacy retirement changed: %v", err)
+	}
+	ports.allowExitedOwner = true
+	if _, err := retireCheckCustodyWith(context.Background(), "/p", "/h", ListResult{}, ports); err == nil || !strings.Contains(err.Error(), "no owner is on record") {
+		t.Fatalf("saved legacy retirement = %v", err)
 	}
 }

@@ -504,7 +504,7 @@ func retireResumeRemovedWithPorts(ctx context.Context, home string, options Reti
 		return RetireResult{}, err
 	}
 	if result.Preserve == worktreeretire.PreserveSaved {
-		return retireResumeSavedRemoved(ctx, home, result, ports)
+		return retireResumeSavedRemoved(ctx, home, options, result, ports)
 	}
 	if err := ports.validateClaim(home, result); err != nil {
 		return result, err

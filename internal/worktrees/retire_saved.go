@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/session"
+	unix "github.com/sneat-dev/wb/internal/unixcompat"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreepolicy"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
@@ -26,25 +27,25 @@ func savedRefusal(format string, args ...any) error {
 // retireSavedPorts are the boundaries only saved-head retirement crosses. They
 // are scoped to one call so every refusal is testable without real Git.
 type retireSavedPorts struct {
-	checkCustody retireCustodyCheck
-	cacheDirs    func() ([]string, error)
-	removeCaches func(worktree string, relatives []string) error
-	readTerminal func(home, worktree string) (*workLogTerminalRecord, error)
-	sealWorkLog  func(home, worktree, head string) error
-	checkpoint   func(ctx context.Context, worktree, task, head string) error
-	publishPin   func(context.Context, *RetireResult) error
-	writeReport  func(RetireResult) error
-	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
+	checkCustody  retireCustodyCheck
+	cacheDirs     func() ([]string, error)
+	processCaches func(worktree string, relatives []string, remove bool) error
+	readTerminal  func(home, worktree string) (*workLogTerminalRecord, error)
+	sealWorkLog   func(home, worktree, head string) error
+	checkpoint    func(ctx context.Context, worktree, task, head string) error
+	publishPin    func(context.Context, *RetireResult) error
+	writeReport   func(RetireResult) error
+	removeLocal   func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
 }
 
 func productionRetireSavedPorts() retireSavedPorts {
 	return retireSavedPorts{
-		checkCustody: retireCheckSavedCustody,
-		cacheDirs:    configuredRetireCacheDirs,
-		removeCaches: retireRemoveCacheDirs,
-		readTerminal: readRetirementTerminal,
-		sealWorkLog:  sealRetirementWorkLog,
-		checkpoint:   retirePushVerifiedCheckpoint,
+		checkCustody:  retireCheckSavedCustody,
+		cacheDirs:     configuredRetireCacheDirs,
+		processCaches: retireCacheDirs,
+		readTerminal:  readRetirementTerminal,
+		sealWorkLog:   sealRetirementWorkLog,
+		checkpoint:    retirePushVerifiedCheckpoint,
 		publishPin: func(ctx context.Context, result *RetireResult) error {
 			return worktreeretire.PublishSource(ctx, result, retireTransactionPorts())
 		},
@@ -90,33 +91,85 @@ func retirePushVerifiedCheckpointWith(ctx context.Context, worktree, task, head 
 	return nil
 }
 
-// retireRemoveCacheDirs discards exact worktree-relative cache directories. A
-// symlink is unlinked, never followed, and a path that escapes the checkout is
-// refused outright.
-func retireRemoveCacheDirs(worktree string, relatives []string) error {
+// retireCacheDirs checks (remove=false) or discards (remove=true) exact
+// worktree-relative cache directories. Every component is opened relative to a
+// descriptor of the checkout with O_NOFOLLOW|O_DIRECTORY, so a symlinked
+// ancestor is refused instead of followed, and the final entry must be a real
+// directory: a regular file or symlink that happens to be named like a cache
+// is untracked work and is refused, never deleted.
+func retireCacheDirs(worktree string, relatives []string, remove bool) error {
+	root, err := openAbsoluteDirectoryNoFollow(worktree, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	for _, relative := range relatives {
-		clean := filepath.Clean(relative)
-		if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("cache directory %q is outside the checkout", relative)
-		}
-		path := filepath.Join(worktree, clean)
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			err = os.Remove(path)
-		} else {
-			err = os.RemoveAll(path)
-		}
-		if err != nil {
+		if err := retireCacheDirAt(root, relative, remove); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func retireCacheDirAt(root *os.File, relative string, remove bool) error {
+	clean := filepath.ToSlash(filepath.Clean(relative))
+	if filepath.IsAbs(relative) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return fmt.Errorf("cache directory %q is outside the checkout", relative)
+	}
+	segments := strings.Split(clean, "/")
+	parent := root
+	for _, segment := range segments[:len(segments)-1] {
+		next, err := openDirectoryAtNoFollow(int(parent.Fd()), segment, segment, "open cache ancestor "+segment, "")
+		if parent != root {
+			_ = parent.Close()
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("cache directory %q has a symlinked or non-directory ancestor: %w", relative, err)
+		}
+		parent = next
+	}
+	if parent != root {
+		defer func() { _ = parent.Close() }()
+	}
+	name := segments[len(segments)-1]
+	var stat unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return savedRefusal("%q is a file or link named like a cache directory, so it is untracked work and is not discarded", relative)
+	}
+	if !remove {
+		return nil
+	}
+	return retireRemoveTreeAt(parent, name)
+}
+
+// retireRemoveTreeAt deletes one directory tree entry by entry through
+// descriptors, never following a link: a symlink is unlinked as a link.
+func retireRemoveTreeAt(parent *os.File, name string) error {
+	directory, err := openDirectoryAtNoFollow(int(parent.Fd()), name, name, "open cache directory "+name, "")
+	if err != nil {
+		return err
+	}
+	// A listing error leaves entries behind and the final rmdir then fails.
+	children, _ := directory.Readdirnames(-1)
+	for _, child := range children {
+		if unix.Unlinkat(int(directory.Fd()), child, 0) == nil {
+			continue
+		}
+		if err := retireRemoveTreeAt(directory, child); err != nil {
+			_ = directory.Close()
+			return err
+		}
+	}
+	_ = directory.Close()
+	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
 }
 
 // retireCheckSavedCustody is the owner condition of saved-head retirement:
@@ -284,20 +337,41 @@ func retireSavedProve(ctx context.Context, ports retireEntryPorts, options Retir
 		}
 	}
 	ref := "refs/heads/" + target
-	sha, err := ports.remoteSHA(ctx, entry.CanonicalDir, "origin", ref)
+	sha, err := retireSavedContain(ctx, ports.remoteSHA, ports.git, entry.CanonicalDir, entry.HeadSHA, ref, hint)
 	if err != nil {
-		return retireSavedProof{}, savedRefusal("head %s is not proven saved: %w", shortSHA(entry.HeadSHA), err)
-	}
-	if sha == "" {
-		return retireSavedProof{}, savedRefusal("head %s is not saved remotely: origin has no branch %s%s", shortSHA(entry.HeadSHA), target, hint)
-	}
-	if _, err := ports.git(ctx, entry.CanonicalDir, "fetch", "--no-tags", "origin", ref); err != nil {
-		return retireSavedProof{}, savedRefusal("cannot fetch origin/%s: %w", target, err)
-	}
-	if _, err := ports.git(ctx, entry.CanonicalDir, "merge-base", "--is-ancestor", entry.HeadSHA, sha); err != nil {
-		return retireSavedProof{}, savedRefusal("head %s is not contained in the freshly fetched origin/%s at %s%s", shortSHA(entry.HeadSHA), target, shortSHA(sha), hint)
+		return retireSavedProof{}, err
 	}
 	return retireSavedProof{ref: ref, sha: sha}, nil
+}
+
+// retireSavedContain observes origin's ref, fetches it, and requires the
+// commit the fetch actually wrote to equal that observation before testing
+// ancestry against it: a ref force-pushed between the two steps cannot be
+// proven by a commit that merely already exists locally.
+func retireSavedContain(ctx context.Context, remoteSHA func(context.Context, string, string, string) (string, error),
+	gitRun func(context.Context, string, ...string) (string, error), canonical, head, ref, hint string) (string, error) {
+	target := strings.TrimPrefix(ref, "refs/heads/")
+	sha, err := remoteSHA(ctx, canonical, "origin", ref)
+	if err != nil {
+		return "", savedRefusal("head %s is not proven saved: %w", shortSHA(head), err)
+	}
+	if sha == "" {
+		return "", savedRefusal("head %s is not saved remotely: origin has no branch %s%s", shortSHA(head), target, hint)
+	}
+	if _, err := gitRun(ctx, canonical, "fetch", "--no-tags", "origin", ref); err != nil {
+		return "", savedRefusal("cannot fetch origin/%s: %w", target, err)
+	}
+	fetched, err := gitRun(ctx, canonical, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	if err != nil {
+		return "", savedRefusal("cannot resolve the fetched origin/%s: %w", target, err)
+	}
+	if fetched != sha {
+		return "", savedRefusal("origin/%s moved while it was fetched: observed %s, fetched %s", target, shortSHA(sha), shortSHA(fetched))
+	}
+	if _, err := gitRun(ctx, canonical, "merge-base", "--is-ancestor", head, fetched); err != nil {
+		return "", savedRefusal("head %s is not contained in the freshly fetched origin/%s at %s%s", shortSHA(head), target, shortSHA(fetched), hint)
+	}
+	return fetched, nil
 }
 
 // retireSavedSeal satisfies the Work Log condition: the log is already sealed
@@ -385,7 +459,11 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err != nil {
 		return RetireResult{}, err
 	}
-	if _, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs); err != nil {
+	discard, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs)
+	if err != nil {
+		return RetireResult{}, err
+	}
+	if err := saved.processCaches(entry.WorktreeDir, discard, false); err != nil {
 		return RetireResult{}, err
 	}
 	result := RetireResult{Version: 1, Task: entry.Task, Repository: entry.Repository,
@@ -455,8 +533,10 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err := retireSavedCheckStash(ctx, ports.git, entry); err != nil {
 		return RetireResult{}, err
 	}
-	discard, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs)
-	if err != nil {
+	if discard, err = retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs); err != nil {
+		return RetireResult{}, err
+	}
+	if err := saved.processCaches(entry.WorktreeDir, discard, false); err != nil {
 		return RetireResult{}, err
 	}
 	result.SavedProofSHA = proof.sha
@@ -495,12 +575,26 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if !fence.same(finalFence) {
 		return result, fmt.Errorf("retirement custody changed before deletion")
 	}
-	// Cache directories are discarded only now, after every other proof held.
-	if err := saved.removeCaches(entry.WorktreeDir, discard); err != nil {
+	// The destructive boundary: prove the save again, then the full
+	// ignored-inclusive cleanliness again, and only then discard caches.
+	if _, err := retireSavedProve(ctx, ports, options, entry); err != nil {
+		return result, err
+	}
+	if err := retireSavedCheckStash(ctx, ports.git, entry); err != nil {
+		return result, err
+	}
+	if discard, err = retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs); err != nil {
+		return result, err
+	}
+	if err := saved.processCaches(entry.WorktreeDir, discard, true); err != nil {
 		return result, fmt.Errorf("discard cache directories: %w", err)
 	}
-	if status, err := ports.git(ctx, entry.WorktreeDir, "status", "--porcelain=v1"); err != nil || status != "" {
-		return result, savedRefusal("the checkout is not clean after discarding cache directories: %w", errors.Join(err, errors.New(status)))
+	remaining, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs)
+	if err != nil {
+		return result, err
+	}
+	if len(remaining) != 0 {
+		return result, savedRefusal("cache directories reappeared after they were discarded: %s", strings.Join(remaining, ", "))
 	}
 	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase); err != nil {
 		return result, err
@@ -513,7 +607,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 
 // retireResumeSavedRemoved finishes a saved retirement whose checkout is gone
 // but whose local branch may remain. It trusts only the receipt and exact refs.
-func retireResumeSavedRemoved(ctx context.Context, home string, result RetireResult, ports retireRemovedPorts) (RetireResult, error) {
+func retireResumeSavedRemoved(ctx context.Context, home string, options RetireOptions, result RetireResult, ports retireRemovedPorts) (RetireResult, error) {
 	if err := ports.validateSavedClaim(home, result); err != nil {
 		return result, err
 	}
@@ -525,6 +619,12 @@ func retireResumeSavedRemoved(ctx context.Context, home string, result RetireRes
 	defer func() { _ = task.lock.release() }()
 	if err := ports.validateTask(task); err != nil {
 		return result, err
+	}
+	if options.RemoteOwnership == nil {
+		return result, fmt.Errorf("retirement requires an authoritative remote owner check")
+	}
+	if err := options.RemoteOwnership(ctx, options.Task); err != nil {
+		return result, fmt.Errorf("retirement remote owner recheck: %w", err)
 	}
 	if _, err := ports.lstat(result.Worktree); !errors.Is(err, os.ErrNotExist) {
 		return result, fmt.Errorf("checkout path still exists or cannot be inspected: %w", err)
@@ -546,6 +646,9 @@ func retireResumeSavedRemoved(ctx context.Context, home string, result RetireRes
 	} else if exists {
 		if sha, err := ports.git(ctx, result.Canonical, "rev-parse", "refs/heads/"+result.Branch); err != nil || sha != result.SourceSHA {
 			return result, fmt.Errorf("local source branch changed: %w", err)
+		}
+		if err := retireSavedResumeProof(ctx, result, ports); err != nil {
+			return result, err
 		}
 		if err := ports.deleteBranch(ctx, canonical, result); err != nil {
 			return result, err
@@ -619,4 +722,25 @@ func retireSessionProvablyExitedWith(home, sessionID string, list func(string) (
 		}
 	}
 	return matches == 1 && gone, nil
+}
+
+// retireSavedResumeProof renews, before the local branch is deleted, one of
+// the guarantees the original retirement relied on: the pin tag at the exact
+// head, the checkpoint ref at it, or the saving branch still containing it.
+func retireSavedResumeProof(ctx context.Context, result RetireResult, ports retireRemovedPorts) error {
+	remoteSHA := ports.remote.RemoteSHA
+	refs := []string{}
+	if result.PinTagRef != "" {
+		refs = append(refs, result.PinTagRef)
+	}
+	if checkpoint, err := CheckpointRemoteRef(result.Task); err == nil {
+		refs = append(refs, checkpoint)
+	}
+	for _, ref := range refs {
+		if sha, err := remoteSHA(ctx, result.Canonical, "origin", ref); err == nil && sha == result.SourceSHA {
+			return nil
+		}
+	}
+	_, err := retireSavedContain(ctx, remoteSHA, ports.git, result.Canonical, result.SourceSHA, result.SavedProofRef, "")
+	return err
 }

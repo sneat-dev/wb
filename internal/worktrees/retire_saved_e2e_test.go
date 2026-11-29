@@ -7,9 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
 
@@ -19,6 +21,8 @@ func savedStack(t *testing.T) (*gitFixture, CreateResult, CreateResult, RetireOp
 	t.Helper()
 	f := newGitFixture(t)
 	ctx := context.Background()
+	// The checkout's recorded owner is this process, as with an agent session.
+	t.Setenv(worktreeclaims.EnvAgentPID, strconv.Itoa(os.Getpid()))
 	commit := func(c CreateResult, name string) {
 		if err := os.WriteFile(filepath.Join(c.WorktreeDir, name), []byte(name), 0o600); err != nil {
 			t.Fatal(err)
@@ -286,5 +290,147 @@ func TestE2EPreserveRetirementIgnoresAMissingRecordedBase(t *testing.T) {
 	}
 	if _, err := os.Stat(two.WorktreeDir); !os.IsNotExist(err) {
 		t.Fatalf("checkout remains: %v", err)
+	}
+}
+
+func savedForcePush(t *testing.T, f *gitFixture, branch string) {
+	t.Helper()
+	tree := gitTestOutput(t, f.canonical, "hash-object", "-t", "tree", "/dev/null")
+	rewritten := gitTestOutput(t, f.canonical, "commit-tree", tree, "-m", "unrelated")
+	gitTest(t, f.canonical, "push", "--force", "origin", rewritten+":refs/heads/"+branch)
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementNeverDeletesAFileOrLinkNamedLikeACache(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	for _, name := range []string{"coverage", "dist"} {
+		path := filepath.Join(two.WorktreeDir, name)
+		if err := os.WriteFile(path, []byte("unique unpushed notes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Retire(context.Background(), options); err == nil {
+			t.Fatalf("%s as a file was retired", name)
+		}
+		if body, err := os.ReadFile(path); err != nil || string(body) != "unique unpushed notes" {
+			t.Fatalf("%s was deleted or changed: %q %v", name, body, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementNeverFollowsASymlinkedAncestorSwappedInLate(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	outside := t.TempDir()
+	precious := filepath.Join(outside, "node_modules", "precious")
+	if err := os.MkdirAll(filepath.Dir(precious), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(precious, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(two.WorktreeDir, "pkg", "node_modules")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	options.afterPhase = func(phase string) error {
+		if phase != "worklog_sealed" {
+			return nil
+		}
+		if err := os.RemoveAll(filepath.Join(two.WorktreeDir, "pkg")); err != nil {
+			return err
+		}
+		return os.Symlink(outside, filepath.Join(two.WorktreeDir, "pkg"))
+	}
+	if _, err := Retire(context.Background(), options); err == nil {
+		t.Fatal("retired through a swapped ancestor")
+	}
+	if _, err := os.Stat(precious); err != nil {
+		t.Fatalf("the directory outside the checkout was deleted: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRechecksTheSaveAndTheIgnoredFilesAtTheDestructiveBoundary(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	exclude := strings.TrimSpace(gitTestOutput(t, two.WorktreeDir, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte(".env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(two.WorktreeDir, ".env")
+	options.afterPhase = func(phase string) error {
+		if phase == "worklog_sealed" {
+			return os.WriteFile(env, []byte("SECRET=1"), 0o600)
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "outside the cache directories: .env") {
+		t.Fatalf("late ignored file = %v", err)
+	}
+	if _, err := os.Stat(env); err != nil {
+		t.Fatalf(".env was deleted: %v", err)
+	}
+	if err := os.Remove(env); err != nil {
+		t.Fatal(err)
+	}
+	options.afterPhase = func(phase string) error {
+		if phase == "worklog_sealed" {
+			savedForcePush(t, f, two.Branch)
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "is not contained in the freshly fetched origin/") {
+		t.Fatalf("force-push after sealing = %v", err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatalf("the checkout was removed without a proof: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedResumeRefusesToDeleteTheBranchAfterTheSaveVanished(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	stop := errors.New("stopped after worktree removal")
+	options.afterPhase = func(phase string) error {
+		if phase == "worktree_removed" {
+			return stop
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); !errors.Is(err, stop) {
+		t.Fatalf("interruption = %v", err)
+	}
+	savedForcePush(t, f, two.Branch)
+	options.afterPhase = nil
+	if _, err := Retire(context.Background(), options); err == nil {
+		t.Fatal("resume deleted the only copy of the work")
+	}
+	if got := gitTestOutput(t, f.canonical, "branch", "--list", two.Branch); got == "" {
+		t.Fatal("the local branch was deleted")
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRefusesAnOwnerItCannotProve(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	t.Setenv(worktreeclaims.EnvAgentPID, strconv.Itoa(os.Getpid()+1))
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "not the invoking session or provably exited") {
+		t.Fatalf("foreign owner = %v", err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatalf("the checkout was removed: %v", err)
 	}
 }
