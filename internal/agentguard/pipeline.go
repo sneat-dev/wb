@@ -23,6 +23,11 @@ import (
 // it leans the other way is pipefail: when it cannot tell that pipefail is in
 // effect where the pipeline runs, it refuses.
 //
+// Beside the wb verbs, the policy watches the git and gh publishing verbs
+// lesson l12-never-pipe-a-command-whose-exit-code-you-are-about-to-trust was
+// recorded against: `git push`, a `git tag` that creates or deletes one, `gh
+// pr create` and `gh release create` (see watchedVerb).
+//
 // There is no escape other than making the status observable the supported
 // way: --quiet instead of the pipe, or pipefail in the shell that runs the
 // pipeline. Reading PIPESTATUS afterwards is not accepted, because a `&&` chain
@@ -193,6 +198,8 @@ func verbPathAlias(path []string) []string {
 // verbMatch is a recognised state-changing invocation.
 type verbMatch struct {
 	statefulVerb
+	// Program is the program the path belongs to: wb, git or gh.
+	Program string
 	// JSON is set when the invocation asks for --format json, so the piped
 	// consumer is most likely a parser (`| jq`) and --quiet is no help.
 	JSON bool
@@ -237,7 +244,146 @@ func statefulWBVerb(words []string) (verbMatch, bool) {
 		if verb.NeedsApply && !apply {
 			return verbMatch{}, false
 		}
-		return verbMatch{statefulVerb: verb, JSON: asJSON}, true
+		return verbMatch{statefulVerb: verb, Program: "wb", JSON: asJSON}, true
+	}
+	return verbMatch{}, false
+}
+
+// watchedVerb reports the watched verb that words (a stripped command,
+// program name first) invoke: a state-changing wb verb, or one of the git and
+// gh publishing verbs lesson
+// l12-never-pipe-a-command-whose-exit-code-you-are-about-to-trust was recorded
+// against (2026-07-25: `git push origin v0.64.1 2>&1 | tail -1 && echo
+// TAGGED_v0.64.1` reported a tag the remote had rejected).
+func watchedVerb(words []string) (verbMatch, bool) {
+	switch programName(words[0]) {
+	case "wb":
+		return statefulWBVerb(words)
+	case "git":
+		return gitPublishingVerb(words[1:])
+	case "gh":
+		return ghPublishingVerb(words)
+	}
+	return verbMatch{}, false
+}
+
+// gitPublishingVerb reports a `git push` that is not a dry run or a help
+// request, and a `git tag` that creates or deletes a tag rather than lists one.
+func gitPublishingVerb(arguments []string) (verbMatch, bool) {
+	invocation, _, printsOnly := gitCommand(arguments)
+	if printsOnly {
+		return verbMatch{}, false
+	}
+	switch invocation.Subcommand {
+	case "push":
+		if gitWriteOnlyPrints("push", invocation.Arguments) {
+			return verbMatch{}, false
+		}
+	case "tag":
+		if !gitTagChangesTags(invocation.Arguments) {
+			return verbMatch{}, false
+		}
+	default:
+		return verbMatch{}, false
+	}
+	return verbMatch{statefulVerb: statefulVerb{Path: []string{invocation.Subcommand}}, Program: "git"}, true
+}
+
+// gitTagValueFlags are the git tag options that take the next word as their
+// value when it is not attached with "=" (git tag --help, git 2.43).
+var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "--format", "--cleanup")
+
+// gitTagOptions are git tag's value-taking options, for the help check.
+var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
+
+// gitTagListFlags put git tag in list or verify mode, which changes no tag.
+var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
+
+// gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
+// deletes a tag. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
+// verify; a tag name with none of them creates one; `-d` deletes. -h or
+// --help anywhere among the options (`git tag -d --help`, `-dh`) only prints
+// help.
+func gitTagChangesTags(arguments []string) bool {
+	if gitTagOptions.has(arguments, setOf("--help"), "h") {
+		return false
+	}
+	named, listing := false, false
+	for index := 0; index < len(arguments); index++ {
+		word := arguments[index]
+		long, _, _ := strings.Cut(word, "=")
+		switch {
+		case word == "--":
+			return index+1 < len(arguments) && !listing
+		case word == "--delete":
+			return true
+		case gitTagListFlags[long]:
+			listing = true
+		case gitTagValueFlags[word]:
+			index++
+		case strings.HasPrefix(word, "--"):
+		case strings.HasPrefix(word, "-") && len(word) > 1:
+			deletes, lists, takesNext := gitTagShortCluster(word[1:])
+			if deletes {
+				return true
+			}
+			listing = listing || lists
+			if takesNext {
+				index++
+			}
+		default:
+			named = true
+		}
+	}
+	return named && !listing
+}
+
+// gitTagShortCluster reads one git tag short-option cluster: -d deletes; -l,
+// -n and -v list or verify; -m, -F and -u take the rest of the cluster as
+// their value, or the next word when they end it.
+func gitTagShortCluster(letters string) (deletes, lists, takesNext bool) {
+	for position, letter := range letters {
+		switch letter {
+		case 'd':
+			return true, lists, false
+		case 'l', 'n', 'v':
+			lists = true
+		case 'm', 'F', 'u':
+			return false, lists, position == len(letters)-1
+		}
+	}
+	return false, lists, false
+}
+
+// ghCreateOptions are the value-taking options of `gh pr create` and `gh
+// release create`, with the inherited --repo/-R (gh 2.100.0 --help).
+var ghCreateOptions = map[string]optionSpec{
+	"pr": {shortValues: "tbFBHlarmpTR", longValues: setOf("--title", "--body", "--body-file", "--base", "--head",
+		"--label", "--assignee", "--reviewer", "--milestone", "--project", "--template", "--repo", "--recover")},
+	"release": {shortValues: "nFtR", longValues: setOf("--notes", "--notes-file", "--target", "--title",
+		"--discussion-category", "--notes-start-tag", "--repo")},
+}
+
+// ghCreatePrintOnly are the options that make a create only print: help on
+// both, and the dry run only gh pr create has.
+var ghCreatePrintOnly = map[string]map[string]bool{
+	"pr":      setOf("--help", "--dry-run"),
+	"release": setOf("--help"),
+}
+
+// ghPublishingVerb reports `gh pr create` and `gh release create`, and their
+// built-in `new` aliases, found the way gh finds a subcommand (see
+// isGhPrMerge), unless a help flag or gh pr create's dry run, read as an
+// option and not as another option's value, asks only to print.
+func ghPublishingVerb(words []string) (verbMatch, bool) {
+	for _, group := range []string{"pr", "release"} {
+		if !ghRunsSubcommand(words, group, "create") && !ghRunsSubcommand(words, group, "new") {
+			continue
+		}
+		if ghCreateOptions[group].has(words[1:], ghCreatePrintOnly[group], "h") {
+			return verbMatch{}, false
+		}
+		return verbMatch{statefulVerb: statefulVerb{Path: []string{group, "create"}}, Program: "gh"}, true
 	}
 	return verbMatch{}, false
 }
@@ -348,10 +494,7 @@ func (w *pipelineWalk) segment(current segment) (result *finding, settled bool) 
 			return nil, true
 		}
 	}
-	if name != "wb" {
-		return nil, false
-	}
-	if verb, ok := statefulWBVerb(words); ok {
+	if verb, ok := watchedVerb(words); ok {
 		if statusIsMasked(current, w.open, w.pipefail) {
 			return &finding{Message: maskedPipelineRefusal(verb)}, false
 		}
@@ -436,12 +579,10 @@ func firstWatchedVerb(commands []string, depth int) (verbMatch, bool) {
 			if len(words) == 0 {
 				continue
 			}
-			name := programName(words[0])
-			if name == "wb" {
-				if verb, ok := statefulWBVerb(words); ok {
-					return verb, true
-				}
+			if verb, ok := watchedVerb(words); ok {
+				return verb, true
 			}
+			name := programName(words[0])
 			if readings, ok := shellInterpreters[name]; ok {
 				if verb, found := firstWatchedVerb(shellDashCPayloads(words, readings), depth+1); found {
 					return verb, true
@@ -588,9 +729,16 @@ func shellOwnPipefail(words []string) bool {
 // help, so it is told to capture and then parse. Any other verb is told to
 // redirect to a file.
 func maskedPipelineRefusal(verb verbMatch) string {
-	command := "wb " + strings.Join(verb.Path, " ")
+	command := verb.Program + " " + strings.Join(verb.Path, " ")
 	var message strings.Builder
 	message.WriteString("A pipe hides the exit status of `" + command + "`: a pipeline reports only its last command's status.\n")
+	if verb.Program != "wb" {
+		message.WriteString("So a rejected `" + command + "` exits 0 here and any `&&` or `;` after it keeps running (2026-07-25: `git push origin v0.64.1 2>&1 | tail -1` reported a tag the remote had rejected).\n\n")
+		message.WriteString("Fix: drop the pipe; it prints only a few lines: " + command + " ... 2>&1\n")
+		message.WriteString("Then check the effect itself, not only the exit code: `git ls-remote origin <ref>` for a push or tag, `gh pr view` or `gh release view` for a create.\n")
+		message.WriteString("Or run `set -o pipefail` earlier in the same shell (not in a `(...)`, not behind `&&`), so the status survives the pipe.\n")
+		return message.String()
+	}
 	message.WriteString("So a refusal from wb exits 0 here and any `&&` or `;` after it keeps running (2026-10-02: a refused create let a duplicate pull request open).\n\n")
 	switch {
 	case verb.JSON:

@@ -318,7 +318,7 @@ func TestBashAllowsWhatACanonicalCloneExistsToDo(t *testing.T) {
 		{"go test", "go test ./...", repositories.Canonical},
 		{"wb itself, the remedy the refusal names", "wb worktree create task sneat-co/backstage", repositories.Canonical},
 		{"wb guard", "wb worktree guard .", repositories.Canonical},
-		{"every write, inside a managed worktree", "git add -A && git commit -m x && git reset --hard", repositories.Worktree},
+		{"every write, inside a managed worktree", "cd " + repositories.Worktree + " && git add -A && git commit -m x && git reset --hard", repositories.Worktree},
 		{"every write, inside a nested worktree", "git checkout -- . && rm -rf spec", repositories.Nested},
 		{"every write, inside a foreign checkout", "git reset --hard && rm -rf .", repositories.Foreign},
 		{"a write in an unrelated directory", "rm -rf /tmp/scratch", "/tmp"},
@@ -705,8 +705,8 @@ func TestBashGhPrMergeTextIsNotACall(t *testing.T) {
 	t.Parallel()
 	repositories := newFixture(t)
 	commands := []string{
-		`git commit -m "docs: replace gh pr merge 12 with wb land"`,
-		"git commit -F - <<'EOF'\nland: stop running gh pr merge 12 by hand\nEOF",
+		`git -C "$WT" commit -m "docs: replace gh pr merge 12 with wb land"`,
+		"git -C \"$WT\" commit -F - <<'EOF'\nland: stop running gh pr merge 12 by hand\nEOF",
 		"cat > notes.md <<'EOF'\nfor n in 12 13; do gh pr merge \"$n\"; done\nEOF",
 		`grep -rn "gh pr merge" docs/`,
 		`rg 'gh pr merge' --type md`,

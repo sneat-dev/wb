@@ -318,3 +318,23 @@ func TestAgentInstallDryRunPropagatesOutputFailure(t *testing.T) {
 		t.Fatalf("dry-run output error = %v", err)
 	}
 }
+
+func TestPreToolUseHelpDescribesTheGitPublishingAndUnpinnedWritePolicies(t *testing.T) {
+	t.Parallel()
+	long := fakeCommands().newHooksAgentPreToolUseCmd().Long
+	for _, want := range []string{
+		"'git push', a 'git tag' that creates or\n    deletes a tag, and 'gh pr create'/'gh release create'",
+		"Unpinned git write (Bash)",
+		"beyond asking a git\nwrite to name its checkout",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("pre-tool-use help does not describe %q:\n%s", want, long)
+		}
+	}
+	if strings.Contains(long, "A read-only verb, a verb that ends its pipeline, and any other\n    program are allowed") {
+		t.Error("pre-tool-use help still says every program other than wb is allowed through a pipe")
+	}
+	if strings.Contains(long, "env -C") {
+		t.Error("pre-tool-use help says env -C pins a git write, which the policy does not read")
+	}
+}
