@@ -47,6 +47,21 @@ type Transaction struct {
 	RunID             string    `json:"run_id"`
 	Phase             string    `json:"phase"`
 	ReportPath        string    `json:"report_path,omitempty"`
+	// SavedProofRef and SavedProofSHA record the freshly fetched remote ref
+	// that held a saved head; PinTagRef is the tag pushed at that head.
+	SavedProofRef string `json:"saved_proof_ref,omitempty"`
+	SavedProofSHA string `json:"saved_proof_sha,omitempty"`
+	PinTagRef     string `json:"pin_tag_ref,omitempty"`
+}
+
+// PreserveSaved is the receipt mode of a saved-head retirement: the work stays
+// on its remote branch and only the local checkout goes.
+const PreserveSaved = "saved"
+
+// SavedRetiredRef names the pin of a saved-head retirement:
+// retired/<date>-<task>-<sha12>.
+func SavedRetiredRef(now time.Time, task, sha string) string {
+	return "retired/" + now.UTC().Format("20060102") + "-" + task + "-" + worktreebranches.ShortSHA(sha)
 }
 
 func ArchiveRef(result Transaction) string {
@@ -62,7 +77,7 @@ func PreserveMode(result Transaction) string {
 }
 
 func SourceRef(result Transaction) string {
-	if PreserveMode(result) == "tag" {
+	if PreserveMode(result) == "tag" || PreserveMode(result) == PreserveSaved {
 		return "refs/tags/" + result.RetiredRef
 	}
 	return "refs/heads/" + result.RetiredRef
@@ -153,8 +168,14 @@ func readReportSnapshotWithOps(path string, ops reportReadOps) (ReportSnapshot, 
 }
 
 func validateReport(result *Transaction) error {
-	if result.Version != 1 || !worktreeproof.IsGitObjectID(result.SourceSHA) || (result.Preserve != "" && result.Preserve != "branch" && result.Preserve != "tag") {
+	if result.Version != 1 || !worktreeproof.IsGitObjectID(result.SourceSHA) || (result.Preserve != "" && result.Preserve != "branch" && result.Preserve != "tag" && result.Preserve != PreserveSaved) {
 		return fmt.Errorf("invalid retirement receipt")
+	}
+	if result.Preserve == PreserveSaved {
+		if result.ArchiveRef != "" || !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
+			return fmt.Errorf("invalid saved retirement receipt")
+		}
+		return nil
 	}
 	if result.DeleteIntentSHA != "" && (result.DeleteIntentSHA != result.OriginalRemoteSHA || !worktreeproof.IsGitObjectID(result.DeleteIntentSHA)) {
 		return fmt.Errorf("invalid retirement original-ref deletion intent")

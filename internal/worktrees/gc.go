@@ -394,6 +394,7 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 		entry.Class = GCClassOpenPR
 		entry.Reason = "pull request is still open: " + result.OpenPullRequest.URL
 		entry.SanctionedCommand = "wb worktree merge " + result.Task + " --route auto"
+		savedRemoteHint(&entry, result)
 	case result.SupersessionRejection != "":
 		entry.Class = GCClassUnmerged
 		entry.Reason = "trusted supersession receipt refused: " + result.SupersessionRejection
@@ -451,6 +452,7 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 		}
 		entry.Reason += targetRefusalDetail(result)
 		entry.SanctionedCommand = "wb worktree merge " + result.Task + " --route auto"
+		savedRemoteHint(&entry, result)
 	}
 	if options.OlderThan > 0 && entry.Eligible && result.MergedPullRequest != nil &&
 		result.MergedPullRequest.Merged != nil &&
@@ -464,6 +466,19 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 	}
 	entry.Evidence = gcEvidence(result)
 	return entry
+}
+
+// savedRemoteHint reports a checkout whose exact head already sits on its own
+// origin branch as retirable locally, and names the exact command. The class is
+// unchanged and the row stays kept: wb clean never applies it, because the
+// owner, stash and Work Log conditions are proved by the command itself.
+func savedRemoteHint(entry *GCEntry, result ListResult) {
+	if result.RemoteHeadSHA == "" || result.RemoteHeadSHA != result.HeadSHA {
+		return
+	}
+	command := "wb worktree retire " + result.Task + " --filter " + result.Repository + " --saved --apply"
+	entry.Reason += "; its head is saved on origin/" + result.Branch + ", so only the local checkout needs retiring"
+	entry.SanctionedCommand = command
 }
 
 // renamedBranchWarning records a live branch that no longer matches the name

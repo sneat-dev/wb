@@ -44,3 +44,37 @@ func TestTransactionReportReadPreservesNoFollowAndReadFailures(t *testing.T) {
 		t.Fatal("symlinked report was followed")
 	}
 }
+
+func TestSavedReceiptRoundTripsAndRefusesAnArchiveOrAMissingProof(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("b", 40)
+	got := SavedRetiredRef(time.Date(2026, 11, 29, 23, 30, 0, 0, time.FixedZone("x", -3600)), "stack-top", sha)
+	if want := "retired/20261130-stack-top-bbbbbbbbbbbb"; got != want {
+		t.Fatalf("SavedRetiredRef = %q, want %q", got, want)
+	}
+	if SourceRef(Transaction{Preserve: PreserveSaved, RetiredRef: got}) != "refs/tags/"+got {
+		t.Fatal("a saved pin must publish as a tag")
+	}
+	for name, tc := range map[string]struct {
+		mutate func(*Transaction)
+		want   string
+	}{
+		"valid":        {func(*Transaction) {}, ""},
+		"archive":      {func(r *Transaction) { r.ArchiveRef = "retired/app/x" }, "invalid saved retirement receipt"},
+		"proof ref":    {func(r *Transaction) { r.SavedProofRef = "refs/tags/top" }, "invalid saved retirement receipt"},
+		"proof sha":    {func(r *Transaction) { r.SavedProofSHA = "nope" }, "invalid saved retirement receipt"},
+		"missing both": {func(r *Transaction) { r.SavedProofRef, r.SavedProofSHA = "", "" }, "invalid saved retirement receipt"},
+	} {
+		result := Transaction{Version: 1, Task: "stack-top", Repository: "acme/app", Branch: "lane", Preserve: PreserveSaved, SourceSHA: sha,
+			Phase: "complete", SavedProofRef: "refs/heads/top", SavedProofSHA: strings.Repeat("c", 40)}
+		tc.mutate(&result)
+		result.ReportPath = ReportPath(t.TempDir(), result)
+		if err := WriteReport(result); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ReadReport(result.ReportPath)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

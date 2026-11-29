@@ -48,6 +48,10 @@ type ListOptions struct {
 	// is the target every candidate's head is judged against, and the recorded
 	// base is only reported. See CleanupOptions.ExplicitBase.
 	ExplicitBase bool
+	// SkipBaseContainment leaves the base-containment question unasked, so a
+	// pruned or renamed base does not hide a checkout. Only a saved retirement
+	// sets it: it proves the head against the remote branch instead.
+	SkipBaseContainment bool
 	// Filter narrows the inventory to candidates whose owner/repository slug
 	// (or, for a candidate that cannot be identified that cleanly, whatever
 	// raw path-derived identity is available) contains this case-insensitive
@@ -1228,6 +1232,7 @@ func newListInventoryOp(ctx context.Context, options ListOptions) (*listInventor
 		now:                lw.options.Now,
 		mergeReceiptProofs: lw.options.MergeReceiptProofs,
 		explicitBase:       lw.options.ExplicitBase,
+		skipBase:           lw.options.SkipBaseContainment,
 	}
 	return lw, nil
 }
@@ -3830,6 +3835,8 @@ type inspectPolicy struct {
 	// explicitBase makes the caller's base the judged target instead of the
 	// fallback for a candidate without a recorded one.
 	explicitBase bool
+	// skipBase mirrors ListOptions.SkipBaseContainment.
+	skipBase bool
 }
 
 func (policy inspectPolicy) clock() time.Time {
@@ -4011,7 +4018,7 @@ func (i *lifecycleInspection) inspectState() error {
 	// do not fail early by asking Git for the deleted tracking ref. Offline
 	// inspection has no PR evidence to widen the target, so it remains strict.
 	locallyMerged := false
-	if !i.withGitHub {
+	if !i.withGitHub && !i.policy.skipBase {
 		// A recorded base whose remote-tracking ref was pruned (the integration
 		// branch landed and origin deleted it) has nothing to compare against,
 		// and Git answers a missing ref with a fatal error. That is a fact about

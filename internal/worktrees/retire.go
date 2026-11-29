@@ -35,8 +35,13 @@ type RetireOptions struct {
 	Inspect          RetiredArchiveInspector
 	ArchiveRemote    string
 	OpenPullRequests func(context.Context, string, string, string) (bool, error)
-	RemoteOwnership  func(context.Context, string) error
-	afterPhase       func(string) error // deterministic interruption point for integration tests
+	// Saved retires only the local checkout of work saved on origin; the
+	// remote branch and its pull requests stay. ContainedIn names the remote
+	// branch that holds the head and also pins it under refs/tags/retired/.
+	Saved           bool
+	ContainedIn     string
+	RemoteOwnership func(context.Context, string) error
+	afterPhase      func(string) error // deterministic interruption point for integration tests
 }
 
 // RetireResult is the public durable retirement receipt. Its JSON shape is
@@ -63,6 +68,7 @@ type retireEntryPorts struct {
 	validateHeld  func(*cleanupWorktreeHandle) error
 	ownerViews    func(string) ([]OwnerView, error)
 	git           func(context.Context, string, ...string) (string, error)
+	saved         retireSavedPorts
 }
 
 func productionRetireEntryPorts() retireEntryPorts {
@@ -74,6 +80,7 @@ func productionRetireEntryPorts() retireEntryPorts {
 		acquireTask:  acquireCleanupTaskAtOrCreate,
 		validateTask: (*cleanupTaskHandle).validate, openWorktree: openCleanupWorktree,
 		validateHeld: (*cleanupWorktreeHandle).validate, ownerViews: ownerViews, git: git,
+		saved: productionRetireSavedPorts(),
 	}
 }
 
@@ -86,6 +93,9 @@ func retireWithEntryPorts(ctx context.Context, options RetireOptions, ports reti
 	options, err = normalizeRetireOptions(options)
 	if err != nil {
 		return RetireResult{}, err
+	}
+	if options.Saved {
+		return retireSaved(ctx, options, ports)
 	}
 	root, err := ports.absoluteRoot(options.ProjectsRoot)
 	if err != nil {
@@ -268,6 +278,15 @@ func corroborateRetireResumeReceipt(prior, planned RetireResult, preserve, remot
 func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.ContainedIn != "" && !options.Saved {
+		return RetireOptions{}, fmt.Errorf("--contained-in needs --saved")
+	}
+	if options.Preserve == worktreeretire.PreserveSaved {
+		return RetireOptions{}, fmt.Errorf("--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely")
+	}
+	if options.Saved && options.Preserve != "" {
+		return RetireOptions{}, fmt.Errorf("--saved keeps the remote branch and cannot be combined with --preserve, which replaces it")
 	}
 	if options.Preserve == "" {
 		options.Preserve = "branch"
