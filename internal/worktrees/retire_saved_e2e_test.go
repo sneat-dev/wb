@@ -586,3 +586,126 @@ func TestE2ERetireRefusesAnExternalPreserveSaved(t *testing.T) {
 		t.Fatalf("the checkout was touched: %v", err)
 	}
 }
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementProvesTheQuarantinedCheckoutAfterTheFinalProof(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	savedExclude(t, two.WorktreeDir, ".env")
+	env := filepath.Join(two.WorktreeDir, ".env")
+	// A writer creates an ignored file after the last proof, before the move.
+	options.afterPhase = func(phase string) error {
+		if phase == "quarantine_ready" {
+			return os.WriteFile(env, []byte("SECRET=1"), 0o600)
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "outside the cache directories: .env") {
+		t.Fatalf("late ignored file after the final proof = %v", err)
+	}
+	if body, err := os.ReadFile(env); err != nil || string(body) != "SECRET=1" {
+		t.Fatalf(".env did not survive at the checkout path: %q %v", body, err)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(filepath.Dir(two.WorktreeDir), ".wb-retiring-*")); len(entries) != 0 {
+		t.Fatalf("a refused retirement left a quarantine behind: %v", entries)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRefusesAnImpostorSwappedInAfterTheFinalProof(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	moved := two.WorktreeDir + ".original"
+	options.afterPhase = func(phase string) error {
+		if phase != "quarantine_ready" {
+			return nil
+		}
+		if err := os.Rename(two.WorktreeDir, moved); err != nil {
+			return err
+		}
+		if err := os.Mkdir(two.WorktreeDir, 0o755); err != nil {
+			return err
+		}
+		gitFile, err := os.ReadFile(filepath.Join(moved, ".git"))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(two.WorktreeDir, ".git"), gitFile, 0o600); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(two.WorktreeDir, "unsaved.txt"), []byte("impostor work"), 0o600)
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "changed after inspection") {
+		t.Fatalf("impostor = %v", err)
+	}
+	for _, path := range []string{filepath.Join(two.WorktreeDir, "unsaved.txt"), filepath.Join(moved, "two.txt")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s did not survive: %v", path, err)
+		}
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRefusesIndexEntriesThatHideChanges(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	edited := filepath.Join(two.WorktreeDir, "two.txt")
+	gitTest(t, two.WorktreeDir, "update-index", "--assume-unchanged", "two.txt")
+	if err := os.WriteFile(edited, []byte("unsaved edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "the index hides changes (assume-unchanged or skip-worktree) for: two.txt") {
+		t.Fatalf("assume-unchanged = %v", err)
+	}
+	if body, err := os.ReadFile(edited); err != nil || string(body) != "unsaved edit" {
+		t.Fatalf("the edit did not survive: %q %v", body, err)
+	}
+	gitTest(t, two.WorktreeDir, "update-index", "--no-assume-unchanged", "two.txt")
+	gitTest(t, two.WorktreeDir, "update-index", "--skip-worktree", "two.txt")
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "two.txt") {
+		t.Fatalf("skip-worktree = %v", err)
+	}
+	if _, err := os.Stat(edited); err != nil {
+		t.Fatalf("the file did not survive: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementPreservesTheLocalWorkLogBeforeRemoval(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	if _, err := LogInit(context.Background(), LogInitOptions{ProjectsRoot: f.projectsRoot, Worktree: two.WorktreeDir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LogSteer(context.Background(), LogSteerOptions{ProjectsRoot: f.projectsRoot, Worktree: two.WorktreeDir,
+		Body: []byte("a unique steered prompt"), Source: PromptSourceAgent}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Retire(context.Background(), options)
+	if err != nil || result.Phase != "complete" || result.LocalLogDir == "" || len(result.LocalLogDigest) != 64 {
+		t.Fatalf("retire = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("checkout remains: %v", err)
+	}
+	var prompt, journal bool
+	err = filepath.WalkDir(result.LocalLogDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		body, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		prompt = prompt || strings.Contains(string(body), "a unique steered prompt")
+		journal = journal || strings.Contains(string(body), "steer")
+		return nil
+	})
+	if err != nil || !prompt || !journal {
+		t.Fatalf("recovered prompt=%v journal=%v err=%v", prompt, journal, err)
+	}
+	receipt, err := worktreeretire.ReadReport(result.ReportPath)
+	if err != nil || receipt.LocalLogDigest != result.LocalLogDigest || receipt.LocalLogDir != result.LocalLogDir {
+		t.Fatalf("receipt = %+v, %v", receipt, err)
+	}
+}

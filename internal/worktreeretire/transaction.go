@@ -58,6 +58,12 @@ type Transaction struct {
 	// retirement: a terminal sealed at the head, or the checkpoint ref pushed
 	// at it. A resume validates that same alternative.
 	SavedLogProof string `json:"saved_log_proof,omitempty"`
+	// LocalLogDir and LocalLogDigest bind the copy of the checkout's
+	// .wb/local (journal, prompts, outbox) taken before the checkout was
+	// removed: the private directory holding it and the SHA-256 over its
+	// sorted "path digest" lines.
+	LocalLogDir    string `json:"local_log_dir,omitempty"`
+	LocalLogDigest string `json:"local_log_digest,omitempty"`
 }
 
 // PreserveSaved is the receipt mode of a saved-head retirement: the work stays
@@ -216,6 +222,9 @@ func validateSavedReport(result *Transaction) error {
 	}
 	if !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
 		return fmt.Errorf("saved retirement receipt does not record the ref that proved the save")
+	}
+	if (result.LocalLogDir == "") != (result.LocalLogDigest == "") {
+		return fmt.Errorf("saved retirement receipt must name both the local Work Log copy and its digest")
 	}
 	switch result.SavedLogProof {
 	case SavedLogTerminal, SavedLogCheckpoint:

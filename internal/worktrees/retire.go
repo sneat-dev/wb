@@ -856,9 +856,6 @@ type retireLocalRemovalPorts struct {
 	removeWorktree func(context.Context, *canonicalRepository, *cleanupWorktreeHandle, string) error
 	deleteBranch   func(context.Context, *canonicalRepository, RetireResult) error
 	removeParent   func(*cleanupWorktreeHandle) error
-	// branchHeld refuses while any registered checkout still uses the
-	// branch. Saved retirement asks it right before deleting the branch.
-	branchHeld func(context.Context, string, string) error
 }
 
 func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
@@ -876,9 +873,6 @@ func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
 			return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", "update-ref", "-d", "refs/heads/"+result.Branch, result.SourceSHA)
 		},
 		removeParent: func(worktree *cleanupWorktreeHandle) error { return worktree.removeEmptyParent(nil, nil) },
-		branchHeld: func(ctx context.Context, canonical, branch string) error {
-			return retireBranchNotCheckedOut(ctx, git, canonical, branch)
-		},
 	}
 }
 
@@ -927,11 +921,6 @@ func retireRemoveLocalWithPorts(ctx context.Context, task *cleanupTaskHandle, en
 	}
 	if afterPhase != nil {
 		if err := afterPhase("worktree_removed"); err != nil {
-			return err
-		}
-	}
-	if result.Preserve == worktreeretire.PreserveSaved {
-		if err := ports.branchHeld(ctx, result.Canonical, result.Branch); err != nil {
 			return err
 		}
 	}

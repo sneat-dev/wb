@@ -95,3 +95,20 @@ func TestRetirePreserveSavedPointsToTheSavedFlag(t *testing.T) {
 		t.Fatalf("err=%v called=%v", err, called)
 	}
 }
+
+func TestRetireTerminalLockRecoveryRefusesSavedModes(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	called := false
+	deps := savedRetireDeps(func(context.Context, worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		called = true
+		return worktrees.RetireResult{}, nil
+	})
+	for _, extra := range [][]string{{"--saved"}, {"--contained-in", "top"}} {
+		args := append([]string{"lane", "--recover-terminal-lock", "--merge-receipt", "receipt.json", "--apply"}, extra...)
+		err := retirementExecute(NewRetire(retirementRuntime(&root), deps), args, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--recover-terminal-lock requires one operation task") || called {
+			t.Fatalf("%v: err=%v called=%v", extra, err, called)
+		}
+	}
+}

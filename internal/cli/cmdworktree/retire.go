@@ -253,7 +253,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				return err
 			}
 			if recoverTerminalLock {
-				if len(args) != 1 || mergeReceipt == "" || resumeInterrupted || recoverStages || preserve != "" || deleteRemote || repository != "" || absorbedBy != "" || supersededBy != "" {
+				if len(args) != 1 || mergeReceipt == "" || resumeInterrupted || recoverStages || preserve != "" || saved || containedIn != "" || deleteRemote || repository != "" || absorbedBy != "" || supersededBy != "" {
 					return fmt.Errorf("--recover-terminal-lock requires one operation task and --merge-receipt, without other retirement modes")
 				}
 				outcome, err := deps.RecoverTerminalLock(command.Context(), worktrees.TerminalLockRecoveryOptions{

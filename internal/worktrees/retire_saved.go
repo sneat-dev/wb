@@ -2,13 +2,17 @@ package worktrees
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/session"
@@ -16,6 +20,7 @@ import (
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreepolicy"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
+	"github.com/sneat-dev/wb/internal/worktreesecure"
 )
 
 // savedRefusalPrefix starts every saved-head retirement refusal; the rest of
@@ -38,7 +43,16 @@ type retireSavedPorts struct {
 	checkpoint   func(ctx context.Context, worktree, task, head string) error
 	publishPin   func(context.Context, *RetireResult) error
 	writeReport  func(RetireResult) error
-	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
+	// quarantine renames the held checkout to a WB-owned name beside it and
+	// returns that name; restore moves it back; captureLocal copies its
+	// .wb/local into the receipt's private directory; discard deletes the
+	// quarantined tree and prunes its registration; finish removes the
+	// parent and local branch.
+	quarantine   func(held *cleanupWorktreeHandle) (string, error)
+	restore      func(held *cleanupWorktreeHandle, name string) error
+	captureLocal func(source, destination string) (string, error)
+	discard      func(ctx context.Context, held *cleanupWorktreeHandle, name, canonical string) error
+	finish       func(ctx context.Context, held *cleanupWorktreeHandle, result *RetireResult, afterPhase func(string) error) error
 }
 
 func productionRetireSavedPorts() retireSavedPorts {
@@ -53,8 +67,12 @@ func productionRetireSavedPorts() retireSavedPorts {
 		publishPin: func(ctx context.Context, result *RetireResult) error {
 			return worktreeretire.PublishSource(ctx, result, retireTransactionPorts())
 		},
-		writeReport: writeRetireReport,
-		removeLocal: retireRemoveLocal,
+		writeReport:  writeRetireReport,
+		quarantine:   retireQuarantineCheckout,
+		restore:      retireRestoreCheckout,
+		captureLocal: retireCaptureLocalLog,
+		discard:      retireDiscardQuarantined,
+		finish:       retireSavedFinishLocal,
 	}
 }
 
@@ -210,6 +228,21 @@ func retireSavedCleanProof(ctx context.Context, list func(context.Context, strin
 	if names := retireSavedPathList(tracked); names != "" {
 		return nil, savedRefusal("the checkout has tracked changes: %s", names)
 	}
+	flags, err := list(ctx, worktree, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, savedRefusal("cannot inspect index flags: %w", err)
+	}
+	var hidden []string
+	for _, record := range strings.Split(flags, "\x00") {
+		// "<tag> <path>": a lowercase tag is assume-unchanged, S is
+		// skip-worktree. Both make Git trust the index over the file.
+		if len(record) > 2 && (record[0] == 'S' || record[0] >= 'a' && record[0] <= 'z') {
+			hidden = append(hidden, record[2:])
+		}
+	}
+	if len(hidden) != 0 {
+		return nil, savedRefusal("the index hides changes (assume-unchanged or skip-worktree) for: %s", strings.Join(hidden, ", "))
+	}
 	roots := map[string]bool{}
 	var blocking []string
 	// place files one path as known WB metadata, an ignored path inside a
@@ -270,6 +303,29 @@ func retireSavedCleanProof(ctx context.Context, list func(context.Context, strin
 		}
 	}
 	return sorted, nil
+}
+
+// retireSavedProveQuarantined proves the quarantined checkout again, ignored
+// files included, and copies its local Work Log into the receipt's private
+// directory. Nothing can have been written to it by path since the rename.
+func retireSavedProveQuarantined(ctx context.Context, ports retireEntryPorts, entry ListResult, quarantined string, cacheDirs []string, result *RetireResult) error {
+	if head, err := ports.git(ctx, quarantined, "rev-parse", "HEAD"); err != nil || head != entry.HeadSHA {
+		return savedRefusal("the quarantined checkout is not at %s: %w", shortSHA(entry.HeadSHA), errors.Join(err, fmt.Errorf("HEAD is %q", head)))
+	}
+	if err := retireSavedProveClean(ctx, ports.saved, quarantined, cacheDirs); err != nil {
+		return err
+	}
+	destination := strings.TrimSuffix(result.ReportPath, ".json") + ".local"
+	// A copy left by an earlier refused attempt is ours to replace.
+	_ = os.RemoveAll(destination)
+	digest, err := ports.saved.captureLocal(filepath.Join(quarantined, ".wb", "local"), destination)
+	if err != nil {
+		return savedRefusal("cannot preserve the local Work Log: %w", err)
+	}
+	if digest != "" {
+		result.LocalLogDir, result.LocalLogDigest = destination, digest
+	}
+	return ports.saved.writeReport(*result)
 }
 
 // retireSavedProveClean runs the clean proof and requires every cache root it
@@ -580,7 +636,30 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err := retireSavedProveClean(ctx, saved, entry.WorktreeDir, cacheDirs); err != nil {
 		return result, err
 	}
-	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase); err != nil {
+	// Close the window between the proofs above and the deletion: after the
+	// last proof, move the held checkout out of its path so nothing can be
+	// created in it by name, prove it again where it now stands, and only
+	// then delete it. Unproven content is never deleted.
+	if options.afterPhase != nil {
+		if err := options.afterPhase("quarantine_ready"); err != nil {
+			return result, err
+		}
+	}
+	name, err := saved.quarantine(held)
+	if err != nil {
+		return result, err
+	}
+	quarantined := filepath.Join(held.parentPath, name)
+	if err := retireSavedProveQuarantined(ctx, ports, entry, quarantined, cacheDirs, &result); err != nil {
+		if restoreErr := saved.restore(held, name); restoreErr != nil {
+			return result, fmt.Errorf("%w; the checkout is left in quarantine at %s (restore failed: %v)", err, quarantined, restoreErr)
+		}
+		return result, err
+	}
+	if err := saved.discard(ctx, held, name, entry.CanonicalDir); err != nil {
+		return result, fmt.Errorf("discard the proven checkout in quarantine at %s: %w", quarantined, err)
+	}
+	if err := saved.finish(ctx, held, &result, options.afterPhase); err != nil {
 		return result, err
 	}
 	if err := saved.writeReport(result); err != nil {
@@ -743,4 +822,112 @@ func retireSavedResumeProof(ctx context.Context, result RetireResult, ports reti
 	}
 	_, err := retireSavedContain(ctx, remoteSHA, ports.git, result.Canonical, result.SourceSHA, result.SavedProofRef, "")
 	return err
+}
+
+// retireQuarantineCheckout renames the held checkout beside itself under a
+// WB-owned name. The move is no-replace, and it refuses unless the entry is
+// still the very directory held (same device and inode) before and after.
+func retireQuarantineCheckout(held *cleanupWorktreeHandle) (string, error) {
+	leaf := filepath.Base(held.worktreePath)
+	name := ".wb-retiring-" + leaf + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	moved, err := worktreesecure.MoveExpectedDirectoryNoReplace(held.parent, leaf, held.parent, name, held.worktree, renameNoReplace, nil)
+	if moved != nil {
+		_ = moved.Close()
+	}
+	if err != nil {
+		return "", fmt.Errorf("quarantine the checkout: %w", err)
+	}
+	return name, nil
+}
+
+// retireRestoreCheckout moves a quarantined checkout back to its own path.
+func retireRestoreCheckout(held *cleanupWorktreeHandle, name string) error {
+	return renameNoReplace(int(held.parent.Fd()), name, int(held.parent.Fd()), filepath.Base(held.worktreePath))
+}
+
+// retireCaptureLocalLog copies a checkout's .wb/local into destination and
+// returns the SHA-256 over its sorted "path digest" lines. A checkout without
+// one has nothing to preserve: the digest is empty.
+func retireCaptureLocalLog(source, destination string) (string, error) {
+	hashes := map[string]string{}
+	err := worktreeretire.CaptureTree(source, destination, func(string) bool { return true }, hashes, "local")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	paths := make([]string, 0, len(hashes))
+	for path := range hashes {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	digest := sha256.New()
+	for _, path := range paths {
+		_, _ = fmt.Fprintf(digest, "%s %s\n", path, hashes[path])
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// retireDiscardQuarantined deletes the proven quarantined tree without
+// following links and prunes the checkout's now-dangling registration.
+func retireDiscardQuarantined(ctx context.Context, held *cleanupWorktreeHandle, name, canonical string) error {
+	if err := retireRemoveTreeAt(held.parent, name); err != nil {
+		return err
+	}
+	_, err := git(ctx, canonical, "worktree", "prune")
+	return err
+}
+
+// retireRemoveTreeAt deletes one directory tree entry by entry through
+// descriptors, never following a link: a symlink is unlinked as a link.
+func retireRemoveTreeAt(parent *os.File, name string) error {
+	directory, err := openDirectoryAtNoFollow(int(parent.Fd()), name, name, "open directory "+name, "")
+	if err != nil {
+		return err
+	}
+	// A listing error leaves entries behind and the final rmdir then fails.
+	children, _ := directory.Readdirnames(-1)
+	for _, child := range children {
+		if unix.Unlinkat(int(directory.Fd()), child, 0) == nil {
+			continue
+		}
+		if err := retireRemoveTreeAt(directory, child); err != nil {
+			_ = directory.Close()
+			return err
+		}
+	}
+	_ = directory.Close()
+	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+}
+
+// retireSavedFinishLocal completes a saved retirement once the checkout is
+// gone: the branch is deleted only if no registered checkout holds it.
+func retireSavedFinishLocal(ctx context.Context, held *cleanupWorktreeHandle, result *RetireResult, afterPhase func(string) error) error {
+	return retireSavedFinishLocalWith(ctx, held, result, afterPhase, productionRetireLocalRemovalPorts(), git)
+}
+
+func retireSavedFinishLocalWith(ctx context.Context, held *cleanupWorktreeHandle, result *RetireResult, afterPhase func(string) error,
+	ports retireLocalRemovalPorts, gitRun func(context.Context, string, ...string) (string, error)) error {
+	canonical, err := ports.openCanonical(result.Canonical)
+	if err != nil {
+		return err
+	}
+	defer canonical.close()
+	if afterPhase != nil {
+		if err := afterPhase("worktree_removed"); err != nil {
+			return err
+		}
+	}
+	if err := retireBranchNotCheckedOut(ctx, gitRun, result.Canonical, result.Branch); err != nil {
+		return err
+	}
+	if err := ports.deleteBranch(ctx, canonical, *result); err != nil {
+		return err
+	}
+	if err := ports.removeParent(held); err != nil {
+		return err
+	}
+	result.Phase = "complete"
+	return nil
 }

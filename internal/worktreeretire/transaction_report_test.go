@@ -98,6 +98,8 @@ func TestSavedReceiptRefusesEveryInconsistency(t *testing.T) {
 		{"delete intent", func(r *Transaction) { r.DeleteIntentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
 		{"commit intent", func(r *Transaction) { r.IntentParentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
 		{"log proof missing once sealed", func(r *Transaction) { r.SavedLogProof = "" }, "does not record its Work Log proof"},
+		{"local log digest without a directory", func(r *Transaction) { r.LocalLogDigest = strings.Repeat("a", 64) }, "must name both the local Work Log copy and its digest"},
+		{"local log directory without a digest", func(r *Transaction) { r.LocalLogDir = "/private/copy" }, "must name both the local Work Log copy and its digest"},
 		{"log proof unknown", func(r *Transaction) { r.SavedLogProof = "guess" }, "unknown Work Log proof"},
 		{"proof ref", func(r *Transaction) { r.SavedProofRef = "" }, "does not record the ref that proved the save"},
 		{"proof not a branch", func(r *Transaction) { r.SavedProofRef = "refs/tags/top" }, "does not record the ref that proved the save"},
