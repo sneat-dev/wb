@@ -237,7 +237,7 @@ func TestE2ESavedRetirementDoesNotNeedTheBaseBranch(t *testing.T) {
 
 // It runs real git, so it belongs to the e2e tier (internal/runner refuses a
 // real process in a strict unit-tier run).
-func TestRetireGitRawKeepsLeadingWhitespaceAndLiteralPathspecs(t *testing.T) {
+func TestE2ERetireGitRawKeepsLeadingWhitespaceAndLiteralPathspecs(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	if _, err := retireGitRaw(context.Background(), root, "init", "-q"); err != nil {
