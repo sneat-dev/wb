@@ -181,7 +181,7 @@ func TestSavedRetirementRefusesEachUnmetCondition(t *testing.T) {
 		{"stash on this branch by name", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake) { on("stash", "On topic: mine", nil)(f) }, "a stash entry was created"},
 		{"stash list fails", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake) { on("stash", "", errSavedBoom)(f) }, "cannot list stash entries"},
 		{"branch held by another worktree", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake) {
-			on("worktree", "worktree /elsewhere\nHEAD a\nbranch refs/heads/topic\n", nil)(f)
+			on("worktree", "worktree /elsewhere\x00HEAD a\x00branch refs/heads/topic\x00\x00", nil)(f)
 		}, "branch topic is also checked out at /elsewhere"},
 		{"worktree list fails", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake) { on("worktree", "", errSavedBoom)(f) }, "cannot list worktrees"},
 		{"tracked change", func(_ *RetireOptions, _ *retireEntryPorts, f *savedFake) { on("diff", "a.go\x00b.go\x00", nil)(f) }, "tracked changes: a.go, b.go"},
@@ -399,5 +399,22 @@ func TestCleanNamesTheSavedRetirementCommandWhenTheHeadIsOnOrigin(t *testing.T) 
 		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); strings.Contains(got.SanctionedCommand, "--saved") {
 			t.Fatalf("%s: offered %q", name, got.SanctionedCommand)
 		}
+	}
+}
+
+func TestSavedRetirementReadsCheckoutPathsWithNewlinesFromNULOutput(t *testing.T) {
+	t.Parallel()
+	options, ports, fake, rec := retireSavedFixture(t)
+	outcome, _ := ports.inventory(context.Background(), ListOptions{})
+	outcome.Results[0].WorktreeDir += "\nsecond-line"
+	ports.inventory = func(context.Context, ListOptions) (ListOutcome, error) { return outcome, nil }
+	fake.hook = func(args []string) (string, bool, error) {
+		if args[0] == "worktree" {
+			return "worktree " + outcome.Results[0].WorktreeDir + "\x00HEAD a\x00branch refs/heads/topic\x00\x00", true, nil
+		}
+		return "", false, nil
+	}
+	if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || len(rec.order) == 0 {
+		t.Fatalf("own checkout path with a newline was refused: %v", err)
 	}
 }

@@ -73,3 +73,23 @@ func TestRetireSavedRefusesConflictingModesAndMultipleTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestRetireSavedRefusesAnEmptyContainedInBeforeAnyRetirementRuns(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	ran := false
+	deps := savedRetireDeps(func(context.Context, worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		ran = true
+		return worktrees.RetireResult{}, nil
+	})
+	deps.Run = func(context.Context, worktrees.CleanupOptions) (worktrees.CleanupOutcome, error) {
+		ran = true
+		return worktrees.CleanupOutcome{}, nil
+	}
+	for _, value := range []string{"origin/", "", "  "} {
+		err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--contained-in=" + value, "--apply"}, io.Discard, io.Discard)
+		if err == nil || err.Error() != "--contained-in needs a remote branch name" || ran {
+			t.Fatalf("--contained-in=%q: err=%v ran=%v", value, err, ran)
+		}
+	}
+}

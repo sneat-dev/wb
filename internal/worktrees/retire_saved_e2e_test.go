@@ -202,3 +202,35 @@ func TestE2ERetireRefusesAnExternalPreserveSaved(t *testing.T) {
 		t.Fatalf("the checkout was touched: %v", err)
 	}
 }
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementIgnoresLocalReplacementHistory(t *testing.T) {
+	f, two, options := savedStack(t)
+	if err := os.WriteFile(filepath.Join(two.WorktreeDir, "local.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, two.WorktreeDir, "add", "local.txt")
+	gitTest(t, two.WorktreeDir, "commit", "-m", "unpushed")
+	head := gitTestOutput(t, two.WorktreeDir, "rev-parse", "HEAD")
+	gitTest(t, f.canonical, "replace", "--graft", remoteRef(t, f, "refs/heads/"+two.Branch), head)
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "is not contained in the freshly fetched") {
+		t.Fatalf("a local graft forged containment: %v", err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatalf("checkout was removed: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementDoesNotNeedTheBaseBranch(t *testing.T) {
+	f, two, options := savedStack(t)
+	gitTest(t, f.canonical, "update-ref", "-d", "refs/remotes/origin/main")
+	options.Task = "lane-one"
+	result, err := Retire(context.Background(), options)
+	if err != nil || result.Phase != "complete" {
+		t.Fatalf("retire without origin/main = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatal(err)
+	}
+}

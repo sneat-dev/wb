@@ -243,6 +243,11 @@ quarantines only the exact held inode and completes the usual terminal flow.
 		RunE: func(command *cobra.Command, args []string) error {
 			// A blank --repo must not silently widen bare-branch retirement to the fleet.
 			repository = strings.TrimSpace(repository)
+			if command.Flags().Changed("contained-in") {
+				if containedIn = strings.TrimPrefix(strings.TrimSpace(containedIn), "origin/"); containedIn == "" {
+					return fmt.Errorf("--contained-in needs a remote branch name")
+				}
+			}
 			if jsonShortcut {
 				format = "json"
 			}

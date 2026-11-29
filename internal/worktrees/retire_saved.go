@@ -59,10 +59,12 @@ func productionRetireSavedPorts() retireSavedPorts {
 
 // retireGitRaw returns Git's stdout byte for byte: the shared git wrapper
 // trims whitespace, which would eat the leading space of the first name in a
-// NUL-delimited listing. Every pathspec is literal.
+// NUL-delimited listing. Every pathspec is literal, and replacement objects
+// and grafts are ignored.
 func retireGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
-	command.Env = console.Env()
+	// Local replacement objects and grafts must not rewrite ancestry.
+	command.Env = append(console.Env(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null")
 	output, err := command.Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
@@ -81,7 +83,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 		return RetireResult{}, err
 	}
 	home := resolution.Write.Home
-	inventory, err := ports.inventory(ctx, ListOptions{ProjectsRoot: root, Task: options.Task, Filter: options.Repository, Workers: 1})
+	inventory, err := ports.inventory(ctx, ListOptions{ProjectsRoot: root, Task: options.Task, Filter: options.Repository, Workers: 1, SkipBaseContainment: true})
 	if err != nil {
 		return RetireResult{}, err
 	}
@@ -175,7 +177,7 @@ func retireSavedProve(ctx context.Context, ports retireEntryPorts, options Retir
 	if fetched != sha {
 		return "", "", savedRefusal("origin/%s moved while it was fetched: observed %s, fetched %s", target, shortSHA(sha), shortSHA(fetched))
 	}
-	if _, err := ports.git(ctx, entry.CanonicalDir, "merge-base", "--is-ancestor", entry.HeadSHA, fetched); err != nil {
+	if _, err := ports.saved.listFiles(ctx, entry.CanonicalDir, "merge-base", "--is-ancestor", entry.HeadSHA, fetched); err != nil {
 		return "", "", savedRefusal("head %s is not contained in the freshly fetched origin/%s at %s%s", shortSHA(entry.HeadSHA), target, shortSHA(fetched), hint)
 	}
 	return ref, fetched, nil
@@ -192,12 +194,12 @@ func retireSavedCheckLocal(ctx context.Context, ports retireEntryPorts, entry Li
 			return savedRefusal("a stash entry was created on this branch and would be lost: %q; apply or drop it first", subject)
 		}
 	}
-	listing, err := ports.git(ctx, entry.CanonicalDir, "worktree", "list", "--porcelain")
+	listing, err := ports.saved.listFiles(ctx, entry.CanonicalDir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return savedRefusal("cannot list worktrees: %w", err)
 	}
 	holder := ""
-	for _, line := range strings.Split(listing, "\n") {
+	for _, line := range strings.Split(listing, "\x00") {
 		if strings.HasPrefix(line, "worktree ") {
 			holder = strings.TrimPrefix(line, "worktree ")
 		}
