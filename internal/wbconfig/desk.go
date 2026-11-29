@@ -22,6 +22,9 @@ const (
 	MinDeskPublishMinInterval     = 30 * time.Second
 	DefaultDeskHeartbeatInterval  = 5 * time.Minute
 	MinDeskHeartbeatInterval      = time.Minute
+	// MaxDeskHeartbeatInterval is the longest interval a heartbeat may report
+	// (api/desk MaxHeartbeatIntervalSeconds).
+	MaxDeskHeartbeatInterval = 24 * time.Hour
 )
 
 // DeskConfig is the `desk:` section (desk-connect#req:desk-configuration).
@@ -161,6 +164,12 @@ func parseDesk(raw []byte) (DeskConfig, error) {
 		if config.HeartbeatInterval, err = deskInterval("heartbeat.interval", section.Heartbeat.Interval,
 			DefaultDeskHeartbeatInterval, MinDeskHeartbeatInterval); err != nil {
 			return DeskConfig{}, err
+		}
+		if config.HeartbeatInterval > MaxDeskHeartbeatInterval {
+			// Desk derives a machine's freshness from the interval it reports,
+			// which the contract caps at a day: a longer one would show the
+			// machine offline for part of every cycle.
+			return DeskConfig{}, fmt.Errorf("desk.heartbeat.interval must be at most %s, got %q", MaxDeskHeartbeatInterval, *section.Heartbeat.Interval)
 		}
 	}
 	return config, nil

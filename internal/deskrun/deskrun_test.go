@@ -41,18 +41,19 @@ func exitCode(err error) int {
 
 // fakeClient scripts Desk: Token answers in order, the rest by field.
 type fakeClient struct {
-	startErr   error
-	tokens     []desk.ConnectTokenResponse
-	tokenErr   error
-	selfErr    error
-	revokeErr  error
-	self       desk.MachineSelf
-	started    *desk.ConnectStartRequest
-	credential string
-	publishErr error
-	beatErr    error
-	pushed     []desk.SnapshotRequest
-	beats      []desk.HeartbeatRequest
+	publishErrs []error // returned by successive Publish calls before publishErr
+	startErr    error
+	tokens      []desk.ConnectTokenResponse
+	tokenErr    error
+	selfErr     error
+	revokeErr   error
+	self        desk.MachineSelf
+	started     *desk.ConnectStartRequest
+	credential  string
+	publishErr  error
+	beatErr     error
+	pushed      []desk.SnapshotRequest
+	beats       []desk.HeartbeatRequest
 }
 
 func (f *fakeClient) Start(_ context.Context, request desk.ConnectStartRequest) (desk.ConnectStartResponse, error) {
@@ -77,7 +78,11 @@ func (f *fakeClient) Revoke(context.Context) error                   { return f.
 
 func (f *fakeClient) Publish(_ context.Context, request desk.SnapshotRequest) (desk.SnapshotReceipt, error) {
 	f.pushed = append(f.pushed, request)
-	return desk.SnapshotReceipt{Hash: request.Hash, AcceptedAt: request.ObservedAt}, f.publishErr
+	err := f.publishErr
+	if len(f.publishErrs) > 0 {
+		err, f.publishErrs = f.publishErrs[0], f.publishErrs[1:]
+	}
+	return desk.SnapshotReceipt{Hash: request.Hash, AcceptedAt: request.ObservedAt}, err
 }
 
 func (f *fakeClient) Heartbeat(_ context.Context, request desk.HeartbeatRequest) error {
@@ -649,6 +654,33 @@ func TestPushPublishesTheDaemonsStateReducedLikeTheDaemon(t *testing.T) {
 	if err != nil || len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "without its repositories copy") ||
 		pushedAlone.Validate() != nil || pushedAlone.RepositoriesEnvelope != nil || pushedAlone.TaskKeyID != "" {
 		t.Fatalf("an unusable task key at full detail pushes the full envelope alone with a warning: %+v, %+v, %v", result, pushedAlone, err)
+	}
+}
+
+// A full push whose envelope fits alone but not with its repositories copy
+// falls back as the daemon does: it publishes the envelope alone and says so.
+func TestPushFallsBackToTheFullEnvelopeAloneWhenTooLarge(t *testing.T) {
+	t.Parallel()
+	full := newHarness(t)
+	full.connected()
+	full.writeConfig(strings.Replace(mustRead(t, full.configPath), "detail: repositories", "detail: full", 1))
+	full.exported = exportOf(t)
+	full.client.publishErrs = []error{&deskclient.Error{Code: desk.ErrorTooLarge}}
+	result, err := full.service().Push(context.Background(), full.dir)
+	if err != nil || len(full.client.pushed) != 2 {
+		t.Fatalf("push = %+v, %v after %d publishes", result, err, len(full.client.pushed))
+	}
+	withCopy, alone := full.client.pushed[0], full.client.pushed[1]
+	if len(withCopy.RepositoriesEnvelope) == 0 || alone.RepositoriesEnvelope != nil || alone.TaskKeyID != "" ||
+		alone.Validate() != nil || alone.Hash == withCopy.Hash || result.Hash != alone.Hash {
+		t.Fatalf("the fallback sends the envelope alone, re-hashed: first %+v, then %+v, result %+v", withCopy, alone, result)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0] != deskpublish.FallbackWarning {
+		t.Fatalf("the fallback is reported as a warning: %+v", result.Warnings)
+	}
+	full.client.publishErrs = []error{&deskclient.Error{Code: desk.ErrorTooLarge}, &deskclient.Error{Code: desk.ErrorTooLarge}}
+	if _, err := full.service().Push(context.Background(), full.dir); err == nil || !strings.Contains(err.Error(), "too_large") {
+		t.Fatalf("too large even alone fails the push: %v", err)
 	}
 }
 

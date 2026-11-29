@@ -518,13 +518,16 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 		return PushResult{}, s.exit(2, err.Error())
 	}
 	now := s.deps.Now()
-	receipt, err := client.Publish(ctx, snapshot.Request(now))
+	_, receipt, fellBack, err := deskpublish.PublishFalling(ctx, client, snapshot, now)
+	if fellBack {
+		warnings = append(warnings, deskpublish.FallbackWarning)
+	}
 	if err != nil {
 		return PushResult{}, s.exit(1, "publish to Desk: "+err.Error())
 	}
 	beat := client.Heartbeat(ctx, desk.HeartbeatRequest{SchemaVersion: desk.SchemaVersion, ObservedAt: now,
 		WBVersion: s.deps.WBVersion, LastSnapshotHash: receipt.Hash,
-		IntervalSeconds: min(int(config.HeartbeatInterval/time.Second), desk.MaxHeartbeatIntervalSeconds)}) == nil
+		IntervalSeconds: int(config.HeartbeatInterval / time.Second)}) == nil
 	return PushResult{DeskURL: config.URL, Detail: config.Detail, Hash: receipt.Hash, AcceptedAt: receipt.AcceptedAt,
 		Heartbeat: beat, Warnings: warnings}, nil
 }

@@ -49,7 +49,7 @@ func WithheldAtRepositories() []string {
 func CheckLevel(envelope json.RawMessage, level Level) error {
 	decoder := json.NewDecoder(bytes.NewReader(envelope))
 	decoder.UseNumber()
-	parsed, err := (&strictReader{decoder: decoder, foldCase: level == LevelRepositories}).value("")
+	parsed, err := (&strictReader{decoder: decoder, foldCase: level == LevelRepositories}).value("", 0)
 	if err != nil {
 		return err
 	}
@@ -107,21 +107,31 @@ type strictReader struct {
 	foldCase bool
 }
 
-// value reads the value at path. A path names only guarded keys; any other
-// key is written as `*`, so an error never echoes envelope content. The
-// decoder itself refuses nesting deeper than encoding/json allows.
-func (reader *strictReader) value(path string) (any, error) {
+// MaxEnvelopeDepth bounds how deeply CheckLevel lets an envelope nest. A
+// real fleet document nests under ten levels; without the bound, a small,
+// highly compressible envelope of deep chains would make the check build
+// path strings quadratic in its depth, and with GOEXPERIMENT=nojsonv2 the
+// decoder sets no depth limit of its own.
+const MaxEnvelopeDepth = 64
+
+// value reads the value at path, depth levels below the envelope's root. A
+// path names only guarded keys; any other key is written as `*`, so an error
+// never echoes envelope content.
+func (reader *strictReader) value(path string, depth int) (any, error) {
+	if depth > MaxEnvelopeDepth {
+		return nil, invalid("envelope nests deeper than %d levels", MaxEnvelopeDepth)
+	}
 	token, err := reader.decoder.Token()
 	if err != nil {
 		return nil, invalid("envelope")
 	}
 	switch token {
 	case json.Delim('{'):
-		return reader.object(path)
+		return reader.object(path, depth)
 	case json.Delim('['):
 		items := []any{}
 		for reader.decoder.More() {
-			item, err := reader.value(path + "[]")
+			item, err := reader.value(path+"[]", depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -132,7 +142,7 @@ func (reader *strictReader) value(path string) (any, error) {
 	return token, nil
 }
 
-func (reader *strictReader) object(path string) (any, error) {
+func (reader *strictReader) object(path string, depth int) (any, error) {
 	object := map[string]any{}
 	for reader.decoder.More() {
 		token, err := reader.decoder.Token()
@@ -151,7 +161,7 @@ func (reader *strictReader) object(path string) (any, error) {
 		if _, seen := object[key]; seen {
 			return nil, invalid("%s has a duplicate key", objectPath(path))
 		}
-		child, err := reader.value(joinPath(path, segment))
+		child, err := reader.value(joinPath(path, segment), depth+1)
 		if err != nil {
 			return nil, err
 		}

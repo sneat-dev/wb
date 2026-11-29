@@ -159,12 +159,9 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 		p.clearPublishFailure()
 		return
 	}
-	sent := snapshot
-	_, err = p.options.Client.Publish(ctx, sent.Request(now))
-	if deskclient.CodeOf(err) == desk.ErrorTooLarge && len(sent.RepositoriesEnvelope) > 0 {
-		p.options.Logf("desk: snapshot with its repositories copy is too large; publishing the full envelope alone")
-		sent = sent.WithoutRepositories()
-		_, err = p.options.Client.Publish(ctx, sent.Request(now))
+	sent, _, fellBack, err := PublishFalling(ctx, p.options.Client, snapshot, now)
+	if fellBack {
+		p.options.Logf("desk: %s", FallbackWarning)
 	}
 	if err != nil && ctx.Err() != nil {
 		// The daemon is stopping: that is no Desk failure to show or back off from.
@@ -179,6 +176,30 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 	}
 	p.lastHash, p.lastReduced, p.lastSent = sent.Hash, snapshot.Hash, now
 	p.publishErr, p.backoff, p.nextTry = "", 0, time.Time{}
+}
+
+// FallbackWarning says a `full` snapshot was sent without its repositories
+// copy because Desk refused the pair as too large.
+const FallbackWarning = "snapshot with its repositories copy is too large; published the full envelope alone"
+
+// Publishing is the part of a Desk client that publishes snapshots.
+type Publishing interface {
+	Publish(context.Context, desk.SnapshotRequest) (desk.SnapshotReceipt, error)
+}
+
+// PublishFalling publishes snapshot observed at now. When Desk refuses a
+// `full` snapshot with its repositories copy as too large, it publishes the
+// full envelope alone, which a `full` request without the copy may always
+// be (desk-connect#req:bounded-payload). It reports what was sent and
+// whether it fell back. The daemon and `wb desk push` share it.
+func PublishFalling(ctx context.Context, client Publishing, snapshot Snapshot, now time.Time) (Snapshot, desk.SnapshotReceipt, bool, error) {
+	receipt, err := client.Publish(ctx, snapshot.Request(now))
+	if deskclient.CodeOf(err) != desk.ErrorTooLarge || len(snapshot.RepositoriesEnvelope) == 0 {
+		return snapshot, receipt, false, err
+	}
+	alone := snapshot.WithoutRepositories()
+	receipt, err = client.Publish(ctx, alone.Request(now))
+	return alone, receipt, true, err
 }
 
 // clearPublishFailure clears a recorded publish failure and its backoff.
@@ -199,7 +220,9 @@ func (p *Publisher) beat(ctx context.Context) bool {
 		return false
 	}
 	now := p.options.Now()
-	intervalSeconds := min(max(0, int(p.options.HeartbeatInterval/time.Second)), desk.MaxHeartbeatIntervalSeconds)
+	// Configuration bounds the interval to the contract's range, so this is
+	// what the daemon really waits; a zero option sends no interval.
+	intervalSeconds := max(0, int(p.options.HeartbeatInterval/time.Second))
 	request := desk.HeartbeatRequest{SchemaVersion: desk.SchemaVersion, ObservedAt: now,
 		WBVersion: p.options.WBVersion, LastSnapshotHash: p.lastHash,
 		IntervalSeconds: intervalSeconds, LastError: p.publishErr}

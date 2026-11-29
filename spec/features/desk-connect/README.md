@@ -181,7 +181,8 @@ one.
 #### REQ: heartbeat
 
 While connected, the daemon MUST send `POST <desk.url>/v0/desk/machines/self/heartbeat`
-every `desk.heartbeat.interval` (default 5 minutes, floor 1 minute). The body carries the
+every `desk.heartbeat.interval` (default 5 minutes, floor 1 minute, at most 24 hours: Desk judges
+freshness from the interval a machine reports, so a longer one is refused as configuration). The body carries the
 observation time, the WB version, and the hash of the last accepted snapshot, and optionally
 the configured heartbeat interval (`interval_seconds`) and the `desk_error` code of the current
 publish failure (`last_error`), nothing else. `wb desk push` sends the configured interval too.
@@ -217,8 +218,9 @@ stops publishing until WB is updated.
 A published envelope MUST be sent gzip-encoded, with at most 1 MiB compressed and 8 MiB
 decoded. When the reduced envelope exceeds that, the export's existing caps decide what is
 left out, the count appears in `dropped`, and the publish proceeds. When a `full` request is over
-the limit only because it carries `repositories_envelope`, the daemon sends the `full` envelope
-alone, without the copy and without `task_key_id`. Only an envelope that cannot be brought under
+the limit only because it carries `repositories_envelope`, the daemon and `wb desk push` send the
+`full` envelope alone, without the copy and without `task_key_id`; `wb desk push` reports it as a
+warning. Only an envelope that cannot be brought under
 the limit is refused locally as `too_large`.
 
 #### REQ: outbound-only-transport

@@ -202,3 +202,34 @@ func TestCheckLevelRefusesMalformedAndOverlyDeepEnvelopes(t *testing.T) {
 		t.Errorf("numbers, booleans and null decode: %v", err)
 	}
 }
+
+// The depth bound is exact: the envelope's root is depth 0, and a value at
+// MaxEnvelopeDepth is read while one below it is refused, before the check
+// builds a path for it.
+func TestCheckLevelBoundsEnvelopeDepth(t *testing.T) {
+	t.Parallel()
+	nested := func(levels int) json.RawMessage {
+		// {"x": [ ... [ 1 ] ... ] } puts the innermost value at depth levels.
+		return json.RawMessage(`{"x":` + strings.Repeat("[", levels-1) + "1" + strings.Repeat("]", levels-1) + `}`)
+	}
+	for _, level := range []Level{LevelRepositories, LevelFull} {
+		if err := CheckLevel(nested(MaxEnvelopeDepth), level); err != nil {
+			t.Errorf("CheckLevel at depth %d, %s: %v", MaxEnvelopeDepth, level, err)
+		}
+		err := CheckLevel(nested(MaxEnvelopeDepth+1), level)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "deeper than") {
+			t.Errorf("CheckLevel at depth %d, %s = %v, want the depth refusal", MaxEnvelopeDepth+1, level, err)
+		}
+	}
+}
+
+// Many deep chains in one small envelope stay cheap: the check stops at the
+// depth bound instead of walking each chain to the decoder's own limit.
+func TestCheckLevelOfDeepChainsStaysCheap(t *testing.T) { //nolint:paralleltest // testing.AllocsPerRun refuses to run in a parallel test
+	chain := strings.Repeat("[", 5000) + strings.Repeat("]", 5000)
+	many := json.RawMessage(`{"x":[` + strings.TrimSuffix(strings.Repeat(chain+",", 50), ",") + `]}`)
+	allocs := testing.AllocsPerRun(1, func() { _ = CheckLevel(many, LevelRepositories) })
+	if allocs > 20000 {
+		t.Errorf("CheckLevel of deep chains allocated %.0f times, want it bounded by the depth limit", allocs)
+	}
+}

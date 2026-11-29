@@ -69,18 +69,19 @@ func TestDeskSectionParsesEveryField(t *testing.T) {
 func TestDeskSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"not yaml":          "desk: [",
-		"unknown key":       "desk:\n  token: abc\n",
-		"plain http":        "desk:\n  url: http://desk.sneat.dev\n",
-		"bad machine":       "desk:\n  machine: not a name\n",
-		"empty machine":     "desk:\n  machine: ''\n",
-		"bad machine id":    "desk:\n  machine_id: XYZ\n",
-		"bad space":         "desk:\n  space_id: a/b\n",
-		"bad shared space":  "desk:\n  shared_space_ids: ['x y']\n",
-		"relative file":     "desk:\n  credential_file: desk.token\n",
-		"summary detail":    "desk:\n  detail: summary\n",
-		"bad publish":       "desk:\n  publish:\n    min_interval: soon\n",
-		"negative interval": "desk:\n  heartbeat:\n    interval: -1m\n",
+		"not yaml":            "desk: [",
+		"unknown key":         "desk:\n  token: abc\n",
+		"plain http":          "desk:\n  url: http://desk.sneat.dev\n",
+		"bad machine":         "desk:\n  machine: not a name\n",
+		"empty machine":       "desk:\n  machine: ''\n",
+		"bad machine id":      "desk:\n  machine_id: XYZ\n",
+		"bad space":           "desk:\n  space_id: a/b\n",
+		"bad shared space":    "desk:\n  shared_space_ids: ['x y']\n",
+		"relative file":       "desk:\n  credential_file: desk.token\n",
+		"summary detail":      "desk:\n  detail: summary\n",
+		"bad publish":         "desk:\n  publish:\n    min_interval: soon\n",
+		"negative interval":   "desk:\n  heartbeat:\n    interval: -1m\n",
+		"interval over a day": "desk:\n  heartbeat:\n    interval: 24h1s\n",
 	} {
 		if _, err := LoadDesk(writeConfig(t, body)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -176,5 +177,18 @@ func TestDeskWritersRefuseAMalformedFile(t *testing.T) {
 	}
 	if err := SetDeskDetail(filepath.Join(t.TempDir(), "new.yaml"), desk.LevelFull); err != nil {
 		t.Fatalf("SetDeskDetail creates the file: %v", err)
+	}
+}
+
+// A heartbeat interval of exactly a day is accepted, and that bound is the
+// one the Desk contract sets for the interval a heartbeat reports.
+func TestDeskHeartbeatIntervalIsBoundedByTheContract(t *testing.T) {
+	t.Parallel()
+	config, err := LoadDesk(writeConfig(t, "desk:\n  heartbeat:\n    interval: 24h\n"))
+	if err != nil || config.HeartbeatInterval != MaxDeskHeartbeatInterval {
+		t.Fatalf("a day-long interval = %v, %v", config.HeartbeatInterval, err)
+	}
+	if int(MaxDeskHeartbeatInterval/time.Second) != desk.MaxHeartbeatIntervalSeconds {
+		t.Fatalf("MaxDeskHeartbeatInterval %s differs from the contract's %ds", MaxDeskHeartbeatInterval, desk.MaxHeartbeatIntervalSeconds)
 	}
 }
