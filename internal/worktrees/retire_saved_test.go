@@ -360,7 +360,8 @@ func TestNormalizeRetireOptionsKeepsSavedExclusive(t *testing.T) {
 	for name, options := range map[string]RetireOptions{
 		"external preserve saved":    {Task: "t", Preserve: "saved"},
 		"saved with preserve":        {Task: "t", Saved: true, Preserve: "tag"},
-		"contained-in with preserve": {Task: "t", ContainedIn: "top", Preserve: "branch"},
+		"contained-in with preserve": {Task: "t", Saved: true, ContainedIn: "top", Preserve: "branch"},
+		"contained-in without saved": {Task: "t", ContainedIn: "top"},
 	} {
 		if _, err := normalizeRetireOptions(options); err == nil {
 			t.Fatalf("%s accepted", name)
@@ -369,7 +370,7 @@ func TestNormalizeRetireOptionsKeepsSavedExclusive(t *testing.T) {
 	if _, err := normalizeRetireOptions(RetireOptions{Task: "t", Preserve: "saved"}); err == nil || err.Error() != "--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely" {
 		t.Fatalf("external preserve saved = %v", err)
 	}
-	got, err := normalizeRetireOptions(RetireOptions{Task: "t", ContainedIn: " origin/top "})
+	got, err := normalizeRetireOptions(RetireOptions{Task: "t", Saved: true, ContainedIn: "top"})
 	if err != nil || !got.Saved || got.ContainedIn != "top" {
 		t.Fatalf("contained-in = %+v, %v", got, err)
 	}

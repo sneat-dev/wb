@@ -244,9 +244,11 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			// A blank --repo must not silently widen bare-branch retirement to the fleet.
 			repository = strings.TrimSpace(repository)
 			if command.Flags().Changed("contained-in") {
-				if containedIn = strings.TrimPrefix(strings.TrimSpace(containedIn), "origin/"); containedIn == "" {
+				// The one place the selector is normalized: strip a single origin/.
+				if containedIn = strings.TrimPrefix(strings.TrimSpace(containedIn), "origin/"); containedIn == "" || strings.HasSuffix(containedIn, "/") {
 					return fmt.Errorf("--contained-in needs a remote branch name")
 				}
+				saved = true
 			}
 			if jsonShortcut {
 				format = "json"

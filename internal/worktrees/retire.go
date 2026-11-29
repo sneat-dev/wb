@@ -279,9 +279,8 @@ func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	options.ContainedIn = strings.TrimPrefix(strings.TrimSpace(options.ContainedIn), "origin/")
-	if options.ContainedIn != "" {
-		options.Saved = true
+	if options.ContainedIn != "" && !options.Saved {
+		return RetireOptions{}, fmt.Errorf("--contained-in needs --saved")
 	}
 	if options.Preserve == worktreeretire.PreserveSaved {
 		return RetireOptions{}, fmt.Errorf("--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely")

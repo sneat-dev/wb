@@ -86,10 +86,25 @@ func TestRetireSavedRefusesAnEmptyContainedInBeforeAnyRetirementRuns(t *testing.
 		ran = true
 		return worktrees.CleanupOutcome{}, nil
 	}
-	for _, value := range []string{"origin/", "", "  "} {
+	for _, value := range []string{"origin/", "", "  ", "origin/origin/"} {
 		err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--contained-in=" + value, "--apply"}, io.Discard, io.Discard)
 		if err == nil || err.Error() != "--contained-in needs a remote branch name" || ran {
 			t.Fatalf("--contained-in=%q: err=%v ran=%v", value, err, ran)
+		}
+	}
+}
+
+func TestRetireSavedNormalizesTheSelectorOnceAndForcesSavedMode(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	var got worktrees.RetireOptions
+	deps := savedRetireDeps(func(_ context.Context, options worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		got = options
+		return worktrees.RetireResult{}, nil
+	})
+	for value, want := range map[string]string{"origin/origin/topic": "origin/topic", "origin/topic": "topic", " topic ": "topic"} {
+		if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--contained-in", value}, io.Discard, io.Discard); err != nil || !got.Saved || got.ContainedIn != want {
+			t.Fatalf("--contained-in %q: %+v, %v", value, got, err)
 		}
 	}
 }
