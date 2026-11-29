@@ -144,14 +144,24 @@ func ValidatePullRequestBindingFields(binding ClaimPullRequestBinding) error {
 	return nil
 }
 
+// ValidatePullRequestBindingEntryShape refuses a sidecar name that is unsafe or
+// has no listed sibling claim, without reading anything.
+func ValidatePullRequestBindingEntryShape(name string, claimFiles map[string]bool) error {
+	claimID := strings.TrimSuffix(name, PullRequestBindingSuffix)
+	if name != claimID+PullRequestBindingSuffix || !ValidClaimID(claimID) || !claimFiles[claimID+".json"] {
+		return fmt.Errorf("orphaned or unsafe pull request binding %q", name)
+	}
+	return nil
+}
+
 // ValidatePullRequestBindingEntry proves that name, listed in a claims
 // directory whose entries are claimFiles, is the registered pull request
 // sidecar of a listed sibling claim, read below the held descriptor.
 func ValidatePullRequestBindingEntry(claims *os.File, name string, claimFiles map[string]bool, readJSON func(*os.File, string, any) error) error {
-	claimID := strings.TrimSuffix(name, PullRequestBindingSuffix)
-	if name != claimID+PullRequestBindingSuffix || !ValidClaimID(claimID) || !claimFiles[claimID+".json"] || readJSON == nil {
+	if err := ValidatePullRequestBindingEntryShape(name, claimFiles); err != nil || readJSON == nil {
 		return fmt.Errorf("orphaned or unsafe pull request binding %q", name)
 	}
+	claimID := strings.TrimSuffix(name, PullRequestBindingSuffix)
 	return readValidatedClaimPullRequestBinding(claims, claimID, readJSON)
 }
 

@@ -203,15 +203,31 @@ func TestProbeEffortClaimsFailureBranches(t *testing.T) {
 	file("runfile", "runs", "run-1")
 	mk("noclaims", "runs", "run-1")
 	file("claimsfile", "runs", "run-1", "claims")
-	file("badclaim", "runs", "run-1", "claims", "c.json")
-	if err := os.WriteFile(filepath.Join(worklogs, "badclaim", "runs", "run-1", "claims", "c.json"), []byte("{"), 0o600); err != nil {
+	file("badclaim", "runs", "run-1", "claims", strings.Repeat("a", 64)+".json")
+	if err := os.WriteFile(filepath.Join(worklogs, "badclaim", "runs", "run-1", "claims", strings.Repeat("a", 64)+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file("good", "runs", "run-1", "claims", ".scratch.json")
-	file("good", "runs", "run-1", "claims", "c1.pull_request.json")
-	file("good", "runs", "run-1", "claims", "note.txt")
-	file("good", "runs", "run-1", "claims", "c1.json")
-	file("readerr", "runs", "run-1", "claims", "c1.json")
+	id := strings.Repeat("a", 64)
+	validClaim := `{"claim_id":"` + id + `","effort_id":"good","run_id":"run-1","task":"t","repository":"acme/app"}`
+	put := func(effort, name, content string) {
+		path := filepath.Join(worklogs, effort, "runs", "run-1", "claims", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("good", ".scratch.json", "{")
+	put("good", id+".pull_request.json", "")
+	put("good", id+".json", validClaim)
+	put("readerr", id+".json", validClaim)
+	put("emptyclaim", id+".json", "{}")
+	put("nullclaim", id+".json", "null")
+	put("wrongeffort", id+".json", strings.Replace(validClaim, `"good"`, `"other"`, 1))
+	put("orphan", id+".pull_request.json", "")
+	put("nonjson", "note.txt", "x")
+	put("shortname", "c1.json", validClaim)
 
 	dir, err := os.Open(worklogs)
 	if err != nil {
@@ -240,8 +256,14 @@ func TestProbeEffortClaimsFailureBranches(t *testing.T) {
 			}
 			return d.Readdirnames(-1)
 		}, false, 0},
-		"corrupt claim": {"badclaim", all, false, 0},
-		"good":          {"good", all, true, 1},
+		"corrupt claim":  {"badclaim", all, false, 0},
+		"empty claim":    {"emptyclaim", all, false, 0},
+		"null claim":     {"nullclaim", all, false, 0},
+		"wrong effort":   {"wrongeffort", all, false, 0},
+		"orphan sidecar": {"orphan", all, false, 0},
+		"non-json file":  {"nonjson", all, false, 0},
+		"short stem":     {"shortname", all, false, 0},
+		"good":           {"good", all, true, 1},
 	} {
 		claims, ok := probeEffortClaims(dir, tc.effort, tc.read)
 		if ok != tc.ok || len(claims) != tc.claims {
@@ -304,5 +326,51 @@ func TestCollectClaimsDefaultTierEdges(t *testing.T) {
 	}
 	if _, err := collectClaimsInHome(homeBad); err == nil {
 		t.Fatal("worklogs file accepted")
+	}
+}
+
+// TestCloseRefusesWhenInvalidLegacyClaimMayHideMember is the Astra round 1
+// major: an unfinished legacy member whose claim is invalid, or missing behind
+// an orphan sidecar, must leave membership unknown so close never runs its
+// provider checks on a partial member list.
+func TestCloseRefusesWhenInvalidLegacyClaimMayHideMember(t *testing.T) {
+	captureScanWarnings(t)
+	ref := umbrella.Ref{Registry: "github", ID: "acme/app#7"}
+	for name, tc := range map[string]func(t *testing.T, claimPath string){
+		"empty object": func(t *testing.T, p string) { writeRaw(t, p, "{}") },
+		"null":         func(t *testing.T, p string) { writeRaw(t, p, "null") },
+		"orphan sidecar": func(t *testing.T, p string) {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			writeRaw(t, strings.TrimSuffix(p, ".json")+worktreeclaims.PullRequestBindingSuffix, "")
+		},
+	} {
+		root := t.TempDir()
+		home, _ := wbhome.Root(root)
+		now := time.Now().UTC()
+		hidden := makeUmbrellaTestClaim(t, root, "hidden", "acme/app", "hidden", ref.String(), now)
+		makeUmbrellaTestClaim(t, root, "complete", "acme/app", "complete", "", now)
+		writeUmbrellaTestJSON(t, filepath.Join(home, "worklogs", "complete", effortUmbrellaFileName), EffortUmbrella{Version: 1, Ref: ref.String(), SetAt: now})
+		tc(t, filepath.Join(home, "worklogs", "hidden", "runs", hidden.RunID, "claims", hidden.ClaimID+".json"))
+
+		providerCalls := 0
+		members, err := UmbrellaMembers(root, ref)
+		if err == nil {
+			umbrella.VerifyGitHubMembers(context.Background(), func(context.Context, ...string) umbrella.CommandResult {
+				providerCalls++
+				return umbrella.CommandResult{}
+			}, members)
+		}
+		if err == nil || providerCalls != 0 {
+			t.Fatalf("%s: close proceeded with %+v (provider calls %d)", name, members, providerCalls)
+		}
+	}
+}
+
+func writeRaw(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -611,7 +611,7 @@ func probeEffortClaims(worklogs *os.File, effort string, readNames func(*os.File
 		if runErr != nil {
 			return nil, false
 		}
-		runClaims, ok := probeRunClaims(runDir, readNames)
+		runClaims, ok := probeRunClaims(runDir, effort, run, readNames)
 		_ = runDir.Close()
 		if !ok {
 			return nil, false
@@ -621,7 +621,7 @@ func probeEffortClaims(worklogs *os.File, effort string, readNames func(*os.File
 	return claims, true
 }
 
-func probeRunClaims(runDir *os.File, readNames func(*os.File) ([]string, error)) ([]workLogClaim, bool) {
+func probeRunClaims(runDir *os.File, effort, run string, readNames func(*os.File) ([]string, error)) ([]workLogClaim, bool) {
 	claimsDir, err := openPrivateChild(runDir, "claims", false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, true
@@ -634,18 +634,40 @@ func probeRunClaims(runDir *os.File, readNames func(*os.File) ([]string, error))
 	if err != nil {
 		return nil, false
 	}
+	claimFiles := make(map[string]bool, len(names))
+	for _, name := range names {
+		claimFiles[name] = true
+	}
 	var claims []workLogClaim
 	for _, name := range names {
-		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, worktreeclaims.PullRequestBindingSuffix) || !strings.HasSuffix(name, ".json") {
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
+		if strings.HasSuffix(name, worktreeclaims.PullRequestBindingSuffix) {
+			// An orphan or unsafe sidecar may hide a member whose claim is gone.
+			if worktreeclaims.ValidatePullRequestBindingEntryShape(name, claimFiles) != nil {
+				return nil, false
+			}
+			continue
+		}
+		claimID := strings.TrimSuffix(name, ".json")
+		if name != claimID+".json" || !validClaimID(claimID) {
+			return nil, false
+		}
 		var claim workLogClaim
-		if readJSONAt(claimsDir, name, &claim) != nil {
+		if readJSONAt(claimsDir, name, &claim) != nil || !claimIdentityValid(claim, claimID, effort, run) {
 			return nil, false
 		}
 		claims = append(claims, claim)
 	}
 	return claims, true
+}
+
+// claimIdentityValid is the strict scan's corroboration of a claim against its
+// file stem, effort and run, plus the fields every member must carry.
+func claimIdentityValid(claim workLogClaim, claimID, effort, run string) bool {
+	return claim.ClaimID == claimID && claim.EffortID == effort && claim.RunID == run &&
+		strings.TrimSpace(claim.Task) != "" && strings.TrimSpace(claim.Repository) != ""
 }
 
 func collectAllClaimsScoped(projectsRoot string, scope *claimScope) ([]claimRecord, error) {
@@ -832,8 +854,7 @@ func collectClaimsInRun(home, effort, run, effortUmbrella string, hasEffortUmbre
 		if err := readJSONAt(claimsDir, name, &claim); err != nil {
 			return nil, fmt.Errorf("read work-log claim %s: %w", entryPath, err)
 		}
-		if claim.ClaimID != claimID || claim.EffortID != effort || claim.RunID != run ||
-			strings.TrimSpace(claim.Task) == "" || strings.TrimSpace(claim.Repository) == "" {
+		if !claimIdentityValid(claim, claimID, effort, run) {
 			return nil, fmt.Errorf("corroborate work-log claim identity %s: mismatched claim_id, effort_id, run_id, task, or repository", entryPath)
 		}
 

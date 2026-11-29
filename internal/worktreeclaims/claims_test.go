@@ -740,3 +740,35 @@ func TestRecordPullRequestBindingIsAtomic(t *testing.T) {
 		t.Fatalf("short write left %q", got)
 	}
 }
+
+func TestValidatePullRequestBindingEntryShapeAndRead(t *testing.T) {
+	t.Parallel()
+	root := testCanonicalTemp(t)
+	id := strings.Repeat("b", 64)
+	claim := `{"claim_id":"` + id + `","repository":"acme/app"}`
+	binding := `{"repository":"acme/app","pull_request":5,"url":"https://example.test/acme/app/pull/5","recorded_at":"2026-01-01T00:00:00Z"}`
+	for name, content := range map[string]string{id + ".json": claim, id + PullRequestBindingSuffix: binding} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dir.Close() })
+	files := map[string]bool{id + ".json": true}
+	name := id + PullRequestBindingSuffix
+	if err := ValidatePullRequestBindingEntryShape(name, files); err != nil {
+		t.Fatal(err)
+	}
+	if ValidatePullRequestBindingEntryShape(name, map[string]bool{}) == nil || ValidatePullRequestBindingEntryShape("x"+PullRequestBindingSuffix, files) == nil {
+		t.Fatal("orphan or unsafe sidecar accepted")
+	}
+	if ValidatePullRequestBindingEntry(dir, name, files, nil) == nil || ValidatePullRequestBindingEntry(dir, name, map[string]bool{}, filewrite.ReadJSONAt) == nil {
+		t.Fatal("nil reader or orphan accepted")
+	}
+	if err := ValidatePullRequestBindingEntry(dir, name, files, filewrite.ReadJSONAt); err != nil {
+		t.Fatal(err)
+	}
+}
