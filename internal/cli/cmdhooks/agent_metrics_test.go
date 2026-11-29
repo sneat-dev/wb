@@ -334,4 +334,7 @@ func TestPreToolUseHelpDescribesTheGitPublishingAndUnpinnedWritePolicies(t *test
 	if strings.Contains(long, "A read-only verb, a verb that ends its pipeline, and any other\n    program are allowed") {
 		t.Error("pre-tool-use help still says every program other than wb is allowed through a pipe")
 	}
+	if strings.Contains(long, "env -C") {
+		t.Error("pre-tool-use help says env -C pins a git write, which the policy does not read")
+	}
 }

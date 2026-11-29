@@ -175,11 +175,12 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
   - Unpinned git write (Bash): inside a linked worktree, refuses 'git add',
     'git commit' and 'git push' that do not name their checkout in the same
     command: 'git -C <absolute path>', '--git-dir'/'--work-tree', GIT_DIR or
-    GIT_WORK_TREE, 'env -C', or an earlier 'cd <absolute path>' that certainly
-    moved this shell (not one behind '||', inside a closed subshell, a piped
-    or backgrounded command, or 'cd -'/popd). The working directory is shared
-    between tool calls, and a sibling call's cd once sent a 'git push' to the
-    wrong worktree (lesson worktree-isolation-includes-ambient-resources). A
+    GIT_WORK_TREE, or an earlier 'cd'/'pushd <absolute path>' in the same
+    shell scope (not one inside a closed subshell or '$( )', or a piped or
+    backgrounded one). A cd that may not have run (behind '&&' or '||', in an
+    if or a loop) still counts. The working directory is shared between tool
+    calls, and a sibling call's cd once sent a 'git push' to the wrong
+    worktree (lesson worktree-isolation-includes-ambient-resources). A
     variable or '~' target counts as pinned; help and dry runs are allowed.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for

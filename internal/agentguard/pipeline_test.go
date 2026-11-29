@@ -1136,3 +1136,26 @@ func TestMaskedPipelineReadsAHeredocCommitMessageAsText(t *testing.T) {
 		t.Errorf("Inspect(%q) read a quoted commit message as a piped push:\n%s", command, decision.Reason)
 	}
 }
+
+func TestAQuotedParenthesisInsideAQuotedSubstitutionDoesNotEndIt(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		`git -C /abs commit -m "$(echo "1) fix")" -m "git push origin v1 | tail"`,
+		`msg="$(echo "1) ok")" && echo "git push origin v1 | tail"`,
+		`msg="$(echo '1) ok')" && echo "git push origin v1 | tail"`,
+		`echo "$(echo "never closed`,
+	} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) read quoted text after a quoted ')' as a command:\n%s", command, decision.Reason)
+		}
+	}
+	for _, command := range []string{
+		`msg="$(echo "1) ok")" && git push origin v1 | tail`,
+		`msg="$(echo '1) ok')" && git push origin v1 | tail`,
+		`msg="$(echo "a \" 1) b")" && git push origin v1 | tail`,
+	} {
+		if decision := inspectPipeline(t, command); !decision.Deny {
+			t.Errorf("Inspect(%q) swallowed a real piped push after a quoted ')'", command)
+		}
+	}
+}

@@ -477,6 +477,9 @@ func dollarParenBody(rest string) string {
 		switch rest[index] {
 		case '\\':
 			index++
+		case '\'', '"':
+			// A parenthesis inside quotes (`"$(echo "1) ok")"`) is text.
+			index = closingQuote(rest, index)
 		case '(':
 			depth++
 		case ')':
@@ -498,6 +501,22 @@ func dollarParenBody(rest string) string {
 		}
 	}
 	return rest
+}
+
+// closingQuote returns the index of the quote that closes the one at
+// rest[open], or the last index when it never closes. A backslash escapes the
+// next character only inside double quotes.
+func closingQuote(rest string, open int) int {
+	quote := rest[open]
+	for index := open + 1; index < len(rest); index++ {
+		switch {
+		case rest[index] == '\\' && quote == '"':
+			index++
+		case rest[index] == quote:
+			return index
+		}
+	}
+	return len(rest) - 1
 }
 
 // heredocOperand reads the redirection that starts at rest[index], a <, and

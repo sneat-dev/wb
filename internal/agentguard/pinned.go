@@ -24,20 +24,19 @@ import (
 // its own policy (add and commit there are refused outright; a push from it
 // is routine).
 //
-// A cd counts only when it moves the shell the git runs in: not one side of a
-// pipe, a backgrounded command, or a subshell or child-shell group after it
-// closes. A cd behind && or inside an if or a loop pins only the rest of its
-// && chain. A || anywhere after a cd in the same && / || list unpins the rest
-// of the line, because it may be running because the cd failed (`cd /abs ||
-// true; git commit`); that refuses the careful `cd /abs || exit 1; git push`
-// too, and the refusal names the `cd /abs && git push` fix. A `;` or newline
-// after a cd keeps the pin. `cd -`, popd, a bare pushd and a stack index name
-// no place. GIT_DIR/GIT_WORK_TREE pin too; env -C and sudo -D are not read, so
-// they draw the refusal and its fix. A cd inside unquoted backticks is read as
-// if it ran in this shell (a known limitation; agents write `$( )`). Like the
-// other policies it reads commands through shell.go and fails open: a target
-// written as a variable (`cd "$WT"`, `git -C "$repo"`) or with `~` counts as
-// pinned, and a git inside a shell -c payload is not read.
+// The policy refuses only a write that is provably unpinned: nothing on the
+// git call names a place (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE)
+// and no absolute cd or pushd has run earlier in the same shell scope, which
+// is the top level or an enclosing { }, if, loop or && / || list. A cd inside
+// a subshell or a $( ) that has closed, and a piped or backgrounded cd, do not
+// count, because they never moved this shell. Every recorded occurrence had
+// no pin at all, so a cd that may not have run (behind && or ||, inside an if
+// or a loop, `cd /abs || exit 1`) counts as a pin: under the package's threat
+// model an ambiguous shape fails open rather than growing parser state. Like
+// the other policies it reads commands through shell.go and fails open: a
+// target written as a variable (`cd "$WT"`, `git -C "$repo"`) or with `~`
+// counts as pinned, a cd inside unquoted backticks is read as if it ran in
+// this shell, and a git inside a shell -c payload is not read.
 
 // unpinnedGitWrites are the git subcommands the lesson's occurrence ran in
 // the wrong checkout.
@@ -57,136 +56,42 @@ func inspectUnpinnedGitWrites(command, workingDirectory, projectsRoot string) *f
 	return nil
 }
 
-// pinWalk is the state of a walk over one command line's simple commands.
-type pinWalk struct {
-	// open are the groups the walk is inside, each with the state it began in.
-	open []openScope
-	// compounds counts the if, case, for, while, until and select compound
-	// commands the walk is inside, whose bodies may or may not run.
-	compounds int
-	// pinned is the shell's own state: whether a cd that certainly ran has
-	// moved it to a named place.
-	pinned bool
-	// chain, when set, is the state for the rest of an && chain: a cd that
-	// may not have run pins only the commands that run because it did.
-	chain *bool
-	// listCd records a cd in the current and-or list (commands joined by &&
-	// and ||). A || after it may be running because that cd failed, so it
-	// unpins the rest of the line: ambiguity reads as unpinned.
-	listCd bool
-}
-
 // firstUnpinnedGitWrite walks command's simple commands in order, keeping
-// whether the shell is pinned at each one, and returns the first watched git
-// write that runs unpinned. pinned is the state at the start of command.
+// whether an absolute cd has run in the shell scope of each one, and returns
+// the first watched git write that runs with none. pinned is the state at the
+// start of command.
 func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
-	walk := &pinWalk{pinned: pinned}
+	var open []openScope
 	for _, current := range splitSegments(command) {
-		if subcommand, found := walk.segment(current); found {
-			return subcommand, true
+		// Leaving a subshell or a $( ) drops a cd made inside it, the same
+		// way it drops an option.
+		open, pinned = syncScopes(open, current.Scope, pinned)
+		// A substitution runs in a child shell that starts where this
+		// command is, and a cd inside it never reaches this shell.
+		for _, body := range current.Substitutions {
+			if subcommand, found := firstUnpinnedGitWrite(body, pinned); found {
+				return subcommand, true
+			}
+		}
+		stripped := stripCommandPrefixes(current.Words)
+		words := stripped.Words
+		if len(words) == 0 {
+			continue
+		}
+		switch name := programName(words[0]); name {
+		case "cd", "pushd":
+			// One side of a pipe, and a backgrounded command, run in a
+			// child shell: their cd never moves this one.
+			if !current.Piped && !current.Background && current.Separator != "|" && current.Separator != "|&" {
+				pinned = pinned || changeDirectoryPins(name, words[1:])
+			}
+		case "git":
+			if subcommand, unpinned := unpinnedGitWrite(words[1:], pinned || assignmentsPin(stripped.Assignments)); unpinned {
+				return subcommand, true
+			}
 		}
 	}
 	return "", false
-}
-
-// segment reads one simple command.
-func (w *pinWalk) segment(current segment) (string, bool) {
-	var closed bool
-	w.open, w.pinned, closed = syncPinScopes(w.open, current.Scope, w.pinned)
-	if closed {
-		w.chain = nil
-	}
-	switch current.Separator {
-	case "&&":
-	case "||":
-		if w.listCd {
-			unpinned := false
-			w.chain, w.pinned = &unpinned, false
-		}
-	default:
-		w.chain, w.listCd = nil, false
-	}
-	state := w.pinned
-	if w.chain != nil {
-		state = *w.chain
-	}
-	// A substitution runs in a child shell that starts where this command
-	// is, and a cd inside it never reaches this shell.
-	for _, body := range current.Substitutions {
-		if subcommand, found := firstUnpinnedGitWrite(body, state); found {
-			return subcommand, true
-		}
-	}
-	w.trackCompounds(current.Words)
-	stripped := stripCommandPrefixes(current.Words)
-	words := stripped.Words
-	if len(words) == 0 {
-		return "", false
-	}
-	switch name := programName(words[0]); name {
-	case "cd", "pushd", "popd":
-		// One side of a pipe, and a backgrounded command, run in a child
-		// shell: their cd never moves this one.
-		if current.Piped || current.Background || current.Separator == "|" || current.Separator == "|&" {
-			return "", false
-		}
-		next := directoryAfter(name, words[1:], state)
-		w.listCd = true
-		if current.Separator == "&&" || current.Separator == "||" || current.Behind || w.compounds > 0 {
-			// It may or may not have run, so once its chain ends the shell
-			// is pinned only if it is either way.
-			w.chain = &next
-			w.pinned = w.pinned && next
-			return "", false
-		}
-		w.pinned, w.chain = next, nil
-	case "git":
-		state = state || assignmentsPin(stripped.Assignments)
-		return unpinnedGitWrite(words[1:], state)
-	}
-	return "", false
-}
-
-// trackCompounds counts the compound commands the walk is inside, read the
-// way trackCompound reads them for the pipeline policy.
-func (w *pinWalk) trackCompounds(words []string) {
-	for len(words) > 1 && compoundLeaders[words[0]] {
-		words = words[1:]
-	}
-	switch {
-	case len(words) == 0:
-	case compoundOpeners[words[0]]:
-		w.compounds++
-	case compoundClosers[words[0]] && w.compounds > 0:
-		w.compounds--
-	}
-}
-
-// syncPinScopes is syncScopes for the pinned state, which a group loses on
-// exit when it ran in a child shell (a subshell, or a piped or backgrounded
-// group). A conditional group or a function body may or may not have run, so
-// after it the shell is pinned only if it is either way.
-// closed reports that the command is outside a group the previous one was in.
-func syncPinScopes(open []openScope, scope []*scopeFrame, pinned bool) ([]openScope, bool, bool) {
-	keep := 0
-	for keep < len(open) && keep < len(scope) && open[keep].frame == scope[keep] {
-		keep++
-	}
-	closed := keep < len(open)
-	for index := len(open) - 1; index >= keep; index-- {
-		frame, before := open[index].frame, open[index].before
-		switch {
-		case frame.Subshell || frame.Piped || frame.Background:
-			pinned = before
-		case frame.Conditional:
-			pinned = before && pinned
-		}
-	}
-	open = open[:keep]
-	for _, frame := range scope[keep:] {
-		open = append(open, openScope{frame: frame, before: pinned})
-	}
-	return open, pinned, closed
 }
 
 // pinsDirectory reports whether a directory word names one place whatever
@@ -196,37 +101,23 @@ func pinsDirectory(word string) bool {
 	return strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || strings.HasPrefix(word, "$")
 }
 
-// isStackEntry reports a `+N` or `-N` directory-stack index.
-func isStackEntry(word string) bool {
-	return len(word) > 1 && (word[0] == '+' || word[0] == '-') && isAllDigits(word[1:])
-}
-
-// directoryAfter reports whether the shell is pinned after a cd, pushd or
-// popd. A bare cd goes home. `cd -`, a stack index, a bare pushd (which swaps
-// the top two entries) and popd go to a place the command does not name.
-// `pushd -n` and `cd --help` change no directory. A relative target keeps
-// the state it is relative to, and a word after `--` is a target.
-func directoryAfter(name string, arguments []string, pinned bool) bool {
-	switch {
-	case name == "popd":
-		return false
-	case name == "pushd" && containsWord(arguments, "-n"):
-		return pinned
-	}
+// changeDirectoryPins reports whether `cd` or `pushd <arguments>` names a
+// place whatever directory the shell is in. A bare cd goes home; a bare
+// pushd, `cd -` and a relative or stack-index target name no place. A word
+// after `--` is the target.
+func changeDirectoryPins(name string, arguments []string) bool {
 	for index, argument := range arguments {
 		switch {
 		case argument == "--":
 			if index+1 < len(arguments) {
-				return pinned || pinsDirectory(arguments[index+1])
+				return pinsDirectory(arguments[index+1])
 			}
 			return name == "cd"
-		case argument == "--help":
-			return pinned
-		case argument == "-" || isStackEntry(argument):
+		case argument == "-":
 			return false
 		case strings.HasPrefix(argument, "-"):
 		default:
-			return pinned || pinsDirectory(argument)
+			return pinsDirectory(argument)
 		}
 	}
 	return name == "cd"

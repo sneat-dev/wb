@@ -24,7 +24,7 @@ func TestBashRefusesAnUnpinnedGitWriteInALinkedWorktree(t *testing.T) {
 		{"push alone", "git push origin task", "git push"},
 		{"add then commit with &&", "git add -A && git commit -m x", "git add"},
 		{"a relative cd does not pin", "cd backstage && git commit -m x", "git commit"},
-		{"cd - goes back to an unknown place", "cd /tmp && cd - && git push", "git push"},
+		{"cd - names no place", "cd - && git push", "git push"},
 		{"a cd inside a subshell is gone after it", "(cd /tmp && make); git commit -m x", "git commit"},
 		{"a relative -C does not pin", "git -C ../wb push", "git push"},
 		{"a cd after the write is too late", "git push; cd /tmp", "git push"},
@@ -146,54 +146,6 @@ func TestGitHelpOrVersionBeforeTheVerbIsNeverRefused(t *testing.T) {
 	}
 }
 
-func TestACdThatDidNotMoveThisShellDoesNotPinTheGitWriteAfterIt(t *testing.T) {
-	t.Parallel()
-	repositories := newFixture(t)
-	for _, command := range []string{
-		"cd /abs | cat; git push",
-		"echo x | cd /abs; git push",
-		"cd /abs & git push",
-		"{ cd /abs; } | cat; git push",
-		"{ cd /abs; } & git push",
-		"f() { cd /abs; }; git push",
-		"false && cd /abs; git push",
-		"if false; then cd /abs; fi; git push",
-		"cd /abs || git push",
-		"test -d /abs && cd /abs || git push",
-		"(cd /abs && true) && git push",
-		"cd /tmp && pushd; git push",
-		"cd /tmp && pushd +1; git push",
-		"cd /tmp && cd -1; git push",
-		"pushd -n /abs && git push",
-		"pushd /abs && make && popd && git push",
-		"pushd /abs; popd; git push",
-		`x="$(cd /abs)"; git push`,
-	} {
-		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
-			t.Errorf("Inspect(%q) treated a cd that never moved this shell as pinning the git write", command)
-		}
-	}
-}
-
-func TestACdThatCertainlyRanBeforeTheGitWritePinsIt(t *testing.T) {
-	t.Parallel()
-	repositories := newFixture(t)
-	for _, command := range []string{
-		"test -f x && cd /abs && git commit -m x",
-		"if true; then cd /abs && git push; fi",
-		"cd /abs && if true; then cd sub; fi; git push",
-		"{ cd /abs; }; git push",
-		"{ cd /abs; git push; } 2>&1",
-		"pushd /abs && git push",
-		"cd /abs && pushd -n /other && git push",
-		"cd -- /abs && git push",
-	} {
-		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
-			t.Errorf("Inspect(%q) refused a git write a cd had already pinned:\n%s", command, decision.Reason)
-		}
-	}
-}
-
 func TestAValueThatLooksLikeHelpOrADryRunDoesNotExemptAnUnpinnedWrite(t *testing.T) {
 	t.Parallel()
 	repositories := newFixture(t)
@@ -279,48 +231,72 @@ func TestAHeredocCommitMessageIsTextEvenWithQuotesSubstitutionsAndBackticks(t *t
 	}
 }
 
-func TestAMultiLineChainKeepsItsOperatorsAndAFailedCdNeverPins(t *testing.T) {
+func TestACdThatNeverMovedThisShellDoesNotPinTheGitWriteAfterIt(t *testing.T) {
 	t.Parallel()
 	repositories := newFixture(t)
 	for _, command := range []string{
-		"cd /abs ||\ngit push",
-		"cd /abs || true; git commit -m x",
-		"cd /abs || exit 1; git push",
-		"cd /abs || true\ngit commit -m x",
-		"false && cd /abs && true || git push",
-		"test -d /abs && cd /abs && make || git push",
-		"cd /abs && false || git push",
-		"cd /abs && { popd; } && git push",
-		"cd /abs && { cd -; }; git push",
+		"cd /abs | cat; git push",
+		"echo x | cd /abs; git push",
+		"cd /abs & git push",
+		"(cd /abs && true) && git push",
+		`x="$(cd /abs)"; git push`,
+		"x=$(cd /abs); git push",
+		"pushd; git push",
+		"pushd +1; git push",
+		"cd -; git push",
+		"cd -- -rel && git push",
 	} {
 		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
-			t.Errorf("Inspect(%q) allowed a git write that runs when the cd may have failed or been undone", command)
-		}
-	}
-	for _, command := range []string{
-		"test -f x && cd /abs &&\ngit commit -m x",
-		"if true; then\n  cd /abs &&\n  git push\nfi",
-		"cd /abs\ngit add -A\ngit commit -m x",
-		"cd /abs\ngit diff --cached --quiet || git commit -m x",
-		"cd /abs &&\n\n  git push",
-	} {
-		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
-			t.Errorf("Inspect(%q) refused a multi-line chain a cd had pinned:\n%s", command, decision.Reason)
+			t.Errorf("Inspect(%q) treated a cd that never moved this shell as pinning the git write", command)
 		}
 	}
 }
 
-func TestCdHelpAndAnOperandAfterDoubleDashAreReadAsTheyRun(t *testing.T) {
+// Every recorded occurrence of the lesson had no pin at all. A cd that may
+// not have run, or that a later command may have undone, is ambiguous, and
+// under the package's threat model an ambiguous shape fails open.
+func TestAnAbsoluteCdEarlierInTheSameShellScopePinsEvenWhenItMayNotHaveRun(t *testing.T) {
 	t.Parallel()
 	repositories := newFixture(t)
-	for _, command := range []string{"cd --help; git push", "cd -- -rel && git push"} {
-		if decision := inspectInWorktree(t, repositories, command); !decision.Deny {
-			t.Errorf("Inspect(%q) treated a cd that names no place as pinning", command)
-		}
-	}
-	for _, command := range []string{"cd /abs && cd -- sub && git push", "cd -- /abs && git push", "cd -- && git -C projects/wb push"} {
+	for _, command := range []string{
+		// Honest shapes round 3 found refused by the earlier state machine.
+		`for d in /abs/a /abs/b; do cd "$d" && branch=$(git branch --show-current) && git push -u origin "$branch"; done`,
+		`test -d /abs && cd /abs && branch=$(git branch --show-current) && git push -u origin "$branch"`,
+		`test -f x && cd /abs && { git diff --cached --quiet || git commit -m "fix"; }`,
+		`if [ -d /abs ]; then cd /abs && (git add -A && git commit -m "fix"); fi`,
+		"cd /abs/worktree\nsha=$(cd /abs/other && git rev-parse HEAD) || sha=unknown\ngit commit -m \"pin $sha\"",
+		"cd /abs/worktree\n(cd /abs/other && make) || echo \"sub failed\"\ngit push",
+		// Ordinary pins.
+		"test -f x && cd /abs && git commit -m x",
+		"test -f x && cd /abs &&\ngit commit -m x",
+		"if true; then\n  cd /abs &&\n  git push\nfi",
+		"cd /abs\ngit add -A\ngit commit -m x",
+		"cd /abs\ngit diff --cached --quiet || git commit -m x",
+		"{ cd /abs; }; git push",
+		"{ cd /abs; git push; } 2>&1",
+		"pushd /abs && git push",
+		"cd -- /abs && git push",
+		"cd -- && git -C projects/wb push",
+		"cd /abs && cd -- sub && git push",
+		// Failed or undone cd paths: out of scope, allowed on purpose.
+		"cd /abs ||\ngit push",
+		"cd /abs || true; git commit -m x",
+		"cd /abs || exit 1; git push",
+		"false && cd /abs && true || git push",
+		"cd /abs && false || git push",
+		"true || cd /abs && git push",
+		"false && cd /abs; git push",
+		"if false; then cd /abs; fi; git push",
+		"f() { cd /abs; }; git push",
+		"{ cd /abs; } | cat; git push",
+		"{ cd /abs; } & git push",
+		"cd /abs && { cd -; }; git push",
+		"pushd /abs && make && popd && git push",
+		"pushd -n /abs && git push",
+		"cd --help; git push",
+	} {
 		if decision := inspectInWorktree(t, repositories, command); decision.Deny {
-			t.Errorf("Inspect(%q) refused a git write a cd had pinned:\n%s", command, decision.Reason)
+			t.Errorf("Inspect(%q) refused a git write after an absolute cd in its own shell scope:\n%s", command, decision.Reason)
 		}
 	}
 }
