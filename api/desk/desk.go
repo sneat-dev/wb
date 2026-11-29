@@ -467,9 +467,12 @@ type HeartbeatRequest struct {
 	ObservedAt       time.Time `json:"observed_at"`
 	WBVersion        string    `json:"wb_version"`
 	LastSnapshotHash string    `json:"last_snapshot_hash,omitempty"`
-	// IntervalSeconds is the daemon's heartbeat interval, when set.
+	// IntervalSeconds is the configured heartbeat interval (desk.heartbeat.interval).
 	IntervalSeconds int `json:"interval_seconds,omitempty"`
-	// LastError is the publisher's last failure code; empty after a success.
+	// LastError is the code of the daemon's current publish failure. It is
+	// absent when there is none: after a success, when Desk already holds the
+	// current snapshot, and in every heartbeat `wb desk push` sends after its
+	// own accepted publish. Absent means no current error, never "unchanged".
 	LastError ErrorCode `json:"last_error,omitempty"`
 }
 

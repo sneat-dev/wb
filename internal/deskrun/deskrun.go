@@ -466,6 +466,9 @@ type PushResult struct {
 	Hash       string     `json:"hash"`
 	AcceptedAt time.Time  `json:"accepted_at"`
 	Heartbeat  bool       `json:"heartbeat"`
+	// Warnings are problems that did not stop the push, such as a `full`
+	// push sent without its repositories copy because the task key is unusable.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Push publishes this machine's state now, read from its running daemon and
@@ -495,9 +498,16 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 	if err := json.Unmarshal(exported.Body, &envelope); err != nil {
 		return PushResult{}, fmt.Errorf("read the daemon's export: %w", err)
 	}
+	var warnings []string
 	key, _, err := deskpublish.LoadOrCreateTaskKey(TaskKeyPath(configPath), s.deps.Random)
 	if err != nil {
-		return PushResult{}, err
+		if config.Detail != desk.LevelFull {
+			return PushResult{}, err
+		}
+		// At `full` the key only builds the repositories copy, so an unusable
+		// key costs the copy, not the publish.
+		key = deskpublish.TaskKey{}
+		warnings = append(warnings, "the Desk task key is unusable, so the full snapshot is sent without its repositories copy: "+err.Error())
 	}
 	snapshot, err := deskpublish.Reduce(envelope, exported.Throughput, config.Detail, key)
 	if err != nil {
@@ -513,6 +523,8 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 		return PushResult{}, s.exit(1, "publish to Desk: "+err.Error())
 	}
 	beat := client.Heartbeat(ctx, desk.HeartbeatRequest{SchemaVersion: desk.SchemaVersion, ObservedAt: now,
-		WBVersion: s.deps.WBVersion, LastSnapshotHash: receipt.Hash}) == nil
-	return PushResult{DeskURL: config.URL, Detail: config.Detail, Hash: receipt.Hash, AcceptedAt: receipt.AcceptedAt, Heartbeat: beat}, nil
+		WBVersion: s.deps.WBVersion, LastSnapshotHash: receipt.Hash,
+		IntervalSeconds: min(int(config.HeartbeatInterval/time.Second), desk.MaxHeartbeatIntervalSeconds)}) == nil
+	return PushResult{DeskURL: config.URL, Detail: config.Detail, Hash: receipt.Hash, AcceptedAt: receipt.AcceptedAt,
+		Heartbeat: beat, Warnings: warnings}, nil
 }

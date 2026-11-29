@@ -157,7 +157,18 @@ Only 401 means revoked. A 403 can come from a proxy or firewall on the way, so i
 
 While connected, the daemon MUST publish its export envelope to
 `PUT <desk.url>/v0/desk/machines/self/snapshot` after a successful local refresh, when the
-reduced and canonically encoded envelope's SHA-256 differs from the last one Desk accepted.
+snapshot's `hash` differs from the last one Desk accepted.
+
+The `hash` is defined once, as `SnapshotHash` in WB's public `api/desk` package, and Desk treats it
+as an opaque deduplication token:
+
+- A request that sends one envelope, at `repositories` or at `full` without the copy, carries
+  `sha256:` and the hex SHA-256 of the reduced and canonically encoded envelope.
+- A `full` request that also carries `repositories_envelope` carries `sha256:` and the hex SHA-256
+  of the ASCII string `wb-desk-snapshot/v1`, followed by the envelope, the `repositories_envelope`
+  and the `task_key_id`. Each of the three is preceded by its length in bytes as an 8-byte
+  big-endian integer, so no two different requests share a hash input, and a changed task key
+  alone republishes.
 Publishes happen no more often than `desk.publish.min_interval` (default 60 seconds, floor 30
 seconds). The envelope is produced by the same function the hub export route uses
 ([cockpit-views](../cockpit-views/README.md)#req:hub-export-route), so Desk and a peer
@@ -172,8 +183,14 @@ one.
 While connected, the daemon MUST send `POST <desk.url>/v0/desk/machines/self/heartbeat`
 every `desk.heartbeat.interval` (default 5 minutes, floor 1 minute). The body carries the
 observation time, the WB version, and the hash of the last accepted snapshot, and optionally
-the daemon's heartbeat interval (`interval_seconds`) and last recorded `desk_error` code
-(`last_error`, cleared after a success), nothing else.
+the configured heartbeat interval (`interval_seconds`) and the `desk_error` code of the current
+publish failure (`last_error`), nothing else. `wb desk push` sends the configured interval too.
+
+- An absent `last_error` means that there is no current error. It never means "unchanged".
+- The publish failure clears after a success. It also clears once the fleet is back to the
+  snapshot Desk last accepted, or has nothing to publish.
+- A failed heartbeat is shown locally and never reported in a later heartbeat. That heartbeat
+  would arrive only once heartbeats work again.
 Desk derives online, stale, and offline from heartbeats, independently of whether the fleet
 changed. Heartbeats start when the daemon starts, not after its first full pass, so a machine
 whose passes do not complete is still seen as running.
@@ -199,8 +216,10 @@ stops publishing until WB is updated.
 
 A published envelope MUST be sent gzip-encoded, with at most 1 MiB compressed and 8 MiB
 decoded. When the reduced envelope exceeds that, the export's existing caps decide what is
-left out, the count appears in `dropped`, and the publish proceeds. Only an envelope that
-cannot be brought under the limit is refused locally as `too_large`.
+left out, the count appears in `dropped`, and the publish proceeds. When a `full` request is over
+the limit only because it carries `repositories_envelope`, the daemon sends the `full` envelope
+alone, without the copy and without `task_key_id`. Only an envelope that cannot be brought under
+the limit is refused locally as `too_large`.
 
 #### REQ: outbound-only-transport
 
@@ -241,7 +260,10 @@ changed with `wb desk connect --detail <level>` on a connected machine.
   Cockpit's anonymous metadata set
   ([cockpit](../cockpit/README.md)#req:anonymous-local-reads-metadata-only). At `full` the
   machine also sends its own `repositories` reduction (`repositories_envelope`) alongside it,
-  so Desk can serve a share below `full` without reducing anything itself.
+  so Desk can serve a share below `full` without reducing anything itself. When the task key
+  is unusable, for example its file is readable by other users or corrupt, a `full` machine logs a
+  warning and publishes the `full` envelope without the copy. At `repositories`, a usable task
+  key stays required.
 
 At both levels, the daemon adds the machine's `throughput` block back. The export itself
 leaves it out, and it is in the metadata set.
@@ -262,7 +284,9 @@ No level MUST ever send anything outside that set. That includes file content, f
 filesystem paths, diffs, commit subjects or messages, task summaries, prompts, log bodies,
 environment values, command lines, error text, and the owner-only `machine_routes`. The level
 in force is sent in the envelope (`detail`), and Desk MUST reject an envelope whose content
-exceeds its declared level.
+exceeds its declared level. Desk also rejects an envelope with a duplicate object key. At `repositories` it also
+rejects a key that differs only in case from a field name the check reads. A case-insensitive
+decoder would otherwise read what the check did not.
 
 #### REQ: task-keys-correlate-without-names
 
@@ -288,7 +312,9 @@ recover common task names by guessing.
 - Task keys are per person. Two people's keys differ, so a space never correlates tasks across
   people at `repositories` detail.
 - At `full` detail the full envelope carries task names directly, while the accompanying
-  `repositories` reduction uses the same task key and `task_key_id`.
+  `repositories` reduction uses the same task key and `task_key_id`. It is intended that Desk,
+  which receives the `full` envelope anyway, can then see each name next to its keyed form
+  under that person's key.
 
 ### Configuration and coexistence
 

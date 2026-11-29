@@ -1,6 +1,8 @@
 package deskpublish
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -270,10 +272,8 @@ func TestReduceRefusesWhatMustNotBePublished(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, level := range []desk.Level{desk.LevelRepositories, desk.LevelFull} {
-		if _, err := Reduce(publishableEnvelope(), nil, level, TaskKey{}); !errors.Is(err, ErrInvalidTaskKey) {
-			t.Errorf("%s detail without a key = %v", level, err)
-		}
+	if _, err := Reduce(publishableEnvelope(), nil, desk.LevelRepositories, TaskKey{}); !errors.Is(err, ErrInvalidTaskKey) {
+		t.Errorf("repositories detail without a key = %v", err)
 	}
 	if _, err := Reduce(publishableEnvelope(), nil, "summary", key); err == nil {
 		t.Error("summary is a share level, never a machine detail level")
@@ -303,5 +303,50 @@ func TestReduceFullRepublishesWhenOnlyTheTaskKeyChanges(t *testing.T) {
 	}
 	if rekeyed.Hash == first.Hash {
 		t.Fatal("a new task key kept the hash, so the publisher would skip the new repositories copy")
+	}
+}
+
+func TestReduceHashesOneEnvelopeAloneAndAFullSnapshotWithItsCopyAndKeyID(t *testing.T) {
+	t.Parallel()
+	repositories, err := Reduce(publishableEnvelope(), nil, desk.LevelRepositories, fixedKey(t, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := sha256.Sum256(repositories.Envelope); repositories.Hash != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("a repositories snapshot hashes its envelope alone: %s", repositories.Hash)
+	}
+	full, err := Reduce(publishableEnvelope(), nil, desk.LevelFull, fixedKey(t, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Hash != desk.SnapshotHash(full.Envelope, full.RepositoriesEnvelope, full.TaskKeyID) {
+		t.Fatalf("a full snapshot with its copy is hashed by desk.SnapshotHash: %s", full.Hash)
+	}
+	alone := full.WithoutRepositories()
+	if sum := sha256.Sum256(full.Envelope); alone.Hash != "sha256:"+hex.EncodeToString(sum[:]) ||
+		alone.TaskKeyID != "" || alone.RepositoriesEnvelope != nil || string(alone.Envelope) != string(full.Envelope) {
+		t.Fatalf("a full snapshot without its copy hashes its envelope alone: %+v", alone)
+	}
+	if err := alone.Request(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)).Validate(); err != nil {
+		t.Fatalf("a full request without the copy is valid: %v", err)
+	}
+}
+
+func TestReduceAtFullWithoutAUsableKeySendsTheFullEnvelopeAlone(t *testing.T) {
+	t.Parallel()
+	keyed, err := Reduce(publishableEnvelope(), nil, desk.LevelFull, fixedKey(t, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := Reduce(publishableEnvelope(), nil, desk.LevelFull, TaskKey{})
+	if err != nil {
+		t.Fatalf("full detail without a key = %v", err)
+	}
+	if snapshot.RepositoriesEnvelope != nil || snapshot.TaskKeyID != "" || string(snapshot.Envelope) != string(keyed.Envelope) ||
+		snapshot.Hash != keyed.WithoutRepositories().Hash {
+		t.Fatalf("full detail without a key sends the full envelope alone: %+v", snapshot)
+	}
+	if err := snapshot.Request(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)).Validate(); err != nil {
+		t.Fatalf("full request without a key invalid: %v", err)
 	}
 }

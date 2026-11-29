@@ -616,6 +616,9 @@ func TestPushPublishesTheDaemonsStateReducedLikeTheDaemon(t *testing.T) {
 	if strings.Contains(sent, "task-a") || strings.Contains(sent, "feature/a") || !strings.Contains(sent, `"window_days":7`) {
 		t.Fatalf("the pushed envelope is the repositories reduction with throughput: %s", sent)
 	}
+	if beat := h.client.beats[0]; beat.Validate() != nil || beat.IntervalSeconds != 300 || beat.LastError != "" || len(result.Warnings) != 0 {
+		t.Fatalf("the push heartbeat carries the configured interval and no current error: %+v, %+v", beat, result)
+	}
 	if h.client.beats[0].LastSnapshotHash != result.Hash || h.client.credential != "cred_0" {
 		t.Fatalf("heartbeat %+v, credential %q", h.client.beats[0], h.client.credential)
 	}
@@ -637,6 +640,15 @@ func TestPushPublishesTheDaemonsStateReducedLikeTheDaemon(t *testing.T) {
 	}
 	if err := desk.CheckLevel(pushedFull.RepositoriesEnvelope, desk.LevelRepositories); err != nil {
 		t.Fatalf("full detail repositories envelope invalid: %v", err)
+	}
+	if err := os.Chmod(TaskKeyPath(full.configPath), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err = full.service().Push(context.Background(), full.dir)
+	pushedAlone := full.client.pushed[len(full.client.pushed)-1]
+	if err != nil || len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "without its repositories copy") ||
+		pushedAlone.Validate() != nil || pushedAlone.RepositoriesEnvelope != nil || pushedAlone.TaskKeyID != "" {
+		t.Fatalf("an unusable task key at full detail pushes the full envelope alone with a warning: %+v, %+v, %v", result, pushedAlone, err)
 	}
 }
 

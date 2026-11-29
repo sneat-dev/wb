@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sneat-dev/wb/api/desk"
 	"github.com/sneat-dev/wb/internal/buildinfo"
 	cockpitfleet "github.com/sneat-dev/wb/internal/cockpit/fleet"
 	"github.com/sneat-dev/wb/internal/cockpit/machinemetrics"
@@ -275,7 +276,14 @@ func deskPublisher(configPath, version string, random io.Reader, logf func(strin
 		return nil
 	}
 	key, _, err := deskpublish.LoadOrCreateTaskKey(deskrun.TaskKeyPath(configPath), random)
-	if err != nil {
+	switch {
+	case err == nil:
+	case config.Detail == desk.LevelFull:
+		// At `full` the key only builds the repositories copy, so an unusable
+		// key costs the copy, not the machine's presence at Desk.
+		logf("desk: warning: publishing full detail without its repositories copy: %v", err)
+		key = deskpublish.TaskKey{}
+	default:
 		logf("desk: not publishing: %v", err)
 		return nil
 	}

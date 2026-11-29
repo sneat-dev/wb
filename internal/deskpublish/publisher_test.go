@@ -188,7 +188,7 @@ func TestPublisherLogsAReductionFailureAndSendsNothing(t *testing.T) {
 	}
 }
 
-func TestHeartbeatsStartWithTheFirstPassAndReportTheirOwnErrors(t *testing.T) {
+func TestHeartbeatsStartWithTheFirstPassAndKeepTheirOwnErrorsLocal(t *testing.T) {
 	t.Parallel()
 	client := &scriptedClient{beatErr: []error{&deskclient.Error{Code: desk.ErrorTimeout}}, beaten: make(chan struct{}, 4)}
 	at := &clock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}
@@ -228,62 +228,69 @@ func TestHeartbeatsStartWithTheFirstPassAndReportTheirOwnErrors(t *testing.T) {
 	beats := append([]desk.HeartbeatRequest(nil), client.beats...)
 	published := append([]desk.SnapshotRequest(nil), client.published...)
 	client.mu.Unlock()
-	if len(beats) != 2 || beats[1].LastSnapshotHash == "" || beats[1].IntervalSeconds != 300 || beats[1].LastError != desk.ErrorTimeout {
-		t.Fatalf("two heartbeats, carrying interval and prior heartbeat error: %+v", beats)
+	if len(beats) != 2 || beats[1].LastSnapshotHash == "" || beats[1].IntervalSeconds != 300 || beats[1].LastError != "" {
+		t.Fatalf("two heartbeats, carrying the interval and never the prior heartbeat's own error: %+v", beats)
 	}
 	if len(published) != 1 || published[0].Validate() != nil || len(published[0].RepositoriesEnvelope) == 0 {
 		t.Fatalf("full publish should carry a valid repositories envelope: %+v", published)
 	}
 }
 
-func TestHeartbeatsCarryIntervalAndClearLastErrorAfterSuccess(t *testing.T) {
+func TestHeartbeatsCarryOnlyThePublishErrorAndClearItOnceDeskIsCurrent(t *testing.T) {
 	t.Parallel()
+	timeout := &deskclient.Error{Code: desk.ErrorTimeout}
 	client := &scriptedClient{
-		publishErr: []error{&deskclient.Error{Code: desk.ErrorTooLarge}, nil},
-		beatErr:    []error{nil, nil, &deskclient.Error{Code: desk.ErrorTimeout}, nil, nil},
+		publishErr: []error{nil, timeout, timeout, nil},
+		beatErr:    []error{nil, timeout},
 	}
 	at := &clock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}
-	publisher := NewPublisher(PublisherOptions{
-		Client:            client,
-		Detail:            desk.LevelFull,
-		Key:               fixedKey(t, "e"),
-		MinInterval:       time.Minute,
-		HeartbeatInterval: 3 * time.Minute,
-		WBVersion:         "0.211.0",
-		Now:               at.Now,
-		Wait:              stopAfterFirst,
-	})
-	// Prevent Publish from starting the background heartbeat goroutine so we
-	// drive each beat synchronously in exact order.
+	publisher := NewPublisher(PublisherOptions{Client: client, Detail: desk.LevelRepositories, Key: fixedKey(t, "e"),
+		MinInterval: time.Minute, HeartbeatInterval: 3 * time.Minute, WBVersion: "0.211.0", Now: at.Now, Wait: stopAfterFirst})
+	// Drive each beat synchronously, in order, instead of from the goroutine.
 	publisher.heartbeat.Do(func() {})
+	beat := func() {
+		t.Helper()
+		if !publisher.beat(t.Context()) {
+			t.Fatal("heartbeats continue after a transient failure")
+		}
+	}
 	machine := &source{envelope: publishableEnvelope()}
+	unlistable := publishableEnvelope()
+	unlistable.Fleet.Error, unlistable.Fleet.RepositoriesTotal = fleet.ErrorRepositoriesUnreadable, 0
 
-	// Failed publish sets last_error on the next heartbeat.
-	publisher.Publish(t.Context(), machine)
-	if !publisher.beat(t.Context()) {
-		t.Fatal("beat after publish failure should continue")
-	}
-	// Successful publish clears last_error on the following heartbeat.
+	publisher.Publish(t.Context(), machine) // A is accepted.
+	accepted := client.published[0].Hash
+	beat() // 0: no error.
+	machine.envelope.Fleet.Repositories[0].Name = "acme/gadgets"
 	at.advance(2 * time.Minute)
-	publisher.Publish(t.Context(), machine)
-	if !publisher.beat(t.Context()) {
-		t.Fatal("beat after publish recovery should continue")
+	publisher.Publish(t.Context(), machine) // B fails.
+	beat()                                  // 1: the publish error; this heartbeat itself fails.
+	beat()                                  // 2: still the publish error, never the heartbeat's own.
+	machine.envelope = publishableEnvelope()
+	at.advance(2 * time.Minute)
+	publisher.Publish(t.Context(), machine) // Back to A: Desk is current, nothing is sent.
+	if client.sent() != 2 || publisher.Diagnostic() != "" || publisher.backoff != 0 || !publisher.nextTry.IsZero() {
+		t.Fatalf("reverting to the accepted snapshot clears the failure: sent %d, %q, backoff %v", client.sent(), publisher.Diagnostic(), publisher.backoff)
 	}
-	// Failed heartbeat sets last_error on the next heartbeat, which succeeds and clears it.
-	if !publisher.beat(t.Context()) {
-		t.Fatal("transient heartbeat failure should continue")
+	beat() // 3: no error.
+	machine.envelope.Fleet.Repositories[0].Name = "acme/gadgets"
+	at.advance(2 * time.Minute)
+	publisher.Publish(t.Context(), machine) // B fails again.
+	beat()                                  // 4: the publish error.
+	at.advance(2 * time.Minute)
+	publisher.Publish(t.Context(), &source{envelope: unlistable}) // Nothing to publish.
+	if client.sent() != 3 || publisher.Diagnostic() != "" || publisher.backoff != 0 {
+		t.Fatalf("nothing to publish after a failure clears it: sent %d, %q, backoff %v", client.sent(), publisher.Diagnostic(), publisher.backoff)
 	}
-	if !publisher.beat(t.Context()) {
-		t.Fatal("recovering heartbeat should continue")
-	}
-	if !publisher.beat(t.Context()) {
-		t.Fatal("post-recovery heartbeat should continue")
-	}
+	beat() // 5: no error.
+	at.advance(2 * time.Minute)
+	publisher.Publish(t.Context(), machine) // B is accepted.
+	beat()                                  // 6: no error.
 
 	client.mu.Lock()
 	beats := append([]desk.HeartbeatRequest(nil), client.beats...)
 	client.mu.Unlock()
-	wantErrors := []desk.ErrorCode{desk.ErrorTooLarge, "", "", desk.ErrorTimeout, ""}
+	wantErrors := []desk.ErrorCode{"", desk.ErrorTimeout, desk.ErrorTimeout, "", desk.ErrorTimeout, "", ""}
 	if len(beats) != len(wantErrors) {
 		t.Fatalf("got %d beats, want %d", len(beats), len(wantErrors))
 	}
@@ -295,6 +302,60 @@ func TestHeartbeatsCarryIntervalAndClearLastErrorAfterSuccess(t *testing.T) {
 		if beat.IntervalSeconds != 180 || beat.LastError != want {
 			t.Fatalf("beat[%d] = interval %d, last_error %q; want 180, %q", index, beat.IntervalSeconds, beat.LastError, want)
 		}
+	}
+	if beats[3].LastSnapshotHash != accepted || beats[6].LastSnapshotHash == accepted {
+		t.Fatalf("heartbeats carry the accepted hash: %+v", beats)
+	}
+}
+
+func TestAFullSnapshotTooLargeWithItsCopyIsSentWithoutIt(t *testing.T) {
+	t.Parallel()
+	tooLarge := &deskclient.Error{Code: desk.ErrorTooLarge}
+	client := &scriptedClient{publishErr: []error{tooLarge, nil}}
+	at := &clock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}
+	var logged []string
+	publisher := NewPublisher(PublisherOptions{Client: client, Detail: desk.LevelFull, Key: fixedKey(t, "f"),
+		MinInterval: time.Minute, HeartbeatInterval: 5 * time.Minute, WBVersion: "0.211.0", Now: at.Now, Wait: stopAfterFirst,
+		Logf: func(format string, _ ...any) { logged = append(logged, format) }})
+	publisher.heartbeat.Do(func() {})
+	machine := &source{envelope: publishableEnvelope()}
+	publisher.Publish(t.Context(), machine)
+	if client.sent() != 2 || publisher.Diagnostic() != "" || len(logged) != 1 {
+		t.Fatalf("the full envelope alone follows a too-large request: sent %d, %q, %v", client.sent(), publisher.Diagnostic(), logged)
+	}
+	withCopy, alone := client.published[0], client.published[1]
+	if len(withCopy.RepositoriesEnvelope) == 0 || withCopy.TaskKeyID == "" {
+		t.Fatalf("the first request carries the copy: %+v", withCopy)
+	}
+	if alone.Validate() != nil || alone.RepositoriesEnvelope != nil || alone.TaskKeyID != "" ||
+		string(alone.Envelope) != string(withCopy.Envelope) || alone.Hash != desk.SnapshotHash(alone.Envelope, nil, "") {
+		t.Fatalf("the retry is the full envelope alone, hashed alone: %+v", alone)
+	}
+	if !publisher.beat(t.Context()) || client.beats[0].LastSnapshotHash != alone.Hash {
+		t.Fatalf("the heartbeat carries the accepted hash: %+v", client.beats)
+	}
+	at.advance(2 * time.Minute)
+	publisher.Publish(t.Context(), machine)
+	if client.sent() != 2 {
+		t.Fatal("an unchanged fleet is not retried with its copy")
+	}
+
+	stillTooLarge := &scriptedClient{publishErr: []error{tooLarge, tooLarge}}
+	refused := NewPublisher(PublisherOptions{Client: stillTooLarge, Detail: desk.LevelFull, Key: fixedKey(t, "f"),
+		MinInterval: time.Minute, Now: at.Now, Wait: stopAfterFirst})
+	refused.heartbeat.Do(func() {})
+	refused.Publish(t.Context(), machine)
+	if stillTooLarge.sent() != 2 || refused.Diagnostic() != "too_large" {
+		t.Fatalf("too large even alone stays too_large: sent %d, %q", stillTooLarge.sent(), refused.Diagnostic())
+	}
+
+	repositories := &scriptedClient{publishErr: []error{tooLarge}}
+	single := NewPublisher(PublisherOptions{Client: repositories, Detail: desk.LevelRepositories, Key: fixedKey(t, "f"),
+		MinInterval: time.Minute, Now: at.Now, Wait: stopAfterFirst})
+	single.heartbeat.Do(func() {})
+	single.Publish(t.Context(), machine)
+	if repositories.sent() != 1 || single.Diagnostic() != "too_large" {
+		t.Fatalf("a snapshot without a copy has nothing to drop: sent %d, %q", repositories.sent(), single.Diagnostic())
 	}
 }
 

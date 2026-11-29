@@ -71,6 +71,14 @@ func TestTheDaemonPublishesToDeskOnlyWhenConnected(t *testing.T) {
 	if got := deskPublisher(repositories, "1", random(), logf, newDeskClient); got != nil {
 		t.Fatal("a readable task key is refused")
 	}
+	if err := os.Chmod(deskrun.TaskKeyPath(full), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs = nil
+	if got := deskPublisher(full, "1", random(), logf, newDeskClient); got == nil || len(logs) != 2 ||
+		!strings.Contains(logs[0], "without its repositories copy") {
+		t.Fatalf("an unusable task key at full detail is a warning and the machine still publishes: %v", logs)
+	}
 	refuse := func(string, string) (deskpublish.Client, error) { return nil, errors.New("no client") }
 	if got := deskPublisher(full, "1", random(), logf, refuse); got != nil {
 		t.Fatal("a client that cannot be built publishes nothing")
