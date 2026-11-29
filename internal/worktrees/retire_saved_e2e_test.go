@@ -234,3 +234,31 @@ func TestE2ESavedRetirementDoesNotNeedTheBaseBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// It runs real git, so it belongs to the e2e tier (internal/runner refuses a
+// real process in a strict unit-tier run).
+func TestRetireGitRawKeepsLeadingWhitespaceAndLiteralPathspecs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if _, err := retireGitRaw(context.Background(), root, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{" lead/f", "star1"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, file), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := retireGitRaw(context.Background(), root, "ls-files", "--others", "-z")
+	if err != nil || out != " lead/f\x00star1\x00" {
+		t.Fatalf("raw listing = %q, %v", out, err)
+	}
+	if out, err := retireGitRaw(context.Background(), root, "ls-files", "--others", "-z", "--", "star*"); err != nil || out != "" {
+		t.Fatalf("a glob matched with literal pathspecs: %q, %v", out, err)
+	}
+	if _, err := retireGitRaw(context.Background(), filepath.Join(root, "absent"), "status"); err == nil {
+		t.Fatal("a git failure was ignored")
+	}
+}

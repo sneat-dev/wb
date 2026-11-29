@@ -62,9 +62,11 @@ func productionRetireSavedPorts() retireSavedPorts {
 // NUL-delimited listing. Every pathspec is literal, and replacement objects
 // and grafts are ignored.
 func retireGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
-	// Local replacement objects and grafts must not rewrite ancestry.
+	// Only -C names the directory, as before: a relative dir must not be
+	// applied twice. Local replacement objects and grafts must not rewrite
+	// ancestry.
 	options := runner.RunOptions{Env: append(console.Env(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null")}
-	result, err := runner.New().RunOpts(ctx, dir, options, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
+	result, err := runner.New().RunOpts(ctx, "", options, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
 	}
