@@ -21,12 +21,6 @@ const (
 	StoreModeRepositoryLocal = "repository-local"
 )
 
-// DefaultCacheDirs are the regenerable directories a saved-head retirement
-// ignores in its clean-tree proof when worktrees.cache_dirs is not set.
-func DefaultCacheDirs() []string {
-	return []string{"node_modules", ".nx", "dist", "coverage", ".astro", ".codegraph"}
-}
-
 // Config is layered user then repository. A nil prefix leaves the lower layer
 // intact; an explicitly empty value deliberately disables it.
 type Config struct {
@@ -36,10 +30,6 @@ type Config struct {
 		// Store and Root are machine-local user policy, never repository policy.
 		Store *string `yaml:"store"`
 		Root  *string `yaml:"root"`
-		// CacheDirs names the directories a saved-head retirement may discard
-		// once the rest of the checkout is proven clean. It is machine-local
-		// user policy: a tracked repository cannot choose what gets deleted.
-		CacheDirs *[]string `yaml:"cache_dirs"`
 	} `yaml:"worktrees"`
 	// Retirement is machine-local user policy. A source repository cannot
 	// choose where a developer exports private Work Log evidence.
@@ -113,13 +103,6 @@ func Decode(path string, contents []byte, validBranch BranchValidator) (Config, 
 			return Config{}, false, fmt.Errorf("worktrees config %s root must not be empty", path)
 		}
 	}
-	if config.Worktrees.CacheDirs != nil {
-		for _, name := range *config.Worktrees.CacheDirs {
-			if !repopath.SafeSegment(name, true) {
-				return Config{}, false, fmt.Errorf("worktrees config %s cache_dirs entry %q must be a single directory name", path, name)
-			}
-		}
-	}
 	if config.Retirement.ArchiveRepository != nil {
 		if err := ValidateRetiredArchiveRepositoryName(*config.Retirement.ArchiveRepository); err != nil {
 			return Config{}, false, fmt.Errorf("worktrees config %s retirement.archive_repository: %w", path, err)
@@ -160,9 +143,6 @@ func RepositoryPlacementPolicy(config Config, baseRevision, userConfigPath strin
 	}
 	if config.Worktrees.Root != nil {
 		return fmt.Errorf("repository worktrees policy at %s must not set worktrees.root; the store root is machine-local user policy, set it in %s", baseRevision, userConfigPath)
-	}
-	if config.Worktrees.CacheDirs != nil {
-		return fmt.Errorf("repository worktrees policy at %s must not set worktrees.cache_dirs; the directories retirement may discard are machine-local user policy, set it in %s", baseRevision, userConfigPath)
 	}
 	if config.Retirement.ArchiveRepository != nil || len(config.Retirement.Organizations) != 0 {
 		return fmt.Errorf("repository worktrees policy at %s must not set retirement; retired archive selection is machine-local user policy, set it in %s", baseRevision, userConfigPath)

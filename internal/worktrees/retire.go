@@ -35,11 +35,9 @@ type RetireOptions struct {
 	Inspect          RetiredArchiveInspector
 	ArchiveRemote    string
 	OpenPullRequests func(context.Context, string, string, string) (bool, error)
-	// Saved retires only the local checkout of work that is saved on origin:
-	// the remote branch and its pull requests stay, so an open pull request
-	// does not block it. ContainedIn names the remote branch that contains the
-	// head instead of the branch's own origin branch, and also pins the exact
-	// head under refs/tags/retired/. Both are exclusive with Preserve.
+	// Saved retires only the local checkout of work saved on origin; the
+	// remote branch and its pull requests stay. ContainedIn names the remote
+	// branch that holds the head and also pins it under refs/tags/retired/.
 	Saved           bool
 	ContainedIn     string
 	RemoteOwnership func(context.Context, string) error
@@ -285,19 +283,16 @@ func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.ContainedIn != "" {
 		options.Saved = true
 	}
-	if options.Preserve == worktreeretire.PreserveSaved && !options.Saved {
+	if options.Preserve == worktreeretire.PreserveSaved {
 		return RetireOptions{}, fmt.Errorf("--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely")
 	}
-	if options.Saved {
-		if options.Preserve != "" {
-			return RetireOptions{}, fmt.Errorf("saved retirement cannot be combined with --preserve: it keeps the remote branch, preserve replaces it")
-		}
-		options.Preserve = worktreeretire.PreserveSaved
+	if options.Saved && options.Preserve != "" {
+		return RetireOptions{}, fmt.Errorf("--saved keeps the remote branch and cannot be combined with --preserve, which replaces it")
 	}
 	if options.Preserve == "" {
 		options.Preserve = "branch"
 	}
-	if options.Preserve != worktreeretire.PreserveSaved && options.Preserve != "branch" && options.Preserve != "tag" {
+	if options.Preserve != "branch" && options.Preserve != "tag" {
 		return RetireOptions{}, fmt.Errorf("unsupported --preserve %q; use branch or tag", options.Preserve)
 	}
 	if !validSafeSegment(options.Task) {
@@ -452,25 +447,22 @@ type retireRemovedPorts struct {
 	readDir       func(string) ([]os.DirEntry, error)
 	readReport    func(string) (RetireResult, error)
 	validateClaim func(string, RetireResult) error
-	// validateSavedClaim is validateClaim for a saved-head receipt.
-	validateSavedClaim func(string, RetireResult) error
-	archivePlan        func(context.Context, string, RetiredArchiveInspector) (RetiredArchivePlan, error)
-	acquireTask        func(string, string) (*cleanupTaskHandle, error)
-	validateTask       func(*cleanupTaskHandle) error
-	remote             worktreeretire.TransactionPorts
-	lstat              func(string) (os.FileInfo, error)
-	git                func(context.Context, string, ...string) (string, error)
-	openCanonical      func(string) (*canonicalRepository, error)
-	branchExists       func(context.Context, string, string) (bool, error)
-	deleteBranch       func(context.Context, *canonicalRepository, RetireResult) error
-	writeReport        func(RetireResult) error
+	archivePlan   func(context.Context, string, RetiredArchiveInspector) (RetiredArchivePlan, error)
+	acquireTask   func(string, string) (*cleanupTaskHandle, error)
+	validateTask  func(*cleanupTaskHandle) error
+	remote        worktreeretire.TransactionPorts
+	lstat         func(string) (os.FileInfo, error)
+	git           func(context.Context, string, ...string) (string, error)
+	openCanonical func(string) (*canonicalRepository, error)
+	branchExists  func(context.Context, string, string) (bool, error)
+	deleteBranch  func(context.Context, *canonicalRepository, RetireResult) error
+	writeReport   func(RetireResult) error
 }
 
 func productionRetireRemovedPorts() retireRemovedPorts {
 	return retireRemovedPorts{
 		readDir: os.ReadDir, readReport: readRetireReport, validateClaim: retireValidateRemovedClaim,
-		validateSavedClaim: retireValidateSavedRemovedClaim,
-		archivePlan:        PlanRetiredArchivePreflight, acquireTask: acquireCleanupTaskAtOrCreate,
+		archivePlan: PlanRetiredArchivePreflight, acquireTask: acquireCleanupTaskAtOrCreate,
 		validateTask: (*cleanupTaskHandle).validate, remote: retireTransactionPorts(),
 		lstat: os.Lstat, git: git, openCanonical: openCanonicalRepository,
 		branchExists: localBranchExists, writeReport: writeRetireReport,
@@ -505,9 +497,6 @@ func retireResumeRemovedWithPorts(ctx context.Context, home string, options Reti
 	}
 	if err := worktreeretire.ValidateRemovedReceipt(result, reports[0], options.Task, options.Repository); err != nil {
 		return RetireResult{}, err
-	}
-	if result.Preserve == worktreeretire.PreserveSaved {
-		return retireResumeSavedRemoved(ctx, home, options, result, ports)
 	}
 	if err := ports.validateClaim(home, result); err != nil {
 		return result, err
@@ -874,26 +863,6 @@ func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
 		},
 		removeParent: func(worktree *cleanupWorktreeHandle) error { return worktree.removeEmptyParent(nil, nil) },
 	}
-}
-
-// retireBranchNotCheckedOut refuses when any registered checkout, the
-// canonical clone included, has the branch checked out. `update-ref -d`
-// would delete it regardless of Git's own checked-out-branch protection.
-func retireBranchNotCheckedOut(ctx context.Context, gitRun func(context.Context, string, ...string) (string, error), canonical, branch string) error {
-	listing, err := gitRun(ctx, canonical, "worktree", "list", "--porcelain")
-	if err != nil {
-		return err
-	}
-	path := ""
-	for _, line := range strings.Split(listing, "\n") {
-		if strings.HasPrefix(line, "worktree ") {
-			path = strings.TrimPrefix(line, "worktree ")
-		}
-		if line == "branch refs/heads/"+branch {
-			return savedRefusal("branch %s is checked out at %s; its local branch is not deleted", branch, path)
-		}
-	}
-	return nil
 }
 
 func retireRemoveLocalWithPorts(ctx context.Context, task *cleanupTaskHandle, entry ListResult, result *RetireResult, afterPhase func(string) error, ports retireLocalRemovalPorts) error {

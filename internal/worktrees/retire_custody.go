@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
@@ -21,14 +19,11 @@ type retireCustodyFence struct {
 	sessionID string
 	epoch     uint64
 	revision  uint64
-	// owners snapshots the legacy owner records and their liveness, so an
-	// owner appended or revived between two observations changes the fence.
-	owners string
 }
 
 func (fence retireCustodyFence) same(other retireCustodyFence) bool {
 	return fence.mode == other.mode && fence.sessionID == other.sessionID &&
-		fence.epoch == other.epoch && fence.revision == other.revision && fence.owners == other.owners
+		fence.epoch == other.epoch && fence.revision == other.revision
 }
 
 // retireCustodyCheck is one custody observation, injectable so the retirement
@@ -45,11 +40,6 @@ type retireCustodyPorts struct {
 	load        func(string, worktreecollab.Checkout) (worktreecollab.State, bool, error)
 	identity    func() AgentIdentity
 	liveSession func(string, string) error
-	// allowExitedOwner lets the invoking session retire a checkout whose
-	// recorded owner provably exited (ownerExited). Only saved-head
-	// retirement sets it.
-	allowExitedOwner bool
-	ownerExited      func(string, string) (bool, error)
 }
 
 func productionRetireCustodyPorts() retireCustodyPorts {
@@ -84,33 +74,18 @@ func retireCheckCustodyWith(ctx context.Context, projectsRoot, home string, entr
 	if err != nil {
 		return retireCustodyFence{}, fmt.Errorf("retirement custody authority: %w", err)
 	}
-	identity := ports.identity()
-	if !found && ports.allowExitedOwner {
-		return retireSavedLegacyCustody(entry, identity)
-	}
 	if !found {
 		return retireLegacyCustody(entry)
 	}
+	identity := ports.identity()
 	if !identity.Registered || strings.TrimSpace(identity.WBSessionID) == "" {
 		return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated registered invoking session as current owner")
 	}
-	exited := false
 	if state.Owner != identity.WBSessionID {
-		if ports.allowExitedOwner {
-			var err error
-			if exited, err = ports.ownerExited(home, state.Owner); err != nil {
-				return retireCustodyFence{}, fmt.Errorf("retirement current owner session: %w", err)
-			}
-		}
-		if !exited {
-			return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated current owner %s; invoking session is %s", state.Owner, identity.WBSessionID)
-		}
+		return retireCustodyFence{}, fmt.Errorf("retirement requires the corroborated current owner %s; invoking session is %s", state.Owner, identity.WBSessionID)
 	}
 	if state.OwnerEpoch == 0 || state.Revision == 0 {
 		return retireCustodyFence{}, fmt.Errorf("retirement custody authority has no audited owner epoch")
-	}
-	if exited {
-		return retireCustodyFence{mode: "collaboration", sessionID: state.Owner, epoch: state.OwnerEpoch, revision: state.Revision}, nil
 	}
 	if err := ports.liveSession(home, state.Owner); err != nil {
 		return retireCustodyFence{}, fmt.Errorf("retirement current owner session: %w", err)
@@ -125,27 +100,6 @@ func retireLegacyCustody(entry ListResult) (retireCustodyFence, error) {
 		return retireCustodyFence{}, err
 	}
 	return retireCustodyFence{mode: "legacy"}, nil
-}
-
-// retireSavedLegacyCustody is saved-head retirement's fail-closed legacy rule.
-// Ordinary retirement only refuses a different active PID, so a checkout with
-// no owner record, or one whose liveness is unknown, passes. Here at least one
-// owner must be on record and every one must be positively the invoking
-// process or provably exited (orphaned, which includes a zombie).
-func retireSavedLegacyCustody(entry ListResult, identity AgentIdentity) (retireCustodyFence, error) {
-	if len(entry.Owners) == 0 {
-		return retireCustodyFence{}, fmt.Errorf("no owner is on record for this checkout, so neither the invoking session nor an exited owner is proven")
-	}
-	snapshot := make([]string, 0, len(entry.Owners))
-	for _, owner := range entry.Owners {
-		snapshot = append(snapshot, fmt.Sprintf("%d:%s:%s", owner.PID, owner.PIDStatus, owner.At.UTC().Format(time.RFC3339Nano)))
-		invoking := identity.PID > 0 && owner.PID == identity.PID
-		if !invoking && owner.PIDStatus != "orphaned" {
-			return retireCustodyFence{}, fmt.Errorf("owner PID %d is %q, not the invoking session or provably exited", owner.PID, owner.PIDStatus)
-		}
-	}
-	sort.Strings(snapshot)
-	return retireCustodyFence{mode: "legacy", owners: strings.Join(snapshot, ",")}, nil
 }
 
 // corroborateRetireCustodySession applies the established collaboration owner

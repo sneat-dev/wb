@@ -226,31 +226,8 @@ func ValidateRemovedReceipt(result Transaction, path, task, repository string) e
 	if repository != "" && result.Repository != repository {
 		return fmt.Errorf("retirement receipt repository mismatch")
 	}
-	if result.Task != task || result.ReportPath != path || !removedPhase(result) {
+	if result.Task != task || result.ReportPath != path || result.Phase != "original_deleted" && result.Phase != "complete" {
 		return fmt.Errorf("retirement receipt does not authorize removed-checkout resume")
 	}
 	return nil
 }
-
-// removedPhase reports whether a receipt may authorize resuming after the
-// checkout disappeared. A saved-head receipt never deletes the original ref,
-// so it is resumable from the moment its Work Log is sealed.
-func removedPhase(result Transaction) bool {
-	if result.Preserve == PreserveSaved {
-		return result.Phase == SavedPhaseSealed || result.Phase == "complete"
-	}
-	return result.Phase == "original_deleted" || result.Phase == "complete"
-}
-
-// Phases a saved-head retirement writes between "planned" and "complete".
-const (
-	SavedPhaseVerified = "proof_verified"
-	SavedPhasePinned   = "pinned"
-	SavedPhaseSealed   = "worklog_sealed"
-)
-
-// The Work Log alternatives that can authorize a saved retirement.
-const (
-	SavedLogTerminal   = "terminal"
-	SavedLogCheckpoint = "checkpoint"
-)

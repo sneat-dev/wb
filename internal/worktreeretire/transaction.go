@@ -47,32 +47,19 @@ type Transaction struct {
 	RunID             string    `json:"run_id"`
 	Phase             string    `json:"phase"`
 	ReportPath        string    `json:"report_path,omitempty"`
-	// SavedProofRef and SavedProofSHA record which freshly observed remote ref
-	// proved a saved-head retirement, and the commit it held. PinTagRef is the
-	// tag pushed at the exact head when --contained-in named that ref. All
-	// three are empty for every other retirement.
+	// SavedProofRef and SavedProofSHA record the freshly fetched remote ref
+	// that held a saved head; PinTagRef is the tag pushed at that head.
 	SavedProofRef string `json:"saved_proof_ref,omitempty"`
 	SavedProofSHA string `json:"saved_proof_sha,omitempty"`
 	PinTagRef     string `json:"pin_tag_ref,omitempty"`
-	// SavedLogProof records which Work Log alternative authorized a saved
-	// retirement: a terminal sealed at the head, or the checkpoint ref pushed
-	// at it. A resume validates that same alternative.
-	SavedLogProof string `json:"saved_log_proof,omitempty"`
-	// LocalLogDir and LocalLogDigest bind the copy of the checkout's
-	// .wb/local (journal, prompts, outbox) taken before the checkout was
-	// removed: the private directory holding it and the SHA-256 over its
-	// sorted "path digest" lines.
-	LocalLogDir    string `json:"local_log_dir,omitempty"`
-	LocalLogDigest string `json:"local_log_digest,omitempty"`
 }
 
 // PreserveSaved is the receipt mode of a saved-head retirement: the work stays
-// on its remote branch and the local checkout alone is removed.
+// on its remote branch and only the local checkout goes.
 const PreserveSaved = "saved"
 
 // SavedRetiredRef names the pin of a saved-head retirement:
-// retired/<date>-<task>-<sha12>. Unlike a preserved retirement it is keyed by
-// the task, because the remote branch it protects is kept.
+// retired/<date>-<task>-<sha12>.
 func SavedRetiredRef(now time.Time, task, sha string) string {
 	return "retired/" + now.UTC().Format("20060102") + "-" + task + "-" + worktreebranches.ShortSHA(sha)
 }
@@ -185,7 +172,10 @@ func validateReport(result *Transaction) error {
 		return fmt.Errorf("invalid retirement receipt")
 	}
 	if result.Preserve == PreserveSaved {
-		return validateSavedReport(result)
+		if result.ArchiveRef != "" || !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
+			return fmt.Errorf("invalid saved retirement receipt")
+		}
+		return nil
 	}
 	if result.DeleteIntentSHA != "" && (result.DeleteIntentSHA != result.OriginalRemoteSHA || !worktreeproof.IsGitObjectID(result.DeleteIntentSHA)) {
 		return fmt.Errorf("invalid retirement original-ref deletion intent")
@@ -209,42 +199,6 @@ func validateReport(result *Transaction) error {
 	date, err := time.Parse("20060102", stem[:8])
 	if err != nil || result.RetiredRef != worktreebranches.RetiredBranchDestination(date, result.Branch, result.SourceSHA) {
 		return fmt.Errorf("retirement receipt ref does not bind branch and commit")
-	}
-	return nil
-}
-
-// validateSavedReport checks a saved-head receipt: it carries no archive, no
-// original-ref deletion and no commit intent, and binds the pin name to the
-// task and the exact head.
-func validateSavedReport(result *Transaction) error {
-	if result.ArchiveRef != "" || result.ArchiveSHA != "" || result.DeleteIntentSHA != "" || result.IntentParentSHA != "" {
-		return fmt.Errorf("invalid saved retirement receipt")
-	}
-	if !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
-		return fmt.Errorf("saved retirement receipt does not record the ref that proved the save")
-	}
-	if (result.LocalLogDir == "") != (result.LocalLogDigest == "") {
-		return fmt.Errorf("saved retirement receipt must name both the local Work Log copy and its digest")
-	}
-	switch result.SavedLogProof {
-	case SavedLogTerminal, SavedLogCheckpoint:
-	case "":
-		if removedPhase(*result) {
-			return fmt.Errorf("saved retirement receipt does not record its Work Log proof")
-		}
-	default:
-		return fmt.Errorf("saved retirement receipt has an unknown Work Log proof %q", result.SavedLogProof)
-	}
-	stem := strings.TrimPrefix(result.RetiredRef, "retired/")
-	if !strings.HasPrefix(result.RetiredRef, "retired/") || len(stem) < 9 {
-		return fmt.Errorf("invalid retired ref date")
-	}
-	date, err := time.Parse("20060102", stem[:8])
-	if err != nil || result.RetiredRef != SavedRetiredRef(date, result.Task, result.SourceSHA) {
-		return fmt.Errorf("retirement receipt ref does not bind task and commit")
-	}
-	if result.PinTagRef != "" && result.PinTagRef != "refs/tags/"+result.RetiredRef {
-		return fmt.Errorf("saved retirement pin tag does not match the retired ref")
 	}
 	return nil
 }
