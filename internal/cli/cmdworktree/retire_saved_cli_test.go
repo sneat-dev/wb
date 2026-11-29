@@ -81,3 +81,17 @@ func TestRetireSavedSurfacesEngineRefusalsExactly(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestRetirePreserveSavedPointsToTheSavedFlag(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	called := false
+	deps := savedRetireDeps(func(context.Context, worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		called = true
+		return worktrees.RetireResult{}, nil
+	})
+	err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--preserve", "saved", "--apply"}, io.Discard, io.Discard)
+	if err == nil || err.Error() != "--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely" || called {
+		t.Fatalf("err=%v called=%v", err, called)
+	}
+}

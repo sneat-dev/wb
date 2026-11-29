@@ -54,6 +54,10 @@ type Transaction struct {
 	SavedProofRef string `json:"saved_proof_ref,omitempty"`
 	SavedProofSHA string `json:"saved_proof_sha,omitempty"`
 	PinTagRef     string `json:"pin_tag_ref,omitempty"`
+	// SavedLogProof records which Work Log alternative authorized a saved
+	// retirement: a terminal sealed at the head, or the checkpoint ref pushed
+	// at it. A resume validates that same alternative.
+	SavedLogProof string `json:"saved_log_proof,omitempty"`
 }
 
 // PreserveSaved is the receipt mode of a saved-head retirement: the work stays
@@ -212,6 +216,15 @@ func validateSavedReport(result *Transaction) error {
 	}
 	if !strings.HasPrefix(result.SavedProofRef, "refs/heads/") || !worktreeproof.IsGitObjectID(result.SavedProofSHA) {
 		return fmt.Errorf("saved retirement receipt does not record the ref that proved the save")
+	}
+	switch result.SavedLogProof {
+	case SavedLogTerminal, SavedLogCheckpoint:
+	case "":
+		if removedPhase(*result) {
+			return fmt.Errorf("saved retirement receipt does not record its Work Log proof")
+		}
+	default:
+		return fmt.Errorf("saved retirement receipt has an unknown Work Log proof %q", result.SavedLogProof)
 	}
 	stem := strings.TrimPrefix(result.RetiredRef, "retired/")
 	if !strings.HasPrefix(result.RetiredRef, "retired/") || len(stem) < 9 {

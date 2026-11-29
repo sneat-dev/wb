@@ -274,6 +274,9 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				_, err = fmt.Fprintf(command.OutOrStdout(), "%s inert operation lock %s (landing %s in origin/%s at %s; audit %s)\n", state, outcome.LockPath, outcome.LandingSHA, outcome.Target, outcome.TargetSHA, outcome.AuditPath)
 				return err
 			}
+			if preserve == "saved" && !saved && containedIn == "" {
+				return fmt.Errorf("--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely")
+			}
 			if saved || containedIn != "" {
 				if preserve != "" || deleteRemote || resumeInterrupted || recoverStages || absorbedBy != "" || supersededBy != "" {
 					return fmt.Errorf("--saved and --contained-in retire the local checkout only; they cannot be combined with --preserve, --remote, --resume-interrupted, --recover-stages, --absorbed-by or --superseded-by")

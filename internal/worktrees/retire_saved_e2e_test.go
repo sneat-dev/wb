@@ -193,6 +193,7 @@ func TestE2ESavedRetirementRefusesEveryUnsavedOrDirtyCheckout(t *testing.T) {
 func TestE2ESavedRetirementDiscardsCacheDirectoriesOnlyWhenTheRestIsClean(t *testing.T) {
 	_, _, two, options := savedStack(t)
 	options.Saved = true
+	savedExclude(t, two.WorktreeDir, "node_modules/", "dist/")
 	cache := filepath.Join(two.WorktreeDir, "pkg", "node_modules", "dep")
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		t.Fatal(err)
@@ -293,6 +294,18 @@ func TestE2EPreserveRetirementIgnoresAMissingRecordedBase(t *testing.T) {
 	}
 }
 
+// savedExclude ignores patterns in one checkout through .git/info/exclude.
+func savedExclude(t *testing.T, worktree string, patterns ...string) {
+	t.Helper()
+	exclude := strings.TrimSpace(gitTestOutput(t, worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte(strings.Join(patterns, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func savedForcePush(t *testing.T, f *gitFixture, branch string) {
 	t.Helper()
 	tree := gitTestOutput(t, f.canonical, "hash-object", "-t", "tree", "/dev/null")
@@ -333,6 +346,7 @@ func TestE2ESavedRetirementNeverFollowsASymlinkedAncestorSwappedInLate(t *testin
 	if err := os.WriteFile(precious, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	savedExclude(t, two.WorktreeDir, "node_modules/")
 	nested := filepath.Join(two.WorktreeDir, "pkg", "node_modules")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
@@ -361,13 +375,7 @@ func TestE2ESavedRetirementNeverFollowsASymlinkedAncestorSwappedInLate(t *testin
 func TestE2ESavedRetirementRechecksTheSaveAndTheIgnoredFilesAtTheDestructiveBoundary(t *testing.T) {
 	f, _, two, options := savedStack(t)
 	options.Saved = true
-	exclude := strings.TrimSpace(gitTestOutput(t, two.WorktreeDir, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"))
-	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exclude, []byte(".env\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	savedExclude(t, two.WorktreeDir, ".env")
 	env := filepath.Join(two.WorktreeDir, ".env")
 	options.afterPhase = func(phase string) error {
 		if phase == "worklog_sealed" {
@@ -432,5 +440,149 @@ func TestE2ESavedRetirementRefusesAnOwnerItCannotProve(t *testing.T) {
 	}
 	if _, err := os.Stat(two.WorktreeDir); err != nil {
 		t.Fatalf("the checkout was removed: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementKeepsLeadingWhitespaceInIgnoredNames(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	savedExclude(t, two.WorktreeDir, " local/")
+	notes := filepath.Join(two.WorktreeDir, " local", "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(notes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte("unique unpushed notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "outside the cache directories:  local/notes.txt") {
+		t.Fatalf("ignored directory with a leading space = %v", err)
+	}
+	if body, err := os.ReadFile(notes); err != nil || string(body) != "unique unpushed notes" {
+		t.Fatalf("the notes were deleted: %q %v", body, err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRefusesACacheRootThatHoldsTrackedFilesBeforeSealing(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	manifest := filepath.Join(two.WorktreeDir, "dist", "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, two.WorktreeDir, "add", "dist/manifest.json")
+	gitTest(t, two.WorktreeDir, "commit", "-m", "track the manifest")
+	gitTest(t, two.WorktreeDir, "push", "origin", two.Branch)
+	savedExclude(t, two.WorktreeDir, "dist/*.js")
+	generated := filepath.Join(two.WorktreeDir, "dist", "generated.js")
+	if err := os.WriteFile(generated, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "cache directory dist holds tracked files") {
+		t.Fatalf("tracked file in a cache root = %v", err)
+	}
+	for _, path := range []string{manifest, generated} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s was deleted: %v", path, err)
+		}
+	}
+	if terminal, err := readRetirementTerminal(f.home, two.WorktreeDir); err != nil || terminal != nil {
+		t.Fatalf("the Work Log was sealed: %+v %v", terminal, err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementRefusesAnOwnerAppendedAfterTheProofs(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Saved = true
+	options.afterPhase = func(phase string) error {
+		if phase != "worklog_sealed" {
+			return nil
+		}
+		// Another live process (this test's parent) takes custody late.
+		_, err := recordOwner(two.WorktreeDir, "task", "late-agent", "model", os.Getppid())
+		return err
+	}
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "custody") && !strings.Contains(err.Error(), "owner") {
+		t.Fatalf("late custody append = %v", err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatalf("the checkout was removed under another owner: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementKeepsABranchAnotherCheckoutHolds(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	stop := errors.New("stopped after worktree removal")
+	options.afterPhase = func(phase string) error {
+		if phase == "worktree_removed" {
+			return stop
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); !errors.Is(err, stop) {
+		t.Fatalf("interruption = %v", err)
+	}
+	gitTest(t, f.canonical, "worktree", "add", elsewhere, two.Branch)
+	options.afterPhase = nil
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "is checked out at") {
+		t.Fatalf("resume with the branch held elsewhere = %v", err)
+	}
+	if got := gitTestOutput(t, f.canonical, "branch", "--list", two.Branch); got == "" {
+		t.Fatal("the branch was deleted under the other checkout")
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ESavedRetirementResumesOnTheCheckpointAlternativeBesideAnOlderTerminal(t *testing.T) {
+	f, _, two, options := savedStack(t)
+	options.Saved = true
+	// The Work Log is sealed at the current head, then the head moves: the
+	// immutable terminal now names an older commit.
+	if _, err := LogFinalize(context.Background(), LogFinalizeOptions{ProjectsRoot: f.projectsRoot, Worktree: two.WorktreeDir, Result: "failure", Apply: true, Report: []byte("sealed")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(two.WorktreeDir, "later.txt"), []byte("later"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, two.WorktreeDir, "add", "later.txt")
+	gitTest(t, two.WorktreeDir, "commit", "-m", "later")
+	gitTest(t, two.WorktreeDir, "push", "origin", two.Branch)
+	stop := errors.New("stopped after worktree removal")
+	options.afterPhase = func(phase string) error {
+		if phase == "worktree_removed" {
+			return stop
+		}
+		return nil
+	}
+	if _, err := Retire(context.Background(), options); !errors.Is(err, stop) {
+		t.Fatalf("interruption = %v", err)
+	}
+	options.afterPhase = nil
+	result, err := Retire(context.Background(), options)
+	if err != nil || result.Phase != "complete" || result.SavedLogProof != "checkpoint" {
+		t.Fatalf("resume = %+v, %v", result, err)
+	}
+	if got := gitTestOutput(t, f.canonical, "branch", "--list", two.Branch); got != "" {
+		t.Fatalf("local branch remains after resume: %q", got)
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2ERetireRefusesAnExternalPreserveSaved(t *testing.T) {
+	_, _, two, options := savedStack(t)
+	options.Preserve = "saved"
+	if _, err := Retire(context.Background(), options); err == nil || !strings.Contains(err.Error(), "--preserve saved is not an option: use --saved") {
+		t.Fatalf("external preserve saved = %v", err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); err != nil {
+		t.Fatalf("the checkout was touched: %v", err)
 	}
 }

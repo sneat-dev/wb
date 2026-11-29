@@ -285,6 +285,9 @@ func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.ContainedIn != "" {
 		options.Saved = true
 	}
+	if options.Preserve == worktreeretire.PreserveSaved && !options.Saved {
+		return RetireOptions{}, fmt.Errorf("--preserve saved is not an option: use --saved to retire a checkout whose work is saved remotely")
+	}
 	if options.Saved {
 		if options.Preserve != "" {
 			return RetireOptions{}, fmt.Errorf("saved retirement cannot be combined with --preserve: it keeps the remote branch, preserve replaces it")
@@ -853,6 +856,9 @@ type retireLocalRemovalPorts struct {
 	removeWorktree func(context.Context, *canonicalRepository, *cleanupWorktreeHandle, string) error
 	deleteBranch   func(context.Context, *canonicalRepository, RetireResult) error
 	removeParent   func(*cleanupWorktreeHandle) error
+	// branchHeld refuses while any registered checkout still uses the
+	// branch. Saved retirement asks it right before deleting the branch.
+	branchHeld func(context.Context, string, string) error
 }
 
 func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
@@ -870,7 +876,30 @@ func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
 			return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", "update-ref", "-d", "refs/heads/"+result.Branch, result.SourceSHA)
 		},
 		removeParent: func(worktree *cleanupWorktreeHandle) error { return worktree.removeEmptyParent(nil, nil) },
+		branchHeld: func(ctx context.Context, canonical, branch string) error {
+			return retireBranchNotCheckedOut(ctx, git, canonical, branch)
+		},
 	}
+}
+
+// retireBranchNotCheckedOut refuses when any registered checkout, the
+// canonical clone included, has the branch checked out. `update-ref -d`
+// would delete it regardless of Git's own checked-out-branch protection.
+func retireBranchNotCheckedOut(ctx context.Context, gitRun func(context.Context, string, ...string) (string, error), canonical, branch string) error {
+	listing, err := gitRun(ctx, canonical, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	path := ""
+	for _, line := range strings.Split(listing, "\n") {
+		if strings.HasPrefix(line, "worktree ") {
+			path = strings.TrimPrefix(line, "worktree ")
+		}
+		if line == "branch refs/heads/"+branch {
+			return savedRefusal("branch %s is checked out at %s; its local branch is not deleted", branch, path)
+		}
+	}
+	return nil
 }
 
 func retireRemoveLocalWithPorts(ctx context.Context, task *cleanupTaskHandle, entry ListResult, result *RetireResult, afterPhase func(string) error, ports retireLocalRemovalPorts) error {
@@ -898,6 +927,11 @@ func retireRemoveLocalWithPorts(ctx context.Context, task *cleanupTaskHandle, en
 	}
 	if afterPhase != nil {
 		if err := afterPhase("worktree_removed"); err != nil {
+			return err
+		}
+	}
+	if result.Preserve == worktreeretire.PreserveSaved {
+		if err := ports.branchHeld(ctx, result.Canonical, result.Branch); err != nil {
 			return err
 		}
 	}

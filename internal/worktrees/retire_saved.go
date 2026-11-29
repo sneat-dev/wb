@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/session"
 	unix "github.com/sneat-dev/wb/internal/unixcompat"
 	"github.com/sneat-dev/wb/internal/wbhome"
@@ -27,25 +29,27 @@ func savedRefusal(format string, args ...any) error {
 // retireSavedPorts are the boundaries only saved-head retirement crosses. They
 // are scoped to one call so every refusal is testable without real Git.
 type retireSavedPorts struct {
-	checkCustody  retireCustodyCheck
-	cacheDirs     func() ([]string, error)
-	processCaches func(worktree string, relatives []string, remove bool) error
-	readTerminal  func(home, worktree string) (*workLogTerminalRecord, error)
-	sealWorkLog   func(home, worktree, head string) error
-	checkpoint    func(ctx context.Context, worktree, task, head string) error
-	publishPin    func(context.Context, *RetireResult) error
-	writeReport   func(RetireResult) error
-	removeLocal   func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
+	checkCustody retireCustodyCheck
+	cacheDirs    func() ([]string, error)
+	verifyCaches func(worktree string, relatives []string) error
+	listFiles    func(ctx context.Context, dir string, args ...string) (string, error)
+	readTerminal func(home, worktree string) (*workLogTerminalRecord, error)
+	sealWorkLog  func(home, worktree, head string) error
+	checkpoint   func(ctx context.Context, worktree, task, head string) error
+	publishPin   func(context.Context, *RetireResult) error
+	writeReport  func(RetireResult) error
+	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
 }
 
 func productionRetireSavedPorts() retireSavedPorts {
 	return retireSavedPorts{
-		checkCustody:  retireCheckSavedCustody,
-		cacheDirs:     configuredRetireCacheDirs,
-		processCaches: retireCacheDirs,
-		readTerminal:  readRetirementTerminal,
-		sealWorkLog:   sealRetirementWorkLog,
-		checkpoint:    retirePushVerifiedCheckpoint,
+		checkCustody: retireCheckSavedCustody,
+		cacheDirs:    configuredRetireCacheDirs,
+		verifyCaches: retireCacheDirs,
+		listFiles:    retireGitRaw,
+		readTerminal: readRetirementTerminal,
+		sealWorkLog:  sealRetirementWorkLog,
+		checkpoint:   retirePushVerifiedCheckpoint,
 		publishPin: func(ctx context.Context, result *RetireResult) error {
 			return worktreeretire.PublishSource(ctx, result, retireTransactionPorts())
 		},
@@ -91,27 +95,40 @@ func retirePushVerifiedCheckpointWith(ctx context.Context, worktree, task, head 
 	return nil
 }
 
-// retireCacheDirs checks (remove=false) or discards (remove=true) exact
-// worktree-relative cache directories. Every component is opened relative to a
-// descriptor of the checkout with O_NOFOLLOW|O_DIRECTORY, so a symlinked
-// ancestor is refused instead of followed, and the final entry must be a real
-// directory: a regular file or symlink that happens to be named like a cache
-// is untracked work and is refused, never deleted.
-func retireCacheDirs(worktree string, relatives []string, remove bool) error {
+// retireGitRaw runs Git and returns its stdout byte for byte. The shared git
+// wrapper trims whitespace, which would eat the leading space of the first
+// name in a NUL-delimited file listing. Every pathspec is literal.
+func retireGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
+	command.Env = console.Env()
+	output, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
+	}
+	return string(output), nil
+}
+
+// retireCacheDirs requires every cache root to be a real directory. Each
+// component is opened relative to a descriptor of the checkout with
+// O_NOFOLLOW|O_DIRECTORY, so a symlinked ancestor is refused instead of
+// followed, and a regular file or link named like a cache is untracked work.
+// Nothing is deleted here: the ignored files go with the checkout when Git
+// removes it.
+func retireCacheDirs(worktree string, relatives []string) error {
 	root, err := openAbsoluteDirectoryNoFollow(worktree, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	for _, relative := range relatives {
-		if err := retireCacheDirAt(root, relative, remove); err != nil {
+		if err := retireCacheDirAt(root, relative); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func retireCacheDirAt(root *os.File, relative string, remove bool) error {
+func retireCacheDirAt(root *os.File, relative string) error {
 	clean := filepath.ToSlash(filepath.Clean(relative))
 	if filepath.IsAbs(relative) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("cache directory %q is outside the checkout", relative)
@@ -123,53 +140,22 @@ func retireCacheDirAt(root *os.File, relative string, remove bool) error {
 		if parent != root {
 			_ = parent.Close()
 		}
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		if err != nil {
-			return fmt.Errorf("cache directory %q has a symlinked or non-directory ancestor: %w", relative, err)
+			return fmt.Errorf("cache directory %q has a missing, symlinked or non-directory ancestor: %w", relative, err)
 		}
 		parent = next
 	}
 	if parent != root {
 		defer func() { _ = parent.Close() }()
 	}
-	name := segments[len(segments)-1]
 	var stat unix.Stat_t
-	if err := unix.Fstatat(int(parent.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	if err := unix.Fstatat(int(parent.Fd()), segments[len(segments)-1], &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return savedRefusal("%q is a file or link named like a cache directory, so it is untracked work and is not discarded", relative)
 	}
-	if !remove {
-		return nil
-	}
-	return retireRemoveTreeAt(parent, name)
-}
-
-// retireRemoveTreeAt deletes one directory tree entry by entry through
-// descriptors, never following a link: a symlink is unlinked as a link.
-func retireRemoveTreeAt(parent *os.File, name string) error {
-	directory, err := openDirectoryAtNoFollow(int(parent.Fd()), name, name, "open cache directory "+name, "")
-	if err != nil {
-		return err
-	}
-	// A listing error leaves entries behind and the final rmdir then fails.
-	children, _ := directory.Readdirnames(-1)
-	for _, child := range children {
-		if unix.Unlinkat(int(directory.Fd()), child, 0) == nil {
-			continue
-		}
-		if err := retireRemoveTreeAt(directory, child); err != nil {
-			_ = directory.Close()
-			return err
-		}
-	}
-	_ = directory.Close()
-	return unix.Unlinkat(int(parent.Fd()), name, unix.AT_REMOVEDIR)
+	return nil
 }
 
 // retireCheckSavedCustody is the owner condition of saved-head retirement:
@@ -210,81 +196,90 @@ func retireCacheRoot(path string, caches map[string]bool) (string, bool) {
 	return "", false
 }
 
-// retireSavedCleanProof proves the checkout is clean apart from cache
-// directories: no tracked change, no untracked file outside a cache directory,
-// and no ignored file outside one. It returns the exact cache directories to
-// discard, which the caller removes only after every other proof passed.
-func retireSavedCleanProof(ctx context.Context, gitRun func(context.Context, string, ...string) (string, error), worktree string, cacheDirs []string) ([]string, error) {
+// retireSavedCleanProof proves the checkout is clean apart from ignored files
+// inside cache directories: no tracked change, no untracked file, and no
+// ignored file outside a cache root. It reads raw NUL-delimited Git output
+// with literal pathspecs, and refuses a cache root that holds a tracked entry.
+// It returns the cache roots; Git's own worktree removal discards them.
+func retireSavedCleanProof(ctx context.Context, list func(context.Context, string, ...string) (string, error), worktree string, cacheDirs []string) ([]string, error) {
 	caches := retireSavedCacheSet(cacheDirs)
-	tracked, err := gitRun(ctx, worktree, "diff", "--name-only", "-z", "HEAD", "--")
+	tracked, err := list(ctx, worktree, "diff", "--name-only", "-z", "HEAD", "--")
 	if err != nil {
 		return nil, savedRefusal("cannot inspect tracked changes: %w", err)
 	}
-	if tracked != "" {
-		return nil, savedRefusal("the checkout has tracked changes: %s", retireSavedPathList(tracked))
+	if names := retireSavedPathList(tracked); names != "" {
+		return nil, savedRefusal("the checkout has tracked changes: %s", names)
 	}
-	discard := map[string]bool{}
+	roots := map[string]bool{}
 	var blocking []string
-	// classifyOne files one path as known WB metadata, a cache directory to
-	// discard, or a blocker; it reports whether the path was a blocker that is
-	// a collapsed directory still to be expanded.
-	classifyOne := func(path string) (collapsed bool) {
+	// place files one path as known WB metadata, an ignored path inside a
+	// cache root, or a blocker.
+	place := func(path string, ignored bool) {
 		if path == "" || retireSavedKnownLocalPath(path) {
-			return false
+			return
 		}
-		if root, ok := retireCacheRoot(path, caches); ok {
-			discard[root] = true
-			return false
-		}
-		if strings.HasSuffix(path, "/") {
-			return true
+		if root, ok := retireCacheRoot(path, caches); ok && ignored {
+			roots[root] = true
+			return
 		}
 		blocking = append(blocking, path)
-		return false
 	}
-	// A collapsed ignored directory hides its files: list them so WB's own
-	// metadata is recognised and anything else is named exactly.
-	expand := func(directory string) error {
-		inner, err := gitRun(ctx, worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", directory)
+	untracked, err := list(ctx, worktree, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, savedRefusal("cannot inspect untracked files: %w", err)
+	}
+	for _, path := range strings.Split(untracked, "\x00") {
+		place(path, false)
+	}
+	ignored, err := list(ctx, worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return nil, savedRefusal("cannot inspect ignored files: %w", err)
+	}
+	for _, path := range strings.Split(ignored, "\x00") {
+		_, inCache := retireCacheRoot(path, caches)
+		if !strings.HasSuffix(path, "/") || inCache || retireSavedKnownLocalPath(path) {
+			place(path, true)
+			continue
+		}
+		// A collapsed ignored directory hides its files: list them so WB's own
+		// metadata is recognised and anything else is named exactly.
+		inner, err := list(ctx, worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", path)
 		if err != nil {
-			return savedRefusal("cannot inspect ignored files: %w", err)
+			return nil, savedRefusal("cannot inspect ignored files: %w", err)
 		}
 		for _, file := range strings.Split(inner, "\x00") {
-			if classifyOne(file) {
-				blocking = append(blocking, file)
-			}
-		}
-		return nil
-	}
-	for index, listing := range [][]string{
-		{"ls-files", "--others", "--exclude-standard", "-z"},
-		{"ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"},
-	} {
-		output, err := gitRun(ctx, worktree, listing...)
-		if err != nil {
-			return nil, savedRefusal("cannot inspect untracked files: %w", err)
-		}
-		for _, path := range strings.Split(output, "\x00") {
-			if !classifyOne(path) {
-				continue
-			}
-			if index == 0 {
-				blocking = append(blocking, path)
-			} else if err := expand(path); err != nil {
-				return nil, err
-			}
+			place(file, true)
 		}
 	}
 	if len(blocking) != 0 {
 		sort.Strings(blocking)
 		return nil, savedRefusal("the checkout has untracked or ignored files outside the cache directories: %s", strings.Join(blocking, ", "))
 	}
-	roots := make([]string, 0, len(discard))
-	for root := range discard {
-		roots = append(roots, root)
+	sorted := make([]string, 0, len(roots))
+	for root := range roots {
+		sorted = append(sorted, root)
 	}
-	sort.Strings(roots)
-	return roots, nil
+	sort.Strings(sorted)
+	for _, root := range sorted {
+		held, err := list(ctx, worktree, "ls-files", "-z", "--", root)
+		if err != nil {
+			return nil, savedRefusal("cannot inspect tracked files in %s: %w", root, err)
+		}
+		if names := retireSavedPathList(held); names != "" {
+			return nil, savedRefusal("cache directory %s holds tracked files, which would be lost: %s", root, names)
+		}
+	}
+	return sorted, nil
+}
+
+// retireSavedProveClean runs the clean proof and requires every cache root it
+// found to be a real directory.
+func retireSavedProveClean(ctx context.Context, ports retireSavedPorts, worktree string, cacheDirs []string) error {
+	roots, err := retireSavedCleanProof(ctx, ports.listFiles, worktree, cacheDirs)
+	if err != nil {
+		return err
+	}
+	return ports.verifyCaches(worktree, roots)
 }
 
 // retireSavedKnownLocalPath is the same allowance retireCheckIgnored makes for
@@ -377,18 +372,18 @@ func retireSavedContain(ctx context.Context, remoteSHA func(context.Context, str
 // retireSavedSeal satisfies the Work Log condition: the log is already sealed
 // at the exact head (as `wb worktree end` leaves it), WB seals it now, or the
 // head is pushed as the checkpoint ref and read back from origin.
-func retireSavedSeal(ctx context.Context, ports retireSavedPorts, home string, entry ListResult) error {
+func retireSavedSeal(ctx context.Context, ports retireSavedPorts, home string, entry ListResult) (string, error) {
 	if terminal, err := ports.readTerminal(home, entry.WorktreeDir); err == nil && terminal != nil && terminal.FinalCommit == entry.HeadSHA {
-		return nil
+		return worktreeretire.SavedLogTerminal, nil
 	}
 	sealErr := ports.sealWorkLog(home, entry.WorktreeDir, entry.HeadSHA)
 	if sealErr == nil {
-		return nil
+		return worktreeretire.SavedLogTerminal, nil
 	}
 	if err := ports.checkpoint(ctx, entry.WorktreeDir, entry.Task, entry.HeadSHA); err != nil {
-		return savedRefusal("the work log is not sealed (%v) and was not pushed as the checkpoint ref (%v)", sealErr, err)
+		return "", savedRefusal("the work log is not sealed (%v) and was not pushed as the checkpoint ref (%v)", sealErr, err)
 	}
-	return nil
+	return worktreeretire.SavedLogCheckpoint, nil
 }
 
 // corroborateSavedReceipt binds a prior saved receipt to the checkout in front
@@ -459,11 +454,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err != nil {
 		return RetireResult{}, err
 	}
-	discard, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs)
-	if err != nil {
-		return RetireResult{}, err
-	}
-	if err := saved.processCaches(entry.WorktreeDir, discard, false); err != nil {
+	if err := retireSavedProveClean(ctx, saved, entry.WorktreeDir, cacheDirs); err != nil {
 		return RetireResult{}, err
 	}
 	result := RetireResult{Version: 1, Task: entry.Task, Repository: entry.Repository,
@@ -533,10 +524,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err := retireSavedCheckStash(ctx, ports.git, entry); err != nil {
 		return RetireResult{}, err
 	}
-	if discard, err = retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs); err != nil {
-		return RetireResult{}, err
-	}
-	if err := saved.processCaches(entry.WorktreeDir, discard, false); err != nil {
+	if err := retireSavedProveClean(ctx, saved, entry.WorktreeDir, cacheDirs); err != nil {
 		return RetireResult{}, err
 	}
 	result.SavedProofSHA = proof.sha
@@ -553,9 +541,11 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 			return result, err
 		}
 	}
-	if err := retireSavedSeal(ctx, saved, home, entry); err != nil {
+	logProof, err := retireSavedSeal(ctx, saved, home, entry)
+	if err != nil {
 		return result, err
 	}
+	result.SavedLogProof = logProof
 	result.Phase = worktreeretire.SavedPhaseSealed
 	if err := saved.writeReport(result); err != nil {
 		return result, err
@@ -568,6 +558,12 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if err := options.RemoteOwnership(ctx, options.Task); err != nil {
 		return result, fmt.Errorf("retirement remote owner final recheck: %w", err)
 	}
+	// The destructive boundary: re-read the owners and their liveness from
+	// the journal (the inventory's copy is stale by now), prove the save and
+	// the cleanliness again, and only then let Git remove the checkout.
+	if entry.Owners, err = ports.ownerViews(entry.WorktreeDir); err != nil {
+		return result, err
+	}
 	finalFence, err := saved.checkCustody(ctx, root, home, entry)
 	if err != nil {
 		return result, savedRefusal("the owner condition is not met: %w", err)
@@ -575,26 +571,14 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	if !fence.same(finalFence) {
 		return result, fmt.Errorf("retirement custody changed before deletion")
 	}
-	// The destructive boundary: prove the save again, then the full
-	// ignored-inclusive cleanliness again, and only then discard caches.
 	if _, err := retireSavedProve(ctx, ports, options, entry); err != nil {
 		return result, err
 	}
 	if err := retireSavedCheckStash(ctx, ports.git, entry); err != nil {
 		return result, err
 	}
-	if discard, err = retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs); err != nil {
+	if err := retireSavedProveClean(ctx, saved, entry.WorktreeDir, cacheDirs); err != nil {
 		return result, err
-	}
-	if err := saved.processCaches(entry.WorktreeDir, discard, true); err != nil {
-		return result, fmt.Errorf("discard cache directories: %w", err)
-	}
-	remaining, err := retireSavedCleanProof(ctx, ports.git, entry.WorktreeDir, cacheDirs)
-	if err != nil {
-		return result, err
-	}
-	if len(remaining) != 0 {
-		return result, savedRefusal("cache directories reappeared after they were discarded: %s", strings.Join(remaining, ", "))
 	}
 	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase); err != nil {
 		return result, err
@@ -650,6 +634,9 @@ func retireResumeSavedRemoved(ctx context.Context, home string, options RetireOp
 		if err := retireSavedResumeProof(ctx, result, ports); err != nil {
 			return result, err
 		}
+		if err := retireBranchNotCheckedOut(ctx, ports.git, result.Canonical, result.Branch); err != nil {
+			return result, err
+		}
 		if err := ports.deleteBranch(ctx, canonical, result); err != nil {
 			return result, err
 		}
@@ -662,8 +649,10 @@ func retireResumeSavedRemoved(ctx context.Context, home string, options RetireOp
 }
 
 // retireValidateSavedRemovedClaim binds a saved receipt to its immutable
-// claim. A terminal is optional (the checkpoint-ref alternative leaves the
-// claim unsealed) but, when present, it must seal exactly the saved head.
+// claim. The receipt names the Work Log alternative that authorized the
+// retirement: a terminal sealing exactly the saved head, which must still be
+// there, or the checkpoint ref, which the remote proof checks instead (an
+// older immutable terminal may legitimately exist beside it).
 // Unlike an archived retirement any disposition is accepted, because
 // `wb worktree end` seals logs too.
 func retireValidateSavedRemovedClaim(home string, result RetireResult) error {
@@ -693,10 +682,10 @@ func retireValidateSavedRemovedClaimWith(home string, result RetireResult, ports
 	if claim.Task != result.Task || claim.Repository != result.Repository || claim.Branch != result.Branch || claim.ClaimID != result.ClaimID || claim.EffortID != result.EffortID || claim.RunID != result.RunID || filepath.Clean(claim.Worktree) != filepath.Clean(result.Worktree) {
 		return fmt.Errorf("retirement receipt conflicts with immutable Work Log claim")
 	}
-	terminal, err := ports.readTerminal(run, result.ClaimID)
-	if errors.Is(err, os.ErrNotExist) {
+	if result.SavedLogProof == worktreeretire.SavedLogCheckpoint {
 		return nil
 	}
+	terminal, err := ports.readTerminal(run, result.ClaimID)
 	if err != nil {
 		return err
 	}
@@ -729,6 +718,17 @@ func retireSessionProvablyExitedWith(home, sessionID string, list func(string) (
 // head, the checkpoint ref at it, or the saving branch still containing it.
 func retireSavedResumeProof(ctx context.Context, result RetireResult, ports retireRemovedPorts) error {
 	remoteSHA := ports.remote.RemoteSHA
+	if result.SavedLogProof == worktreeretire.SavedLogCheckpoint {
+		// The Work Log alternative that authorized this retirement was the
+		// checkpoint ref, so that same ref must still hold the head.
+		checkpoint, err := CheckpointRemoteRef(result.Task)
+		if err != nil {
+			return err
+		}
+		if sha, err := remoteSHA(ctx, result.Canonical, "origin", checkpoint); err != nil || sha != result.SourceSHA {
+			return savedRefusal("checkpoint ref %s no longer holds %s: %w", checkpoint, shortSHA(result.SourceSHA), errors.Join(err, fmt.Errorf("observed %q", sha)))
+		}
+	}
 	refs := []string{}
 	if result.PinTagRef != "" {
 		refs = append(refs, result.PinTagRef)

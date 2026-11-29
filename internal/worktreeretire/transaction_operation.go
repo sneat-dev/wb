@@ -248,3 +248,9 @@ const (
 	SavedPhasePinned   = "pinned"
 	SavedPhaseSealed   = "worklog_sealed"
 )
+
+// The Work Log alternatives that can authorize a saved retirement.
+const (
+	SavedLogTerminal   = "terminal"
+	SavedLogCheckpoint = "checkpoint"
+)

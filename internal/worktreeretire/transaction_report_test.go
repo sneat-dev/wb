@@ -49,7 +49,7 @@ func savedTestReceipt(t *testing.T) Transaction {
 	t.Helper()
 	sha := strings.Repeat("b", 40)
 	result := Transaction{Version: 1, Task: "stack-top", Repository: "acme/app", Branch: "lane", Preserve: PreserveSaved,
-		SourceSHA: sha, Phase: SavedPhaseSealed, SavedProofRef: "refs/heads/top", SavedProofSHA: strings.Repeat("c", 40)}
+		SourceSHA: sha, Phase: SavedPhaseSealed, SavedLogProof: SavedLogTerminal, SavedProofRef: "refs/heads/top", SavedProofSHA: strings.Repeat("c", 40)}
 	result.RetiredRef = SavedRetiredRef(time.Date(2026, 11, 29, 3, 0, 0, 0, time.FixedZone("x", 7200)), result.Task, sha)
 	result.PinTagRef = "refs/tags/" + result.RetiredRef
 	result.ReportPath = ReportPath(t.TempDir(), result)
@@ -97,6 +97,8 @@ func TestSavedReceiptRefusesEveryInconsistency(t *testing.T) {
 		{"archive sha", func(r *Transaction) { r.ArchiveSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
 		{"delete intent", func(r *Transaction) { r.DeleteIntentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
 		{"commit intent", func(r *Transaction) { r.IntentParentSHA = strings.Repeat("e", 40) }, "invalid saved retirement receipt"},
+		{"log proof missing once sealed", func(r *Transaction) { r.SavedLogProof = "" }, "does not record its Work Log proof"},
+		{"log proof unknown", func(r *Transaction) { r.SavedLogProof = "guess" }, "unknown Work Log proof"},
 		{"proof ref", func(r *Transaction) { r.SavedProofRef = "" }, "does not record the ref that proved the save"},
 		{"proof not a branch", func(r *Transaction) { r.SavedProofRef = "refs/tags/top" }, "does not record the ref that proved the save"},
 		{"proof sha", func(r *Transaction) { r.SavedProofSHA = "nope" }, "does not record the ref that proved the save"},

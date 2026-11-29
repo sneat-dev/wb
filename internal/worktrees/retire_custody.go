@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
@@ -19,11 +21,14 @@ type retireCustodyFence struct {
 	sessionID string
 	epoch     uint64
 	revision  uint64
+	// owners snapshots the legacy owner records and their liveness, so an
+	// owner appended or revived between two observations changes the fence.
+	owners string
 }
 
 func (fence retireCustodyFence) same(other retireCustodyFence) bool {
 	return fence.mode == other.mode && fence.sessionID == other.sessionID &&
-		fence.epoch == other.epoch && fence.revision == other.revision
+		fence.epoch == other.epoch && fence.revision == other.revision && fence.owners == other.owners
 }
 
 // retireCustodyCheck is one custody observation, injectable so the retirement
@@ -131,13 +136,16 @@ func retireSavedLegacyCustody(entry ListResult, identity AgentIdentity) (retireC
 	if len(entry.Owners) == 0 {
 		return retireCustodyFence{}, fmt.Errorf("no owner is on record for this checkout, so neither the invoking session nor an exited owner is proven")
 	}
+	snapshot := make([]string, 0, len(entry.Owners))
 	for _, owner := range entry.Owners {
+		snapshot = append(snapshot, fmt.Sprintf("%d:%s:%s", owner.PID, owner.PIDStatus, owner.At.UTC().Format(time.RFC3339Nano)))
 		invoking := identity.PID > 0 && owner.PID == identity.PID
 		if !invoking && owner.PIDStatus != "orphaned" {
 			return retireCustodyFence{}, fmt.Errorf("owner PID %d is %q, not the invoking session or provably exited", owner.PID, owner.PIDStatus)
 		}
 	}
-	return retireCustodyFence{mode: "legacy"}, nil
+	sort.Strings(snapshot)
+	return retireCustodyFence{mode: "legacy", owners: strings.Join(snapshot, ",")}, nil
 }
 
 // corroborateRetireCustodySession applies the established collaboration owner
