@@ -126,7 +126,7 @@ func setTaskUmbrellaWithHooks(
 		return SetUmbrellaResult{}, fmt.Errorf("invalid task name %q", targetName)
 	}
 
-	records, err := collectClaimsInHome(home)
+	records, err := collectClaimsInHomeScoped(home, readDirNames, taskClaimScope(targetName))
 	if err != nil {
 		return SetUmbrellaResult{}, err
 	}
@@ -337,11 +337,11 @@ func umbrellaMembersWithContext(ctx context.Context, projectsRoot string, ref um
 	if ref.IsZero() {
 		return nil, fmt.Errorf("umbrella reference is required")
 	}
-	records, err := collectAllClaims(projectsRoot)
+	target := ref.String()
+	records, err := collectAllClaimsScoped(projectsRoot, umbrellaClaimScope(target))
 	if err != nil {
 		return nil, err
 	}
-	target := ref.String()
 	matched := make([]claimRecord, 0)
 	for _, rec := range records {
 		if strings.EqualFold(rec.umbrella, target) {
@@ -354,7 +354,7 @@ func umbrellaMembersWithContext(ctx context.Context, projectsRoot string, ref um
 // TaskUmbrellaMembers returns the umbrella reference (if any) and every
 // recorded member of task or effort.
 func TaskUmbrellaMembers(projectsRoot, task string) (string, []umbrella.Member, error) {
-	records, err := collectAllClaims(projectsRoot)
+	records, err := collectAllClaimsScoped(projectsRoot, taskClaimScope(task))
 	if err != nil {
 		return "", nil, err
 	}
@@ -524,6 +524,131 @@ func umbrellaCreatorActor(options WorkLogOptions) string {
 }
 
 func collectAllClaims(projectsRoot string) ([]claimRecord, error) {
+	return collectAllClaimsScoped(projectsRoot, nil)
+}
+
+// claimScope narrows a Work Log scan to the efforts that can matter to one
+// operation. candidate reports whether an effort could hold a wanted claim,
+// given its umbrella.json (umb/hasUmb, or umbErr when it is unreadable) and
+// the claims a light probe could read (probed is false when the probe could
+// not read them all, which can never prove the effort unrelated). A nil scope
+// scans strictly.
+type claimScope struct {
+	candidate func(effort, umb string, hasUmb bool, umbErr error, claims []workLogClaim, probed bool) bool
+}
+
+// umbrellaScanWarn reports a corrupt entry in an effort that cannot belong to
+// the scanned umbrella or task. It is a variable so tests can capture it.
+var umbrellaScanWarn = func(message string) { _, _ = fmt.Fprintln(os.Stderr, message) }
+
+func readDirNames(dir *os.File) ([]string, error) { return dir.Readdirnames(-1) }
+
+// taskClaimScope keeps efforts named target or holding a claim of task target.
+func taskClaimScope(target string) *claimScope {
+	return &claimScope{candidate: func(effort, _ string, _ bool, _ error, claims []workLogClaim, probed bool) bool {
+		if effort == target || !probed {
+			return true
+		}
+		for _, claim := range claims {
+			if claim.Task == target {
+				return true
+			}
+		}
+		return false
+	}}
+}
+
+// umbrellaClaimScope keeps efforts whose umbrella.json names ref, or, without
+// one, whose claims carry ref. An unreadable umbrella.json cannot prove an
+// effort unrelated, so it stays a candidate.
+func umbrellaClaimScope(ref string) *claimScope {
+	return &claimScope{candidate: func(_, umb string, hasUmb bool, umbErr error, claims []workLogClaim, probed bool) bool {
+		if umbErr != nil {
+			return true
+		}
+		if hasUmb {
+			return strings.EqualFold(umb, ref)
+		}
+		if !probed {
+			return true
+		}
+		for _, claim := range claims {
+			if strings.EqualFold(strings.TrimSpace(claim.Umbrella), ref) {
+				return true
+			}
+		}
+		return false
+	}}
+}
+
+// probeEffortClaims lightly reads every claim file of effort. It reports
+// probed=false when any directory or claim cannot be read, because an effort
+// whose claims cannot be read cannot be proven unrelated.
+func probeEffortClaims(worklogs *os.File, effort string, readNames func(*os.File) ([]string, error)) ([]workLogClaim, bool) {
+	effortDir, err := openPrivateChild(worklogs, effort, false)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = effortDir.Close() }()
+	runsDir, err := openPrivateChild(effortDir, "runs", false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = runsDir.Close() }()
+	runs, err := readNames(runsDir)
+	if err != nil {
+		return nil, false
+	}
+	var claims []workLogClaim
+	for _, run := range runs {
+		if !validSafeSegment(run) {
+			return nil, false
+		}
+		runDir, runErr := openPrivateChild(runsDir, run, false)
+		if runErr != nil {
+			return nil, false
+		}
+		runClaims, ok := probeRunClaims(runDir, readNames)
+		_ = runDir.Close()
+		if !ok {
+			return nil, false
+		}
+		claims = append(claims, runClaims...)
+	}
+	return claims, true
+}
+
+func probeRunClaims(runDir *os.File, readNames func(*os.File) ([]string, error)) ([]workLogClaim, bool) {
+	claimsDir, err := openPrivateChild(runDir, "claims", false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = claimsDir.Close() }()
+	names, err := readNames(claimsDir)
+	if err != nil {
+		return nil, false
+	}
+	var claims []workLogClaim
+	for _, name := range names {
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, worktreeclaims.PullRequestBindingSuffix) || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var claim workLogClaim
+		if readJSONAt(claimsDir, name, &claim) != nil {
+			return nil, false
+		}
+		claims = append(claims, claim)
+	}
+	return claims, true
+}
+
+func collectAllClaimsScoped(projectsRoot string, scope *claimScope) ([]claimRecord, error) {
 	resolution, err := wbhome.Resolve(projectsRoot)
 	if err != nil {
 		return nil, err
@@ -536,7 +661,7 @@ func collectAllClaims(projectsRoot string) ([]claimRecord, error) {
 			continue
 		}
 		seen[home] = true
-		records, readErr := collectClaimsInHome(home)
+		records, readErr := collectClaimsInHomeScoped(home, readDirNames, scope)
 		if readErr != nil {
 			return nil, readErr
 		}
@@ -559,6 +684,13 @@ func collectClaimsInHome(home string) ([]claimRecord, error) {
 }
 
 func collectClaimsInHomeWithReadNames(home string, readNames func(*os.File) ([]string, error)) ([]claimRecord, error) {
+	return collectClaimsInHomeScoped(home, readNames, nil)
+}
+
+// collectClaimsInHomeScoped scans home's efforts. With a scope, a failure
+// inside an effort the scope proves unrelated is warned about and skipped;
+// a failure inside a candidate effort still refuses, so close fails closed.
+func collectClaimsInHomeScoped(home string, readNames func(*os.File) ([]string, error), scope *claimScope) ([]claimRecord, error) {
 	worklogsPath := filepath.Join(home, "worklogs")
 	worklogs, err := openAbsoluteDirectoryNoFollow(worklogsPath, false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -583,44 +715,61 @@ func collectClaimsInHomeWithReadNames(home string, readNames func(*os.File) ([]s
 			return nil, fmt.Errorf("open work-log effort directory %s: %w", effortPath, openErr)
 		}
 		effortUmbrella, hasEffortUmbrella, umbErr := readEffortUmbrellaAt(effortDir, effortPath)
+		var effortRecords []claimRecord
+		var effortErr error
 		if umbErr != nil {
 			_ = effortDir.Close()
-			return nil, umbErr
+			effortErr = umbErr
+		} else {
+			effortRecords, effortErr = collectClaimsInEffort(home, effort, effortPath, effortDir, effortUmbrella, hasEffortUmbrella, readNames)
 		}
-		runsPath := filepath.Join(effortPath, "runs")
-		runsDir, runsErr := openPrivateChild(effortDir, "runs", false)
-		_ = effortDir.Close()
-		if errors.Is(runsErr, os.ErrNotExist) {
-			continue
-		}
-		if runsErr != nil {
-			return nil, fmt.Errorf("open work-log runs directory %s: %w", runsPath, runsErr)
-		}
-		runNames, readErr := readSortedDirNames(runsDir, runsPath, readNames)
-		if readErr != nil {
-			_ = runsDir.Close()
-			return nil, readErr
-		}
-		for _, run := range runNames {
-			runPath := filepath.Join(runsPath, run)
-			if !validSafeSegment(run) {
-				_ = runsDir.Close()
-				return nil, fmt.Errorf("unsafe work-log run entry %s", runPath)
+		if effortErr != nil {
+			if scope != nil {
+				claims, ok := probeEffortClaims(worklogs, effort, readNames)
+				if !scope.candidate(effort, effortUmbrella, hasEffortUmbrella, umbErr, claims, ok) {
+					umbrellaScanWarn(fmt.Sprintf("warning: skipping unrelated work-log effort %s: %v", effort, effortErr))
+					continue
+				}
 			}
-			runDir, runOpenErr := openPrivateChild(runsDir, run, false)
-			if runOpenErr != nil {
-				_ = runsDir.Close()
-				return nil, fmt.Errorf("open work-log run directory %s: %w", runPath, runOpenErr)
-			}
-			runRecords, collectErr := collectClaimsInRun(home, effort, run, effortUmbrella, hasEffortUmbrella, runDir, runPath, readNames)
-			_ = runDir.Close()
-			if collectErr != nil {
-				_ = runsDir.Close()
-				return nil, collectErr
-			}
-			records = append(records, runRecords...)
+			return nil, effortErr
 		}
-		_ = runsDir.Close()
+		records = append(records, effortRecords...)
+	}
+	return records, nil
+}
+
+// collectClaimsInEffort reads every run of one effort and closes effortDir.
+func collectClaimsInEffort(home, effort, effortPath string, effortDir *os.File, effortUmbrella string, hasEffortUmbrella bool, readNames func(*os.File) ([]string, error)) ([]claimRecord, error) {
+	var records []claimRecord
+	runsPath := filepath.Join(effortPath, "runs")
+	runsDir, runsErr := openPrivateChild(effortDir, "runs", false)
+	_ = effortDir.Close()
+	if errors.Is(runsErr, os.ErrNotExist) {
+		return nil, nil
+	}
+	if runsErr != nil {
+		return nil, fmt.Errorf("open work-log runs directory %s: %w", runsPath, runsErr)
+	}
+	defer func() { _ = runsDir.Close() }()
+	runNames, readErr := readSortedDirNames(runsDir, runsPath, readNames)
+	if readErr != nil {
+		return nil, readErr
+	}
+	for _, run := range runNames {
+		runPath := filepath.Join(runsPath, run)
+		if !validSafeSegment(run) {
+			return nil, fmt.Errorf("unsafe work-log run entry %s", runPath)
+		}
+		runDir, runOpenErr := openPrivateChild(runsDir, run, false)
+		if runOpenErr != nil {
+			return nil, fmt.Errorf("open work-log run directory %s: %w", runPath, runOpenErr)
+		}
+		runRecords, collectErr := collectClaimsInRun(home, effort, run, effortUmbrella, hasEffortUmbrella, runDir, runPath, readNames)
+		_ = runDir.Close()
+		if collectErr != nil {
+			return nil, collectErr
+		}
+		records = append(records, runRecords...)
 	}
 	return records, nil
 }

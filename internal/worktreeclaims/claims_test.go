@@ -680,3 +680,63 @@ func TestRecordClaimPullRequestBindingRefusesBindingNoReaderAccepts(t *testing.T
 		t.Fatalf("refused binding was written: %v", err)
 	}
 }
+
+// TestRecordPullRequestBindingIsAtomic injects a failure at every write step
+// and proves no partial or empty sidecar survives and an earlier one is kept
+// (sneat-dev/wb#1035).
+func TestRecordPullRequestBindingIsAtomic(t *testing.T) {
+	root := testCanonicalTemp(t)
+	claimPath := filepath.Join(root, "c.json")
+	sidecar := filepath.Join(root, "c"+PullRequestBindingSuffix)
+	if err := os.WriteFile(claimPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ports := BindingPorts{Root: func(string) (string, error) { return root, nil }, Active: func(string, string) (ActiveClaim, error) {
+		return ActiveClaim{Task: "z", ClaimID: "c", Path: claimPath}, nil
+	}}
+	binding := ClaimPullRequestBinding{Repository: "acme/app", PullRequest: 3, URL: "https://example.test/acme/app/pull/3"}
+	if _, _, err := ports.RecordClaimPullRequestBinding("", "wt", binding); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(sidecar)
+	if err != nil || len(original) == 0 {
+		t.Fatalf("original sidecar: %q %v", original, err)
+	}
+	defer func() { bindingWriteInjector = nil }()
+	binding.PullRequest, binding.URL = 4, "https://example.test/acme/app/pull/4"
+	for _, step := range []filewrite.Step{filewrite.StepOpenOrCreate, filewrite.StepWrite, filewrite.StepSync, filewrite.StepClose, filewrite.StepRename, filewrite.StepDirSync} {
+		bindingWriteInjector = &filewrite.Injector{Step: step, Err: errors.New("injected " + string(step))}
+		_, _, err := ports.RecordClaimPullRequestBinding("", "wt", binding)
+		if err == nil || !strings.Contains(err.Error(), "injected") {
+			t.Fatalf("step %s err = %v", step, err)
+		}
+		entries, _ := os.ReadDir(root)
+		for _, entry := range entries {
+			if strings.Contains(entry.Name(), ".tmp-") {
+				t.Fatalf("step %s left scratch file %s", step, entry.Name())
+			}
+		}
+		got, readErr := os.ReadFile(sidecar)
+		if step == filewrite.StepDirSync {
+			// The rename already published the complete new record.
+			if readErr != nil || !strings.Contains(string(got), `"pull_request": 4`) {
+				t.Fatalf("step %s sidecar = %q %v", step, got, readErr)
+			}
+			if err := os.WriteFile(sidecar, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if readErr != nil || string(got) != string(original) {
+			t.Fatalf("step %s sidecar = %q %v, want original kept", step, got, readErr)
+		}
+	}
+	// A short write is also never published.
+	bindingWriteInjector = &filewrite.Injector{Step: filewrite.StepShortWrite, ShortBytes: 5}
+	if _, _, err := ports.RecordClaimPullRequestBinding("", "wt", binding); err == nil {
+		t.Fatal("short write accepted")
+	}
+	if got, _ := os.ReadFile(sidecar); string(got) != string(original) {
+		t.Fatalf("short write left %q", got)
+	}
+}

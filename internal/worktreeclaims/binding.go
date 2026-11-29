@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/filewrite"
 )
 
 const PullRequestBindingSuffix = ".pull_request.json"
@@ -61,10 +63,26 @@ func (p BindingPorts) RecordClaimPullRequestBinding(projectsRoot, worktree strin
 		return "", "", fmt.Errorf("encode task-to-pull-request binding: %w", err)
 	}
 	sidecar := strings.TrimSuffix(claim.Path, ".json") + PullRequestBindingSuffix
-	if err := os.WriteFile(sidecar, append(encoded, '\n'), 0o600); err != nil {
+	if err := writeBindingAtomic(sidecar, append(encoded, '\n'), bindingWriteInjector); err != nil {
 		return "", "", fmt.Errorf("record task-to-pull-request binding: %w", err)
 	}
 	return claim.Task, claim.ClaimID, nil
+}
+
+// bindingWriteInjector lets a test fail one step of the binding write; nil in
+// production.
+var bindingWriteInjector *filewrite.Injector
+
+// writeBindingAtomic publishes the sidecar through temp file, fsync, rename and
+// directory fsync, so a crash leaves the old state or a complete record, never
+// an empty or partial file (sneat-dev/wb#1035).
+func writeBindingAtomic(sidecar string, content []byte, inj *filewrite.Injector) error {
+	directory, err := os.Open(filepath.Dir(sidecar))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = directory.Close() }()
+	return filewrite.WriteBytesAtomicAtInjected(directory, filepath.Base(sidecar), content, 0o600, inj)
 }
 func (p BindingPorts) ListRegisteredPullRequestBindings(projectsRoot string) ([]RegisteredPullRequestBinding, error) {
 	homes, err := p.Homes(projectsRoot)
