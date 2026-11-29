@@ -684,7 +684,7 @@ func TestRecordClaimPullRequestBindingRefusesBindingNoReaderAccepts(t *testing.T
 // TestRecordPullRequestBindingIsAtomic injects a failure at every write step
 // and proves no partial or empty sidecar survives and an earlier one is kept
 // (sneat-dev/wb#1035).
-func TestRecordPullRequestBindingIsAtomic(t *testing.T) {
+func TestRecordPullRequestBindingIsAtomic(t *testing.T) { //nolint:paralleltest // sets the package-level bindingWriteInjector
 	root := testCanonicalTemp(t)
 	claimPath := filepath.Join(root, "c.json")
 	sidecar := filepath.Join(root, "c"+PullRequestBindingSuffix)

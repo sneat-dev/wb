@@ -34,7 +34,7 @@ func corruptBinding(t *testing.T, home string, claim workLogClaim) string {
 	return path
 }
 
-func TestUnrelatedCorruptEffortDoesNotBlockSetShowClose(t *testing.T) {
+func TestUnrelatedCorruptEffortDoesNotBlockSetShowClose(t *testing.T) { //nolint:paralleltest // swaps the package-level umbrellaScanWarn hook (captureScanWarnings)
 	warnings := captureScanWarnings(t)
 	root := t.TempDir()
 	home, _ := wbhome.Root(root)
@@ -74,7 +74,7 @@ func TestUnrelatedCorruptEffortDoesNotBlockSetShowClose(t *testing.T) {
 	}
 }
 
-func TestCorruptCandidateEffortStillRefuses(t *testing.T) {
+func TestCorruptCandidateEffortStillRefuses(t *testing.T) { //nolint:paralleltest // swaps the package-level umbrellaScanWarn hook (captureScanWarnings)
 	captureScanWarnings(t)
 	root := t.TempDir()
 	home, _ := wbhome.Root(root)
@@ -272,7 +272,7 @@ func TestProbeEffortClaimsFailureBranches(t *testing.T) {
 	}
 }
 
-func TestCollectClaimsInHomeScopedCandidateFailureReturnsError(t *testing.T) {
+func TestCollectClaimsInHomeScopedCandidateFailureReturnsError(t *testing.T) { //nolint:paralleltest // swaps the package-level umbrellaScanWarn hook (captureScanWarnings)
 	captureScanWarnings(t)
 	root := t.TempDir()
 	home, _ := wbhome.Root(root)
@@ -333,7 +333,7 @@ func TestCollectClaimsDefaultTierEdges(t *testing.T) {
 // major: an unfinished legacy member whose claim is invalid, or missing behind
 // an orphan sidecar, must leave membership unknown so close never runs its
 // provider checks on a partial member list.
-func TestCloseRefusesWhenInvalidLegacyClaimMayHideMember(t *testing.T) {
+func TestCloseRefusesWhenInvalidLegacyClaimMayHideMember(t *testing.T) { //nolint:paralleltest // swaps the package-level umbrellaScanWarn hook (captureScanWarnings)
 	captureScanWarnings(t)
 	ref := umbrella.Ref{Registry: "github", ID: "acme/app#7"}
 	for name, tc := range map[string]func(t *testing.T, claimPath string){
