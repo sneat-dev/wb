@@ -2,6 +2,7 @@ package worktreeclaims
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -139,16 +140,35 @@ func ValidatePullRequestBindingEntry(claims *os.File, name string, claimFiles ma
 // readValidatedClaimPullRequestBinding reads only below the caller's held
 // claims descriptor and proves that owned metadata belongs to its sibling.
 func readValidatedClaimPullRequestBinding(claims *os.File, claimID string, readJSON func(*os.File, string, any) error) error {
-	var binding ClaimPullRequestBinding
-	if err := readJSON(claims, claimID+PullRequestBindingSuffix, &binding); err != nil {
-		return err
-	}
 	var boundClaim Claim
 	if err := readJSON(claims, claimID+".json", &boundClaim); err != nil {
 		return err
 	}
-	if boundClaim.ClaimID != claimID || binding.Repository != boundClaim.Repository || ValidatePullRequestBindingFields(binding) != nil || binding.RecordedAt.IsZero() {
+	if boundClaim.ClaimID != claimID {
 		return fmt.Errorf("invalid pull request binding for claim %s", claimID)
 	}
+	_, found, err := ReadValidatedPullRequestBinding(claims, boundClaim, readJSON)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return os.ErrNotExist
+	}
 	return nil
+}
+
+// ReadValidatedPullRequestBinding reads and validates a claim's optional pull
+// request binding sidecar below the caller's held claims descriptor.
+func ReadValidatedPullRequestBinding(claims *os.File, claim Claim, readJSON func(*os.File, string, any) error) (ClaimPullRequestBinding, bool, error) {
+	var binding ClaimPullRequestBinding
+	if err := readJSON(claims, claim.ClaimID+PullRequestBindingSuffix, &binding); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ClaimPullRequestBinding{}, false, nil
+		}
+		return ClaimPullRequestBinding{}, false, err
+	}
+	if binding.Repository != claim.Repository || ValidatePullRequestBindingFields(binding) != nil || binding.RecordedAt.IsZero() {
+		return ClaimPullRequestBinding{}, false, fmt.Errorf("invalid pull request binding for claim %s", claim.ClaimID)
+	}
+	return binding, true, nil
 }

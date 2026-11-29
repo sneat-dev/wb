@@ -2,9 +2,12 @@ package diskusage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/unixcompat"
 )
 
 func writeFile(t *testing.T, path string, size int) {
@@ -240,10 +243,81 @@ func TestMeasureStopsWhenTheContextIsCancelled(t *testing.T) {
 
 func TestAddSumsTwoMeasurements(t *testing.T) {
 	t.Parallel()
-	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1}
-	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2})
-	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3}) {
+	// The first-unreadable detail describes one tree, so a sum carries none.
+	total := Usage{ApparentBytes: 10, UnsharedBytes: 4, SharedBytes: 6, Files: 1, Unreadable: 1, FirstUnreadablePath: "/a", FirstUnreadableError: "EIO"}
+	total = total.Add(Usage{ApparentBytes: 5, UnsharedBytes: 5, Files: 2, Unreadable: 2, FirstUnreadablePath: "/b", FirstUnreadableError: "EIO"})
+	if total != (Usage{ApparentBytes: 15, UnsharedBytes: 9, SharedBytes: 6, Files: 3, Unreadable: 3}) {
 		t.Fatalf("total = %#v", total)
+	}
+}
+
+// The recorded cause drops the path a path error repeats, whoever runs the
+// tests.
+func TestCauseOfDropsTheRepeatedPath(t *testing.T) {
+	t.Parallel()
+	wrapped := &os.PathError{Op: "open", Path: "/x/locked", Err: os.ErrPermission}
+	if got := causeOf(wrapped); got != "permission denied" {
+		t.Fatalf("cause of a path error = %q", got)
+	}
+	if got := causeOf(fmt.Errorf("walk: %w", wrapped)); got != "permission denied" {
+		t.Fatalf("cause of a wrapped path error = %q", got)
+	}
+	if got := causeOf(os.ErrPermission); got != "permission denied" {
+		t.Fatalf("cause of a bare error = %q", got)
+	}
+}
+
+func TestMeasureRecordsFirstUnreadableSubdirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can read chmod 000 directories")
+	}
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "readable.bin"), 1024)
+	blockedA := filepath.Join(root, "blocked-a")
+	blockedB := filepath.Join(root, "blocked-b")
+	for _, dir := range []string{blockedA, blockedB} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "hidden.bin"), 512)
+		if err := os.Chmod(dir, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+
+	usage, err := Measure(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Measure failed: %v", err)
+	}
+	if usage.Unreadable != 2 {
+		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
+	}
+	if usage.FirstUnreadablePath != blockedA || usage.FirstUnreadableError != "permission denied" {
+		t.Fatalf("first unreadable = %q: %q, want %q: permission denied", usage.FirstUnreadablePath, usage.FirstUnreadableError, blockedA)
+	}
+}
+
+func TestMeasureStatRecordsFirstUnreadableStatFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	first := filepath.Join(root, "a.bin")
+	second := filepath.Join(root, "b.bin")
+	writeFile(t, first, 256)
+	writeFile(t, second, 256)
+
+	usage, _, err := measureStat(context.Background(), root, nil, func(string, *unix.Stat_t) error {
+		return os.ErrPermission
+	})
+	if err != nil {
+		t.Fatalf("measureStat failed: %v", err)
+	}
+	if usage.Unreadable != 2 {
+		t.Fatalf("unreadable = %d, want 2", usage.Unreadable)
+	}
+	if usage.FirstUnreadablePath != first || usage.FirstUnreadableError != os.ErrPermission.Error() {
+		t.Fatalf("first unreadable = %q: %q, want %q and a permission error", usage.FirstUnreadablePath, usage.FirstUnreadableError, first)
 	}
 }
 

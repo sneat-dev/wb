@@ -104,6 +104,9 @@ type WorkLogOptions struct {
 	// TaskSummary is an optional, one-line, non-sensitive description of the
 	// work. It is separate from OriginalPrompt, which remains private local data.
 	TaskSummary string
+	// Umbrella is an optional canonical typed umbrella reference ("<registry>:<id>")
+	// indexing a cross-repo task.
+	Umbrella string
 	// WBSessionID links this claim to the live registered session that created
 	// it. Normal callers leave it empty and the current resolver supplies it.
 	WBSessionID           string
@@ -594,6 +597,11 @@ func recordWorkLogWithPreparation(home, task string, result CreateResult, option
 		return outcome, err
 	}
 	defer func() { _ = runDir.Close() }()
+	if initialUmbrella := strings.TrimSpace(options.Umbrella); initialUmbrella != "" {
+		if err := ensureEffortUmbrella(home, effort, initialUmbrella, umbrellaCreatorActor(options), now); err != nil {
+			return outcome, err
+		}
+	}
 	// A crash retry may need to recreate several derivatives from the same
 	// immutable claim. Fence that sequence so two retries cannot race while
 	// writing the projection, journal, and outbox.
@@ -650,6 +658,7 @@ func recordWorkLogWithPreparation(home, task string, result CreateResult, option
 		ModelProvenance: provenance, ModelDeclaredBy: declaredBy(options),
 		CLI: strings.TrimSpace(options.CLI), Provider: strings.TrimSpace(options.Provider),
 		TaskSummary:   taskSummary,
+		Umbrella:      strings.TrimSpace(options.Umbrella),
 		WBSessionID:   sessionID,
 		PromptArchive: promptArchive, PromptDigest: promptDigest,
 		AcquiredVia: strings.TrimSpace(options.AcquiredVia), Mode: options.Mode, LeaseExpiresAt: claimLeaseExpiry(options.LeaseExpiresAt),
@@ -861,6 +870,13 @@ func workLogOptionsForClaimExtensionObserved(home string, requested WorkLogOptio
 	requested.AgentRuntime = claim.AgentRuntime
 	if strings.TrimSpace(requested.TaskSummary) == "" {
 		requested.TaskSummary = claim.TaskSummary
+	}
+	if strings.TrimSpace(requested.Umbrella) == "" {
+		effectiveRef, effErr := effectiveEffortUmbrella(home, claim.EffortID, claim.Umbrella)
+		if effErr != nil {
+			return WorkLogOptions{}, effErr
+		}
+		requested.Umbrella = effectiveRef
 	}
 	if len(requested.snapshot.Contents) != 0 || strings.TrimSpace(requested.OriginalPrompt) != "" {
 		requested.RequireOriginalPrompt = false
@@ -2207,6 +2223,9 @@ func (p transferClaimPorts) transferWorkLogClaim(home, worktree, finalCommit, di
 	if err := p.corroborate(worktree, finalCommit, projection, claim); err != nil {
 		return err
 	}
+	if err := preserveLegacyEffortUmbrella(home, claim, successor); err != nil {
+		return err
+	}
 	successorClaimID := declaredSuccessorWorkLogClaimID(claim.ClaimID, successor, disposition, identity)
 	sealedAt, err := p.sealTerminal(home, runDir, worktreeclaims.TerminalSealRequest{
 		Claim: claim, FinalCommit: finalCommit, Disposition: disposition,
@@ -2270,6 +2289,9 @@ func recoverFailedRecycleClaim(home, worktree, finalCommit string, prior workLog
 	}
 	const recoveryAgent = "wb-recycle-recovery"
 	const recoveryVia = "recycle_failed"
+	if err := preserveLegacyEffortUmbrella(home, claim, recoveryAgent); err != nil {
+		return err
+	}
 	recoveryID := successorWorkLogClaimID(prior.ClaimID, recoveryAgent, recoveryVia)
 	recovery := newSuccessorWorkLogClaim(
 		claim, recoveryID, terminal.SealedAt, recoveryAgent, recoveryVia,
@@ -2310,6 +2332,7 @@ func newSuccessorWorkLogClaim(parent workLogClaim, claimID string, recordedAt ti
 	claim.Provider = strings.TrimSpace(identity.Provider)
 	claim.ParentClaimID = parent.ClaimID
 	claim.AcquiredVia = acquiredVia
+	claim.Umbrella = ""
 	return claim
 }
 
@@ -2968,6 +2991,9 @@ func removeLegacyWorkLogProjection(worktree string) error {
 	return root.Sync()
 }
 
+func openWorkLogEffort(home, effort string, create bool) (*os.File, string, error) {
+	return worktreeclaims.OpenWorkLogEffort(home, effort, create, validSafeSegment)
+}
 func openWorkLogRun(home, effort, run string, create bool) (*os.File, string, error) {
 	return worktreeclaims.OpenWorkLogRun(home, effort, run, create, validSafeSegment)
 }
@@ -3052,6 +3078,7 @@ func toClaimOptions(options WorkLogOptions) worktreeclaims.Options {
 		EffortID: options.EffortID, RunID: options.RunID, Initiator: options.Initiator,
 		AgentID: options.AgentID, AgentRuntime: options.AgentRuntime, Model: options.Model,
 		CLI: options.CLI, Provider: options.Provider, TaskSummary: options.TaskSummary,
+		Umbrella:    options.Umbrella,
 		WBSessionID: options.WBSessionID, OriginalPrompt: options.OriginalPrompt,
 		RequireOriginalPrompt: options.RequireOriginalPrompt, AcquiredVia: options.AcquiredVia,
 		Mode: options.Mode, LeaseExpiresAt: options.LeaseExpiresAt,
@@ -3063,6 +3090,7 @@ func fromClaimOptions(options worktreeclaims.Options) WorkLogOptions {
 		EffortID: options.EffortID, RunID: options.RunID, Initiator: options.Initiator,
 		AgentID: options.AgentID, AgentRuntime: options.AgentRuntime, Model: options.Model,
 		CLI: options.CLI, Provider: options.Provider, TaskSummary: options.TaskSummary,
+		Umbrella:    options.Umbrella,
 		WBSessionID: options.WBSessionID, OriginalPrompt: options.OriginalPrompt,
 		RequireOriginalPrompt: options.RequireOriginalPrompt, AcquiredVia: options.AcquiredVia,
 		Mode: options.Mode, LeaseExpiresAt: options.LeaseExpiresAt,

@@ -34,10 +34,16 @@ type Usage struct {
 	// Unreadable counts entries the walk could not read, so the figures
 	// are a lower bound whenever it is not zero.
 	Unreadable int64 `json:"unreadable,omitempty"`
+	// FirstUnreadablePath and FirstUnreadableError are the first entry the
+	// walk could not read and why. They are not serialized here; wb disk
+	// reports them per root.
+	FirstUnreadablePath  string `json:"-"`
+	FirstUnreadableError string `json:"-"`
 }
 
 // Add sums two measurements. Summing per-tree measurements is only exact when
 // the trees share no inodes with each other; use a Walk when they might.
+// The first-unreadable fields describe one tree and stay empty in a sum.
 func (u Usage) Add(other Usage) Usage {
 	return Usage{
 		ApparentBytes: u.ApparentBytes + other.ApparentBytes,
@@ -62,6 +68,15 @@ type seenInode struct {
 	seen   uint64
 }
 
+// causeOf is err without the path a path error already names.
+func causeOf(err error) string {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err.Error()
+	}
+	return err.Error()
+}
+
 func measure(ctx context.Context, root string, exclude []string) (Usage, map[inodeKey]*seenInode, error) {
 	return measureStat(ctx, root, exclude, unix.Lstat)
 }
@@ -69,6 +84,13 @@ func measure(ctx context.Context, root string, exclude []string) (Usage, map[ino
 func measureStat(ctx context.Context, root string, exclude []string, lstat func(string, *unix.Stat_t) error) (Usage, map[inodeKey]*seenInode, error) {
 	inodes := map[inodeKey]*seenInode{}
 	var unreadable int64
+	var firstPath, firstError string
+	recordUnreadable := func(path string, err error) {
+		unreadable++
+		if firstPath == "" {
+			firstPath, firstError = path, causeOf(err)
+		}
+	}
 	excluded := make(map[string]bool, len(exclude))
 	for _, path := range exclude {
 		excluded[filepath.Clean(path)] = true
@@ -84,7 +106,7 @@ func measureStat(ctx context.Context, root string, exclude []string, lstat func(
 		}
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				unreadable++
+				recordUnreadable(path, err)
 			}
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
 				if entry != nil && entry.IsDir() {
@@ -100,7 +122,7 @@ func measureStat(ctx context.Context, root string, exclude []string, lstat func(
 		var stat unix.Stat_t
 		if statErr := lstat(path, &stat); statErr != nil {
 			if !errors.Is(statErr, os.ErrNotExist) {
-				unreadable++
+				recordUnreadable(path, statErr)
 			}
 			return nil
 		}
@@ -123,7 +145,7 @@ func measureStat(ctx context.Context, root string, exclude []string, lstat func(
 		// The callback absorbs missing paths; only other errors escape WalkDir.
 		return Usage{}, nil, fmt.Errorf("measure %s: %w", root, walkErr)
 	}
-	usage := Usage{Unreadable: unreadable}
+	usage := Usage{Unreadable: unreadable, FirstUnreadablePath: firstPath, FirstUnreadableError: firstError}
 	for _, record := range inodes {
 		usage.ApparentBytes += record.size
 		usage.Files += int64(record.seen)
