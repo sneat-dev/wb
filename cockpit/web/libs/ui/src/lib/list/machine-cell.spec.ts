@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
-import { fleetDocument } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetStore } from '@sneat/dev-console-fleet-data'
+import { fleetDocument } from '@sneat/dev-console-fleet-data/testing'
 import { MachineCell, compactAge } from './machine-cell'
 
 function render(id: string, now = Date.parse('2026-10-01T10:05:00Z'), transport?: 'http' | 'ssh', route?: 'live') {

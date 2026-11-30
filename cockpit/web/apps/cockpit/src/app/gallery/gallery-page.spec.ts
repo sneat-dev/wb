@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing'
 import { ActivatedRoute, convertToParamMap } from '@angular/router'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
+import { ClipboardWriter } from '@sneat/dev-console-ui/control'
+import { CHART_ENGINE } from '@sneat/dev-console-ui/chart'
 import { GalleryPage } from './gallery-page'
 
 async function render(query: Record<string, string> = {}) {

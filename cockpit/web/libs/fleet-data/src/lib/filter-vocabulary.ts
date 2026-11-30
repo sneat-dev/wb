@@ -2,7 +2,7 @@
 // term searches, the default sort and, for every chip, the label and the hint a
 // list renders from the page alone. The ids, `state:` values, fields and sorts
 // that link validation needs are in `vocabulary.ts` (PAGE_RULES), which this
-// builds on, so the two cannot disagree. Entry point: `@sneat/dev-desk-fleet-data/list`.
+// builds on, so the two cannot disagree. Entry point: `@sneat/dev-console-fleet-data/list`.
 
 import { ListPageId, PAGE_RULES, PageRules, RUNTIME_CHIP_PREFIX } from './vocabulary'
 

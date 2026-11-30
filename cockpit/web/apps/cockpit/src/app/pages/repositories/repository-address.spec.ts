@@ -1,6 +1,6 @@
-import { FleetModels } from '@sneat/dev-desk-fleet-data'
-import { buildRepositories } from '@sneat/dev-desk-fleet-data/list'
-import { fleetDocument, repository } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetModels } from '@sneat/dev-console-fleet-data'
+import { buildRepositories } from '@sneat/dev-console-fleet-data/list'
+import { fleetDocument, repository } from '@sneat/dev-console-fleet-data/testing'
 import { findByAddress } from './repository-address'
 
 const rows = buildRepositories(

@@ -7,7 +7,7 @@ import {
   MERGEABLE_STATES,
   OWNER_STATES,
   PUBLISH_ERRORS,
-  DESK_ERRORS,
+  CONSOLE_ERRORS,
   PULL_REQUEST_STATES,
   SCHEMA_VERSION,
   SESSION_PATH,
@@ -155,7 +155,7 @@ const isIdList = (value: unknown): boolean => Array.isArray(value) && value.ever
  * dropped, not rendered); the entry itself stays. `remote_error` is not here: an unknown code is "unknown error".
  */
 const OPTIONAL_CHECKS: Partial<Record<(typeof COLLECTIONS)[number], Record<string, (value: unknown) => boolean>>> = {
-  machines: { export_dropped: isCount, remote_error: isText, wb_version: isText, publish_error: isOneOf(PUBLISH_ERRORS), desk_error: isOneOf(DESK_ERRORS), agents_truncated: isBool },
+  machines: { export_dropped: isCount, remote_error: isText, wb_version: isText, publish_error: isOneOf(PUBLISH_ERRORS), console_error: isOneOf(CONSOLE_ERRORS), agents_truncated: isBool },
   // A value outside its set is removed, so the field reads "not reported": an `owner_state` the page does not know is
   // never "not active" (which would make a task at risk), nor a pull request `state` it does not know "not open".
   worktrees: {
@@ -303,7 +303,7 @@ export class FleetClient {
   }
 
   // The three reads that only some pages make (branches, a machine's metrics, a README) are functions of the fetch in
-  // `@sneat/dev-desk-fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry them.
+  // `@sneat/dev-console-fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry them.
 
   /** Reads the session; `key` asks with that session key instead of the one this origin holds, to learn whether it opens an owner session. */
   async readSession(key?: string): Promise<Session> {

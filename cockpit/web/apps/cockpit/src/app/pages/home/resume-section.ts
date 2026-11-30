@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetModel, TaskView, selectionLink } from '@sneat/dev-desk-fleet-data'
-import { GLYPH_CHECK_CIRCLE, Glyph, RelativeTime, StateBadge } from '@sneat/dev-desk-ui/control'
+import { FleetModel, TaskView, selectionLink } from '@sneat/dev-console-fleet-data'
+import { GLYPH_CHECK_CIRCLE, Glyph, RelativeTime, StateBadge } from '@sneat/dev-console-ui/control'
 import { counted, isoOf } from './home-format'
 
 /**

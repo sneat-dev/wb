@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import type { AppLink } from '@sneat/dev-desk-fleet-data'
+import type { AppLink } from '@sneat/dev-console-fleet-data'
 import type { ChartConfiguration } from 'chart.js'
 import type { ChartEngine } from './chart-engine'
 import { CHART_ENGINE, ChartView } from './chart-view'

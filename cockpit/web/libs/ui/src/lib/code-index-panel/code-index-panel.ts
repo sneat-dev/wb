@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { CodeIndex, Entry } from '@sneat/dev-desk-fleet-data'
-import { codeIndexView } from '@sneat/dev-desk-fleet-data/list'
+import { CodeIndex, Entry } from '@sneat/dev-console-fleet-data'
+import { codeIndexView } from '@sneat/dev-console-fleet-data/list'
 import { CodeIndexLabel } from '../code-index-label/code-index-label'
 
 /**

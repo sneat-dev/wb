@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, output } from '@angular/core'
-import { OWNER_SESSION_COMMAND } from '@sneat/dev-desk-fleet-data'
+import { OWNER_SESSION_COMMAND } from '@sneat/dev-console-fleet-data'
 import { CopyButton } from './copy-button'
 import { Glyph } from './glyph'
 import { GLYPH_LOCK } from './glyphs'

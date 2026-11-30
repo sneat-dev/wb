@@ -367,7 +367,7 @@ func (s *Snapshotter) startThroughput(ctx context.Context) {
 		ready := s.complete && s.listError == ""
 		s.mu.Unlock()
 		if ready && block != nil {
-			s.startDeskPublish(ctx)
+			s.startConsolePublish(ctx)
 		}
 	}()
 }

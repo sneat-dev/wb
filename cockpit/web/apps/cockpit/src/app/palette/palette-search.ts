@@ -1,5 +1,5 @@
-import { Agent, AppLink, FleetModel, MachineView, MergedRepository, TaskView, Worktree, ListPageId, Term, agentDetailLink, declaredFields, machineDetailLink, parseQuery, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
-import { EXACT_FIELDS, ListRow, MatchEnv, Subject, agentLabel, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows, matchesTerms } from '@sneat/dev-desk-fleet-data/list'
+import { Agent, AppLink, FleetModel, MachineView, MergedRepository, TaskView, Worktree, ListPageId, Term, agentDetailLink, declaredFields, machineDetailLink, parseQuery, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@sneat/dev-console-fleet-data'
+import { EXACT_FIELDS, ListRow, MatchEnv, Subject, agentLabel, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows, matchesTerms } from '@sneat/dev-console-fleet-data/list'
 import { IconName } from '../ui/icon'
 
 export type PaletteKind = 'task' | 'repository' | 'worktree' | 'branch' | 'agent' | 'machine'

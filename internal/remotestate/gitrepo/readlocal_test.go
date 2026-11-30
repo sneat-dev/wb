@@ -37,7 +37,7 @@ func TestReadLocalWithNoCloneKnowsNothing(t *testing.T) {
 		t.Error("a cancelled read returned entries")
 	}
 
-	dir := filepath.Join(mine.opts.ClonePath, "machines", "carol", "desk")
+	dir := filepath.Join(mine.opts.ClonePath, "machines", "carol", "console")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

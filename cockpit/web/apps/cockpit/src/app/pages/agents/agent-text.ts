@@ -1,4 +1,4 @@
-import { Agent, formatAge, isRunning } from '@sneat/dev-desk-fleet-data'
+import { Agent, formatAge, isRunning } from '@sneat/dev-console-fleet-data'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE

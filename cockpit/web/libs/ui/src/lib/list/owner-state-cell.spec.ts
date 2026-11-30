@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { worktree } from '@sneat/dev-console-fleet-data/testing'
 import { OwnerStateCell } from './owner-state-cell'
 
 const text = (element: Element) => (element.textContent ?? '').replace(/\s+/g, ' ').trim()

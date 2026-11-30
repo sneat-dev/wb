@@ -215,19 +215,19 @@ export function remoteStatus(target: CommandTarget = {}): CopyCommand {
   return command(target, wb('remote', 'status'))
 }
 
-/** Connect this machine to Desk again, after its credential was revoked. */
-export function deskConnect(target: CommandTarget = {}): CopyCommand {
-  return command(target, wb('desk', 'connect'))
+/** Connect this machine to Console again, after its credential was revoked. */
+export function consoleConnect(target: CommandTarget = {}): CopyCommand {
+  return command(target, wb('console', 'connect'))
 }
 
-/** This machine's Desk connection and Desk's record of it. */
-export function deskStatus(target: CommandTarget = {}): CopyCommand {
-  return command(target, wb('desk', 'status'))
+/** This machine's Console connection and Console's record of it. */
+export function consoleStatus(target: CommandTarget = {}): CopyCommand {
+  return command(target, wb('console', 'status'))
 }
 
-/** Publish this machine's state to Desk now, to read Desk's answer. */
-export function deskPush(target: CommandTarget = {}): CopyCommand {
-  return command(target, wb('desk', 'push'))
+/** Publish this machine's state to Console now, to read Console's answer. */
+export function consolePush(target: CommandTarget = {}): CopyCommand {
+  return command(target, wb('console', 'push'))
 }
 
 export function selfUpdate(target: CommandTarget = {}): CopyCommand {

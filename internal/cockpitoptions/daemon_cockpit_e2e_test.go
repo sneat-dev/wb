@@ -30,11 +30,11 @@ func TestE2ECockpitFleetSnapshotThroughTheDaemonsWiringReadsOtherMachinesWithout
 	}
 	clone := filepath.Join(root, "github.com", "acme", "wb-state")
 	published := time.Date(2026, 9, 30, 10, 0, 0, 0, time.UTC)
-	data, err := remotestate.Encode(remotestate.Snapshot{SchemaVersion: remotestate.SchemaVersion, Login: "alice", Machine: "desk", PublishedAt: published, WBVersion: "v0.9.0"})
+	data, err := remotestate.Encode(remotestate.Snapshot{SchemaVersion: remotestate.SchemaVersion, Login: "alice", Machine: "console", PublishedAt: published, WBVersion: "v0.9.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshotPath := filepath.Join(clone, "machines", "alice", "desk", "snapshot.yaml")
+	snapshotPath := filepath.Join(clone, "machines", "alice", "console", "snapshot.yaml")
 	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestE2ECockpitFleetSnapshotThroughTheDaemonsWiringReadsOtherMachinesWithout
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if desk := machines()[0]; desk.Machine != "desk" || desk.Route != cockpitfleet.RouteCached || !desk.ObservedAt.Equal(published) {
+	if console := machines()[0]; console.Machine != "console" || console.Route != cockpitfleet.RouteCached || !console.ObservedAt.Equal(published) {
 		t.Errorf("machines = %+v", machines())
 	}
 	after := states()

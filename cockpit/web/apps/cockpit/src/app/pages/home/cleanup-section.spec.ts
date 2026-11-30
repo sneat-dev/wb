@@ -1,8 +1,8 @@
 import { TestBed } from '@angular/core/testing'
 import { Router, provideRouter } from '@angular/router'
-import { buildCleanup } from '@sneat/dev-desk-fleet-data/home-details'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
+import { buildCleanup } from '@sneat/dev-console-fleet-data/home-details'
+import { CHART_ENGINE } from '@sneat/dev-console-ui/chart'
+import { ClipboardWriter } from '@sneat/dev-console-ui/control'
 import { CleanupSection } from './cleanup-section'
 import { fleet, modelOf } from './home-testing'
 

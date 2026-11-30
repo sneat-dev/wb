@@ -1,4 +1,4 @@
-import { MergedRepository } from '@sneat/dev-desk-fleet-data'
+import { MergedRepository } from '@sneat/dev-console-fleet-data'
 
 /**
  * The merged repository that `/repositories/:host/:owner/:name` names: the one whose `owner/name` is

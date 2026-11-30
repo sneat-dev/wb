@@ -1,12 +1,12 @@
 // Home's sections that are not above the fold: the Cleanup line and its age
 // bars, Fleet health (shown only when something is wrong), and the throughput
 // numbers of the charts. Free functions over a model, memoised on it, in their
-// own entry point (`@sneat/dev-desk-fleet-data/home-details`) so that the shell and the
+// own entry point (`@sneat/dev-console-fleet-data/home-details`) so that the shell and the
 // first paint of Home do not carry them: Home imports it after it has rendered
 // (`import()`), and the list pages read the cleanup sets through it.
 
-import { CommandTarget, CopyCommand, SshRoute, cockpitExport, daemonStart, deskConnect, deskPush, deskStatus, fleetStatus, remoteEnroll, remotePublish, remotePublishDryRun, remoteStatus, selfUpdate } from './command-core'
-import type { FleetModel } from '@sneat/dev-desk-fleet-data'
+import { CommandTarget, CopyCommand, SshRoute, cockpitExport, daemonStart, consoleConnect, consolePush, consoleStatus, fleetStatus, remoteEnroll, remotePublish, remotePublishDryRun, remoteStatus, selfUpdate } from './command-core'
+import type { FleetModel } from '@sneat/dev-console-fleet-data'
 import { buildRepositories } from './model-repositories'
 import { ageTermOf, idleOver30Days, wholeDays } from './match'
 import { AGE_TERMS } from './matcher'
@@ -21,7 +21,7 @@ function toTime(value: string | undefined): number | undefined {
   return Number.isNaN(time) ? undefined : time
 }
 const EMPTY_CLEANUP: Cleanup = { safeCount: 0, lookCount: 0, safeIds: new Set(), lookIds: new Set(), indicative: true, reviewLink: EMPTY_LINK, bars: [], unknownAge: 0 }
-const EMPTY_HEALTH: FleetHealth = { ok: true, staleMachines: [], olderWb: [], remoteErrors: [], exportDropped: [], publishErrors: [], deskErrors: [], scanErrors: [] }
+const EMPTY_HEALTH: FleetHealth = { ok: true, staleMachines: [], olderWb: [], remoteErrors: [], exportDropped: [], publishErrors: [], consoleErrors: [], scanErrors: [] }
 
 const AGE_LABELS: Record<(typeof AGE_TERMS)[number], string> = {
   '<1d': 'today',
@@ -73,7 +73,7 @@ export function buildHealth(model: FleetModel): FleetHealth {
     const remoteErrors: HealthItem[] = []
     const exportDropped: HealthItem[] = []
     const publishErrors: HealthItem[] = []
-    const deskErrors: HealthItem[] = []
+    const consoleErrors: HealthItem[] = []
     for (const view of model.machines) {
       const machine = view.machine
       const base = { machine: machine.machine, machineId: machine.id, link: machineLink('machines', machine.id) }
@@ -95,10 +95,10 @@ export function buildHealth(model: FleetModel): FleetHealth {
         const { guidance, command } = publishFix(machine.publish_error)
         publishErrors.push({ ...base, text: `${machine.machine} ${guidance}`, command: healthCommand(command, machine.machine, true), link: machineLink('machines', machine.id) })
       }
-      if (machine.desk_error !== undefined) {
+      if (machine.console_error !== undefined) {
         // Like publish_error, it is on this machine's own entry, so its commands run here.
-        const { guidance, command } = deskFix(machine.desk_error)
-        deskErrors.push({ ...base, text: `${machine.machine} ${guidance}`, command: healthCommand(command, machine.machine, true), link: machineLink('machines', machine.id) })
+        const { guidance, command } = consoleFix(machine.console_error)
+        consoleErrors.push({ ...base, text: `${machine.machine} ${guidance}`, command: healthCommand(command, machine.machine, true), link: machineLink('machines', machine.id) })
       }
       if (machine.remote_error !== undefined) {
         // Enrolling configures this machine, so it runs here whatever the route.
@@ -113,13 +113,13 @@ export function buildHealth(model: FleetModel): FleetHealth {
         return { repository: repository.slug, command: command.ok ? { text: command.text } : { reason: command.reason }, link: chipLink('repositories', 'errors') }
       })
     return {
-      ok: staleMachines.length + olderWb.length + remoteErrors.length + exportDropped.length + publishErrors.length + deskErrors.length + scanErrors.length === 0,
+      ok: staleMachines.length + olderWb.length + remoteErrors.length + exportDropped.length + publishErrors.length + consoleErrors.length + scanErrors.length === 0,
       staleMachines,
       olderWb,
       remoteErrors,
       exportDropped,
       publishErrors,
-      deskErrors,
+      consoleErrors,
       scanErrors,
     }
   })
@@ -198,26 +198,26 @@ export function publishFix(code: string): { guidance: string; command: CopyComma
 }
 
 /**
- * A `desk_error` in words with its fixing guidance, and the command to copy; a code this library does not know says
+ * A `console_error` in words with its fixing guidance, and the command to copy; a code this library does not know says
  * so and has no command. The commands run on this machine, whose entry carries the code.
  */
-export function deskFix(code: string): { guidance: string; command: CopyCommand } {
+export function consoleFix(code: string): { guidance: string; command: CopyCommand } {
   switch (code) {
     case 'revoked':
-      return { guidance: 'is no longer connected to Desk: its credential was revoked. Run `wb desk connect`', command: deskConnect() }
+      return { guidance: 'is no longer connected to Console: its credential was revoked. Run `wb console connect`', command: consoleConnect() }
     case 'schema_unsupported':
-      return { guidance: 'cannot publish to Desk: Desk no longer accepts this wb. Run `wb self-update`', command: selfUpdate() }
+      return { guidance: 'cannot publish to Console: Console no longer accepts this wb. Run `wb self-update`', command: selfUpdate() }
     case 'unreachable':
     case 'timeout':
-      return { guidance: 'cannot reach Desk; the daemon keeps retrying. Check `wb desk status`', command: deskStatus() }
+      return { guidance: 'cannot reach Console; the daemon keeps retrying. Check `wb console status`', command: consoleStatus() }
     case 'rejected_payload':
-      return { guidance: 'had its snapshot refused by Desk. Run `wb desk push` and read its error', command: deskPush() }
+      return { guidance: 'had its snapshot refused by Console. Run `wb console push` and read its error', command: consolePush() }
     case 'too_large':
-      return { guidance: 'has a snapshot over Desk\'s size limit, so Desk shows an older one', command: { ok: false, reason: 'nothing to run here: the snapshot is over Desk\'s limit' } }
+      return { guidance: 'has a snapshot over Console\'s size limit, so Console shows an older one', command: { ok: false, reason: 'nothing to run here: the snapshot is over Console\'s limit' } }
     case 'rate_limited':
-      return { guidance: 'is publishing to Desk too often; the daemon waits as long as Desk asks', command: { ok: false, reason: 'nothing to run here: the daemon retries on its own' } }
+      return { guidance: 'is publishing to Console too often; the daemon waits as long as Console asks', command: { ok: false, reason: 'nothing to run here: the daemon retries on its own' } }
   }
-  return { guidance: 'has an unknown Desk problem', command: { ok: false, reason: 'unknown error: there is no command to suggest' } }
+  return { guidance: 'has an unknown Console problem', command: { ok: false, reason: 'unknown error: there is no command to suggest' } }
 }
 
 /** A `remote_error` in words; a code this page does not know is an unknown error. */

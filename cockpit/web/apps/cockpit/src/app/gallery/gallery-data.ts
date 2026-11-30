@@ -1,8 +1,8 @@
-import { AgeTerm, FleetModel, MachineMetrics, MetricsSample, PullRequest, RegistryAction, Machine } from '@sneat/dev-desk-fleet-data'
-import { branchCleanup, pullRequestCreate, worktreeList } from '@sneat/dev-desk-fleet-data/commands'
-import { PanelCommand, buildAgentPanel, buildPullRequestPanel, buildRepositoryPanel, buildWorktreePanel } from '@sneat/dev-desk-fleet-data/panel'
-import { agent, machine, pullRequest, registryAction, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
-import type { BadgeKind } from '@sneat/dev-desk-ui/control'
+import { AgeTerm, FleetModel, MachineMetrics, MetricsSample, PullRequest, RegistryAction, Machine } from '@sneat/dev-console-fleet-data'
+import { branchCleanup, pullRequestCreate, worktreeList } from '@sneat/dev-console-fleet-data/commands'
+import { PanelCommand, buildAgentPanel, buildPullRequestPanel, buildRepositoryPanel, buildWorktreePanel } from '@sneat/dev-console-fleet-data/panel'
+import { agent, machine, pullRequest, registryAction, repository, run, worktree } from '@sneat/dev-console-fleet-data/testing'
+import type { BadgeKind } from '@sneat/dev-console-ui/control'
 
 // The data of the gallery (the preview build's page that shows every
 // control-surface component in every state): fixtures from the fleet-data

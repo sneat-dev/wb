@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { RegistryAction } from '@sneat/dev-desk-fleet-data'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
+import { RegistryAction } from '@sneat/dev-console-fleet-data'
+import { ClipboardWriter } from '@sneat/dev-console-ui/control'
 import { openPage } from '../test-harness'
 import { AgentDetailPage } from './agent-detail-page'
 import { AgentPanelView } from './agent-panel'

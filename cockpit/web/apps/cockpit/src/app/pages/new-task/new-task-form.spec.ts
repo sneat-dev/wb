@@ -1,6 +1,6 @@
 import { convertToParamMap } from '@angular/router'
-import { FleetModels } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, machine, repository } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetModels } from '@sneat/dev-console-fleet-data'
+import { agent, fleetDocument, machine, repository } from '@sneat/dev-console-fleet-data/testing'
 import { NOW } from '../test-harness'
 import { EMPTY_STATE, KNOWN_MODELS, NewTaskState, commandsOf, defaultBranchOf, machineChoices, modelsOffered, nameProblem, queryOf, stateOf } from './new-task-form'
 import { OWNER, newTaskDocument } from './new-task-fixture'

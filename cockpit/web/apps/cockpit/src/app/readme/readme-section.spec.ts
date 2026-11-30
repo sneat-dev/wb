@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { FETCH } from '@sneat/dev-desk-fleet-data'
+import { FETCH } from '@sneat/dev-console-fleet-data'
 import { settle } from '../pages/test-harness'
 import { ReadmeSection } from './readme-section'
 
@@ -45,7 +45,7 @@ const text = (root: HTMLElement) => (root.querySelector('section')?.textContent 
 // cockpit#ac:readme-needs-owner
 describe('ReadmeSection', () => {
   // The section loads the lazy client when it first reads: load it now, so a read starts within the settle of the first render.
-  beforeAll(async () => void (await import('@sneat/dev-desk-fleet-data/lazy-client')))
+  beforeAll(async () => void (await import('@sneat/dev-console-fleet-data/lazy-client')))
 
   it('says an owner session is needed, naming wb cockpit, and never asks for the README without one', async () => {
     const { fetcher, calls } = controlledFetch()

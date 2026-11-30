@@ -5,9 +5,9 @@
 //
 // What the first page does not render is behind separate entry points that
 // pages import lazily, so the shell and Home do not carry it:
-//   @sneat/dev-desk-fleet-data/panel     the per-entity panels (`buildWorktreePanel`, ...)
-//   @sneat/dev-desk-fleet-data/commands  every Copy-command template
-//   @sneat/dev-desk-fleet-data/list      the list rows, `applyListQuery` and the full filter vocabulary
+//   @sneat/dev-console-fleet-data/panel     the per-entity panels (`buildWorktreePanel`, ...)
+//   @sneat/dev-console-fleet-data/commands  every Copy-command template
+//   @sneat/dev-console-fleet-data/list      the list rows, `applyListQuery` and the full filter vocabulary
 export * from './lib/fleet.types'
 export * from './lib/fleet-client'
 export * from './lib/session-key'

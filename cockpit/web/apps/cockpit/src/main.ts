@@ -1,5 +1,5 @@
 import { bootstrapApplication } from '@angular/platform-browser'
-import { takeLoginKey } from '@sneat/dev-desk-fleet-data'
+import { takeLoginKey } from '@sneat/dev-console-fleet-data'
 import { createAppConfig } from './app/app.config'
 import { App } from './app/app'
 

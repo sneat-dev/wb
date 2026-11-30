@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
+import { CHART_ENGINE } from '@sneat/dev-console-ui/chart'
 import { fleet, modelOf } from './home-testing'
 import { ThroughputCharts } from './throughput-charts'
 

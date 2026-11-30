@@ -1,4 +1,4 @@
-import type { AppLink, MetricsSample } from '@sneat/dev-desk-fleet-data'
+import type { AppLink, MetricsSample } from '@sneat/dev-console-fleet-data'
 
 // What a chart shows, as plain data with no chart library in it: the three
 // presets the pages need (a time series, bars by day, horizontal bars) and the

@@ -1,5 +1,5 @@
-import { FleetModel } from '@sneat/dev-desk-fleet-data'
-import { buildAgentRows, buildRepositoryRows, buildWorktreeRows } from '@sneat/dev-desk-fleet-data/list'
+import { FleetModel } from '@sneat/dev-console-fleet-data'
+import { buildAgentRows, buildRepositoryRows, buildWorktreeRows } from '@sneat/dev-console-fleet-data/list'
 
 /** How many rows of each list a machine's count opens (the rows the link's `machine` filter keeps). */
 export interface MachineCounts {
