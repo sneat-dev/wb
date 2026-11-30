@@ -37,21 +37,29 @@ func OpenWorkLogRunWith(opener secureopen.Opener, home, effort, run string, crea
 func OpenWorkLogRun(home, effort, run string, create bool, valid worktreesecure.ValidSegment) (*os.File, string, error) {
 	return OpenWorkLogRunWith(secureopen.Real{}, home, effort, run, create, valid)
 }
-func OpenWorkLogOutbox(home, effort string, create bool, valid worktreesecure.ValidSegment) (*os.File, error) {
+func OpenWorkLogEffort(home, effort string, create bool, valid worktreesecure.ValidSegment) (*os.File, string, error) {
 	if !valid(effort) {
-		return nil, fmt.Errorf("invalid work-log effort identity")
+		return nil, "", fmt.Errorf("invalid work-log effort identity")
 	}
 	homeDir, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(home, create)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = homeDir.Close() }()
 	worklogs, err := worktreesecure.OpenPrivateChild(homeDir, "worklogs", create, valid)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = worklogs.Close() }()
 	effortDir, err := worktreesecure.OpenPrivateChild(worklogs, effort, create, valid)
+	if err != nil {
+		return nil, "", err
+	}
+	return effortDir, filepath.Join(home, "worklogs", effort), nil
+}
+
+func OpenWorkLogOutbox(home, effort string, create bool, valid worktreesecure.ValidSegment) (*os.File, error) {
+	effortDir, _, err := OpenWorkLogEffort(home, effort, create, valid)
 	if err != nil {
 		return nil, err
 	}

@@ -1516,6 +1516,11 @@ func writeWorktreeMergeReceipt(writer io.Writer, format string, receipt orchestr
 			return err
 		}
 	}
+	if receipt.Umbrella != "" {
+		if _, err := fmt.Fprintf(writer, "umbrella: %s\n", receipt.Umbrella); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

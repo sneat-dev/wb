@@ -189,6 +189,41 @@ func TestRenderLeadsWithHeadroomAndShowsBothFigures(t *testing.T) {
 	}
 }
 
+func TestRenderListsPartialCategoriesWithUnreadablePaths(t *testing.T) {
+	t.Parallel()
+	rendered := Render(Report{
+		Filesystem: Filesystem{Path: "/vol", TotalBytes: 200, AvailableBytes: 100},
+		Categories: []Category{
+			{
+				Name:    "go-build-cache",
+				Kind:    "cache",
+				Partial: true,
+				Unreadable: []UnreadableRoot{
+					{Root: "/cache", Count: 1, Path: "/cache/locked", Error: "permission denied"},
+					{Root: "/other", Count: 2, Path: "/other/x\n  - fake finding", Error: "EIO"},
+				},
+			},
+		},
+		Skipped: []string{"/broken: permission denied", "/odd\n  - fake finding: EIO"},
+	})
+	want := "  ! partial go-build-cache: /cache: 1 unreadable, e.g. /cache/locked: permission denied\n"
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("partial line missing from render:\n%s", rendered)
+	}
+	quoted := "  ! partial go-build-cache: /other: 2 unreadable, e.g. \"/other/x\\n  - fake finding\": EIO\n"
+	if !strings.Contains(rendered, quoted) {
+		t.Fatalf("a path with a newline was not quoted:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "  ! unmeasured \"/odd\\n  - fake finding: EIO\"\n") {
+		t.Fatalf("an unmeasured root with a newline was not quoted:\n%s", rendered)
+	}
+	skippedIdx := strings.Index(rendered, "  ! unmeasured /broken: permission denied\n")
+	partialIdx := strings.Index(rendered, want)
+	if skippedIdx < 0 || partialIdx < skippedIdx {
+		t.Fatalf("partial line must follow skipped lines:\n%s", rendered)
+	}
+}
+
 func TestScratchRootsIncludeTheOwnedPathAndAdHocSiblings(t *testing.T) {
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)
@@ -228,5 +263,21 @@ func TestScratchWbPathMustBeARealOwnedDirectory(t *testing.T) {
 	}
 	if roots := scratchRootsIn(filepath.Join(temp, "absent")); len(roots) != 0 {
 		t.Fatalf("a missing temp directory produced roots: %v", roots)
+	}
+}
+
+// Paths in the header and in findings are quoted when they could fake a
+// report line.
+func TestRenderQuotesPathsInTheHeaderAndFindings(t *testing.T) {
+	t.Parallel()
+	odd := "/vol\n  - fake"
+	report := Report{
+		Filesystem: Filesystem{Path: odd, TotalBytes: 100, AvailableBytes: 1},
+		Categories: []Category{{Name: "legacy-wb-home", Kind: "state", Roots: []string{odd}, UnsharedBytes: 10}},
+	}
+	report.Findings = findings(report, 0.10, false)
+	rendered := Render(report)
+	if strings.Contains(rendered, odd) || strings.Count(rendered, `"/vol\n  - fake"`) != 3 {
+		t.Fatalf("an odd path was printed raw:\n%s", rendered)
 	}
 }

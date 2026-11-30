@@ -126,6 +126,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `task offload`, `task park`, `task pickup` | yes | rejected | rejected | yes |
 | `agent dispatch`, `run`, `compare`, `experiment`, `profiles`, `task-types`, `diff`, `review`, `prune`, `status`, `await`, `list`, `stats`, `logs`, `stop` | yes | rejected | rejected | yes |
 | `stream start`, `stream join`, `stream status`, `stream end`, `stream delete`, `stream sync` | yes | rejected | rejected | yes |
+| `umbrella show`, `umbrella close` | yes | rejected | rejected | yes |
 | `layout audit`, `layout clean`, `layout migrate` | yes | rejected | rejected | yes |
 | `archive clean` | yes | yes | rejected | yes |
 | `repo status` | rejected | rejected | rejected | yes |
@@ -152,7 +153,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `worktree backfill` | yes | rejected | rejected | yes |
 | `worktree adopt` | yes | yes with `--all-external`; rejected with a path | rejected | yes |
 | `worktree checkpoint-fetch` | rejected | rejected | rejected | yes |
-| `worktree set` | rejected | rejected | rejected | yes |
+| `worktree set` | yes | rejected | rejected | yes |
 | `branch list`, `count` | yes | yes | yes; exact owner of locally discovered canonical clones only | yes |
 | `branch quarantine` (leaf flags include `--annotate`, `--description`, repeatable `--replacement`, and `--retention`) | yes | yes | rejected | yes |
 | `branch archive-target` | rejected | rejected | rejected | yes |
@@ -286,3 +287,5 @@ root that still exists; it preserves checkout Git identity and writes one audit.
 `integration adopt-legacy --prepared --to <target>` explicitly selects separately typed prepared/CI-deferred provenance; completed-direct mode remains the default. This metadata does not approve code or waive required CI.
 
 `worktree retire --preserve branch|tag` can archive a worktree whose recorded base is not an ancestor of its live head. All other claim and custody proofs remain mandatory. Its private archive includes `history.bundle` with `preserved-source` and `preserved-base` refs; the original claim is retained unchanged. Normal attachment, park, landing, and deletion without preservation still reject the mismatch.
+
+`worktree retire --saved [--contained-in <remote-branch>]` retires only the local checkout and local branch of work already saved on origin (the remote branch and pull requests stay; an open pull request does not block it). It is exclusive with `--preserve`, `--remote`, `--resume-interrupted`, `--recover-stages`, `--absorbed-by` and `--superseded-by`, and takes exactly one task. Another process writing into the checkout during retirement is not guarded against. `--contained-in` also pushes `refs/tags/retired/<date>-<task>-<sha12>` at the exact head.

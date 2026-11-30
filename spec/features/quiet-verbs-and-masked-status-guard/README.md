@@ -229,7 +229,9 @@ refused. **Verifies:** a table-driven `internal/agentguard` test.
 **Requirements:** quiet-verbs-and-masked-status-guard#req:masked-pipeline-allows-everything-else
 
 Read-only verbs piped to `tail`/`grep`, a verb that ends its pipeline, a quoted
-pipe, and non-wb programs are all allowed. **Verifies:** the same table-driven
+pipe, and programs other than wb and the git/gh publishing verbs (`git push`,
+a creating or deleting `git tag`, `gh pr create`, `gh release create`) are all
+allowed. **Verifies:** the same table-driven
 test's near-miss rows.
 
 ### AC: skills-carry-the-pipe-trigger

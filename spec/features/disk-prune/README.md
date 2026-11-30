@@ -119,7 +119,7 @@ the bytes and names `wb clean`.
 | `go-build-cache` | the resolved `GOCACHE` |
 | `go-module-cache` | the resolved `GOMODCACHE` |
 | `node-package-store` | `~/.local/share/pnpm/store` and `~/Library/pnpm/store` when present, and `$HOME/.npm` |
-| `scratch` | every direct entry of each temporary directory (REQ: scratch) that the invoking user owns and whose name starts with `wb-`, `wb` (the directory), `go-build`, `Test`, `Benchmark` or `Fuzz`; deletion candidates are a subset |
+| `scratch` | every direct subdirectory of each temporary directory (REQ: scratch) that the invoking user owns and whose name starts with `wb-`, `wb` (the directory), `go-build`, `Test`, `Benchmark` or `Fuzz`; loose files are not counted; deletion candidates are a subset |
 
 Measurement rules:
 
@@ -136,8 +136,9 @@ Measurement rules:
   back only when every category holding it goes.
 - A root that fails to stat for any reason other than not existing is
   recorded with the error.
-- Every subtree or entry the walk could not read is recorded, and the
-  measurement is marked `partial`. A partial figure is a lower bound.
+- Entries the walk could not read are counted, and the measurement is
+  marked `partial` with each such root, the count and the first unreadable
+  path and its error. A partial figure is a lower bound.
 
 Go settings are resolved without running Go, because even `go env` can
 write telemetry counters. Each of `GOCACHE`, `GOMODCACHE`, `GOPATH`,
@@ -382,6 +383,10 @@ Docker, and any unattended (daemon) prune.
   retired by a rule instead of by hand?
 - Lifecycle artifacts in worktrees (`.codegraph` and similar) likely belong
   to `wb clean`.
+
+Decided 2026-11-28: loose scratch-named files in a temporary directory stay
+uncounted. On the dev VM they totalled 1.3 KB across 30 files, and prune
+removes only directories, so counting them would add a finding nothing acts on.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
