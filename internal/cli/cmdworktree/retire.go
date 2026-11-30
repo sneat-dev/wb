@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/cli/shared"
+	"github.com/sneat-dev/wb/internal/umbrella"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"github.com/spf13/cobra"
 )
@@ -38,6 +39,9 @@ type RetireDependencies struct {
 	Branch func(context.Context, worktrees.BranchCleanupOptions) (worktrees.BranchCleanupOutcome, error)
 	// Preserve is the --preserve transaction for unlanded work.
 	Preserve PreserveDependencies
+	// UmbrellaProviders overrides the umbrella provider registry; nil uses
+	// umbrella.DefaultProviders(nil).
+	UmbrellaProviders *umbrella.Registry
 }
 
 // PreserveDependencies drive retirement of work that never landed: it is
@@ -47,12 +51,13 @@ type PreserveDependencies struct {
 	Admit               func(*cobra.Command, bool) (worktrees.AgentIdentity, func(), error)
 	CheckOwnership      func(context.Context, string, string) error
 	ReleaseWhenComplete func(*cobra.Command, string, string) bool
+	UmbrellaProviders   *umbrella.Registry
 }
 
 // NewRetire constructs `wb worktree retire`, the per-item transaction.
 func NewRetire(runtime shared.Runtime, deps RetireDependencies) *cobra.Command {
-	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt string
-	var apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
+	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn string
+	var saved, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
 	var peerEvidence, requireHosts []string
 	var olderThan time.Duration
 	var workers int
@@ -80,6 +85,18 @@ removes the checkout. An open pull request, changed remote ref, competing
 claim, or unavailable or public retirement repository refuses it; retry the
 same command to resume. A coordinated task is preserved one repository at a
 time with --filter.
+
+--saved retires only the LOCAL checkout and branch of work already saved on
+origin: the remote branch and its pull requests stay, so an open pull request
+does not block it. The exact head must be an ancestor of a freshly fetched
+origin/<branch>, or of origin/<remote-branch> named with --contained-in, which
+also pushes refs/tags/retired/<date>-<task>-<sha12> at the head. It refuses
+tracked changes, assume-unchanged or skip-worktree entries, untracked files,
+ignored files outside node_modules, .nx, dist, coverage, .astro and .codegraph,
+a populated submodule, a stash for the branch, a branch checked out in another
+worktree, and an owner that is not the invoking session. It cannot be combined
+with --preserve or --remote. Another process writing into the checkout while it
+is retired is not guarded against. wb clean prints this command.
 
 Preservation also accepts a recorded base that is not an ancestor of the live
 head, after all other claim, branch, path and custody proofs pass. It preserves
@@ -218,11 +235,21 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			if preserve != "" && len(args) != 1 {
 				return fmt.Errorf("--preserve retires exactly one task")
 			}
+			if (saved || containedIn != "") && len(args) != 1 {
+				return fmt.Errorf("--saved retires exactly one task")
+			}
 			return nil
 		},
 		RunE: func(command *cobra.Command, args []string) error {
 			// A blank --repo must not silently widen bare-branch retirement to the fleet.
 			repository = strings.TrimSpace(repository)
+			if command.Flags().Changed("contained-in") {
+				// The one place the selector is normalized: strip a single origin/.
+				if containedIn = strings.TrimPrefix(strings.TrimSpace(containedIn), "origin/"); containedIn == "" || strings.HasSuffix(containedIn, "/") {
+					return fmt.Errorf("--contained-in needs a remote branch name")
+				}
+				saved = true
+			}
 			if jsonShortcut {
 				format = "json"
 			}
@@ -230,7 +257,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				return err
 			}
 			if recoverTerminalLock {
-				if len(args) != 1 || mergeReceipt == "" || resumeInterrupted || recoverStages || preserve != "" || deleteRemote || repository != "" || absorbedBy != "" || supersededBy != "" {
+				if len(args) != 1 || mergeReceipt == "" || resumeInterrupted || recoverStages || preserve != "" || saved || containedIn != "" || deleteRemote || repository != "" || absorbedBy != "" || supersededBy != "" {
 					return fmt.Errorf("--recover-terminal-lock requires one operation task and --merge-receipt, without other retirement modes")
 				}
 				outcome, err := deps.RecoverTerminalLock(command.Context(), worktrees.TerminalLockRecoveryOptions{
@@ -251,8 +278,13 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				_, err = fmt.Fprintf(command.OutOrStdout(), "%s inert operation lock %s (landing %s in origin/%s at %s; audit %s)\n", state, outcome.LockPath, outcome.LandingSHA, outcome.Target, outcome.TargetSHA, outcome.AuditPath)
 				return err
 			}
-			if preserve != "" {
-				return runPreserve(command, runtime, deps.Preserve, args[0], preserve, message, apply, format)
+			if saved || containedIn != "" {
+				if deleteRemote || resumeInterrupted || recoverStages || absorbedBy != "" || supersededBy != "" {
+					return fmt.Errorf("--saved retires the local checkout only; it cannot be combined with --remote, --resume-interrupted, --recover-stages, --absorbed-by or --superseded-by")
+				}
+			}
+			if preserve != "" || saved || containedIn != "" {
+				return runPreserve(command, runtime, deps.Preserve, args[0], preserve, saved, containedIn, message, apply, format)
 			}
 			flags := runtime.Flags()
 			if recoverStages {
@@ -408,6 +440,29 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				}
 			}
 			if apply && len(tasks) != 0 {
+				for _, entry := range outcome.Results {
+					if !entry.Applied {
+						continue
+					}
+					prLabel := ""
+					if entry.MergedPullRequest != nil && entry.MergedPullRequest.Number > 0 {
+						prLabel = fmt.Sprintf("#%d", entry.MergedPullRequest.Number)
+					}
+					landedSHA := entry.AbsorbedBySHA
+					if landedSHA == "" && entry.MergedPullRequest != nil {
+						landedSHA = entry.MergedPullRequest.MergeSHA
+					}
+					if landedSHA == "" {
+						landedSHA = entry.HeadSHA
+					}
+					postUmbrellaStatus(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, umbrella.StatusUpdate{
+						Task:        entry.Task,
+						Repository:  entry.Repository,
+						PullRequest: prLabel,
+						Outcome:     "retired",
+						LandedSHA:   landedSHA,
+					}, entry.Umbrella)
+				}
 				appliedTasks := appliedCleanupTaskNames(outcome)
 				namedApplied := namedCleanupApplySatisfied(tasks, outcome)
 				// leakedReleases is wb#321's exit-code seam: see
@@ -449,6 +504,8 @@ quarantines only the exact held inode and completes the usual terminal flow.
 	command.Flags().StringVar(&supersededBy, "superseded-by", "", "use an explicit trusted-reviewer receipt to retire an intentionally superseded split branch")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().StringVar(&preserve, "preserve", "", "retire one task whose work did not land, preserving it as a retired/* branch or tag: branch or tag")
+	command.Flags().BoolVar(&saved, "saved", false, "retire only the local checkout of work saved on its own origin branch; the remote branch and pull requests stay")
+	command.Flags().StringVar(&containedIn, "contained-in", "", "with --saved: the remote branch that contains the head; also pushes a refs/tags/retired/ pin at the head")
 	command.Flags().StringVarP(&message, "message", "m", "", "with --preserve: source commit message when changes remain")
 	command.Flags().StringVar(&repository, "repo", "", "exact owner/name for a bare branch that no checkout holds")
 	command.Flags().BoolVar(&jsonShortcut, "json", false, "shorthand for --format=json")
@@ -515,7 +572,7 @@ func quietArtifacts(quiet bool, artifacts []worktrees.LifecycleArtifact) []workt
 
 // runPreserve retires one task whose work did not land, preserving it in
 // retired refs and the private retirement repository before removal.
-func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task, preserve, message string, apply bool, format string) error {
+func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task, preserve string, saved bool, containedIn, message string, apply bool, format string) error {
 	_, release, err := deps.Admit(command, apply)
 	if err != nil {
 		return err
@@ -524,7 +581,7 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	flags := runtime.Flags()
 	result, err := deps.Run(command.Context(), worktrees.RetireOptions{
 		ProjectsRoot: flags.ProjectsRoot, Task: task, Repository: flags.Filter,
-		Message: message, Preserve: preserve, Apply: apply,
+		Message: message, Preserve: preserve, Apply: apply, Saved: saved, ContainedIn: containedIn,
 		RemoteOwnership: func(ctx context.Context, task string) error {
 			return deps.CheckOwnership(ctx, flags.ProjectsRoot, task)
 		},
@@ -535,11 +592,27 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	releaseLeaked := apply && result.Phase == "complete" && deps.ReleaseWhenComplete(command, flags.ProjectsRoot, task)
 	if format == "json" {
 		err = json.NewEncoder(command.OutOrStdout()).Encode(result)
+	} else if result.SavedProofRef != "" {
+		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase)
 	} else {
 		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s -> %s (archive %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.RetiredRef, result.ArchiveRef, result.Phase)
 	}
 	if err != nil {
 		return err
+	}
+	if apply && result.Phase == "complete" && result.SavedProofRef == "" {
+		archiveRef := result.ArchiveRef
+		if result.ArchiveRepository != "" && result.ArchiveRef != "" {
+			archiveRef = result.ArchiveRepository + ":" + result.ArchiveRef
+		} else if archiveRef == "" {
+			archiveRef = result.RetiredRef
+		}
+		postUmbrellaStatus(command.Context(), command, flags.ProjectsRoot, deps.UmbrellaProviders, umbrella.StatusUpdate{
+			Task:       result.Task,
+			Repository: result.Repository,
+			Outcome:    "archived",
+			ArchiveRef: archiveRef,
+		}, "")
 	}
 	if releaseLeaked {
 		return fmt.Errorf("task %q retirement completed but remote claim release failed", task)

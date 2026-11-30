@@ -249,16 +249,23 @@ var (
 //     at the root, so Find reads it as taking "pr". `gh -- pr merge 1` and
 //     `gh pr -- merge 1` fail with unknown command too.
 func isGhPrMerge(words []string) bool {
+	return ghRunsSubcommand(words, "pr", "merge")
+}
+
+// ghRunsSubcommand reports whether gh would run `<group> <leaf>` for words,
+// read the way isGhPrMerge documents. gh pr and gh release both define only
+// --help as a flag without a value at their own level.
+func ghRunsSubcommand(words []string, group, leaf string) bool {
 	arguments := words[1:]
 	first := cobraSubcommandIndex(arguments, ghRootNoValueFlags)
-	if first < 0 || arguments[first] != "pr" {
+	if first < 0 || arguments[first] != group {
 		return false
 	}
 	rest := make([]string, 0, len(arguments)-1)
 	rest = append(rest, arguments[:first]...)
 	rest = append(rest, arguments[first+1:]...)
 	second := cobraSubcommandIndex(rest, ghPrNoValueFlags)
-	return second >= 0 && rest[second] == "merge"
+	return second >= 0 && rest[second] == leaf
 }
 
 // ghResolvesToPrMerge is isGhPrMerge over every command line the shell's

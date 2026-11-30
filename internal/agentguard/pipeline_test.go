@@ -572,8 +572,8 @@ func TestSplitSegmentsTreatsPipeAmpersandAndAPipeContinuationAsPipes(t *testing.
 		{"newline after pipe ampersand", "a |&\n b", []segment{{Words: []string{"a"}, Piped: true}, {Words: []string{"b"}, Separator: "|&"}}},
 		{"a lone ampersand still backgrounds", "a & b", []segment{{Words: []string{"a"}, Background: true}, {Words: []string{"b"}, Separator: "&"}}},
 		{"a command after && is behind it", "a && b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}}},
-		{"a command after || on the next line is behind it", "a ||\n\n b\nc", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "\n", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
-		{"a command after && and a comment is behind it", "a && # why\n b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "\n", Behind: true}}},
+		{"a command after || on the next line is behind it and keeps the operator", "a ||\n\n b\nc", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "||", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
+		{"a command after && and a comment is behind it and keeps the operator", "a && # why\n b", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}}},
 		{"a command on the line after a finished one is not", "a && b\n c", []segment{{Words: []string{"a"}}, {Words: []string{"b"}, Separator: "&&", Behind: true}, {Words: []string{"c"}, Separator: "\n"}}},
 		{"a newline after a heredoc line after the pipe", "a | cat <<EOF\nbody\nEOF\nb", []segment{{Words: []string{"a"}, Piped: true}, {Words: []string{"cat"}, Separator: "|"}, {Words: []string{"b"}, Separator: "\n"}}},
 	}
@@ -963,5 +963,199 @@ func TestFirstWatchedVerbLooksThroughPayloadsAndStopsAtTheDepthBound(t *testing.
 	}
 	if _, found := firstWatchedVerb([]string{"FOO=1"}, 0); found {
 		t.Error("an assignment on its own reported a verb")
+	}
+}
+
+// l12PublishingIncident is the recorded shape of lesson
+// l12-never-pipe-a-command-whose-exit-code-you-are-about-to-trust
+// (2026-07-25): the remote rejected the tag push, `tail -1` exited 0, and the
+// && chain reported the tag as pushed.
+const l12PublishingIncident = `git tag -a v0.64.1 -m "v0.64.1" && git push origin v0.64.1 2>&1 | tail -1 && echo TAGGED_v0.64.1`
+
+func TestMaskedPipelineRefusesAPipedGitOrGhPublishingVerb(t *testing.T) {
+	t.Parallel()
+	for _, testCase := range []struct {
+		name    string
+		command string
+		verb    string
+	}{
+		{"the 2026-07-25 incident shape", l12PublishingIncident, "git push"},
+		{"push of a tag into tail", "git push origin v1 | tail", "git push"},
+		{"push with global options", "git -C /tmp/r push --follow-tags | tail -3", "git push"},
+		{"annotated tag creation", `git tag -a v1.2.3 -m "release" | cat`, "git tag"},
+		{"bundled annotate and message", "git tag -am release v1 | cat", "git tag"},
+		{"lightweight tag after a sort option", "git tag --sort=-v:refname v2 | cat", "git tag"},
+		{"tag name after a separate-word value flag", "git tag --message release v2 | cat", "git tag"},
+		{"tag name after --", "git tag -- v3 | cat", "git tag"},
+		{"tag deletion", "git tag -d v1 | tail", "git tag"},
+		{"tag deletion spelled out", "git tag --delete v1 | tail", "git tag"},
+		{"pull request creation", "gh pr create --title t --body b | tail -1", "gh pr create"},
+		{"pull request creation with -R before the leaf", "gh pr -R o/r create --fill | tail -1", "gh pr create"},
+		{"release creation", "gh release create v1 --notes x 2>&1 | tail -1", "gh release create"},
+		{"inside a shell payload", `bash -c 'git push origin v1 | tail'`, "git push"},
+		{"piped loop over a push", "for r in a b; do git -C /tmp/$r push; done | tail", "git push"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			decision := inspectPipeline(t, testCase.command)
+			if !decision.Deny {
+				t.Fatalf("Inspect(%q) allowed a publishing verb whose exit status the pipe hides", testCase.command)
+			}
+			if !strings.Contains(decision.Reason, "`"+testCase.verb+"`") {
+				t.Errorf("refusal for %q does not name `%s`:\n%s", testCase.command, testCase.verb, decision.Reason)
+			}
+		})
+	}
+}
+
+func TestMaskedPipelineAllowsGitAndGhCallsThatPublishNothingOrKeepTheirStatus(t *testing.T) {
+	t.Parallel()
+	for _, testCase := range []struct {
+		name    string
+		command string
+	}{
+		{"tag listing", "git tag -l | head"},
+		{"bare tag listing", "git tag | tail -3"},
+		{"tag listing by pattern", "git tag --list 'v1.*' | tail -1"},
+		{"tag listing sorted with a separate-word value", "git tag --sort -v:refname | head -1"},
+		{"tag listing with annotations", "git tag -n5 | head"},
+		{"tags merged into a branch", "git tag --merged main | tail"},
+		{"tags pointing at a commit", "git tag --points-at=HEAD | head"},
+		{"tag verification", "git tag -v v1 2>&1 | head"},
+		{"tag help", "git tag -h | head"},
+		{"push dry run", "git push --dry-run origin v1 2>&1 | tail"},
+		{"push dry run short", "git push -n origin v1 | tail"},
+		{"push help", "git push --help | head"},
+		{"pipefail earlier in the same shell", "set -o pipefail; git push origin v1 | tail"},
+		{"pipefail before the incident shape", "set -o pipefail; " + l12PublishingIncident},
+		{"push without a pipe", "git push origin v1 2>&1 && git ls-remote origin refs/tags/v1"},
+		{"a push that feeds nothing", "git push origin v1 > /tmp/push.txt 2>&1"},
+		{"a pipe into the push is its own status", "echo y | git push origin v1"},
+		{"pull request listing", "gh pr list | head"},
+		{"pull request creation help", "gh pr create --help | head"},
+		{"pull request creation dry run", "gh pr create --dry-run --fill | tail"},
+		{"release listing", "gh release list | head -3"},
+		{"another gh group with a create leaf", "gh issue create --title t | tail -1"},
+		{"another git verb", "git fetch --tags | tail"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			if decision := inspectPipeline(t, testCase.command); decision.Deny {
+				t.Fatalf("Inspect(%q) refused a call that publishes nothing or keeps its status:\n%s", testCase.command, decision.Reason)
+			}
+		})
+	}
+}
+
+func TestMaskedPipelineRefusalForAPublishingVerbNamesTheFixAndTheEffectCheck(t *testing.T) {
+	t.Parallel()
+	decision := inspectPipeline(t, l12PublishingIncident)
+	if !decision.Deny {
+		t.Fatal("the incident command was allowed")
+	}
+	for _, want := range []string{
+		"`git push`", "last command", "2026-07-25",
+		"drop the pipe", "git push ... 2>&1", "git ls-remote origin <ref>", "pipefail",
+	} {
+		if !strings.Contains(decision.Reason, want) {
+			t.Errorf("refusal does not say %q:\n%s", want, decision.Reason)
+		}
+	}
+	for _, unwanted := range []string{"--quiet", "refusal from wb"} {
+		if strings.Contains(decision.Reason, unwanted) {
+			t.Errorf("refusal for git push carries wb-only advice %q:\n%s", unwanted, decision.Reason)
+		}
+	}
+}
+
+func TestMaskedPipelineReadsAFlagLookingValueAsAValueNotAsHelpOrADryRun(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		"git push -ono-ci origin main | tail",
+		"git push -oenv=1 origin main | tail",
+		"git push -o --dry-run origin main | tail",
+		"git tag -a v1 -m -h | tail",
+		"git tag -a v1 -m --help | tail",
+		"gh pr create --title --help --body x | tail",
+		"gh pr create --title x --body --dry-run | tail",
+		"gh pr create -t -h | tail",
+		"gh release create v1 --notes -h | tail",
+		"gh release create v1 --dry-run | tail",
+		"gh pr create -- --help | tail",
+	} {
+		if decision := inspectPipeline(t, command); !decision.Deny {
+			t.Errorf("Inspect(%q) read an option's value as help or a dry run and let a masked publish through", command)
+		}
+	}
+	for _, command := range []string{"gh pr create -dh | tail", "gh release create v1 --help | tail", "git push -nv origin main | tail"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a real help or dry-run request:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestMaskedPipelineRefusesGhsBuiltInNewAliasesOfCreate(t *testing.T) {
+	t.Parallel()
+	for command, verb := range map[string]string{
+		"gh pr new --fill | tail -1":             "gh pr create",
+		"gh release new v1 --notes x | tail -1":  "gh release create",
+		"gh pr -R o/r new --fill 2>&1 | tail -1": "gh pr create",
+	} {
+		decision := inspectPipeline(t, command)
+		if !decision.Deny || !strings.Contains(decision.Reason, "`"+verb+"`") {
+			t.Errorf("Inspect(%q) = %+v, want a refusal naming `%s`", command, decision, verb)
+		}
+	}
+}
+
+func TestMaskedPipelineNeverRefusesGitsOwnHelpOrVersion(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"git --help push | head", "git -h tag | head", "git --version push | head", "git --version | head"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a call that only prints git's help or version:\n%s", command, decision.Reason)
+		}
+	}
+}
+
+func TestGitTagHelpIsNeverRefusedEvenNextToADelete(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"git tag -d --help | head", "git tag --delete --help | head", "git tag -dh | head", "git tag -h -d v1 | head"} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) refused a git tag help request:\n%s", command, decision.Reason)
+		}
+	}
+	if decision := inspectPipeline(t, "git tag -d v1 -m -h | tail"); !decision.Deny {
+		t.Error("an -h that is -m's value was read as help and let a tag deletion through")
+	}
+}
+
+func TestMaskedPipelineReadsAHeredocCommitMessageAsText(t *testing.T) {
+	t.Parallel()
+	command := "git -C /tmp/r commit -m \"$(cat <<'EOF'\nfix: refuse \"cd /tmp; git push origin v1 | tail\"\nEOF\n)\""
+	if decision := inspectPipeline(t, command); decision.Deny {
+		t.Errorf("Inspect(%q) read a quoted commit message as a piped push:\n%s", command, decision.Reason)
+	}
+}
+
+func TestAQuotedParenthesisInsideAQuotedSubstitutionDoesNotEndIt(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{
+		`git -C /abs commit -m "$(echo "1) fix")" -m "git push origin v1 | tail"`,
+		`msg="$(echo "1) ok")" && echo "git push origin v1 | tail"`,
+		`msg="$(echo '1) ok')" && echo "git push origin v1 | tail"`,
+		`echo "$(echo "never closed`,
+	} {
+		if decision := inspectPipeline(t, command); decision.Deny {
+			t.Errorf("Inspect(%q) read quoted text after a quoted ')' as a command:\n%s", command, decision.Reason)
+		}
+	}
+	for _, command := range []string{
+		`msg="$(echo "1) ok")" && git push origin v1 | tail`,
+		`msg="$(echo '1) ok')" && git push origin v1 | tail`,
+		`msg="$(echo "a \" 1) b")" && git push origin v1 | tail`,
+	} {
+		if decision := inspectPipeline(t, command); !decision.Deny {
+			t.Errorf("Inspect(%q) swallowed a real piped push after a quoted ')'", command)
+		}
 	}
 }

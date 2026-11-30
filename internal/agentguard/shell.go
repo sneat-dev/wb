@@ -136,7 +136,13 @@ func (r *shellReader) read() []segment {
 				continue
 			}
 			behind := r.behindAcrossNewline()
-			r.endSegment("\n")
+			// `a &&` then a newline: the next line still follows && (or ||),
+			// so it keeps that separator rather than reading as a fresh line.
+			separator := "\n"
+			if behind && (r.current.Separator == "&&" || r.current.Separator == "||") {
+				separator = r.current.Separator
+			}
+			r.endSegment(separator)
 			r.current.Behind = behind
 			r.consumeHeredocBodies()
 		case '<':
@@ -226,7 +232,10 @@ func (r *shellReader) readSingleQuoted() {
 func (r *shellReader) readDoubleQuoted() {
 	r.index++
 	r.hasWord = true
-	for r.index < len(r.input) && r.input[r.index] != '"' {
+	// A quote inside a recorded $( ) or backtick substitution belongs to the
+	// substitution's body (`"$(cat <<'EOF' … "quoted" … EOF)"`), not to this
+	// string, so it does not close it.
+	for r.index < len(r.input) && (r.input[r.index] != '"' || r.index < r.quotedSubstitutionEnd) {
 		if r.input[r.index] == '\\' && r.index+1 < len(r.input) {
 			r.index++
 			r.word.WriteByte(r.input[r.index])
@@ -468,6 +477,9 @@ func dollarParenBody(rest string) string {
 		switch rest[index] {
 		case '\\':
 			index++
+		case '\'', '"':
+			// A parenthesis inside quotes (`"$(echo "1) ok")"`) is text.
+			index = closingQuote(rest, index)
 		case '(':
 			depth++
 		case ')':
@@ -489,6 +501,22 @@ func dollarParenBody(rest string) string {
 		}
 	}
 	return rest
+}
+
+// closingQuote returns the index of the quote that closes the one at
+// rest[open], or the last index when it never closes. A backslash escapes the
+// next character only inside double quotes.
+func closingQuote(rest string, open int) int {
+	quote := rest[open]
+	for index := open + 1; index < len(rest); index++ {
+		switch {
+		case rest[index] == '\\' && quote == '"':
+			index++
+		case rest[index] == quote:
+			return index
+		}
+	}
+	return len(rest) - 1
 }
 
 // heredocOperand reads the redirection that starts at rest[index], a <, and

@@ -297,3 +297,94 @@ func containsAny(words []string, targets ...string) bool {
 	}
 	return false
 }
+
+// gitCommand is parseGitGlobals for a policy that must also see git's own
+// option words, which come before the subcommand. printsOnly reports that
+// they ask git only for its help or version (`git --help push`, `git -h add`,
+// `git --version`), which runs no subcommand at all.
+func gitCommand(arguments []string) (invocation gitInvocation, globals []string, printsOnly bool) {
+	invocation = parseGitGlobals(arguments, "")
+	if invocation.Subcommand == "" {
+		return invocation, nil, false
+	}
+	globals = arguments[:len(arguments)-len(invocation.Arguments)-1]
+	for index := 0; index < len(globals); index++ {
+		switch globals[index] {
+		case "-C", "-c", "--exec-path", "--namespace", "--work-tree", "--git-dir":
+			index++
+		case "--help", "-h", "--version", "-v":
+			printsOnly = true
+		}
+	}
+	return invocation, globals, printsOnly
+}
+
+// optionSpec names the options of one command that take a value, so a walk
+// over its arguments never reads a value as an option of its own.
+type optionSpec struct {
+	// shortValues are the letters whose value is the rest of their cluster,
+	// or the next word when they end it.
+	shortValues string
+	// longValues take the next word as their value when written without "=".
+	longValues map[string]bool
+}
+
+// has reports whether arguments carry, as an option, one of longs or one of
+// the short letters in shorts. The walk stops at "--", after which every word
+// is an operand, steps over the value of a long option in longValues, and
+// reads a short cluster only up to its first value letter: `-ono-ci` is -o
+// with the value "no-ci", not -n, and `-m -h` is a message of "-h".
+func (spec optionSpec) has(arguments []string, longs map[string]bool, shorts string) bool {
+	for index := 0; index < len(arguments); index++ {
+		word := arguments[index]
+		switch {
+		case word == "--":
+			return false
+		case strings.HasPrefix(word, "--"):
+			name, _, attached := strings.Cut(word, "=")
+			if longs[name] {
+				return true
+			}
+			if !attached && spec.longValues[name] {
+				index++
+			}
+		case strings.HasPrefix(word, "-") && len(word) > 1:
+			for position, letter := range word[1:] {
+				if strings.ContainsRune(shorts, letter) {
+					return true
+				}
+				if strings.ContainsRune(spec.shortValues, letter) {
+					if position == len(word)-2 {
+						index++
+					}
+					break
+				}
+			}
+		}
+	}
+	return false
+}
+
+// gitWriteOptions are the value-taking options of the git writes the
+// policies watch (git add, commit and push --help, git 2.43).
+var gitWriteOptions = map[string]optionSpec{
+	"add": {longValues: setOf("--chmod", "--pathspec-from-file")},
+	"commit": {shortValues: "mFcCt", longValues: setOf("--message", "--file", "--reuse-message", "--reedit-message",
+		"--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file")},
+	"push": {shortValues: "o", longValues: setOf("--push-option", "--repo", "--receive-pack", "--exec")},
+}
+
+// printOnlyOptions are the options that make add, commit or push print
+// instead of write: help, and a dry run.
+var printOnlyOptions = setOf("--help", "--dry-run")
+
+// gitWriteOnlyPrints reports whether `git <subcommand> <arguments>` only asks
+// for help or a dry run. -n is a dry run for add and push; for commit it is
+// --no-verify, which the hook-bypass policy refuses on its own.
+func gitWriteOnlyPrints(subcommand string, arguments []string) bool {
+	shorts := "hn"
+	if subcommand == "commit" {
+		shorts = "h"
+	}
+	return gitWriteOptions[subcommand].has(arguments, printOnlyOptions, shorts)
+}

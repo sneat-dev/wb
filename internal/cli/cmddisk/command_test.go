@@ -50,6 +50,43 @@ func ampleReport() disk.Report {
 	}
 }
 
+// The partial-read detail reaches JSON and YAML under its documented keys.
+func TestReportFormatsNameUnreadablePaths(t *testing.T) {
+	t.Parallel()
+	report := ampleReport()
+	report.Categories[0].Partial = true
+	report.Categories[0].Unreadable = []disk.UnreadableRoot{{Root: "/cache", Count: 3, Path: "/cache/locked", Error: "permission denied"}}
+	want := map[string]any{"root": "/cache", "count": float64(3), "path": "/cache/locked", "error": "permission denied"}
+	for _, format := range []string{"json", "yaml"} {
+		var out bytes.Buffer
+		command := New(runtimeFor("/projects"), Dependencies{Collect: func(context.Context, disk.Options) (disk.Report, error) { return report, nil }})
+		if err := execute(command, &out, "--format", format); err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Categories []struct {
+				Unreadable []map[string]any `json:"unreadable" yaml:"unreadable"`
+			} `json:"categories" yaml:"categories"`
+		}
+		var err error
+		if format == "json" {
+			err = json.Unmarshal(out.Bytes(), &decoded)
+		} else {
+			err = yaml.Unmarshal(out.Bytes(), &decoded)
+		}
+		if err != nil || len(decoded.Categories) != 1 || len(decoded.Categories[0].Unreadable) != 1 {
+			t.Fatalf("%s: %v %s", format, err, out.String())
+		}
+		got := decoded.Categories[0].Unreadable[0]
+		if format == "yaml" {
+			got["count"] = float64(got["count"].(int))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s unreadable = %v", format, got)
+		}
+	}
+}
+
 func TestReportFormatsPreserveTheCollectedReport(t *testing.T) {
 	t.Parallel()
 	for _, format := range []string{"text", "json", "yaml"} {

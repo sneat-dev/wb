@@ -48,6 +48,10 @@ type ListOptions struct {
 	// is the target every candidate's head is judged against, and the recorded
 	// base is only reported. See CleanupOptions.ExplicitBase.
 	ExplicitBase bool
+	// SkipBaseContainment leaves the base-containment question unasked, so a
+	// pruned or renamed base does not hide a checkout. Only a saved retirement
+	// sets it: it proves the head against the remote branch instead.
+	SkipBaseContainment bool
 	// Filter narrows the inventory to candidates whose owner/repository slug
 	// (or, for a candidate that cannot be identified that cleanly, whatever
 	// raw path-derived identity is available) contains this case-insensitive
@@ -406,7 +410,10 @@ type ListResult struct {
 	WorkLogSessionID string `json:"work_log_session_id,omitempty"`
 	// TaskSummary is the optional bounded, non-sensitive description captured
 	// at creation. It is never reconstructed from the private prompt archive.
-	TaskSummary       string       `json:"task_summary,omitempty"`
+	TaskSummary string `json:"task_summary,omitempty"`
+	// Umbrella is the optional canonical typed umbrella reference ("<registry>:<id>")
+	// associated with this worktree's task.
+	Umbrella          string       `json:"umbrella,omitempty"`
 	OwnerState        string       `json:"owner_state"`
 	OpenPullRequest   *PullRequest `json:"open_pull_request,omitempty"`
 	MergedPullRequest *PullRequest `json:"merged_pull_request,omitempty"`
@@ -1225,6 +1232,7 @@ func newListInventoryOp(ctx context.Context, options ListOptions) (*listInventor
 		now:                lw.options.Now,
 		mergeReceiptProofs: lw.options.MergeReceiptProofs,
 		explicitBase:       lw.options.ExplicitBase,
+		skipBase:           lw.options.SkipBaseContainment,
 	}
 	return lw, nil
 }
@@ -3827,6 +3835,8 @@ type inspectPolicy struct {
 	// explicitBase makes the caller's base the judged target instead of the
 	// fallback for a candidate without a recorded one.
 	explicitBase bool
+	// skipBase mirrors ListOptions.SkipBaseContainment.
+	skipBase bool
 }
 
 func (policy inspectPolicy) clock() time.Time {
@@ -4008,7 +4018,7 @@ func (i *lifecycleInspection) inspectState() error {
 	// do not fail early by asking Git for the deleted tracking ref. Offline
 	// inspection has no PR evidence to widen the target, so it remains strict.
 	locallyMerged := false
-	if !i.withGitHub {
+	if !i.withGitHub && !i.policy.skipBase {
 		// A recorded base whose remote-tracking ref was pruned (the integration
 		// branch landed and origin deleted it) has nothing to compare against,
 		// and Git answers a missing ref with a fatal error. That is a fact about
@@ -4080,15 +4090,22 @@ func (i *lifecycleInspection) enrichOwnership() error {
 		if claim, _, _, claimErr := activeWorkLogClaimReadOnly(home, i.worktree); claimErr == nil {
 			i.result.WorkLogSessionID = strings.TrimSpace(claim.WBSessionID)
 			i.result.TaskSummary = claim.TaskSummary
+			i.result.Umbrella = effectiveClaimUmbrella(home, claim)
 		} else if terminal, terminalErr := readWorkLogTerminalRecordReadOnly(home, i.worktree); terminalErr == nil && terminal != nil {
 			i.result.WorkLogSessionID = strings.TrimSpace(terminal.WBSessionID)
 			i.result.TaskSummary = terminal.TaskSummary
+			i.result.Umbrella = effectiveClaimUmbrella(home, terminal.Claim)
 			if terminal.FinalizeReport != nil {
 				i.result.TerminalResult = terminal.FinalizeReport.Result
 				i.result.TerminalMessage = terminal.FinalizeReport.Message
 				i.result.ReportPath = terminal.FinalizeReport.ReportPath
 				i.result.FinalizedAt = terminal.SealedAt
 			}
+		}
+	}
+	if i.result.Umbrella == "" {
+		if manifest, manifestErr := ReadManifest(i.worktree); manifestErr == nil {
+			i.result.Umbrella = strings.TrimSpace(manifest.Umbrella)
 		}
 	}
 	return nil
