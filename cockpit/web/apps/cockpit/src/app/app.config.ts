@@ -4,8 +4,8 @@ import {
   provideZonelessChangeDetection,
 } from '@angular/core'
 import { provideRouter, withComponentInputBinding } from '@angular/router'
-import { LOGIN_KEY } from '@sneat/dev-desk-fleet-data'
-import { LIST_SHORTCUTS } from '@sneat/dev-desk-ui/list-host'
+import { LOGIN_KEY } from '@sneat/dev-console-fleet-data'
+import { LIST_SHORTCUTS } from '@sneat/dev-console-ui/list-host'
 import { appRoutes } from './app.routes'
 import { providePageTitle } from './shell/page-title'
 import { Shortcuts } from './shortcuts/shortcuts'

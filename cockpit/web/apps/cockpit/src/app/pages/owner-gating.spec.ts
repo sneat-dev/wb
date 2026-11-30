@@ -1,8 +1,8 @@
 import { Type } from '@angular/core'
 import { vi } from 'vitest'
-import { FleetDocument, Session } from '@sneat/dev-desk-fleet-data'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
-import { buildHealth } from '@sneat/dev-desk-fleet-data/home-details'
+import { FleetDocument, Session } from '@sneat/dev-console-fleet-data'
+import { ClipboardWriter } from '@sneat/dev-console-ui/control'
+import { buildHealth } from '@sneat/dev-console-fleet-data/home-details'
 import { AgentDetailPage } from './agents/agent-detail-page'
 import { AgentsPage } from './agents/agents-page'
 import { fleet } from './home/home-testing'
@@ -120,9 +120,9 @@ describe('owner gating on every page, for an anonymous session', () => {
 })
 
 /** Every command text that Home's Fleet health offers to copy, which the rendered page keeps behind its Copy buttons. */
-function healthCommands(store: { model: () => ReturnType<typeof import('@sneat/dev-desk-fleet-data').FleetStore.prototype.model> }): string[] {
+function healthCommands(store: { model: () => ReturnType<typeof import('@sneat/dev-console-fleet-data').FleetStore.prototype.model> }): string[] {
   const health = buildHealth(store.model())
-  return [...health.staleMachines, ...health.olderWb, ...health.remoteErrors, ...health.exportDropped, ...health.publishErrors, ...health.deskErrors].flatMap((item) => ('text' in item.command ? [item.command.text] : []))
+  return [...health.staleMachines, ...health.olderWb, ...health.remoteErrors, ...health.exportDropped, ...health.publishErrors, ...health.consoleErrors].flatMap((item) => ('text' in item.command ? [item.command.text] : []))
 }
 
 describe('what a copied command carries', () => {

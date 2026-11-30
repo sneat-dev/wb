@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
-import { ERROR_GIT_TOO_OLD, ERROR_REPOSITORIES_UNREADABLE, FleetStore, anyAgentsTruncated } from '@sneat/dev-desk-fleet-data'
+import { ERROR_GIT_TOO_OLD, ERROR_REPOSITORIES_UNREADABLE, FleetStore, anyAgentsTruncated } from '@sneat/dev-console-fleet-data'
 import { Icon } from '../ui/icon'
 
 /**

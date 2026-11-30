@@ -24,7 +24,7 @@ func TestE2EReadLocalReadsTheExistingCloneAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Another machine publishes: the origin is ahead of mine.
-	if _, err := machine(t, origin).Publish(context.Background(), snap("bob", "desk", at)); err != nil {
+	if _, err := machine(t, origin).Publish(context.Background(), snap("bob", "console", at)); err != nil {
 		t.Fatal(err)
 	}
 	const unreachable = "ssh://127.0.0.1:1/never/contacted.git"

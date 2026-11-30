@@ -67,7 +67,7 @@ func writePrivateInjected(path, token string, inj *filewrite.Injector) (bool, er
 // ReplacePrivate installs token at path with mode 0600, atomically replacing
 // any existing credential: a reconnect rotates the credential, so unlike
 // WritePrivate it never refuses a different existing token. A failure leaves
-// the previous file in place (desk-connect#req:reconnect-rotates).
+// the previous file in place (console-connect#req:reconnect-rotates).
 func ReplacePrivate(path, token string) error {
 	return replacePrivateInjected(path, token, nil)
 }

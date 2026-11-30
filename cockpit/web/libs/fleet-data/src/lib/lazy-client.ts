@@ -1,9 +1,9 @@
 // The three reads that only some pages make, as functions of the fetch (`inject(FETCH)`): a repository's
 // branches, a machine's metrics samples and a repository's README. They are in their own entry point,
-// `@sneat/dev-desk-fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry
+// `@sneat/dev-console-fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry
 // them (REQ:initial-script-fits-the-budget).
 
-import { FleetFormatError, FleetRequestError, REQUEST_TIMEOUT_MS, ReadmeRequestError } from '@sneat/dev-desk-fleet-data'
+import { FleetFormatError, FleetRequestError, REQUEST_TIMEOUT_MS, ReadmeRequestError } from '@sneat/dev-console-fleet-data'
 import { BRANCHES_PATH, BranchesResponse, MACHINE_METRICS_PATH, MachineMetrics, README_PATH } from './fleet.types'
 
 export const AGENT_SESSION_STATS_PATH = '/api/v1/cockpit/agent-session-stats'

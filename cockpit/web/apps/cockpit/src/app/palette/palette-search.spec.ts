@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FleetDocument, FleetStore, hrefOf } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, repository, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetDocument, FleetStore, hrefOf } from '@sneat/dev-console-fleet-data'
+import { agent, fleetDocument, repository, worktree } from '@sneat/dev-console-fleet-data/testing'
 import { NOW } from '../pages/test-harness'
 import { PALETTE_KINDS, PaletteGroup, RESULTS_PER_KIND, resolveResult, searchPalette } from './palette-search'
 

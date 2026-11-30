@@ -51,7 +51,7 @@ func TestDQCovListReportsUnreadableSnapshotFile(t *testing.T) {
 	if _, err := p.Publish(context.Background(), snap("alice", "laptop", time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(p.opts.ClonePath, "machines", "carol", "desk")
+	dir := filepath.Join(p.opts.ClonePath, "machines", "carol", "console")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDQCovListReportsUnreadableSnapshotFile(t *testing.T) {
 	}
 	var found bool
 	for _, entry := range entries {
-		if entry.Snapshot.Login == "carol" && entry.Snapshot.Machine == "desk" {
+		if entry.Snapshot.Login == "carol" && entry.Snapshot.Machine == "console" {
 			found = true
 			if entry.Error == "" {
 				t.Fatalf("entry = %+v, want a read error", entry)
@@ -71,7 +71,7 @@ func TestDQCovListReportsUnreadableSnapshotFile(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("entries = %+v, want carol/desk with a read error", entries)
+		t.Fatalf("entries = %+v, want carol/console with a read error", entries)
 	}
 }
 

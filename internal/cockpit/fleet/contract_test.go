@@ -390,7 +390,7 @@ func TestOwnerStateFollowsTheOwnerProcessOnEveryRoute(t *testing.T) {
 	if got["alive"] != OwnerActive || got["dead"] != OwnerOrphaned || got["none"] != OwnerUnknown || got["blank"] != OwnerUnknown {
 		t.Errorf("local owner states = %v", got)
 	}
-	published := remotestate.Snapshot{Login: "a", Machine: "desk", PublishedAt: remotePublishedAt(), Worktrees: []remotestate.WorktreeState{
+	published := remotestate.Snapshot{Login: "a", Machine: "console", PublishedAt: remotePublishedAt(), Worktrees: []remotestate.WorktreeState{
 		{Task: "unknown", Repository: "o/r", Branch: "u", OwnerState: "unknown"},
 		{Task: "idle", Repository: "o/r", Branch: "i", OwnerState: "idle"},
 		{Task: "hostile", Repository: "o/r", Branch: "h", OwnerState: "<script>"},
@@ -515,7 +515,7 @@ func TestRemoteEntriesAreEnumOrOmittedAndForgeNamesSplit(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("é", 300)
 	view := mapRemoteForTest("", "", []remotestate.Entry{{Snapshot: remotestate.Snapshot{
-		Login: "a", Machine: "desk", PublishedAt: remotePublishedAt(), WBVersion: "v1\x00\u202e.2",
+		Login: "a", Machine: "console", PublishedAt: remotePublishedAt(), WBVersion: "v1\x00\u202e.2",
 		KnownRepositories: []string{"github.com/Sneat-Co/sneat-go", "acme/widgets", "gitlab.com/group/sub/proj", "a.b/c", "github.com//x/y", "1.2/a/b"},
 		Worktrees: []remotestate.WorktreeState{
 			{Task: "t\u202ex", Stream: long, Repository: "github.com/Sneat-Co/sneat-go", Branch: "b\x01", Lifecycle: "review", PullRequest: &remotestate.PullRequestState{Number: 1, State: "OPEN", URL: "https://github.com/Sneat-Co/sneat-go/pull/1"}},

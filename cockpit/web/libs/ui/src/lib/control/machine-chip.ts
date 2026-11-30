@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { Machine } from '@sneat/dev-desk-fleet-data'
+import { Machine } from '@sneat/dev-console-fleet-data'
 import { Glyph } from './glyph'
 import { GLYPH_SERVER } from './glyphs'
 import { RelativeTime } from './relative-time'

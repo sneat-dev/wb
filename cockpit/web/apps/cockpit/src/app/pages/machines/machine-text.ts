@@ -1,4 +1,4 @@
-import { MachineLoad, MachineView, MetricsSample, formatAge } from '@sneat/dev-desk-fleet-data'
+import { MachineLoad, MachineView, MetricsSample, formatAge } from '@sneat/dev-console-fleet-data'
 import type { MetricsEntry } from '../../metrics/metrics-poller'
 import { spanText } from '../home/home-time'
 

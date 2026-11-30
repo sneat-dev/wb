@@ -6,7 +6,7 @@
 // machine reports, and no at-risk rule (the sync facts are known for this machine only); a ready or
 // not-ready one says so in the words below, and the page that shows it names the reporting machine.
 
-import type { FleetModel } from '@sneat/dev-desk-fleet-data'
+import type { FleetModel } from '@sneat/dev-console-fleet-data'
 import { Agent, PullRequest, Worktree, isRunning } from './fleet.types'
 import { agentTitle } from './fleet-view'
 import { blockingRuns, failedChecks, interimAtRiskWorktrees, isOpenPullRequest, notReadyReasons } from './task-state'

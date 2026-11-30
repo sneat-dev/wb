@@ -1,5 +1,5 @@
-import { MachineView, RepositoryCheckout, routeLabel } from '@sneat/dev-desk-fleet-data'
-import { compactAge } from '@sneat/dev-desk-ui/list'
+import { MachineView, RepositoryCheckout, routeLabel } from '@sneat/dev-console-fleet-data'
+import { compactAge } from '@sneat/dev-console-ui/list'
 
 /** How many machine chips a row shows before "+n"; the rest are in the panel. */
 export const MAX_CHIPS = 3

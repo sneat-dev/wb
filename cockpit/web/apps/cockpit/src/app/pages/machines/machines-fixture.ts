@@ -1,9 +1,9 @@
 import { Type } from '@angular/core'
 import { expect, vi } from 'vitest'
 import { TestBed } from '@angular/core/testing'
-import { FleetDocument, MachineMetrics, MetricsSample, Session } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
+import { FleetDocument, MachineMetrics, MetricsSample, Session } from '@sneat/dev-console-fleet-data'
+import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-console-fleet-data/testing'
+import { CHART_ENGINE } from '@sneat/dev-console-ui/chart'
 import { MetricsPoller } from '../../metrics/metrics-poller'
 import { NOW, SESSION, openPage } from '../test-harness'
 

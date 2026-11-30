@@ -1,9 +1,9 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter, withComponentInputBinding } from '@angular/router'
 import { RouterTestingHarness } from '@angular/router/testing'
-import { FleetStore, agentDetailLink, hrefOf, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, repository, worktree } from '@sneat/dev-desk-fleet-data/testing'
-import { LIST_SHORTCUTS } from '@sneat/dev-desk-ui/list-host'
+import { FleetStore, agentDetailLink, hrefOf, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-console-fleet-data'
+import { agent, fleetDocument, repository, worktree } from '@sneat/dev-console-fleet-data/testing'
+import { LIST_SHORTCUTS } from '@sneat/dev-console-ui/list-host'
 import { Shortcuts } from './shortcuts/shortcuts'
 import { appRoutes } from './app.routes'
 

@@ -223,10 +223,10 @@ type Machine struct {
 	// on this machine's own entry only: absent when it is healthy and when
 	// publishing is off.
 	PublishError string `json:"publish_error,omitempty"`
-	// DeskError is the desk.ErrorCode of this machine's last failed Desk
-	// publish or heartbeat (desk-connect#req:revocation-is-respected), on this
+	// ConsoleError is the console.ErrorCode of this machine's last failed Console
+	// publish or heartbeat (console-connect#req:revocation-is-respected), on this
 	// machine's own entry only; absent when healthy or not connected.
-	DeskError       string `json:"desk_error,omitempty"`
+	ConsoleError    string `json:"console_error,omitempty"`
 	AgentsTruncated bool   `json:"agents_truncated,omitempty"`
 }
 

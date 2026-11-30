@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { vi } from 'vitest'
-import { fleetDocument, repository } from '@sneat/dev-desk-fleet-data/testing'
+import { fleetDocument, repository } from '@sneat/dev-console-fleet-data/testing'
 import { RepositoryPage } from './repository-page'
 import { SESSION, openPage } from '../test-harness'
 

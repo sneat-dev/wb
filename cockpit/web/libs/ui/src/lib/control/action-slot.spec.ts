@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { ActionsResponse, RegistryAction } from '@sneat/dev-desk-fleet-data'
-import { fakeControlFetch, registryAction } from '@sneat/dev-desk-fleet-data/testing'
+import { ActionsResponse, RegistryAction } from '@sneat/dev-console-fleet-data'
+import { fakeControlFetch, registryAction } from '@sneat/dev-console-fleet-data/testing'
 import { ActionActivation, ActionSlot, OWNER_ONLY_EXPLANATION, SlotCopy, disabledReason, isDirect } from './action-slot'
 import { ClipboardWriter } from './clipboard'
 

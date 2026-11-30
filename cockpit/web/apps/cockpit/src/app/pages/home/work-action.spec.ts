@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { registryAction } from '@sneat/dev-desk-fleet-data/testing'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
+import { registryAction } from '@sneat/dev-console-fleet-data/testing'
+import { ClipboardWriter } from '@sneat/dev-console-ui/control'
 import { HomeRegistry, PUSH_ACTION } from './home-registry'
 import { WorkOffer } from './needs-you-rows'
 import { WorkAction } from './work-action'

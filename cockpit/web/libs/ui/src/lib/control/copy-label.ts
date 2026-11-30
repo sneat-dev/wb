@@ -1,4 +1,4 @@
-import { CopyCommand } from '@sneat/dev-desk-fleet-data'
+import { CopyCommand } from '@sneat/dev-console-fleet-data'
 
 /** The word on a copy button: "Copy", or "Copy template" for a command with a part to edit. Nothing else is ever said. */
 export function copyWord(needsEdit: boolean): 'Copy' | 'Copy template' {

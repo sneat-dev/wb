@@ -1,6 +1,6 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { FETCH, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FETCH, FleetStore } from '@sneat/dev-console-fleet-data'
 import { AgentSessionStats } from './agent-session-stats'
 
 const bucket = (session_id: string, session_name: string | undefined, repository: string) => ({

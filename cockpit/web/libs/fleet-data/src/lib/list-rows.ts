@@ -2,7 +2,7 @@
 // lower-cased searchable values, chips and sort keys, so that typing in a
 // filter only walks precomputed strings. `applyListQuery` filters and sorts.
 
-import { type FleetModel, parseVersion } from '@sneat/dev-desk-fleet-data'
+import { type FleetModel, parseVersion } from '@sneat/dev-console-fleet-data'
 import { Agent, Machine, Worktree } from './fleet.types'
 import { MatchEnv, StepCounter, idleOver30Days, matchesTerms } from './match'
 import { Term, parseQuery } from './matcher'

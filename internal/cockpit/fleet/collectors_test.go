@@ -255,9 +255,9 @@ func (r fakeReader) ReadLocal(context.Context) ([]remotestate.Entry, error) { re
 // answers and one that fails.
 func TestLocalStateCollectorReadsMachinesThroughTheReader(t *testing.T) {
 	t.Parallel()
-	machines := []remotestate.Entry{{Snapshot: remotestate.Snapshot{Machine: "desk"}}}
+	machines := []remotestate.Entry{{Snapshot: remotestate.Snapshot{Machine: "console"}}}
 	got, err := LocalStateCollector{Reader: fakeReader{machines: machines}}.Machines(t.Context())
-	if err != nil || len(got) != 1 || got[0].Snapshot.Machine != "desk" {
+	if err != nil || len(got) != 1 || got[0].Snapshot.Machine != "console" {
 		t.Errorf("machines = %+v, %v", got, err)
 	}
 	if _, err := (LocalStateCollector{Reader: fakeReader{err: errBoom}}).Machines(t.Context()); !errors.Is(err, errBoom) {
