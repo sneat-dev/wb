@@ -1,7 +1,11 @@
 package desk
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"slices"
 	"strings"
 )
 
@@ -37,10 +41,23 @@ func WithheldAtRepositories() []string {
 // CheckLevel reports whether envelope carries anything above level. At `full`
 // every envelope passes; at `repositories` one that carries a withheld path
 // with a value, or a value of the wrong JSON type where a withheld path
-// leads, is refused. The error names the path, never the value.
+// leads, is refused. At every level an object with a duplicate key is
+// refused, and at `repositories` so is a key that differs only in case from
+// a name on a withheld path: a case-insensitive decoder such as Go's would
+// otherwise read what this check did not. The error names the path, never
+// the value.
 func CheckLevel(envelope json.RawMessage, level Level) error {
-	var root map[string]any
-	if err := json.Unmarshal(envelope, &root); err != nil || root == nil {
+	decoder := json.NewDecoder(bytes.NewReader(envelope))
+	decoder.UseNumber()
+	parsed, err := (&strictReader{decoder: decoder, foldCase: level == LevelRepositories}).value("", 0)
+	if err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return invalid("envelope")
+	}
+	root, _ := parsed.(map[string]any)
+	if root == nil {
 		return invalid("envelope")
 	}
 	switch level {
@@ -66,6 +83,113 @@ func CheckLevel(envelope json.RawMessage, level Level) error {
 		}
 	}
 	return nil
+}
+
+// guardedNames are the object keys the `repositories` check reads: every
+// segment of a withheld path, and what the default-branch exception reads.
+var guardedNames = func() []string {
+	names := []string{"repositories", "repository", "id", "default_branch"}
+	for _, path := range withheldAtRepositories {
+		for _, segment := range strings.Split(path, ".") {
+			names = append(names, strings.TrimSuffix(segment, "[]"))
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}()
+
+// strictReader decodes one JSON value token by token, so that what
+// json.Unmarshal would hide is visible: a duplicate key, and, with foldCase,
+// a key that only differs in case from a guarded name in an object the
+// check reads (one whose path holds only guarded names).
+type strictReader struct {
+	decoder  *json.Decoder
+	foldCase bool
+}
+
+// MaxEnvelopeDepth bounds how deeply CheckLevel lets an envelope nest. A
+// real fleet document nests under ten levels; without the bound, a small,
+// highly compressible envelope of deep chains would make the check build
+// path strings quadratic in its depth, and with GOEXPERIMENT=nojsonv2 the
+// decoder sets no depth limit of its own.
+const MaxEnvelopeDepth = 64
+
+// value reads the value at path, depth levels below the envelope's root. A
+// path names only guarded keys; any other key is written as `*`, so an error
+// never echoes envelope content.
+func (reader *strictReader) value(path string, depth int) (any, error) {
+	if depth > MaxEnvelopeDepth {
+		return nil, invalid("envelope nests deeper than %d levels", MaxEnvelopeDepth)
+	}
+	token, err := reader.decoder.Token()
+	if err != nil {
+		return nil, invalid("envelope")
+	}
+	switch token {
+	case json.Delim('{'):
+		return reader.object(path, depth)
+	case json.Delim('['):
+		items := []any{}
+		for reader.decoder.More() {
+			item, err := reader.value(path+"[]", depth+1)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return items, reader.end()
+	}
+	return token, nil
+}
+
+func (reader *strictReader) object(path string, depth int) (any, error) {
+	object := map[string]any{}
+	for reader.decoder.More() {
+		token, err := reader.decoder.Token()
+		if err != nil {
+			return nil, invalid("envelope")
+		}
+		key, _ := token.(string)
+		segment, read := "*", reader.foldCase && !strings.Contains(path, "*")
+		for _, name := range guardedNames {
+			if key == name {
+				segment = name
+			} else if read && strings.EqualFold(key, name) {
+				return nil, invalid("%s differs in case from a checked field", joinPath(path, name))
+			}
+		}
+		if _, seen := object[key]; seen {
+			return nil, invalid("%s has a duplicate key", objectPath(path))
+		}
+		child, err := reader.value(joinPath(path, segment), depth+1)
+		if err != nil {
+			return nil, err
+		}
+		object[key] = child
+	}
+	return object, reader.end()
+}
+
+// end reads the delimiter that closes an object or array.
+func (reader *strictReader) end() error {
+	if _, err := reader.decoder.Token(); err != nil {
+		return invalid("envelope")
+	}
+	return nil
+}
+
+func joinPath(path, segment string) string {
+	if path == "" {
+		return segment
+	}
+	return path + "." + segment
+}
+
+func objectPath(path string) string {
+	if path == "" {
+		return "envelope"
+	}
+	return path
 }
 
 // defaultBranches maps each repository id to its default branch.

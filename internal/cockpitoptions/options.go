@@ -275,12 +275,17 @@ func deskPublisher(configPath, version string, random io.Reader, logf func(strin
 		logf("desk: not publishing: %v", err)
 		return nil
 	}
-	var key deskpublish.TaskKey
-	if config.Detail == desk.LevelRepositories {
-		if key, _, err = deskpublish.LoadOrCreateTaskKey(deskrun.TaskKeyPath(configPath), random); err != nil {
-			logf("desk: not publishing: %v", err)
-			return nil
-		}
+	key, _, err := deskpublish.LoadOrCreateTaskKey(deskrun.TaskKeyPath(configPath), random)
+	switch {
+	case err == nil:
+	case config.Detail == desk.LevelFull:
+		// At `full` the key only builds the repositories copy, so an unusable
+		// key costs the copy, not the machine's presence at Desk.
+		logf("desk: warning: publishing full detail without its repositories copy: %v", err)
+		key = deskpublish.TaskKey{}
+	default:
+		logf("desk: not publishing: %v", err)
+		return nil
 	}
 	logf("desk: publishing to %s at %s detail", config.URL, config.Detail)
 	return deskpublish.NewPublisher(deskpublish.PublisherOptions{Client: client, Detail: config.Detail, Key: key,

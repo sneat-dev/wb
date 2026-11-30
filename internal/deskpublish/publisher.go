@@ -43,14 +43,18 @@ type Publisher struct {
 	options   PublisherOptions
 	heartbeat sync.Once
 
-	mu         sync.Mutex
-	lastHash   string
-	lastSent   time.Time
-	nextTry    time.Time
-	backoff    time.Duration
-	publishErr desk.ErrorCode
-	beatErr    desk.ErrorCode
-	stopped    bool
+	mu sync.Mutex
+	// lastHash is the hash Desk last accepted; lastReduced is the hash of the
+	// reduction that publish came from, which differs when its repositories
+	// copy was dropped to fit the size bounds.
+	lastHash    string
+	lastReduced string
+	lastSent    time.Time
+	nextTry     time.Time
+	backoff     time.Duration
+	publishErr  desk.ErrorCode
+	beatErr     desk.ErrorCode
+	stopped     bool
 }
 
 // NewPublisher returns a Publisher.
@@ -83,10 +87,15 @@ func wait(ctx context.Context, d time.Duration) error {
 func (p *Publisher) Diagnostic() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return string(p.lastError())
+}
+
+// lastError is the current failure code; the caller holds mu.
+func (p *Publisher) lastError() desk.ErrorCode {
 	if p.publishErr != "" {
-		return string(p.publishErr)
+		return p.publishErr
 	}
-	return string(p.beatErr)
+	return p.beatErr
 }
 
 // code is err as a desk.ErrorCode; a failure that is not Desk's (a missing or
@@ -132,20 +141,28 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 		p.mu.Unlock()
 		return
 	}
-	lastHash := p.lastHash
+	lastReduced := p.lastReduced
 	p.mu.Unlock()
 	snapshot, err := Reduce(source.Export(false), source.LocalThroughput(), p.options.Detail, p.options.Key)
 	if errors.Is(err, ErrNothingToPublish) {
+		// Desk keeps the last accepted snapshot and nothing newer is waiting
+		// to be sent, so an earlier failure no longer describes the machine.
+		p.clearPublishFailure()
 		return
 	}
 	if err != nil {
 		p.options.Logf("desk: cannot reduce this machine's snapshot: %v", err)
 		return
 	}
-	if snapshot.Hash == lastHash {
+	if snapshot.Hash == lastReduced {
+		// The fleet is back to what Desk last accepted: Desk is current.
+		p.clearPublishFailure()
 		return
 	}
-	_, err = p.options.Client.Publish(ctx, snapshot.Request(now))
+	sent, _, fellBack, err := PublishFalling(ctx, p.options.Client, snapshot, now)
+	if fellBack {
+		p.options.Logf("desk: %s", FallbackWarning)
+	}
 	if err != nil && ctx.Err() != nil {
 		// The daemon is stopping: that is no Desk failure to show or back off from.
 		return
@@ -157,10 +174,45 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 		p.options.Logf("desk: publish failed: %s", p.publishErr)
 		return
 	}
-	p.lastHash, p.lastSent, p.publishErr, p.backoff, p.nextTry = snapshot.Hash, now, "", 0, time.Time{}
+	p.lastHash, p.lastReduced, p.lastSent = sent.Hash, snapshot.Hash, now
+	p.publishErr, p.backoff, p.nextTry = "", 0, time.Time{}
+}
+
+// FallbackWarning says a `full` snapshot was sent without its repositories
+// copy because Desk refused the pair as too large.
+const FallbackWarning = "snapshot with its repositories copy is too large; published the full envelope alone"
+
+// Publishing is the part of a Desk client that publishes snapshots.
+type Publishing interface {
+	Publish(context.Context, desk.SnapshotRequest) (desk.SnapshotReceipt, error)
+}
+
+// PublishFalling publishes snapshot observed at now. When Desk refuses a
+// `full` snapshot with its repositories copy as too large, it publishes the
+// full envelope alone, which a `full` request without the copy may always
+// be (desk-connect#req:bounded-payload). It reports what was sent and
+// whether it fell back. The daemon and `wb desk push` share it.
+func PublishFalling(ctx context.Context, client Publishing, snapshot Snapshot, now time.Time) (Snapshot, desk.SnapshotReceipt, bool, error) {
+	receipt, err := client.Publish(ctx, snapshot.Request(now))
+	if deskclient.CodeOf(err) != desk.ErrorTooLarge || len(snapshot.RepositoriesEnvelope) == 0 {
+		return snapshot, receipt, false, err
+	}
+	alone := snapshot.WithoutRepositories()
+	receipt, err = client.Publish(ctx, alone.Request(now))
+	return alone, receipt, true, err
+}
+
+// clearPublishFailure clears a recorded publish failure and its backoff.
+func (p *Publisher) clearPublishFailure() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.publishErr, p.backoff, p.nextTry = "", 0, time.Time{}
 }
 
 // beat sends one heartbeat; it reports whether heartbeats should continue.
+// Its last_error is the current publish failure only: a failed heartbeat is
+// shown locally (Diagnostic) and never reported by a later one, which would
+// only arrive once heartbeats work again.
 func (p *Publisher) beat(ctx context.Context) bool {
 	p.mu.Lock()
 	if p.stopped {
@@ -168,8 +220,12 @@ func (p *Publisher) beat(ctx context.Context) bool {
 		return false
 	}
 	now := p.options.Now()
+	// Configuration bounds the interval to the contract's range, so this is
+	// what the daemon really waits; a zero option sends no interval.
+	intervalSeconds := max(0, int(p.options.HeartbeatInterval/time.Second))
 	request := desk.HeartbeatRequest{SchemaVersion: desk.SchemaVersion, ObservedAt: now,
-		WBVersion: p.options.WBVersion, LastSnapshotHash: p.lastHash}
+		WBVersion: p.options.WBVersion, LastSnapshotHash: p.lastHash,
+		IntervalSeconds: intervalSeconds, LastError: p.publishErr}
 	p.mu.Unlock()
 	err := p.options.Client.Heartbeat(ctx, request)
 	p.mu.Lock()
