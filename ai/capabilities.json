@@ -2732,6 +2732,352 @@
       "notes": "This catalog is part of the CLI itself so a cold agent can discover WB efficiently before any harness-specific skill is installed or loaded."
     },
     {
+      "id": "wb.console.connect",
+      "feature_refs": [
+        "spec/features/console-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb console connect",
+              "flags": [
+                "--console",
+                "--detail",
+                "--format",
+                "--json",
+                "--machine",
+                "--no-browser",
+                "--no-restart",
+                "--space",
+                "--task-key-stdin"
+              ],
+              "modes": [
+                "Opens a browser-approved device grant, verifies the issued credential before installing it privately, writes only the console fields of wb.yaml, and restarts a running daemon; with --detail alone on a connected machine, changes the detail level in place."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb console connect --help",
+              "contains": [
+                "--detail",
+                "--space",
+                "--task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/console.md",
+              "marker": "# Connect this machine to Sneat Dev Console",
+              "examples": [
+                "wb console connect",
+                "wb console connect --detail full",
+                "wb console connect --task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/consolerun/consolerun_test.go",
+              "name": "TestConnectApprovesInstallsAndRestarts",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdconsole/command_test.go",
+              "name": "TestConnectPassesFlagsAndRendersTheResult",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The device code and the credential never appear in argv, output, configuration or telemetry."
+    },
+    {
+      "id": "wb.console.disconnect",
+      "feature_refs": [
+        "spec/features/console-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb console disconnect",
+              "flags": [
+                "--format",
+                "--json",
+                "--no-restart"
+              ],
+              "modes": [
+                "Revokes the credential at Console, removes it and the console fields connect wrote, and restarts a running daemon; exits 1 with revoked false when Console cannot be reached."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb console disconnect --help",
+              "contains": [
+                "--no-restart",
+                "revoked"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/console.md",
+              "marker": "# Connect this machine to Sneat Dev Console",
+              "examples": [
+                "wb console disconnect"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/consolerun/consolerun_test.go",
+              "name": "TestDisconnectRevokesThenRemovesLocally",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdconsole/command_test.go",
+              "name": "TestDisconnectExitsOneWhenConsoleCouldNotRevoke",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The local credential is removed even when Console is unreachable."
+    },
+    {
+      "id": "wb.console.push",
+      "feature_refs": [
+        "spec/features/console-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb console push",
+              "flags": [
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Reads this machine's state from the running daemon, reduces it to the machine's detail level as the daemon's publisher does, publishes it to Console and sends a heartbeat; exits 1 when not connected, the daemon is not running, or Console refuses."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb console push --help",
+              "contains": [
+                "running WB daemon",
+                "Exits 1"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/console.md",
+              "marker": "# Connect this machine to Sneat Dev Console",
+              "examples": [
+                "wb console push"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/consolerun/consolerun_test.go",
+              "name": "TestPushPublishesTheDaemonsStateReducedLikeTheDaemon",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdconsole/command_test.go",
+              "name": "TestPushPublishesThroughTheOperationAndRendersIt",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The daemon publishes after every change on its own; push only saves the wait."
+    },
+    {
+      "id": "wb.console.status",
+      "feature_refs": [
+        "spec/features/console-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb console status",
+              "flags": [
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Reports the console configuration and Console's record of this machine (spaces, shares, last snapshot and heartbeat); exits 1 when not connected or Console reports an error."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb console status --help",
+              "contains": [
+                "Exits 1"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/console.md",
+              "marker": "# Connect this machine to Sneat Dev Console",
+              "examples": [
+                "wb console status"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/consolerun/consolerun_test.go",
+              "name": "TestStatusReportsConnectionAndConsoleErrors",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdconsole/command_test.go",
+              "name": "TestStatusExitsOneOnFindings",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Works without a running daemon: it reads wb.yaml and asks Console directly."
+    },
+    {
+      "id": "wb.console.task-key.export",
+      "feature_refs": [
+        "spec/features/console-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb console task-key export",
+              "flags": [],
+              "modes": [
+                "Writes this machine's Console task key to stdout for the person's next machine, refusing a terminal stdout."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb console task-key export --help",
+              "contains": [
+                "--task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/console.md",
+              "marker": "# Connect this machine to Sneat Dev Console",
+              "examples": [
+                "wb console task-key export"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/consolerun/consolerun_test.go",
+              "name": "TestTaskKeyExportOnlyToAPipe",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdconsole/command_test.go",
+              "name": "TestTaskKeyExportTellsTheOperationWhetherStdoutIsATerminal",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The task key never goes to Console; only its fingerprint does."
+    },
+    {
       "id": "wb.coordination.git-fallback",
       "feature_refs": [
         "spec/features/work-log/README.md"
@@ -6008,352 +6354,6 @@
         }
       },
       "notes": "Without publication flags, verified changes remain in isolated operation worktrees for review."
-    },
-    {
-      "id": "wb.console.connect",
-      "feature_refs": [
-        "spec/features/console-connect/README.md"
-      ],
-      "since": "unreleased",
-      "surfaces": {
-        "runtime": {
-          "status": "Full",
-          "commands": [
-            {
-              "path": "wb console connect",
-              "flags": [
-                "--console",
-                "--detail",
-                "--format",
-                "--json",
-                "--machine",
-                "--no-browser",
-                "--no-restart",
-                "--space",
-                "--task-key-stdin"
-              ],
-              "modes": [
-                "Opens a browser-approved device grant, verifies the issued credential before installing it privately, writes only the console fields of wb.yaml, and restarts a running daemon; with --detail alone on a connected machine, changes the detail level in place."
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "help": {
-          "status": "Full",
-          "anchors": [
-            {
-              "command": "wb console connect --help",
-              "contains": [
-                "--detail",
-                "--space",
-                "--task-key-stdin"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "ai_skill": {
-          "status": "Full",
-          "skills": [
-            {
-              "path": "ai/skills/wb-fleet/references/console.md",
-              "marker": "# Connect this machine to Sneat Dev Console",
-              "examples": [
-                "wb console connect",
-                "wb console connect --detail full",
-                "wb console connect --task-key-stdin"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "tests": {
-          "status": "Full",
-          "references": [
-            {
-              "path": "internal/consolerun/consolerun_test.go",
-              "name": "TestConnectApprovesInstallsAndRestarts",
-              "kind": "unit"
-            },
-            {
-              "path": "internal/cli/cmdconsole/command_test.go",
-              "name": "TestConnectPassesFlagsAndRendersTheResult",
-              "kind": "unit"
-            }
-          ],
-          "limitation": null
-        }
-      },
-      "notes": "The device code and the credential never appear in argv, output, configuration or telemetry."
-    },
-    {
-      "id": "wb.console.disconnect",
-      "feature_refs": [
-        "spec/features/console-connect/README.md"
-      ],
-      "since": "unreleased",
-      "surfaces": {
-        "runtime": {
-          "status": "Full",
-          "commands": [
-            {
-              "path": "wb console disconnect",
-              "flags": [
-                "--format",
-                "--json",
-                "--no-restart"
-              ],
-              "modes": [
-                "Revokes the credential at Console, removes it and the console fields connect wrote, and restarts a running daemon; exits 1 with revoked false when Console cannot be reached."
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "help": {
-          "status": "Full",
-          "anchors": [
-            {
-              "command": "wb console disconnect --help",
-              "contains": [
-                "--no-restart",
-                "revoked"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "ai_skill": {
-          "status": "Full",
-          "skills": [
-            {
-              "path": "ai/skills/wb-fleet/references/console.md",
-              "marker": "# Connect this machine to Sneat Dev Console",
-              "examples": [
-                "wb console disconnect"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "tests": {
-          "status": "Full",
-          "references": [
-            {
-              "path": "internal/consolerun/consolerun_test.go",
-              "name": "TestDisconnectRevokesThenRemovesLocally",
-              "kind": "unit"
-            },
-            {
-              "path": "internal/cli/cmdconsole/command_test.go",
-              "name": "TestDisconnectExitsOneWhenConsoleCouldNotRevoke",
-              "kind": "unit"
-            }
-          ],
-          "limitation": null
-        }
-      },
-      "notes": "The local credential is removed even when Console is unreachable."
-    },
-    {
-      "id": "wb.console.push",
-      "feature_refs": [
-        "spec/features/console-connect/README.md"
-      ],
-      "since": "unreleased",
-      "surfaces": {
-        "runtime": {
-          "status": "Full",
-          "commands": [
-            {
-              "path": "wb console push",
-              "flags": [
-                "--format",
-                "--json"
-              ],
-              "modes": [
-                "Reads this machine's state from the running daemon, reduces it to the machine's detail level as the daemon's publisher does, publishes it to Console and sends a heartbeat; exits 1 when not connected, the daemon is not running, or Console refuses."
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "help": {
-          "status": "Full",
-          "anchors": [
-            {
-              "command": "wb console push --help",
-              "contains": [
-                "running WB daemon",
-                "Exits 1"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "ai_skill": {
-          "status": "Full",
-          "skills": [
-            {
-              "path": "ai/skills/wb-fleet/references/console.md",
-              "marker": "# Connect this machine to Sneat Dev Console",
-              "examples": [
-                "wb console push"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "tests": {
-          "status": "Full",
-          "references": [
-            {
-              "path": "internal/consolerun/consolerun_test.go",
-              "name": "TestPushPublishesTheDaemonsStateReducedLikeTheDaemon",
-              "kind": "unit"
-            },
-            {
-              "path": "internal/cli/cmdconsole/command_test.go",
-              "name": "TestPushPublishesThroughTheOperationAndRendersIt",
-              "kind": "unit"
-            }
-          ],
-          "limitation": null
-        }
-      },
-      "notes": "The daemon publishes after every change on its own; push only saves the wait."
-    },
-    {
-      "id": "wb.console.status",
-      "feature_refs": [
-        "spec/features/console-connect/README.md"
-      ],
-      "since": "unreleased",
-      "surfaces": {
-        "runtime": {
-          "status": "Full",
-          "commands": [
-            {
-              "path": "wb console status",
-              "flags": [
-                "--format",
-                "--json"
-              ],
-              "modes": [
-                "Reports the console configuration and Console's record of this machine (spaces, shares, last snapshot and heartbeat); exits 1 when not connected or Console reports an error."
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "help": {
-          "status": "Full",
-          "anchors": [
-            {
-              "command": "wb console status --help",
-              "contains": [
-                "Exits 1"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "ai_skill": {
-          "status": "Full",
-          "skills": [
-            {
-              "path": "ai/skills/wb-fleet/references/console.md",
-              "marker": "# Connect this machine to Sneat Dev Console",
-              "examples": [
-                "wb console status"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "tests": {
-          "status": "Full",
-          "references": [
-            {
-              "path": "internal/consolerun/consolerun_test.go",
-              "name": "TestStatusReportsConnectionAndConsoleErrors",
-              "kind": "unit"
-            },
-            {
-              "path": "internal/cli/cmdconsole/command_test.go",
-              "name": "TestStatusExitsOneOnFindings",
-              "kind": "unit"
-            }
-          ],
-          "limitation": null
-        }
-      },
-      "notes": "Works without a running daemon: it reads wb.yaml and asks Console directly."
-    },
-    {
-      "id": "wb.console.task-key.export",
-      "feature_refs": [
-        "spec/features/console-connect/README.md"
-      ],
-      "since": "unreleased",
-      "surfaces": {
-        "runtime": {
-          "status": "Full",
-          "commands": [
-            {
-              "path": "wb console task-key export",
-              "flags": [],
-              "modes": [
-                "Writes this machine's Console task key to stdout for the person's next machine, refusing a terminal stdout."
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "help": {
-          "status": "Full",
-          "anchors": [
-            {
-              "command": "wb console task-key export --help",
-              "contains": [
-                "--task-key-stdin"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "ai_skill": {
-          "status": "Full",
-          "skills": [
-            {
-              "path": "ai/skills/wb-fleet/references/console.md",
-              "marker": "# Connect this machine to Sneat Dev Console",
-              "examples": [
-                "wb console task-key export"
-              ]
-            }
-          ],
-          "limitation": null
-        },
-        "tests": {
-          "status": "Full",
-          "references": [
-            {
-              "path": "internal/consolerun/consolerun_test.go",
-              "name": "TestTaskKeyExportOnlyToAPipe",
-              "kind": "unit"
-            },
-            {
-              "path": "internal/cli/cmdconsole/command_test.go",
-              "name": "TestTaskKeyExportTellsTheOperationWhetherStdoutIsATerminal",
-              "kind": "unit"
-            }
-          ],
-          "limitation": null
-        }
-      },
-      "notes": "The task key never goes to Console; only its fingerprint does."
     },
     {
       "id": "wb.disk",
