@@ -1,8 +1,8 @@
 // What a list derives from its `page` alone: the noun, the rows, the quick-filter chips (from the
 // vocabulary), the address of an entity's own page and the name `c` copies.
 
-import { Agent, AppLink, ListPageId, MachineView, MergedRepository, TaskView, Worktree, FleetModel, agentDetailLink, agentTitle, machineDetailLink, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@cockpit/fleet-data'
-import { ListRow, VOCABULARY, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows } from '@cockpit/fleet-data/list'
+import { Agent, AppLink, ListPageId, MachineView, MergedRepository, TaskView, Worktree, FleetModel, agentDetailLink, agentTitle, machineDetailLink, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
+import { ListRow, VOCABULARY, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows } from '@sneat/dev-desk-fleet-data/list'
 import { ListChip } from './list-state'
 
 export const PAGE_NOUN: Readonly<Record<ListPageId, string>> = {

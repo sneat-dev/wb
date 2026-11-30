@@ -1,7 +1,9 @@
 // The shapes the view model derives from the fleet document. Pages build only
 // from these (and the list rows), never from the raw collections.
 
-import { Agent, AgentActivity, Machine, MetricsRoute, PullRequest, Worktree } from './fleet.types'
+import { Agent, AgentActivity, CodeStatistics, Machine, MetricsRoute, PullRequest, Worktree } from './fleet.types'
+import { CopyCommand } from './command-core'
+import { MergedRepository } from './repository-identity'
 import { AppLink } from './vocabulary'
 import { StateSource, TaskStateId, TaskStateInfo } from './task-state'
 import { AgeTerm } from './matcher'
@@ -269,3 +271,153 @@ export interface MachineView {
   /** Time since `boot_time`, in milliseconds. */
   uptimeMs?: number
 }
+
+/** One "Copy command" entry of a panel. */
+export interface PanelCommand {
+  title: string
+  command: CopyCommand
+}
+
+/** What every panel carries beside its own facts. */
+export interface PanelBase {
+  commands: PanelCommand[]
+  /** The entries exactly as the read model sent them, for the "Raw data" block. */
+  raw: readonly unknown[]
+}
+
+export interface WorktreePanel extends PanelBase {
+  summary: {
+    id: string
+    task: string
+    repository: string
+    branch: string
+    machine: string
+    route: string
+    ownerState?: string
+    lifecycle?: string
+    lastActivityAt?: number
+    ahead?: number
+    behind?: number
+    upstreamGone?: boolean
+    hasUpstream?: boolean
+  }
+  related: { task?: TaskView; repository?: MergedRepository; pullRequests: PullRequest[]; agents: Agent[] }
+}
+
+export interface TaskPanel extends PanelBase {
+  summary: {
+    name: string
+    state: string
+    label: string
+    repositories: string[]
+    machines: { id: string; name: string }[]
+    lastActivityAt?: number
+    /** Pull requests never observed, which take no part in the state. */
+    unobservedPullRequests: number
+    /** Why its open pull requests are not ready, in words. */
+    notReadyReasons: string[]
+  }
+  related: { worktrees: Worktree[]; pullRequests: PullRequest[]; agents: Agent[] }
+}
+
+export interface RepositoryPanel extends PanelBase {
+  summary: MergedRepository
+  related: { worktrees: Worktree[]; pullRequests: PullRequest[]; agents: Agent[] }
+}
+
+export interface AgentPanel extends PanelBase {
+  summary: {
+    id: string
+    kind: string
+    label: string
+    state: string
+    activity?: string
+    machine: string
+    machineId: string
+    remote: boolean
+    startedAt?: number
+    finishedAt?: number
+    exitCode?: number
+    task?: string
+    repository?: string
+    /** A session that cannot be controlled says so plainly: it offers no command. */
+    controllable: boolean
+    /** For a session that waits for input: what to do next, and where. */
+    nextStep?: string
+  }
+  related: { task?: TaskView; worktrees: Worktree[]; pullRequests: PullRequest[] }
+}
+
+export interface MachinePanel extends PanelBase {
+  summary: MachineView
+  related: { runningAgents: Agent[]; recentWorktrees: Worktree[] }
+}
+
+export interface PullRequestPanel extends PanelBase {
+  summary: {
+    id: string
+    repository?: string
+    number: number
+    /** Only a checked web address (https, plain host); never the raw value. */
+    url?: string
+    state?: string
+    mergeable?: string
+    observed: boolean
+    checksTotal?: number
+    checksPassed?: number
+    checksFailed?: number
+    checksSkipped?: number
+    checksPending?: number
+    checksGreen?: boolean
+    failedCheck?: string
+    checkedAt?: number
+    notReadyReasons: string[]
+  }
+  related: { worktree?: Worktree; task?: TaskView }
+}
+
+export interface Subject {
+  /** The values a bare term searches (the page's default fields). */
+  bare: readonly string[]
+  /** The values of each declared field, by name. */
+  fields: Readonly<Record<string, readonly string[]>>
+  /** The last activity, for `age:` terms; undefined when unknown. */
+  activityAt?: number
+}
+
+export type SortKey = string | number | undefined
+
+export interface ListRow<T> {
+  /** The row's `sel` value on its page. */
+  id: string
+  item: T
+  subject: Subject
+  /** The machine ids the row belongs to, for the machine chips. */
+  machineIds: readonly string[]
+  /** The chips that hold for the row, except `idle30`, which depends on the clock. */
+  chips: ReadonlySet<string>
+  /**
+   * A task at risk whose last activity is outside the Needs you window: the list leaves it out unless the `older`
+   * chip is on or the filter asks for `state:at-risk`, as Home leaves it to Cleanup (`includesOlder`).
+   */
+  windowed?: boolean
+  sortKeys: Readonly<Record<string, SortKey>>
+}
+
+export interface ListResult<T> {
+  rows: ListRow<T>[]
+  /** The number of rows before filtering: the "of 438". */
+  total: number
+}
+
+export interface RepositoryOption {
+  id: string
+  label: string
+}
+
+export type CodeIndexView =
+  | { kind: 'unknown' }
+  | { kind: 'none' }
+  | { kind: 'not-indexed' }
+  | { kind: 'failed'; code: string }
+  | { kind: 'indexed'; statistics: CodeStatistics }

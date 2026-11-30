@@ -1,9 +1,12 @@
 // The matching half of the matcher (REQ:list-filter-and-matcher): the glob scan, the
 // age terms of a row and `matchesTerms`. `matcher.ts` reads the text into terms
 // and holds the caps; this is only needed where rows are matched, so it is behind
-// `@cockpit/fleet-data/list` and the first page does not carry it.
+// `@sneat/dev-desk-fleet-data/list` and the first page does not carry it.
 
 import { AgeTerm, Term } from './matcher'
+import type { Subject } from './view-types'
+
+export type { Subject } from './view-types'
 
 const DAY_MS = 86_400_000
 
@@ -81,15 +84,6 @@ export function idleOver30Days(then: number | undefined, now: number): boolean {
 }
 
 /** What a term is matched against; every string is lower-cased by whoever built it. */
-export interface Subject {
-  /** The values a bare term searches (the page's default fields). */
-  bare: readonly string[]
-  /** The values of each declared field, by name. */
-  fields: Readonly<Record<string, readonly string[]>>
-  /** The last activity, for `age:` terms; undefined when unknown. */
-  activityAt?: number
-}
-
 /** What a page declares and the clock the terms are read against. */
 export interface MatchEnv {
   /** The `field:` names the page declares; any other `field:value` is plain text. */

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { PullRequest, isOpenPullRequest, webAddress } from '@cockpit/fleet-data'
-import { CHECKS_NOT_A_LINK, StateBadge, checksOf } from '@cockpit/ui/control'
+import { PullRequest, isOpenPullRequest, webAddress } from '@sneat/dev-desk-fleet-data'
+import { CHECKS_NOT_A_LINK, StateBadge, checksOf } from '@sneat/dev-desk-ui/control'
 
 /** How many pull requests a Tasks row names before "+n". */
 export const PULL_REQUESTS_SHOWN = 2

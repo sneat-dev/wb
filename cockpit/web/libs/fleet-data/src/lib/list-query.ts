@@ -2,7 +2,7 @@
 // REQ:every-number-is-a-link): reading a list's address back into a query, `field:"value"`
 // terms and the count-cell links. Only the lists need them, so they are apart from
 // `vocabulary.ts` (what Home and the shell need to build links) and behind
-// `@cockpit/fleet-data/list`.
+// `@sneat/dev-desk-fleet-data/list`.
 
 import { ListPageId, ListQuery, PAGE_RULES, AppLink, chipLink, declaredFields, isChip, linkProblems, listLink, listQueryParams, machineLink } from './vocabulary'
 import { MAX_QUERY_LENGTH } from './matcher'

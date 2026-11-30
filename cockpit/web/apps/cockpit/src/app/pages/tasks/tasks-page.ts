@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
-import { Agent, FleetStore, TaskView, isRunning, taskDetailLink } from '@cockpit/fleet-data'
-import { taskWorktreesLink } from '@cockpit/fleet-data/list'
-import { StateBadge } from '@cockpit/ui/control'
-import { ALWAYS, AgeText, CountLink, IdentityCell, ListCell, ListColumn, ListPanelTemplate, ListView, MachineCell } from '@cockpit/ui/list'
+import { Agent, FleetStore, TaskView, isRunning, taskDetailLink } from '@sneat/dev-desk-fleet-data'
+import { taskWorktreesLink } from '@sneat/dev-desk-fleet-data/list'
+import { StateBadge } from '@sneat/dev-desk-ui/control'
+import { ALWAYS, AgeText, CountLink, IdentityCell, ListCell, ListColumn, ListPanelTemplate, ListView, MachineCell } from '@sneat/dev-desk-ui/list'
 import { TaskPanelView } from './task-panel'
 import { TaskPrCell } from './task-pr-cell'
 

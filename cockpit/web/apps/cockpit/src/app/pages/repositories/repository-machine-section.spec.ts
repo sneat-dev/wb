@@ -2,9 +2,9 @@ import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
 import { vi } from 'vitest'
-import { Branch, FETCH, FleetStore, Machine, RepositoryCheckout, Worktree } from '@cockpit/fleet-data'
-import { fleetDocument, machine, repository, worktree } from '@cockpit/fleet-data/testing'
-import { UiClock } from '@cockpit/ui/control'
+import { Branch, FETCH, FleetStore, Machine, RepositoryCheckout, Worktree } from '@sneat/dev-desk-fleet-data'
+import { fleetDocument, machine, repository, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { UiClock } from '@sneat/dev-desk-ui/control'
 import { BRANCHES_DELAY_MS, BRANCHES_SHOWN, RepositoryMachineSection } from './repository-machine-section'
 
 const NOW = Date.parse('2026-10-01T10:05:00Z')

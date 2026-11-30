@@ -6,6 +6,26 @@
   "sourceRoot": "libs/fleet-data/src",
   "tags": [],
   "targets": {
+    "build": {
+      "executor": "@nx/angular:package",
+      "outputs": ["{workspaceRoot}/dist-packages/fleet-data"],
+      "options": {
+        "project": "libs/fleet-data/ng-package.json",
+        "tsConfig": "libs/fleet-data/tsconfig.lib.json"
+      },
+      "configurations": {
+        "production": {
+          "tsConfig": "libs/fleet-data/tsconfig.lib.prod.json"
+        },
+        "development": {}
+      },
+      "defaultConfiguration": "production"
+    },
+    "nx-release-publish": {
+      "options": {
+        "packageRoot": "dist-packages/fleet-data"
+      }
+    },
     "lint": {
       "executor": "@nx/eslint:lint"
     }

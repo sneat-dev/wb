@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, viewChild } from '@angular/core'
 import { NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router'
-import { AppLink, BADGE_CAP, FleetStore, badgeLabel, badgeLabelAtLeast, chipLink, countWords } from '@cockpit/fleet-data'
+import { AppLink, BADGE_CAP, FleetStore, badgeLabel, badgeLabelAtLeast, chipLink, countWords } from '@sneat/dev-desk-fleet-data'
 import { filter } from 'rxjs'
 import { NEW_TASK_PATH, PAGE_LINKS, PageLink, TabSignal } from '../nav'
 import { modifierLabel } from '../shortcuts/platform'

@@ -5,9 +5,9 @@
 //
 // What the first page does not render is behind separate entry points that
 // pages import lazily, so the shell and Home do not carry it:
-//   @cockpit/fleet-data/panel     the per-entity panels (`buildWorktreePanel`, ...)
-//   @cockpit/fleet-data/commands  every Copy-command template
-//   @cockpit/fleet-data/list      the list rows, `applyListQuery` and the full filter vocabulary
+//   @sneat/dev-desk-fleet-data/panel     the per-entity panels (`buildWorktreePanel`, ...)
+//   @sneat/dev-desk-fleet-data/commands  every Copy-command template
+//   @sneat/dev-desk-fleet-data/list      the list rows, `applyListQuery` and the full filter vocabulary
 export * from './lib/fleet.types'
 export * from './lib/fleet-client'
 export * from './lib/session-key'
@@ -36,6 +36,3 @@ export {
   valueProblem,
 } from './lib/command-core'
 export type { CommandTarget, CopyCommand, SshRoute } from './lib/command-core'
-export type { PanelBase, PanelCommand, WorktreePanel, TaskPanel, RepositoryPanel, AgentPanel, MachinePanel, PullRequestPanel } from './lib/entity-views'
-export type { ListRow, ListResult } from './lib/list-rows'
-export type { CodeIndexView, RepositoryOption } from './lib/page-helpers'

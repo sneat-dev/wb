@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { PullRequest, webAddress } from '@cockpit/fleet-data'
+import { PullRequest, webAddress } from '@sneat/dev-desk-fleet-data'
 import { RelativeTime } from './relative-time'
 import { StateBadge } from './state-badge'
 

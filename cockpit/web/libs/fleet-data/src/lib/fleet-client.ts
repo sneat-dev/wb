@@ -303,7 +303,7 @@ export class FleetClient {
   }
 
   // The three reads that only some pages make (branches, a machine's metrics, a README) are functions of the fetch in
-  // `@cockpit/fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry them.
+  // `@sneat/dev-desk-fleet-data/lazy-client`, which a page imports with `import()`, so the first page does not carry them.
 
   /** Reads the session; `key` asks with that session key instead of the one this origin holds, to learn whether it opens an owner session. */
   async readSession(key?: string): Promise<Session> {

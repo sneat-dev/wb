@@ -1,9 +1,12 @@
 // Helpers of the list and detail pages that the shell and the first paint of Home do
 // not use: the machine and repository filters, labels, the code browser link, the
-// code-index text and the README failure sentence. Behind `@cockpit/fleet-data/list`.
+// code-index text and the README failure sentence. Behind `@sneat/dev-desk-fleet-data/list`.
 
-import { Agent, CodeIndex, CodeStatistics, Entry, Machine, Repository, Worktree } from './fleet.types'
+import { Agent, CodeIndex, Entry, Machine, Repository, Worktree } from './fleet.types'
 import { Filters, OWNER_SESSION_COMMAND, onMachine, repositoryLabel } from './fleet-view'
+import type { CodeIndexView, RepositoryOption } from './view-types'
+
+export type { CodeIndexView, RepositoryOption } from './view-types'
 
 /** The machines that hold the repository filter's repository, as well as the machine filter. */
 export function filterMachines(rows: Machine[], filters: Filters, repositories: Repository[]): Machine[] {
@@ -11,11 +14,6 @@ export function filterMachines(rows: Machine[], filters: Filters, repositories: 
   if (!filters.repository) return byMachine
   const holders = new Set(repositories.filter((row) => row.id === filters.repository).map((row) => row.machine_id))
   return byMachine.filter((row) => holders.has(row.id))
-}
-
-export interface RepositoryOption {
-  id: string
-  label: string
 }
 
 /** The repositories to offer, narrowed to the selected machine; the label names the machine too. */
@@ -67,13 +65,6 @@ export function codeIndexText(index: CodeIndex): string {
  * provider; `not-indexed` is a provider that reported no index, or no
  * statistics yet; `failed` carries the provider's short failure code.
  */
-export type CodeIndexView =
-  | { kind: 'unknown' }
-  | { kind: 'none' }
-  | { kind: 'not-indexed' }
-  | { kind: 'failed'; code: string }
-  | { kind: 'indexed'; statistics: CodeStatistics }
-
 /** The panel's view of one entry, from its code index and the document's provider. */
 export function codeIndexView(entry: Entry, states: CodeIndex[] | undefined, provider: string | undefined): CodeIndexView {
   if (entry.route === 'cached') return { kind: 'unknown' }

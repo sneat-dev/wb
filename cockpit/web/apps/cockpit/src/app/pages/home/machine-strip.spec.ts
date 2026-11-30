@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { FETCH, machineLoad } from '@cockpit/fleet-data'
+import { FETCH, machineLoad } from '@sneat/dev-desk-fleet-data'
 import { homeStates } from './home-fixtures'
 import { MetricsPoller } from '../../metrics/metrics-poller'
 import { fleet, modelOf } from './home-testing'

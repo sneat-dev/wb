@@ -2,7 +2,7 @@
 // daemon's document is, so a spec or a screenshot (tools/shots.mjs, tools/lib/shot-plan.mjs) shows one
 // situation clearly. The tools load it through Vite like the library's fixtures (tools/fixtures.mjs).
 // Production code never imports it.
-import type { Agent, FleetDocument, Machine, MachineMetrics, PullRequest, Repository, Worktree } from '@cockpit/fleet-data'
+import type { Agent, FleetDocument, Machine, MachineMetrics, PullRequest, Repository, Worktree } from '@sneat/dev-desk-fleet-data'
 
 /** The instant of every snapshot below, in milliseconds. */
 export const SNAPSHOT = Date.parse('2026-10-01T10:00:00Z')

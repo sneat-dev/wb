@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core'
 import { Router, RouterLink } from '@angular/router'
-import { AppLink, Cleanup, chipLink } from '@cockpit/fleet-data'
-import { worktreeGc } from '@cockpit/fleet-data/commands'
-import { HorizontalBarsSpec } from '@cockpit/ui/chart'
-import { ChartView } from '@cockpit/ui/chart'
-import { GLYPH_CHECK_CIRCLE, GLYPH_CHEVRON_DOWN, Glyph, LazyCopy } from '@cockpit/ui/control'
+import { AppLink, Cleanup, chipLink } from '@sneat/dev-desk-fleet-data'
+import { worktreeGc } from '@sneat/dev-desk-fleet-data/commands'
+import { HorizontalBarsSpec } from '@sneat/dev-desk-ui/chart'
+import { ChartView } from '@sneat/dev-desk-ui/chart'
+import { GLYPH_CHECK_CIRCLE, GLYPH_CHEVRON_DOWN, Glyph, LazyCopy } from '@sneat/dev-desk-ui/control'
 
 /**
  * Home "Cleanup" (REQ:home-cleanup): one line, "N safe to remove; M need a look", with "Review &

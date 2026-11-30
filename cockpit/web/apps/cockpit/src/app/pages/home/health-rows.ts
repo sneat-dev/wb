@@ -1,5 +1,5 @@
-import { FleetHealth } from '@cockpit/fleet-data'
-import type { AppLink } from '@cockpit/fleet-data'
+import { FleetHealth } from '@sneat/dev-desk-fleet-data'
+import type { AppLink } from '@sneat/dev-desk-fleet-data'
 
 /** One problem of "Fleet health" with the command that fixes it. */
 export interface HealthRow {

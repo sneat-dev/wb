@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { Agent, FleetModel, FleetStore, PanelCommand, RegistryAction, linkTarget, machineDetailLink, repositoryDetailLink, routeLabel, selectionLink } from '@cockpit/fleet-data'
-import { AgentPanel, buildAgentPanel } from '@cockpit/fleet-data/panel'
-import { ActionSlot, PrChip, StateBadge, UiClock } from '@cockpit/ui/control'
-import { MachineCell, OwnerStateCell } from '@cockpit/ui/list'
-import { PanelContent, PanelFact, PanelState } from '@cockpit/ui/panel'
+import { Agent, FleetModel, FleetStore, PanelCommand, RegistryAction, linkTarget, machineDetailLink, repositoryDetailLink, routeLabel, selectionLink } from '@sneat/dev-desk-fleet-data'
+import { AgentPanel, buildAgentPanel } from '@sneat/dev-desk-fleet-data/panel'
+import { ActionSlot, PrChip, StateBadge, UiClock } from '@sneat/dev-desk-ui/control'
+import { MachineCell, OwnerStateCell } from '@sneat/dev-desk-ui/list'
+import { PanelContent, PanelFact, PanelState } from '@sneat/dev-desk-ui/panel'
 import { agentHeadline, agentName } from './agent-text'
 
 /** The agent of an id, with its panel data and the model they were read from. */

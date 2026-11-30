@@ -21,118 +21,33 @@ import {
   worktreeCreate,
   worktreeList,
 } from './commands'
-import type { FleetModel } from './fleet-model'
+import type { FleetModel } from '@sneat/dev-desk-fleet-data'
 import { agentTitle } from './fleet-view'
 import { Agent, Machine, PullRequest, Worktree, isRunning } from './fleet.types'
 import { buildRepositories } from './model-repositories'
-import { MergedRepository } from './repository-identity'
 import { webAddress } from './web-address'
 import { isObserved, isOpenPullRequest, notReadyReasons } from './task-state'
-import { MachineView, TaskView } from './view-types'
+import {
+  AgentPanel,
+  MachinePanel,
+  PanelCommand,
+  PullRequestPanel,
+  RepositoryPanel,
+  TaskPanel,
+  TaskView,
+  WorktreePanel,
+} from './view-types'
 
-/** One "Copy command" entry of a panel. */
-export interface PanelCommand {
-  title: string
-  command: CopyCommand
-}
-
-/** What every panel carries beside its own facts. */
-export interface PanelBase {
-  commands: PanelCommand[]
-  /** The entries exactly as the read model sent them, for the "Raw data" block. */
-  raw: readonly unknown[]
-}
-
-export interface WorktreePanel extends PanelBase {
-  summary: {
-    id: string
-    task: string
-    repository: string
-    branch: string
-    machine: string
-    route: string
-    ownerState?: string
-    lifecycle?: string
-    lastActivityAt?: number
-    ahead?: number
-    behind?: number
-    upstreamGone?: boolean
-    hasUpstream?: boolean
-  }
-  related: { task?: TaskView; repository?: MergedRepository; pullRequests: PullRequest[]; agents: Agent[] }
-}
-
-export interface TaskPanel extends PanelBase {
-  summary: {
-    name: string
-    state: string
-    label: string
-    repositories: string[]
-    machines: { id: string; name: string }[]
-    lastActivityAt?: number
-    /** Pull requests never observed, which take no part in the state. */
-    unobservedPullRequests: number
-    /** Why its open pull requests are not ready, in words. */
-    notReadyReasons: string[]
-  }
-  related: { worktrees: Worktree[]; pullRequests: PullRequest[]; agents: Agent[] }
-}
-
-export interface RepositoryPanel extends PanelBase {
-  summary: MergedRepository
-  related: { worktrees: Worktree[]; pullRequests: PullRequest[]; agents: Agent[] }
-}
-
-export interface AgentPanel extends PanelBase {
-  summary: {
-    id: string
-    kind: string
-    label: string
-    state: string
-    activity?: string
-    machine: string
-    machineId: string
-    remote: boolean
-    startedAt?: number
-    finishedAt?: number
-    exitCode?: number
-    task?: string
-    repository?: string
-    /** A session that cannot be controlled says so plainly: it offers no command. */
-    controllable: boolean
-    /** For a session that waits for input: what to do next, and where. */
-    nextStep?: string
-  }
-  related: { task?: TaskView; worktrees: Worktree[]; pullRequests: PullRequest[] }
-}
-
-export interface MachinePanel extends PanelBase {
-  summary: MachineView
-  related: { runningAgents: Agent[]; recentWorktrees: Worktree[] }
-}
-
-export interface PullRequestPanel extends PanelBase {
-  summary: {
-    id: string
-    repository?: string
-    number: number
-    /** Only a checked web address (https, plain host); never the raw value. */
-    url?: string
-    state?: string
-    mergeable?: string
-    observed: boolean
-    checksTotal?: number
-    checksPassed?: number
-    checksFailed?: number
-    checksSkipped?: number
-    checksPending?: number
-    checksGreen?: boolean
-    failedCheck?: string
-    checkedAt?: number
-    notReadyReasons: string[]
-  }
-  related: { worktree?: Worktree; task?: TaskView }
-}
+export type {
+  AgentPanel,
+  MachinePanel,
+  PanelBase,
+  PanelCommand,
+  PullRequestPanel,
+  RepositoryPanel,
+  TaskPanel,
+  WorktreePanel,
+} from './view-types'
 
 /** How many recent worktrees a machine panel lists. */
 export const MACHINE_RECENT_WORKTREES = 5

@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common'
 import { DestroyRef, Injectable, InjectionToken, inject, signal } from '@angular/core'
-import { FETCH, FleetRequestError, MachineMetrics } from '@cockpit/fleet-data'
+import { FETCH, FleetRequestError, MachineMetrics } from '@sneat/dev-desk-fleet-data'
 
 /** How often the machine metrics are read while a page that shows them is visible (REQ:machine-metrics-polling). */
 export const METRICS_INTERVAL_MS = 10_000
@@ -36,9 +36,9 @@ export interface MetricsEntry {
 export class MetricsPoller {
   private readonly fetcher = inject(FETCH)
   /** The reads are in their own chunk, which is fetched once, when the first page that shows metrics starts the polling. */
-  private lazyClient: Promise<typeof import('@cockpit/fleet-data/lazy-client')> | undefined
-  private get lazy(): Promise<typeof import('@cockpit/fleet-data/lazy-client')> {
-    return (this.lazyClient ??= import('@cockpit/fleet-data/lazy-client'))
+  private lazyClient: Promise<typeof import('@sneat/dev-desk-fleet-data/lazy-client')> | undefined
+  private get lazy(): Promise<typeof import('@sneat/dev-desk-fleet-data/lazy-client')> {
+    return (this.lazyClient ??= import('@sneat/dev-desk-fleet-data/lazy-client'))
   }
   private readonly interval = inject(METRICS_INTERVAL)
   private readonly doc = inject(DOCUMENT)

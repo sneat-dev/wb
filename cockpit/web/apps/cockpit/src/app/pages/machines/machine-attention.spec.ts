@@ -1,4 +1,4 @@
-import { FleetModels } from '@cockpit/fleet-data'
+import { FleetModels } from '@sneat/dev-desk-fleet-data'
 import { NOW } from '../test-harness'
 import { attentionOf } from './machine-attention'
 import { machinesDocument } from './machines-fixture'

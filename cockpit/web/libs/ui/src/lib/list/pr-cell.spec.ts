@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { pullRequest } from '@cockpit/fleet-data/testing'
+import { pullRequest } from '@sneat/dev-desk-fleet-data/testing'
 import { PrCell } from './pr-cell'
 
 function render(pullRequests: unknown[]) {

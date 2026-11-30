@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, effect, inject, viewChild } from '@angular/core'
-import { FleetStore } from '@cockpit/fleet-data'
-import { OwnerSignIn } from '@cockpit/ui/control'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { OwnerSignIn } from '@sneat/dev-desk-ui/control'
 import { ShellState } from './shell-state'
 
 /**

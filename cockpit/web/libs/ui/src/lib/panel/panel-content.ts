@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { AppLink, PanelCommand, linkTarget } from '@cockpit/fleet-data'
+import { AppLink, PanelCommand, linkTarget } from '@sneat/dev-desk-fleet-data'
 import { CopyCommandList } from '../control/copy-command-list'
 import { Glyph } from '../control/glyph'
 import { AgeText } from '../list/age-text'

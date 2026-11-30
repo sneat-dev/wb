@@ -3,6 +3,10 @@
   "targetDefaults": {
     "@angular/build:application": {
       "cache": true,
+      "inputs": ["default", "^default"]
+    },
+    "@nx/angular:package": {
+      "cache": true,
       "dependsOn": ["^build"],
       "inputs": ["default", "^default"]
     },
@@ -36,6 +40,32 @@
     },
     "@nx/angular:component": {
       "style": "css"
+    }
+  },
+  "release": {
+    "projects": ["fleet-data"],
+    "projectsRelationship": "independent",
+    "releaseTag": {
+      "pattern": "{projectName}@{version}"
+    },
+    "version": {
+      "currentVersionResolver": "disk",
+      "git": {
+        "commit": false,
+        "stageChanges": false,
+        "tag": false,
+        "push": false
+      }
+    },
+    "changelog": {
+      "workspaceChangelog": false,
+      "projectChangelogs": false,
+      "git": {
+        "commit": false,
+        "stageChanges": false,
+        "tag": false,
+        "push": false
+      }
     }
   },
   "analytics": false
