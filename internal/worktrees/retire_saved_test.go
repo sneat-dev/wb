@@ -40,6 +40,7 @@ type savedRecorder struct {
 	terminal *workLogTerminalRecord
 	pin      *RetireResult
 	reports  []RetireResult
+	reason   string
 }
 
 func retireSavedFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFake, *savedRecorder) {
@@ -59,7 +60,11 @@ func retireSavedFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFa
 		readTerminal: func(string, string) (*workLogTerminalRecord, error) {
 			return rec.terminal, nil
 		},
-		sealWorkLog: func(string, string, string) error { rec.order = append(rec.order, "seal"); return nil },
+		sealWorkLog: func(_, _, _, reason string) error {
+			rec.order = append(rec.order, "seal")
+			rec.reason = reason
+			return nil
+		},
 		publishPin: func(_ context.Context, r *RetireResult) error {
 			rec.order = append(rec.order, "pin")
 			rec.pin = r
@@ -195,7 +200,7 @@ func TestSavedRetirementRefusesEachUnmetCondition(t *testing.T) {
 			on("ls-files --others --exclude-standard", "z.txt\x00a.txt\x00", nil)(f)
 		}, "outside the cache directories: a.txt, z.txt"},
 		{"seal fails", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake) {
-			p.saved.sealWorkLog = func(string, string, string) error { return errSavedBoom }
+			p.saved.sealWorkLog = func(string, string, string, string) error { return errSavedBoom }
 		}, "the work log cannot be sealed"},
 		{"removal fails", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake) {
 			p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error {
@@ -391,5 +396,112 @@ func TestSavedRetirementReadsCheckoutPathsWithNewlinesFromNULOutput(t *testing.T
 	}
 	if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || len(rec.order) == 0 {
 		t.Fatalf("own checkout path with a newline was refused: %v", err)
+	}
+}
+
+// keepRemoteFixture is a saved fixture whose head equals origin/topic.
+func keepRemoteFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFake, *savedRecorder) {
+	t.Helper()
+	options, ports, fake, rec := retireSavedFixture(t)
+	options.Saved, options.KeepRemote, options.Reason = false, true, "  PR closed on purpose; branch kept as a reference  "
+	head := strings.Repeat("a", 40)
+	fake.fetched = head
+	ports.remoteSHA = func(context.Context, string, string, string) (string, error) { return head, nil }
+	return options, ports, fake, rec
+}
+
+func TestKeepRemoteRetirementSealsTheReasonAndNeverTouchesTheRemote(t *testing.T) {
+	t.Parallel()
+	options, ports, fake, rec := keepRemoteFixture(t)
+	fake.hook = func(args []string) (string, bool, error) {
+		if args[0] == "push" {
+			t.Errorf("keep-remote retirement pushed: %v", args)
+		}
+		return "", false, nil
+	}
+	result, err := retireWithEntryPorts(context.Background(), options, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const reason = "PR closed on purpose; branch kept as a reference"
+	if got := strings.Join(rec.order, ","); got != "seal,remove,report" || rec.reason != reason {
+		t.Fatalf("order = %s, sealed reason = %q", got, rec.reason)
+	}
+	if result.Phase != "complete" || result.Preserve != "saved" || result.Reason != reason || result.SavedProofRef != "refs/heads/topic" ||
+		result.SavedProofSHA != strings.Repeat("a", 40) || result.PinTagRef != "" || len(rec.reports) != 1 || rec.reports[0].Reason != reason {
+		t.Fatalf("receipt = %+v", result)
+	}
+	options.Apply = false
+	rec.order = nil
+	if planned, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || planned.Phase != "planned" || len(rec.order) != 0 {
+		t.Fatalf("plan = %+v, %v, %v", planned, err, rec.order)
+	}
+}
+
+func TestKeepRemoteRetirementRefusesUnlessTheCleanHeadEqualsOrigin(t *testing.T) {
+	t.Parallel()
+	on := func(prefix, out string, err error) func(*savedFake) {
+		return func(f *savedFake) {
+			f.hook = func(args []string) (string, bool, error) {
+				return out, strings.HasPrefix(strings.Join(args, " "), prefix), err
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		change func(*retireEntryPorts, *savedFake)
+		want   string
+	}{
+		"dirty": {func(_ *retireEntryPorts, f *savedFake) { on("diff", "a.go\x00", nil)(f) }, "the checkout has tracked changes: a.go"},
+		"untracked": {func(_ *retireEntryPorts, f *savedFake) {
+			on("ls-files --others --exclude-standard", "notes.txt\x00", nil)(f)
+		}, "outside the cache directories: notes.txt"},
+		"head ahead of origin": {func(p *retireEntryPorts, f *savedFake) {
+			on("merge-base", "", errSavedBoom)(f)
+			f.fetched = strings.Repeat("b", 40)
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return strings.Repeat("b", 40), nil }
+		}, "head aaaaaaaaaaaa is not contained in the freshly fetched origin/topic at bbbbbbbbbbbb; push the branch first"},
+		"head behind origin": {func(p *retireEntryPorts, f *savedFake) {
+			f.fetched = strings.Repeat("b", 40)
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return strings.Repeat("b", 40), nil }
+		}, "head aaaaaaaaaaaa is behind the freshly fetched origin/topic at bbbbbbbbbbbb; --keep-remote needs the head to equal it"},
+		"origin branch missing": {func(p *retireEntryPorts, _ *savedFake) {
+			p.remoteSHA = func(context.Context, string, string, string) (string, error) { return "", nil }
+		}, "origin has no branch topic; push the branch first"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			options, ports, fake, rec := keepRemoteFixture(t)
+			tc.change(&ports, fake)
+			_, err := retireWithEntryPorts(context.Background(), options, ports)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), savedRefusalPrefix) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if len(rec.order) != 0 {
+				t.Fatalf("a refused keep-remote retirement acted: %v", rec.order)
+			}
+		})
+	}
+}
+
+func TestNormalizeRetireOptionsRequiresAOneLineReasonForKeepRemote(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		options RetireOptions
+		want    string
+	}{
+		"no reason":         {RetireOptions{Task: "t", KeepRemote: true, Reason: "  "}, "--reason is required with --keep-remote"},
+		"multi-line reason": {RetireOptions{Task: "t", KeepRemote: true, Reason: "a\nb"}, "--reason is required with --keep-remote"},
+		"overlong reason":   {RetireOptions{Task: "t", KeepRemote: true, Reason: strings.Repeat("r", 501)}, "at most 500 characters"},
+		"with contained-in": {RetireOptions{Task: "t", KeepRemote: true, Reason: "r", ContainedIn: "top"}, "cannot be combined with --contained-in"},
+		"with preserve":     {RetireOptions{Task: "t", KeepRemote: true, Reason: "r", Preserve: "tag"}, "cannot be combined with --preserve"},
+		"reason without it": {RetireOptions{Task: "t", Saved: true, Reason: "r"}, "--reason is valid only with --keep-remote"},
+	} {
+		if _, err := normalizeRetireOptions(tc.options); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v, want %q", name, err, tc.want)
+		}
+	}
+	got, err := normalizeRetireOptions(RetireOptions{Task: "t", KeepRemote: true, Reason: " kept "})
+	if err != nil || !got.Saved || got.Reason != "kept" {
+		t.Fatalf("keep-remote = %+v, %v", got, err)
 	}
 }

@@ -4,6 +4,7 @@ package worktrees
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -260,5 +261,83 @@ func TestE2ERetireGitRawKeepsLeadingWhitespaceAndLiteralPathspecs(t *testing.T) 
 	}
 	if _, err := retireGitRaw(context.Background(), filepath.Join(root, "absent"), "status"); err == nil {
 		t.Fatal("a git failure was ignored")
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-local identity and paths.
+func TestE2EKeepRemoteRetirementRefusesUntilTheCleanHeadEqualsOriginThenKeepsTheRemote(t *testing.T) {
+	f, two, options := savedStack(t)
+	options.Saved, options.KeepRemote, options.Reason = false, true, "PR closed on purpose; branch kept as a reference"
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(two.WorktreeDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(name string) {
+		write(name, name)
+		gitTest(t, two.WorktreeDir, "add", name)
+		gitTest(t, two.WorktreeDir, "commit", "-m", name)
+	}
+	cases := []struct {
+		name, want  string
+		setup, undo func()
+	}{
+		{"dirty", "tracked changes: lane-two.txt", func() { write("lane-two.txt", "edit") },
+			func() { gitTest(t, two.WorktreeDir, "checkout", "--", "lane-two.txt") }},
+		{"untracked", "outside the cache directories: notes.txt", func() { write("notes.txt", "n") },
+			func() { _ = os.Remove(filepath.Join(two.WorktreeDir, "notes.txt")) }},
+		{"head ahead of origin", "is not contained in the freshly fetched origin/lane-two", func() { commit("ahead.txt") },
+			func() { gitTest(t, two.WorktreeDir, "push", "origin", two.Branch) }},
+		{"head behind origin", "is behind the freshly fetched origin/lane-two", func() {
+			commit("behind.txt")
+			gitTest(t, two.WorktreeDir, "push", "origin", two.Branch)
+			gitTest(t, two.WorktreeDir, "reset", "--hard", "HEAD~1")
+		}, func() { gitTest(t, two.WorktreeDir, "merge", "--ff-only", "origin/"+two.Branch) }},
+		{"origin branch missing", "origin has no branch lane-two", func() {
+			gitTest(t, two.WorktreeDir, "push", "origin", "--delete", two.Branch)
+		}, func() { gitTest(t, two.WorktreeDir, "push", "origin", two.Branch) }},
+	}
+	for _, tc := range cases {
+		tc.setup()
+		for _, apply := range []bool{false, true} {
+			attempt := options
+			attempt.Apply = apply
+			if _, err := Retire(context.Background(), attempt); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s (apply=%v): %v, want %q", tc.name, apply, err, tc.want)
+			}
+		}
+		if _, err := os.Stat(two.WorktreeDir); err != nil {
+			t.Fatalf("%s: the checkout was removed: %v", tc.name, err)
+		}
+		tc.undo()
+	}
+	head := gitTestOutput(t, two.WorktreeDir, "rev-parse", "HEAD")
+	result, err := Retire(context.Background(), options)
+	if err != nil || result.Phase != "complete" || result.Reason != options.Reason || result.SavedProofSHA != head {
+		t.Fatalf("retire = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(two.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("checkout remains: %v", err)
+	}
+	if got := gitTestOutput(t, f.canonical, "branch", "--list", two.Branch); got != "" {
+		t.Fatalf("local branch remains: %q", got)
+	}
+	if got := remoteRef(t, f, "refs/heads/"+two.Branch); got != head {
+		t.Fatalf("remote branch = %q, want it kept at %q", got, head)
+	}
+	if receipt, err := readRetireReport(result.ReportPath); err != nil || receipt.Reason != options.Reason {
+		t.Fatalf("receipt = %+v, %v", receipt, err)
+	}
+	terminals, _ := filepath.Glob(filepath.Join(f.home, "worklogs", "*", "runs", "*", "terminals", "*.json"))
+	sealed := false
+	for _, path := range terminals {
+		var terminal workLogTerminalRecord
+		if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &terminal) == nil &&
+			terminal.FinalCommit == head && terminal.Disposition == "retired" && terminal.Reason == options.Reason {
+			sealed = true
+		}
+	}
+	if !sealed {
+		t.Fatalf("no retired terminal at %s carries the reason among %v", head, terminals)
 	}
 }

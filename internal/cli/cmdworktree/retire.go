@@ -56,8 +56,8 @@ type PreserveDependencies struct {
 
 // NewRetire constructs `wb worktree retire`, the per-item transaction.
 func NewRetire(runtime shared.Runtime, deps RetireDependencies) *cobra.Command {
-	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn string
-	var saved, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
+	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn, reason string
+	var saved, keepRemote, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue bool
 	var peerEvidence, requireHosts []string
 	var olderThan time.Duration
 	var workers int
@@ -97,6 +97,16 @@ a populated submodule, a stash for the branch, a branch checked out in another
 worktree, and an owner that is not the invoking session. It cannot be combined
 with --preserve or --remote. Another process writing into the checkout while it
 is retired is not guarded against. wb clean prints this command.
+
+--keep-remote --reason <why> is --saved for a branch deliberately kept
+unmerged on origin (a pull request closed on purpose, a reference branch). It
+needs no retirement archive repository. The exact head must EQUAL the freshly
+fetched origin/<branch>: a head ahead of it, behind it, or with no origin
+branch at all is refused, as is everything --saved refuses. The proofs are
+repeated under the task lock. The reason is sealed into the Work Log terminal
+and recorded in the retirement receipt; the worktree and local branch are
+removed, the remote branch is never touched, and the claim is released. It
+cannot be combined with --contained-in.
 
 Preservation also accepts a recorded base that is not an ancestor of the live
 head, after all other claim, branch, path and custody proofs pass. It preserves
@@ -235,7 +245,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			if preserve != "" && len(args) != 1 {
 				return fmt.Errorf("--preserve retires exactly one task")
 			}
-			if (saved || containedIn != "") && len(args) != 1 {
+			if (saved || containedIn != "" || keepRemote) && len(args) != 1 {
 				return fmt.Errorf("--saved retires exactly one task")
 			}
 			return nil
@@ -255,6 +265,12 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			}
 			if err := shared.RequireOutputFormat(format, "text", "json"); err != nil {
 				return err
+			}
+			if reason != "" && !keepRemote {
+				return fmt.Errorf("--reason is valid only with --keep-remote")
+			}
+			if keepRemote {
+				saved = true
 			}
 			if recoverTerminalLock {
 				if len(args) != 1 || mergeReceipt == "" || resumeInterrupted || recoverStages || preserve != "" || saved || containedIn != "" || deleteRemote || repository != "" || absorbedBy != "" || supersededBy != "" {
@@ -284,7 +300,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 				}
 			}
 			if preserve != "" || saved || containedIn != "" {
-				return runPreserve(command, runtime, deps.Preserve, args[0], preserve, saved, containedIn, message, apply, format)
+				return runPreserve(command, runtime, deps.Preserve, args[0], preserve, saved, containedIn, message, apply, format, keepRemote, reason)
 			}
 			flags := runtime.Flags()
 			if recoverStages {
@@ -505,6 +521,8 @@ quarantines only the exact held inode and completes the usual terminal flow.
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().StringVar(&preserve, "preserve", "", "retire one task whose work did not land, preserving it as a retired/* branch or tag: branch or tag")
 	command.Flags().BoolVar(&saved, "saved", false, "retire only the local checkout of work saved on its own origin branch; the remote branch and pull requests stay")
+	command.Flags().BoolVar(&keepRemote, "keep-remote", false, "retire only the local checkout of a branch deliberately kept unmerged on origin; the head must equal origin/<branch>; requires --reason")
+	command.Flags().StringVar(&reason, "reason", "", "with --keep-remote: one-line reason the branch stays on origin, sealed into the Work Log and the receipt")
 	command.Flags().StringVar(&containedIn, "contained-in", "", "with --saved: the remote branch that contains the head; also pushes a refs/tags/retired/ pin at the head")
 	command.Flags().StringVarP(&message, "message", "m", "", "with --preserve: source commit message when changes remain")
 	command.Flags().StringVar(&repository, "repo", "", "exact owner/name for a bare branch that no checkout holds")
@@ -572,7 +590,7 @@ func quietArtifacts(quiet bool, artifacts []worktrees.LifecycleArtifact) []workt
 
 // runPreserve retires one task whose work did not land, preserving it in
 // retired refs and the private retirement repository before removal.
-func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task, preserve string, saved bool, containedIn, message string, apply bool, format string) error {
+func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDependencies, task, preserve string, saved bool, containedIn, message string, apply bool, format string, keepRemote bool, reason string) error {
 	_, release, err := deps.Admit(command, apply)
 	if err != nil {
 		return err
@@ -582,6 +600,7 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	result, err := deps.Run(command.Context(), worktrees.RetireOptions{
 		ProjectsRoot: flags.ProjectsRoot, Task: task, Repository: flags.Filter,
 		Message: message, Preserve: preserve, Apply: apply, Saved: saved, ContainedIn: containedIn,
+		KeepRemote: keepRemote, Reason: reason,
 		RemoteOwnership: func(ctx context.Context, task string) error {
 			return deps.CheckOwnership(ctx, flags.ProjectsRoot, task)
 		},

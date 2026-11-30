@@ -565,6 +565,18 @@ below the authoritative WB home (normally `<projects-root>/.wb/reports/worktree-
 before removing exact worktree and branch refs; remote retirement uses
 force-with-lease against the observed source-branch SHA.
 
+A branch kept unmerged on origin on purpose (a pull request closed so the
+branch stays as a reference) retires only its local checkout:
+
+```sh
+wb worktree retire <task> --keep-remote --reason "<why it stays on origin>"          # plan
+wb worktree retire <task> --keep-remote --reason "<why it stays on origin>" --apply
+```
+
+The clean head must equal the freshly fetched `origin/<branch>`. The reason is
+sealed into the Work Log and the receipt, the remote ref is never touched, and
+the claim is released.
+
 The inventory walk that `wb worktree list --github` and `wb worktree retire`
 both build resolves each repository's exact `origin/<target>` over the network,
 so a large fleet spends nearly all of its wall time waiting rather than

@@ -52,6 +52,8 @@ type Transaction struct {
 	SavedProofRef string `json:"saved_proof_ref,omitempty"`
 	SavedProofSHA string `json:"saved_proof_sha,omitempty"`
 	PinTagRef     string `json:"pin_tag_ref,omitempty"`
+	// Reason is the operator's justification for a --keep-remote retirement.
+	Reason string `json:"reason,omitempty"`
 }
 
 // PreserveSaved is the receipt mode of a saved-head retirement: the work stays

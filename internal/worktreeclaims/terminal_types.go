@@ -25,6 +25,9 @@ type TerminalRecord struct {
 	// `wb worktree log finalize`. It is nil for every other disposition
 	// (recycled, removed, superseded, orphaned, handoff, ...).
 	FinalizeReport *FinalizeReport `json:"finalize_report,omitempty"`
+	// Reason is the operator's stated justification, set only by a seal that
+	// requires one (`wb worktree retire --keep-remote`).
+	Reason string `json:"reason,omitempty"`
 }
 
 // FinalizeReport is the optional completion evidence `wb worktree log

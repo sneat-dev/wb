@@ -20,6 +20,10 @@ type TerminalEvidence struct {
 	Supersession    *worktreeproof.SupersessionReceipt
 	Landed          *LandedEvidence
 	FinalizeReport  *FinalizeReport
+	// Reason is the operator's one-line justification for a seal that needs
+	// one (`wb worktree retire --keep-remote`). It stays private: the public
+	// outbox never copies it.
+	Reason string
 }
 
 type TerminalSealRequest struct {
@@ -89,7 +93,7 @@ func (ports TerminalPorts) SealTerminal(home string, runDir *os.File, request Te
 		SuccessorAgentID: request.SuccessorAgentID, ExternalHandoff: request.Evidence.ExternalHandoff,
 		Orphaned: request.Evidence.Orphaned, DirtyCapture: request.Evidence.DirtyCapture,
 		Supersession: request.Evidence.Supersession, Landed: request.Evidence.Landed,
-		FinalizeReport: request.Evidence.FinalizeReport}
+		FinalizeReport: request.Evidence.FinalizeReport, Reason: request.Evidence.Reason}
 	terminals, err := ports.OpenPrivateChild(runDir, "terminals", true)
 	if err != nil {
 		return time.Time{}, err
@@ -105,7 +109,8 @@ func (ports TerminalPorts) SealTerminal(home string, runDir *os.File, request Te
 			!SameDirtyWorktreeEvidence(existing.DirtyCapture, request.Evidence.DirtyCapture) ||
 			!worktreeproof.SameSupersessionReceipt(existing.Supersession, request.Evidence.Supersession) ||
 			!SameLandedEvidence(existing.Landed, request.Evidence.Landed) ||
-			!SameFinalizeReport(existing.FinalizeReport, request.Evidence.FinalizeReport) {
+			!SameFinalizeReport(existing.FinalizeReport, request.Evidence.FinalizeReport) ||
+			existing.Reason != request.Evidence.Reason {
 			return time.Time{}, ErrImmutableTerminalConflict
 		}
 		sealedAt = existing.SealedAt
