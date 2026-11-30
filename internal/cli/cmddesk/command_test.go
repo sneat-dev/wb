@@ -230,6 +230,12 @@ func TestPushPublishesThroughTheOperationAndRendersIt(t *testing.T) {
 	if stdout, _, _ := run(t, operations, "push", "--json"); !strings.Contains(stdout, `"hash":"sha256:ab"`) {
 		t.Fatalf("json = %q", stdout)
 	}
+	warned := Operations{Push: func(context.Context, string) (deskrun.PushResult, error) {
+		return deskrun.PushResult{Detail: desk.LevelFull, Hash: "sha256:cd", Heartbeat: true, Warnings: []string{"task key unusable"}}, nil
+	}}
+	if stdout, _, err := run(t, warned, "push"); err != nil || !strings.Contains(stdout, "  warning     task key unusable\n") {
+		t.Fatalf("a push warning is shown: %q, %v", stdout, err)
+	}
 	failing := Operations{Push: func(context.Context, string) (deskrun.PushResult, error) { return deskrun.PushResult{}, &exit{code: 1} }}
 	if _, _, err := run(t, failing, "push"); code(err) != 1 {
 		t.Fatalf("error = %v", err)

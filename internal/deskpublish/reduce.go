@@ -1,8 +1,6 @@
 package deskpublish
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,17 +18,19 @@ var ErrNothingToPublish = errors.New("export holds no publishable fleet")
 
 // Snapshot is a reduced, canonically encoded envelope ready to publish.
 type Snapshot struct {
-	Detail    desk.Level
-	TaskKeyID string
-	Envelope  []byte
-	Hash      string
+	Detail               desk.Level
+	TaskKeyID            string
+	Envelope             []byte
+	RepositoriesEnvelope []byte
+	Hash                 string
 }
 
 // Request is the publish request for this snapshot observed at observedAt.
 func (snapshot Snapshot) Request(observedAt time.Time) desk.SnapshotRequest {
 	return desk.SnapshotRequest{SchemaVersion: desk.SchemaVersion, Detail: snapshot.Detail,
 		TaskKeyID: snapshot.TaskKeyID, ObservedAt: observedAt, Hash: snapshot.Hash,
-		Envelope: json.RawMessage(snapshot.Envelope)}
+		Envelope:             json.RawMessage(snapshot.Envelope),
+		RepositoriesEnvelope: json.RawMessage(snapshot.RepositoriesEnvelope)}
 }
 
 // The reduced types embed the fleet types and shadow the fields a level
@@ -97,38 +97,68 @@ type fullEnvelope struct {
 // Reduce applies level to an export envelope and this machine's throughput,
 // which the export itself leaves out
 // (desk-connect#req:detail-level-applied-on-the-machine). At `repositories`
-// it needs key; at `full` it ignores it.
+// key is required: it keys the envelope. At `full` a usable key also builds a
+// `repositories` reduction of the same document so Desk can serve shares
+// below `full` without reducing snapshots itself; without a usable key the `full`
+// snapshot is sent alone, without that copy or a task key id.
 func Reduce(envelope fleet.Envelope, throughput *fleet.Throughput, level desk.Level, key TaskKey) (Snapshot, error) {
 	if envelope.Fleet == nil || envelope.Fleet.WarmingUp || fleet.Unlistable(*envelope.Fleet) {
 		return Snapshot{}, ErrNothingToPublish
+	}
+	if !level.Valid() {
+		return Snapshot{}, fmt.Errorf("unknown desk detail level %q", level)
+	}
+	usable := len(key.secret) == TaskKeyBytes
+	if !usable && level == desk.LevelRepositories {
+		return Snapshot{}, ErrInvalidTaskKey
 	}
 	document := stable(*envelope.Fleet)
 	document.Throughput = throughput
 	// The resource samples change on every pass and are not part of what a
 	// snapshot shows; the export time is the request's observed_at.
 	envelope.Metrics = nil
-	var value any
-	snapshot := Snapshot{Detail: level}
-	switch level {
-	case desk.LevelFull:
-		value = fullEnvelope{Envelope: envelope, Fleet: &document}
-	case desk.LevelRepositories:
-		if len(key.secret) != TaskKeyBytes {
-			return Snapshot{}, ErrInvalidTaskKey
-		}
-		value = reducedEnvelope{Envelope: envelope, Fleet: reduceDocument(&document, key)}
-		snapshot.TaskKeyID = key.ID()
-	default:
-		return Snapshot{}, fmt.Errorf("unknown desk detail level %q", level)
+	var values []any
+	if level == desk.LevelFull {
+		values = append(values, fullEnvelope{Envelope: envelope, Fleet: &document})
 	}
-	encoded, err := json.Marshal(value)
+	if usable {
+		values = append(values, reducedEnvelope{Envelope: envelope, Fleet: reduceDocument(&document, key)})
+	}
+	encoded, err := marshalEnvelopes(values...)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("encode desk snapshot: %w", err)
+		return Snapshot{}, err
 	}
-	sum := sha256.Sum256(encoded)
-	snapshot.Envelope = encoded
-	snapshot.Hash = "sha256:" + hex.EncodeToString(sum[:])
+	snapshot := Snapshot{Detail: level, Envelope: encoded[0]}
+	if usable {
+		snapshot.TaskKeyID = key.ID()
+	}
+	if len(encoded) > 1 {
+		snapshot.RepositoriesEnvelope = encoded[1]
+	}
+	snapshot.Hash = desk.SnapshotHash(snapshot.Envelope, snapshot.RepositoriesEnvelope, snapshot.TaskKeyID)
 	return snapshot, nil
+}
+
+// WithoutRepositories is a `full` snapshot without its `repositories` copy
+// and task key id, hashed as the one envelope it then sends: what the daemon
+// publishes when the copy would put the request over the size bounds
+// (desk-connect#req:bounded-payload).
+func (snapshot Snapshot) WithoutRepositories() Snapshot {
+	snapshot.RepositoriesEnvelope, snapshot.TaskKeyID = nil, ""
+	snapshot.Hash = desk.SnapshotHash(snapshot.Envelope, nil, "")
+	return snapshot
+}
+
+func marshalEnvelopes(values ...any) ([][]byte, error) {
+	encoded := make([][]byte, len(values))
+	for index, value := range values {
+		body, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("encode desk snapshot: %w", err)
+		}
+		encoded[index] = body
+	}
+	return encoded, nil
 }
 
 // stable is document without what changes on every pass although nothing in

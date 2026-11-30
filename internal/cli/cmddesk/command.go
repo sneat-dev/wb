@@ -152,8 +152,12 @@ func writePush(out io.Writer, result deskrun.PushResult, jsonOut bool) error {
 	if jsonOut {
 		return json.NewEncoder(out).Encode(result)
 	}
-	_, err := fmt.Fprintf(out, "Published to %s\n  detail      %s\n  snapshot    %s\n  heartbeat   %s\n",
+	text := fmt.Sprintf("Published to %s\n  detail      %s\n  snapshot    %s\n  heartbeat   %s\n",
 		result.DeskURL, result.Detail, result.Hash, map[bool]string{true: "sent", false: "failed (the daemon will retry)"}[result.Heartbeat])
+	for _, warning := range result.Warnings {
+		text += "  warning     " + warning + "\n"
+	}
+	_, err := io.WriteString(out, text)
 	return err
 }
 

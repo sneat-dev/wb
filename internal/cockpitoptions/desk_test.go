@@ -55,8 +55,8 @@ func TestTheDaemonPublishesToDeskOnlyWhenConnected(t *testing.T) {
 	if got := deskPublisher(full, "1", random(), logf, newDeskClient); got == nil {
 		t.Fatal("a connected machine at full detail publishes")
 	}
-	if _, err := os.Stat(deskrun.TaskKeyPath(full)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("full detail needs no task key and creates none")
+	if info, err := os.Stat(deskrun.TaskKeyPath(full)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("full detail loads or creates a private task key: %v", err)
 	}
 	repositories := deskConfig(t, "repositories")
 	if got := deskPublisher(repositories, "1", random(), logf, newDeskClient); got == nil {
@@ -70,6 +70,14 @@ func TestTheDaemonPublishesToDeskOnlyWhenConnected(t *testing.T) {
 	}
 	if got := deskPublisher(repositories, "1", random(), logf, newDeskClient); got != nil {
 		t.Fatal("a readable task key is refused")
+	}
+	if err := os.Chmod(deskrun.TaskKeyPath(full), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs = nil
+	if got := deskPublisher(full, "1", random(), logf, newDeskClient); got == nil || len(logs) != 2 ||
+		!strings.Contains(logs[0], "without its repositories copy") {
+		t.Fatalf("an unusable task key at full detail is a warning and the machine still publishes: %v", logs)
 	}
 	refuse := func(string, string) (deskpublish.Client, error) { return nil, errors.New("no client") }
 	if got := deskPublisher(full, "1", random(), logf, refuse); got != nil {
