@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/console"
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
@@ -62,14 +62,15 @@ func productionRetireSavedPorts() retireSavedPorts {
 // NUL-delimited listing. Every pathspec is literal, and replacement objects
 // and grafts are ignored.
 func retireGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
-	// Local replacement objects and grafts must not rewrite ancestry.
-	command.Env = append(console.Env(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null")
-	output, err := command.Output()
+	// Only -C names the directory, as before: a relative dir must not be
+	// applied twice. Local replacement objects and grafts must not rewrite
+	// ancestry.
+	options := runner.RunOptions{Env: append(console.Env(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null")}
+	result, err := runner.New().RunOpts(ctx, "", options, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
 	}
-	return string(output), nil
+	return result.Stdout, nil
 }
 
 // retireSaved retires one checkout whose work is saved on the remote.
