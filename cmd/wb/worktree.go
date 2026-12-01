@@ -70,6 +70,7 @@ func newWorktreeCmd(inv *invocation) *cobra.Command {
 		{newWorktreeListCmd(inv), "inspect"},
 		{newWorktreeGuardCmd(inv), "recover"},
 		{newWorktreeRescueCmd(inv), "recover"},
+		{newWorktreeRepairMissingRegistrationCmd(inv), "recover"},
 		{newWorktreeWorkLogCmd(inv), "recover"},
 		{newWorktreeCheckpointFetchCmd(), "recover"},
 		{newWorktreeOwnCmd(), "recover"},
@@ -237,4 +238,13 @@ func requireOutputFormat(value string, allowed ...string) error {
 
 func worktreeJournalOperations() cmdworktree.JournalOperations {
 	return cmdworktree.JournalOperations{Load: worktrees.LoadWorkLogView, Show: worktrees.LogShow, Init: worktrees.LogInit, Steer: worktrees.LogSteer, Checkpoint: worktrees.LogCheckpoint, Refresh: worktrees.LogRefresh, Integrate: worktrees.LogIntegrate, Handoff: worktrees.LogHandoff, Recover: worktrees.LogRecover, Finalize: worktrees.LogFinalize, Sync: worktrees.LogSync, Archive: worktrees.LogArchive}
+}
+
+func newWorktreeRepairMissingRegistrationCmd(inv *invocation) *cobra.Command {
+	command := cmdworktree.NewRepairMissingRegistration(newCLIRuntime(inv), worktrees.RepairMissingRegistration, func(command *cobra.Command, apply bool) (func(), error) {
+		_, release, err := requireMutationAdmission(command, apply)
+		return release, err
+	})
+	addMutationAdmissionFlags(command)
+	return command
 }
