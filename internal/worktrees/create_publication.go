@@ -87,14 +87,6 @@ func publishCreatePlans(
 		}
 		attempts = append(attempts, createAttempt{plan: plan, operation: physicalOperation, publication: publication})
 		attempt := &attempts[len(attempts)-1]
-		if options.restore != nil {
-			run := func(ctx context.Context, args ...string) (string, error) {
-				return gitCanonical(ctx, plan.canonical, args...)
-			}
-			if err := configureRestoreUpstream(ctx, run, plan.result.Branch, options.restore.upstream); err != nil {
-				return attempts, createPublicationFailure(ctx, home, options, attempts, plan.result.Repository, "configure restored branch", err, ports.recover)
-			}
-		}
 		hooks := workLogPublicationHooks{}
 		if options.afterWorkLogClaim != nil {
 			hooks.afterClaim = func() error { return options.afterWorkLogClaim(plan.result) }
@@ -107,6 +99,14 @@ func publishCreatePlans(
 		plan.result.WorkLogPath = attempt.workLog.ClaimPath
 		if err != nil {
 			return attempts, createPublicationFailure(ctx, home, options, attempts, plan.result.Repository, "record work log", err, ports.recover)
+		}
+		if options.restore != nil {
+			run := func(ctx context.Context, args ...string) (string, error) {
+				return gitCanonical(ctx, plan.canonical, args...)
+			}
+			if err := configureRestoreUpstream(ctx, run, plan.result.Branch, options.restore.upstream); err != nil {
+				return attempts, createPublicationFailure(ctx, home, options, attempts, plan.result.Repository, "configure restored branch", err, ports.recover)
+			}
 		}
 	}
 	return attempts, nil

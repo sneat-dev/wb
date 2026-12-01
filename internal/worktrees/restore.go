@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/runner"
@@ -17,6 +18,7 @@ type RestoreOptions struct {
 	Base         string
 	WorkLog      WorkLogOptions
 	BeforeCreate func(string, []string) error
+	verifyTag    func(context.Context, string, string, string) error
 }
 
 // RestoreResult reports one repository's exact requested commit and outcome.
@@ -46,6 +48,9 @@ func Restore(ctx context.Context, refs []string, options RestoreOptions) ([]Rest
 }
 
 func restoreWith(ctx context.Context, refs []string, options RestoreOptions, run restoreCommand, create func(context.Context, []string, CreateOptions) ([]CreateResult, error)) ([]RestoreResult, error) {
+	if options.verifyTag == nil {
+		options.verifyTag = verifyRestoreTag
+	}
 	pins := make([]restorePin, len(refs))
 	repositories := make([]string, len(refs))
 	seen := make(map[string]bool, len(refs))
@@ -126,6 +131,9 @@ func resolveRestoreRef(ctx context.Context, ref restoreRef, options RestoreOptio
 			return restorePin{}, fmt.Errorf("git ls-remote: %w: %s", err, strings.TrimSpace(observed.Stderr))
 		}
 		pin.sha, err = restoreRemoteCommit(observed.Stdout, name)
+		if err == nil && ref.kind == '@' {
+			err = options.verifyTag(withProjectsRoot(ctx, root), canonical, name, pin.sha)
+		}
 	}
 	if err != nil {
 		return restorePin{}, err
@@ -195,6 +203,49 @@ func restoreRemoteCommit(output, ref string) (string, error) {
 	return direct, nil
 }
 
+// ls-remote peels tags to objects, which can be blobs or trees. Verify the
+// exact object during resolution, without updating remote-tracking refs.
+func verifyRestoreTag(ctx context.Context, canonicalPath, ref, sha string) error {
+	canonical, err := openCanonicalRepository(canonicalPath)
+	if err != nil {
+		return err
+	}
+	defer canonical.close()
+	run := func(ctx context.Context, args ...string) (string, error) {
+		return gitCanonical(ctx, canonical, args...)
+	}
+	if err := fetchRestoreCommit(ctx, run, sha); err != nil {
+		return fmt.Errorf("resolve %s: %w", ref, err)
+	}
+	return nil
+}
+
+// Inspect a possible idempotent retry before requiring a new session or
+// writable task state. Create repeats discovery under its lock if it proceeds.
+func inspectRestoreCheckout(ctx context.Context, ports createWorkflowPorts, policy userStorePolicy, home, canonicalPath, repository string, options CreateOptions) ([]CreateResult, error) {
+	canonical, err := ports.openCanonical(canonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	defer canonical.close()
+	placement, err := ports.userPlacement(ctx, policy, options.ProjectsRoot, canonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	predicted, err := ports.worktreePath(placement, options.Operation, repository)
+	if err != nil {
+		return nil, err
+	}
+	options.restore.path = predicted
+	found, err := locateRestoreCheckout(ctx, canonical, home, options.Operation, repository, predicted)
+	if err != nil || found == "" {
+		return nil, err
+	}
+	options.restore.path = found
+	result := CreateResult{Repository: repository, CanonicalDir: canonicalPath, WorktreeDir: found, Base: options.Base}
+	return checkExistingRestore(ctx, createPlan{canonical: canonical, result: result}, options, ports)
+}
+
 func locateRestoreCheckout(ctx context.Context, canonical *canonicalRepository, home, task, repository, predicted string) (string, error) {
 	if exists, err := directoryExistsNoFollow(predicted); exists || err != nil {
 		return predicted, err
@@ -229,50 +280,135 @@ func checkRestoredCheckout(ctx context.Context, canonical *canonicalRepository, 
 	return []CreateResult{result}, nil
 }
 
-func prepareRestoreCommit(ctx context.Context, run originBranchGit, pin restorePin, branch string, branchExists bool) error {
-	if branchExists {
-		tip, err := run(ctx, "rev-parse", "--verify", "refs/heads/"+branch)
+func checkExistingRestore(ctx context.Context, plan createPlan, options CreateOptions, ports createWorkflowPorts) ([]CreateResult, error) {
+	pin := options.restore
+	results, err := checkRestoredCheckout(ctx, plan.canonical, plan.result, pin.sha)
+	if err != nil {
+		return nil, err
+	}
+	branch := pin.upstream
+	if branch == "" {
+		base, err := fetchOriginBranchToPrivateRef(ctx, plan.result.Repository, options.Base,
+			func(ctx context.Context, args ...string) (string, error) {
+				if args[0] == "fetch" {
+					args = append([]string{"fetch", "--refmap="}, args[1:]...)
+				}
+				return ports.git(ctx, plan.canonical, args...)
+			}, nil)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("verify lifecycle base for tag branch naming: %w", err)
 		}
-		if tip != pin.sha {
-			return fmt.Errorf("local branch %q has commit %s, expected %s", branch, tip, pin.sha)
+		branch, err = ports.deriveBranch(ctx, branchNamingOptions{
+			Task: options.Operation, Canonical: plan.canonical, BaseRevision: base, Base: options.Base,
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
+	exists, err := ports.branchExists(ctx, plan.canonical, branch)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		if err := checkRestoreBranch(ctx, ports, plan.canonical, branch, plan.result.WorktreeDir, pin.sha); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func checkRestoreBranch(ctx context.Context, ports createWorkflowPorts, canonical *canonicalRepository, branch, checkout, sha string) error {
+	occupied, path, err := ports.branchWorktree(ctx, canonical, branch)
+	if err != nil {
+		return err
+	}
+	if occupied && filepath.Clean(path) != filepath.Clean(checkout) {
+		return fmt.Errorf("branch %q is already checked out at %s", branch, path)
+	}
+	tip, err := ports.git(ctx, canonical, "rev-parse", "--verify", "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	if tip != sha {
+		return fmt.Errorf("local branch %q has commit %s, expected %s", branch, tip, sha)
+	}
+	return nil
+}
+
+func prepareRestoreCommit(ctx context.Context, run originBranchGit, pin restorePin) error {
 	if pin.upstream != "" {
 		// Populate the normal remote-tracking ref when available. A PR
 		// head can still be available after deletion of its named branch.
 		_, _ = run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/"+pin.upstream)
 	}
-	object := pin.sha + "^{commit}"
-	if commit, _ := run(ctx, "rev-parse", "--verify", object); commit == pin.sha {
+	return fetchRestoreCommit(ctx, run, pin.sha)
+}
+
+func fetchRestoreCommit(ctx context.Context, run originBranchGit, sha string) error {
+	object := sha + "^{commit}"
+	if commit, _ := run(ctx, "rev-parse", "--verify", object); commit == sha {
 		return nil
 	}
-	if _, err := run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "origin", pin.sha); err != nil {
-		return fmt.Errorf("fetch pinned commit %s: %w", pin.sha, err)
+	if _, err := run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", sha); err != nil {
+		return fmt.Errorf("fetch pinned commit %s: %w", sha, err)
 	}
-	if commit, _ := run(ctx, "rev-parse", "--verify", object); commit != pin.sha {
-		return fmt.Errorf("pinned object %s is not a commit", pin.sha)
+	if commit, _ := run(ctx, "rev-parse", "--verify", object); commit != sha {
+		return fmt.Errorf("pinned object %s is not a commit", sha)
 	}
 	return nil
 }
 
 func configureRestoreUpstream(ctx context.Context, run originBranchGit, branch, upstream string) error {
 	key := "branch." + branch
-	if upstream != "" {
-		if _, err := run(ctx, "config", "--local", "--replace-all", key+".remote", "origin"); err != nil {
-			return err
-		}
-		_, err := run(ctx, "config", "--local", "--replace-all", key+".merge", "refs/heads/"+upstream)
-		return err
-	}
-	keys, err := run(ctx, "config", "--local", "--name-only", "--list")
+	config, err := run(ctx, "config", "--local", "--null", "--list")
 	if err != nil {
 		return err
 	}
-	for _, existing := range strings.Split(keys, "\n") {
-		if existing == key+".merge" {
-			_, err := run(ctx, "branch", "--unset-upstream", "--", branch)
+	var remotes []string
+	hasMerge := false
+	for entry := range strings.SplitSeq(config, "\x00") {
+		name, value, _ := strings.Cut(entry, "\n")
+		switch name {
+		case key + ".remote":
+			remotes = append(remotes, value)
+		case key + ".merge":
+			hasMerge = true
+		}
+	}
+	if upstream == "" {
+		if !hasMerge {
+			return nil
+		}
+		_, err := run(ctx, "config", "--local", "--unset-all", key+".merge")
+		return err
+	}
+	setRemote := len(remotes) != 1 || remotes[0] != "origin"
+	if setRemote {
+		if _, err := run(ctx, "config", "--local", "--replace-all", key+".remote", "origin"); err != nil {
+			return err
+		}
+	}
+	_, err = run(ctx, "config", "--local", "--replace-all", key+".merge", "refs/heads/"+upstream)
+	if err != nil && setRemote {
+		ctx, cancel := rollbackContext(ctx)
+		defer cancel()
+		return errors.Join(err, restorePreviousRemote(ctx, run, key+".remote", remotes))
+	}
+	return err
+}
+
+// Git changes one config key at a time. If setting merge fails, restore the
+// remote key so a reused local branch retains its previous upstream.
+func restorePreviousRemote(ctx context.Context, run originBranchGit, key string, remotes []string) error {
+	if len(remotes) == 0 {
+		_, err := run(ctx, "config", "--local", "--unset-all", key)
+		return err
+	}
+	if _, err := run(ctx, "config", "--local", "--replace-all", key, remotes[0]); err != nil {
+		return err
+	}
+	for _, remote := range remotes[1:] {
+		if _, err := run(ctx, "config", "--local", "--add", key, remote); err != nil {
 			return err
 		}
 	}

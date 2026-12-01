@@ -666,7 +666,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 		return nil, err
 	}
 	ports := normalized.ports.withDefaults()
-	if normalized.SessionRequired {
+	if normalized.SessionRequired && normalized.restore == nil {
 		if _, ok := RegisteredIdentity(); !ok {
 			return nil, fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select explicit manual mode")
 		}
@@ -724,6 +724,15 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 	)
 	if err != nil {
 		return nil, err
+	}
+	if normalized.restore != nil {
+		results, err := inspectRestoreCheckout(ctx, ports, storePolicy, home, canonicalPaths[0], repositories[0], normalized)
+		if err != nil || len(results) != 0 {
+			return results, err
+		}
+		if _, ok := RegisteredIdentity(); !ok {
+			return nil, fmt.Errorf("restoring a new checkout requires a live registered WB session")
+		}
 	}
 	if err := ports.checkWritable(resolution.Root, requirements, normalized.writableProbe); err != nil {
 		return nil, err
@@ -860,7 +869,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 			normalized.restore.path = worktree
 			if exists {
 				defer canonicalHandle.close()
-				return checkRestoredCheckout(ctx, canonicalHandle, plan.result, normalized.restore.sha)
+				return checkExistingRestore(ctx, plan, normalized, ports)
 			}
 		}
 		if exists {
@@ -989,9 +998,15 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 			return nil, fmt.Errorf("branch %q already exists in %s (use --resume or choose --branch)", branch, plan.result.Repository)
 		}
 		if plan.branchExists {
+			if pin := normalized.restore; pin != nil {
+				if err := checkRestoreBranch(ctx, ports, plan.canonical, branch, "", pin.sha); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if occupied, path, branchErr := ports.branchWorktree(ctx, plan.canonical, branch); branchErr != nil {
 				return nil, branchErr
-			} else if occupied && (normalized.restore != nil || !normalized.Resume || !plan.placement.Local || !isTaskBoundLocalStageCheckout(path, normalized.Operation)) {
+			} else if occupied && (!normalized.Resume || !plan.placement.Local || !isTaskBoundLocalStageCheckout(path, normalized.Operation)) {
 				return nil, fmt.Errorf("branch %q is already checked out at %s", branch, path)
 			}
 		}
@@ -1002,7 +1017,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 		run := func(ctx context.Context, args ...string) (string, error) {
 			return ports.git(ctx, plan.canonical, args...)
 		}
-		if err := prepareRestoreCommit(ctx, run, *pin, plan.result.Branch, plan.branchExists); err != nil {
+		if err := prepareRestoreCommit(ctx, run, *pin); err != nil {
 			return nil, err
 		}
 		// Record an ancestor of the restored commit for the existing Work Log

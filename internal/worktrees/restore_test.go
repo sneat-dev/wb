@@ -59,7 +59,13 @@ func TestRestoreResolvesAllRefsBeforeCallingCreateForEachRepository(t *testing.T
 		return []CreateResult{{Repository: repos[0], WorktreeDir: options.restore.path, Action: "restored"}}, nil
 	}
 	results, err := restoreWith(context.Background(), []string{"acme/app:topic", "acme/lib@pin", "acme/web#7"},
-		RestoreOptions{ProjectsRoot: root, Task: "again", Base: "develop", WorkLog: WorkLogOptions{Model: "m"}, BeforeCreate: beforeCreate}, run, create)
+		RestoreOptions{ProjectsRoot: root, Task: "again", Base: "develop", WorkLog: WorkLogOptions{Model: "m"}, BeforeCreate: beforeCreate,
+			verifyTag: func(_ context.Context, canonical, ref, sha string) error {
+				if canonical != filepath.Join(root, "acme", "lib") || ref != "refs/tags/pin" || sha != restoreTestSHA {
+					t.Fatalf("verify tag %s %s %s", canonical, ref, sha)
+				}
+				return nil
+			}}, run, create)
 	wantCalls := []string{
 		"git -C " + filepath.Join(root, "acme/app") + " ls-remote origin refs/heads/topic",
 		"git -C " + filepath.Join(root, "acme/lib") + " ls-remote origin refs/tags/pin refs/tags/pin^{}",
@@ -142,12 +148,10 @@ func TestRestoreFetchesAndVerifiesOnlyThePinnedCommit(t *testing.T) {
 		err error
 	}
 	for _, tc := range []struct {
-		name         string
-		responses    []response
-		branchExists bool
-		want         string
+		name      string
+		responses []response
+		want      string
 	}{
-		{name: "local tip unreadable", branchExists: true, responses: []response{{err: fault}}, want: "remote failure"},
 		{name: "pinned object unavailable", responses: []response{{err: fault}, {err: fault}}, want: "fetch pinned commit"},
 		{name: "pinned object is a tag", responses: []response{{err: fault}, {}, {out: restoreOtherSHA}}, want: "is not a commit"},
 		{name: "pinned commit fetched", responses: []response{{err: fault}, {}, {out: restoreTestSHA}}},
@@ -163,44 +167,64 @@ func TestRestoreFetchesAndVerifiesOnlyThePinnedCommit(t *testing.T) {
 				calls = append(calls, args)
 				return response.out, response.err
 			}
-			err := prepareRestoreCommit(context.Background(), run, restorePin{sha: restoreTestSHA}, "task", tc.branchExists)
+			err := fetchRestoreCommit(context.Background(), run, restoreTestSHA)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("prepare = %v, want %q", err, tc.want)
 			}
-			if len(calls) != len(tc.responses) || len(calls) > 1 && !reflect.DeepEqual(calls[1], []string{"fetch", "--no-tags", "--no-write-fetch-head", "origin", restoreTestSHA}) {
+			if len(calls) != len(tc.responses) || len(calls) > 1 && !reflect.DeepEqual(calls[1], []string{"fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", restoreTestSHA}) {
 				t.Fatalf("unexpected Git calls: %v", calls)
 			}
 		})
 	}
 }
 
-func TestRestoreConfiguresUpstreamAndPropagatesGitErrors(t *testing.T) {
+func TestRestoreConfiguresUpstreamAndPreservesItOnFailure(t *testing.T) {
 	t.Parallel()
 	fault := errors.New("config locked")
+	list := []string{"config", "--local", "--null", "--list"}
+	remote := []string{"config", "--local", "--replace-all", "branch.task.remote", "origin"}
+	merge := []string{"config", "--local", "--replace-all", "branch.task.merge", "refs/heads/topic"}
+	unsetRemote := []string{"config", "--local", "--unset-all", "branch.task.remote"}
+	unsetMerge := []string{"config", "--local", "--unset-all", "branch.task.merge"}
+	restoreRemote := []string{"config", "--local", "--replace-all", "branch.task.remote", "other"}
+	restoreSecondRemote := []string{"config", "--local", "--add", "branch.task.remote", "alternative"}
 	for _, tc := range []struct {
-		name, upstream string
-		failAt         int
-		want           [][]string
+		name, upstream, config string
+		failAt, failAgain      int
+		want                   [][]string
 	}{
-		{"branch", "topic", 0, [][]string{{"config", "--local", "--replace-all", "branch.task.remote", "origin"}, {"config", "--local", "--replace-all", "branch.task.merge", "refs/heads/topic"}}},
-		{"cannot set remote", "topic", 1, [][]string{{"config", "--local", "--replace-all", "branch.task.remote", "origin"}}},
-		{"tag clears tracking", "", 0, [][]string{{"config", "--local", "--name-only", "--list"}, {"branch", "--unset-upstream", "--", "task"}}},
-		{"cannot read tag branch config", "", 1, [][]string{{"config", "--local", "--name-only", "--list"}}},
+		{"branch", "topic", "", 0, 0, [][]string{list, remote, merge}},
+		{"cannot set remote", "topic", "", 2, 0, [][]string{list, remote}},
+		{"already uses origin", "topic", "branch.task.remote\norigin\x00", 2, 0, [][]string{list, merge}},
+		{"cannot read config", "", "", 1, 0, [][]string{list}},
+		{"tag clears tracking", "", "branch.task.merge\nrefs/heads/topic\x00", 0, 0, [][]string{list, unsetMerge}},
+		{"tag without prior tracking", "", "branch.main.merge\nrefs/heads/main\x00", 0, 0, [][]string{list}},
+		{"merge failure clears new remote", "topic", "", 3, 0, [][]string{list, remote, merge, unsetRemote}},
+		{"merge failure restores prior remote", "topic", "branch.task.remote\nother\x00branch.task.remote\nalternative\x00", 3, 0, [][]string{list, remote, merge, restoreRemote, restoreSecondRemote}},
+		{"first recovery write fails", "topic", "branch.task.remote\nother\x00", 3, 4, [][]string{list, remote, merge, restoreRemote}},
+		{"next recovery write fails", "topic", "branch.task.remote\nother\x00branch.task.remote\nalternative\x00", 3, 5, [][]string{list, remote, merge, restoreRemote, restoreSecondRemote}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var calls [][]string
 			err := configureRestoreUpstream(context.Background(), func(_ context.Context, args ...string) (string, error) {
 				calls = append(calls, args)
-				if len(calls) == tc.failAt {
+				if len(calls) == tc.failAt || len(calls) == tc.failAgain {
 					return "", fault
 				}
-				return "branch.main.merge\nbranch.task.merge", nil
+				return tc.config, nil
 			}, "task", tc.upstream)
 			if !reflect.DeepEqual(calls, tc.want) || errors.Is(err, fault) != (tc.failAt != 0) {
 				t.Fatalf("configure = %v, calls %v", err, calls)
 			}
 		})
+	}
+}
+
+func TestRestoreTagVerificationRequiresACanonicalClone(t *testing.T) {
+	t.Parallel()
+	if err := verifyRestoreTag(context.Background(), t.TempDir(), "refs/tags/pin", restoreTestSHA); err == nil {
+		t.Fatal("tag verification accepted a directory without a canonical clone")
 	}
 }
 
@@ -248,5 +272,53 @@ func TestRestoreRejectsAnExistingBranchThatMovesDuringPublication(t *testing.T) 
 	}
 	if *request.publication != nil {
 		t.Fatal("moved branch received a publication receipt")
+	}
+}
+
+func TestRestorePreservesBranchInspectionErrors(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("cannot inspect local branch")
+	for _, phase := range []string{"registry", "tip"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			ports := createWorkflowPorts{
+				branchWorktree: func(context.Context, *canonicalRepository, string) (bool, string, error) {
+					if phase == "registry" {
+						return false, "", fault
+					}
+					return false, "", nil
+				},
+				git: func(context.Context, *canonicalRepository, ...string) (string, error) { return "", fault },
+			}
+			if err := checkRestoreBranch(context.Background(), ports, nil, "topic", "", restoreTestSHA); !errors.Is(err, fault) {
+				t.Fatalf("check branch = %v", err)
+			}
+		})
+	}
+}
+
+func TestRestorePreservesInspectionPreflightErrors(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("cannot locate restore path")
+	for _, phase := range []string{"canonical clone", "store placement", "destination path"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			options := fakeCreateOptions(t)
+			ports := options.ports
+			switch phase {
+			case "canonical clone":
+				ports.openCanonical = func(string) (*canonicalRepository, error) { return nil, fault }
+			case "store placement":
+				ports.userPlacement = func(context.Context, userStorePolicy, string, string) (WorktreePlacement, error) {
+					return WorktreePlacement{}, fault
+				}
+			case "destination path":
+				ports.worktreePath = func(WorktreePlacement, string, string) (string, error) { return "", fault }
+			}
+			got, err := inspectRestoreCheckout(context.Background(), ports, userStorePolicy{}, options.ProjectsRoot, options.ProjectsRoot, "acme/app", options)
+			if got != nil || !errors.Is(err, fault) {
+				t.Fatalf("inspect restore = %+v, %v", got, err)
+			}
+		})
 	}
 }

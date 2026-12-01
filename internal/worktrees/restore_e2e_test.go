@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/pathguard"
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/session"
 )
@@ -342,7 +343,7 @@ func TestE2ERestoreResolvesPRHeadAndRefusesUnresolvedOrDuplicateRepos(t *testing
 //nolint:paralleltest // Each Git case registers process-wide session identity.
 func TestE2ERestoreReportsCreationFailuresWithoutLeavingACheckout(t *testing.T) {
 	injected := errors.New("injected creation failure")
-	for _, scenario := range []string{"unrelated history", "missing prompt", "hook refresh", "Work Log reservation", "upstream config"} {
+	for _, scenario := range []string{"unrelated history", "missing prompt", "hook refresh", "Work Log reservation", "upstream config", "pinned object unavailable"} {
 		t.Run(scenario, func(t *testing.T) { //nolint:paralleltest // Git fixtures and registered sessions configure the process.
 			f := newGitFixture(t)
 			restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
@@ -376,6 +377,14 @@ func TestE2ERestoreReportsCreationFailuresWithoutLeavingACheckout(t *testing.T) 
 					if scenario == "Work Log reservation" {
 						o.ports.reserveLog = func(string, string, WorkLogOptions) error { return injected }
 					}
+					if scenario == "pinned object unavailable" {
+						o.ports.git = func(ctx context.Context, canonical *canonicalRepository, args ...string) (string, error) {
+							if args[len(args)-1] == sha || args[len(args)-1] == sha+"^{commit}" {
+								return "", injected
+							}
+							return gitCanonical(ctx, canonical, args...)
+						}
+					}
 					return Create(ctx, repos, o)
 				})
 			if err != nil || len(results) != 1 || results[0].Action != "refused" || results[0].Err == nil ||
@@ -389,5 +398,215 @@ func TestE2ERestoreReportsCreationFailuresWithoutLeavingACheckout(t *testing.T) 
 				t.Fatalf("refused local branch remains: %s", branch)
 			}
 		})
+	}
+}
+
+//nolint:paralleltest // These Git cases set the fixture's process-wide paths and identity.
+func TestE2ERestoreChecksRequestedBranchBeforeAlready(t *testing.T) {
+	for _, refKind := range []string{"branch", "tag"} {
+		t.Run(refKind, func(t *testing.T) { //nolint:paralleltest // Each case configures a real Git fixture.
+			f := newGitFixture(t)
+			restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+			options := restoreTestOptions(t, f)
+			checkout, sha := createSavedRestoreSource(t, f, "acme/app", options.Task, "detour")
+			branch, ref := "topic", "acme/app:topic"
+			gitTest(t, checkout.WorktreeDir, "push", "origin", "HEAD:refs/heads/topic")
+			other := filepath.Join(f.projectsRoot, "other")
+			reason := "local branch"
+			if refKind == "tag" {
+				branch, ref = options.Task, "acme/app@pin"
+				gitTest(t, checkout.WorktreeDir, "tag", "pin", sha)
+				gitTest(t, checkout.WorktreeDir, "push", "origin", "refs/tags/pin")
+				gitTest(t, f.canonical, "worktree", "add", "-b", branch, other, sha)
+				reason = other
+			} else {
+				advanced := gitTestOutput(t, checkout.WorktreeDir, "commit-tree", sha+"^{tree}", "-p", sha, "-m", "unpublished")
+				gitTest(t, f.canonical, "branch", branch, advanced)
+			}
+			before := gitTestOutput(t, f.canonical, "rev-parse", branch)
+			originalLog := snapshotRestoreLog(t, f, checkout.WorktreeDir)
+			result, err := Restore(context.Background(), []string{ref}, options)
+			if err != nil || len(result) != 1 || result[0].Action != "refused" || result[0].Err == nil ||
+				!strings.Contains(result[0].Err.Error(), reason) || result[0].SHA != sha {
+				t.Fatalf("restore = %+v, %v", result, err)
+			}
+			if gitTestOutput(t, f.canonical, "rev-parse", branch) != before ||
+				!reflect.DeepEqual(originalLog, snapshotRestoreLog(t, f, checkout.WorktreeDir)) {
+				t.Fatal("restore changed a conflicting branch or the task's Work Log")
+			}
+		})
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-wide paths and session identity.
+func TestE2ERestoreRejectsNonCommitTagsBeforeAnyCreation(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	gitTest(t, f.canonical, "push", "origin", "HEAD:refs/heads/topic")
+	b := filepath.Join(f.projectsRoot, "acme", "lib")
+	gitTest(t, f.projectsRoot, "clone", f.remote, b)
+	seedFreshFixtureGitConfig(t, b, false)
+	blob := gitTestOutput(t, b, "rev-parse", "HEAD:README.md")
+	tree := gitTestOutput(t, b, "rev-parse", "HEAD^{tree}")
+	gitTest(t, b, "tag", "-a", "-m", "blob", "blob-pin", blob)
+	gitTest(t, b, "tag", "tree-pin", tree)
+	gitTest(t, b, "push", "origin", "refs/tags/blob-pin", "refs/tags/tree-pin")
+	results, err := Restore(context.Background(), []string{"acme/app:topic", "acme/lib@blob-pin"}, options)
+	if results != nil || err == nil || !strings.Contains(err.Error(), "acme/lib@blob-pin") || !strings.Contains(err.Error(), "is not a commit") {
+		t.Fatalf("blob tag restore = %+v, %v", results, err)
+	}
+	results, err = Restore(context.Background(), []string{"acme/app@tree-pin", "acme/lib@blob-pin"}, options)
+	if results != nil || err == nil || !strings.Contains(err.Error(), "acme/app@tree-pin") || !strings.Contains(err.Error(), "acme/lib@blob-pin") {
+		t.Fatalf("invalid tags restore = %+v, %v", results, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.canonical, ".worktrees", options.Task)); !os.IsNotExist(err) {
+		t.Fatalf("checkout was created before tag validation: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture installs and then clears process-wide session identity.
+func TestE2ERestoreRequiresRegistrationAndWritableStoreOnlyForNewCheckouts(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	checkout, sha := createSavedRestoreSource(t, f, "acme/app", options.Task, "topic")
+	SetSessionResolver(nil)
+	refs := []string{"acme/app:topic"}
+	results, err := restoreWith(context.Background(), refs, options, runner.New().Run,
+		func(ctx context.Context, repositories []string, options CreateOptions) ([]CreateResult, error) {
+			options.ports.checkWritable = func(string, []pathguard.Requirement, pathguard.Probe) error {
+				t.Fatal("existing checkout required write access")
+				return nil
+			}
+			return Create(ctx, repositories, options)
+		})
+	if err != nil || len(results) != 1 || results[0].Action != "already" || results[0].SHA != sha ||
+		results[0].WorktreeDir != checkout.WorktreeDir {
+		t.Fatalf("unregistered restore = %+v, %v", results, err)
+	}
+	options.Task = "another-task"
+	results, err = Restore(context.Background(), refs, options)
+	if err != nil || len(results) != 1 || results[0].Err == nil || !strings.Contains(results[0].Err.Error(), "requires a live registered") {
+		t.Fatalf("new restore from unregistered caller = %+v, %v", results, err)
+	}
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	denied := errors.New("store is read-only")
+	results, err = restoreWith(context.Background(), refs, options, runner.New().Run,
+		func(ctx context.Context, repositories []string, options CreateOptions) ([]CreateResult, error) {
+			options.ports.checkWritable = func(string, []pathguard.Requirement, pathguard.Probe) error {
+				return denied
+			}
+			return Create(ctx, repositories, options)
+		})
+	if err != nil || len(results) != 1 || !errors.Is(results[0].Err, denied) {
+		t.Fatalf("restore with read-only destination = %+v, %v", results, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "worktrees", options.Task)); !os.IsNotExist(err) {
+		t.Fatalf("refused restore prepared a task directory: %v", err)
+	}
+}
+
+//nolint:paralleltest // The Git fixture sets environment and custody for the current process.
+func TestE2ERestoreFailedPublicationPreservesExistingBranchUpstream(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	gitTest(t, f.canonical, "push", "origin", "HEAD:refs/heads/topic")
+	gitTest(t, f.canonical, "remote", "add", "alternate", f.remote)
+	gitTest(t, f.canonical, "fetch", "alternate", "main")
+	gitTest(t, f.canonical, "branch", "--track", "topic", "alternate/main")
+	injected := errors.New("injected publication failure")
+	for _, failClaim := range []bool{true, false} {
+		ctx := context.WithValue(context.Background(), canonicalGitInterceptorKey{}, canonicalGitInterceptor(
+			func(_ context.Context, args []string, next func() ([]byte, error)) ([]byte, error) {
+				if !failClaim && reflect.DeepEqual(args, []string{"config", "--local", "--replace-all", "branch.topic.merge", "refs/heads/topic"}) {
+					return nil, injected
+				}
+				return next()
+			}))
+		results, err := restoreWith(ctx, []string{"acme/app:topic"}, options, runner.New().Run,
+			func(ctx context.Context, repositories []string, options CreateOptions) ([]CreateResult, error) {
+				if failClaim {
+					options.afterWorkLogClaim = func(CreateResult) error { return injected }
+				}
+				return Create(ctx, repositories, options)
+			})
+		if err != nil || len(results) != 1 || results[0].Action != "refused" || !errors.Is(results[0].Err, injected) {
+			t.Fatalf("restore = %+v, %v", results, err)
+		}
+		if upstream := gitTestOutput(t, f.canonical, "rev-parse", "--abbrev-ref", "topic@{upstream}"); upstream != "alternate/main" {
+			t.Fatalf("refused restore changed pre-existing upstream to %q", upstream)
+		}
+		if _, err := os.Stat(results[0].WorktreeDir); !os.IsNotExist(err) {
+			t.Fatalf("refused checkout remains: %v", err)
+		}
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-wide paths and session identity.
+func TestE2ERestoreReportsTagBranchNamingAndInspectionFailures(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	checkout, sha := createSavedRestoreSource(t, f, "acme/app", options.Task, "detour")
+	gitTest(t, checkout.WorktreeDir, "tag", "pin", sha)
+	gitTest(t, checkout.WorktreeDir, "push", "origin", "refs/tags/pin")
+	fault := errors.New("injected tag branch inspection failure")
+	for _, scenario := range []string{"base fetch", "branch policy", "branch lookup"} {
+		results, err := restoreWith(context.Background(), []string{"acme/app@pin"}, options, runner.New().Run,
+			func(ctx context.Context, repositories []string, options CreateOptions) ([]CreateResult, error) {
+				switch scenario {
+				case "base fetch":
+					options.ports.git = func(ctx context.Context, canonical *canonicalRepository, args ...string) (string, error) {
+						if args[0] == "fetch" {
+							return "", fault
+						}
+						return gitCanonical(ctx, canonical, args...)
+					}
+				case "branch policy":
+					options.ports.deriveBranch = func(context.Context, branchNamingOptions) (string, error) {
+						return "", fault
+					}
+				case "branch lookup":
+					options.ports.branchExists = func(context.Context, *canonicalRepository, string) (bool, error) {
+						return false, fault
+					}
+				}
+				return Create(ctx, repositories, options)
+			})
+		if err != nil || len(results) != 1 || results[0].Action != "refused" || !errors.Is(results[0].Err, fault) {
+			t.Fatalf("%s restore = %+v, %v", scenario, results, err)
+		}
+	}
+}
+
+//nolint:paralleltest // The Git fixture configures process-wide paths and session identity.
+func TestE2ERestoreRechecksCheckoutAfterWritePreflight(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	sha := gitTestOutput(t, f.canonical, "rev-parse", "HEAD")
+	gitTest(t, f.canonical, "push", "origin", sha+":refs/heads/topic")
+	var concurrent []CreateResult
+	results, err := restoreWith(context.Background(), []string{"acme/app:topic"}, options, runner.New().Run,
+		func(ctx context.Context, repos []string, options CreateOptions) ([]CreateResult, error) {
+			options.ports.checkWritable = func(string, []pathguard.Requirement, pathguard.Probe) error {
+				var err error
+				concurrent, err = Create(ctx, repos, CreateOptions{
+					ProjectsRoot: f.projectsRoot, Operation: options.Operation, Branch: "topic",
+					WorkLog: WorkLogOptions{Model: "concurrent-model"},
+				})
+				return err
+			}
+			return Create(ctx, repos, options)
+		})
+	if err != nil || len(concurrent) != 1 || len(results) != 1 || results[0].Action != "already" ||
+		results[0].WorktreeDir != concurrent[0].WorktreeDir || results[0].SHA != sha {
+		t.Fatalf("restore = %+v, %v; concurrent create = %+v", results, err, concurrent)
+	}
+	claim, _, _, err := activeWorkLogClaim(f.home, results[0].WorktreeDir)
+	if err != nil || claim.Model != "concurrent-model" {
+		t.Fatalf("restore changed concurrent Work Log: %+v, %v", claim, err)
 	}
 }
