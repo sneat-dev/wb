@@ -117,6 +117,10 @@ target actually judged, name the compared ref and SHA in every refusal and the
 proving target in every plan, and retire stacked tasks before the tasks they
 are stacked on within one run.
 
+## Deferred AC Coverage
+
+- worktree-lifecycle#ac:multi-repository-restore-round-trip — added to the Feature on 2026-12-01 for `wb worktree restore`; delivered outside this Plan's task list by [#1026](https://github.com/sneat-dev/wb/issues/1026), not as a new task tracked here.
+
 ## Open Questions
 
 None at this time.

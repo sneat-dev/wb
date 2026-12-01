@@ -145,6 +145,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `worktree marker`, `worktree rescue` | yes | yes | rejected | yes |
 | `worktree abort` | yes | yes | rejected | yes |
 | `create` (root alias), `worktree create`, `guard`, `log`, `info` | yes | rejected | rejected | yes |
+| `worktree restore` | yes | rejected | rejected | yes |
 | `worktree end` | yes | rejected | rejected | yes |
 | `worktree merge acknowledge-unpublished-conflict` | yes | rejected | rejected | yes |
 | `land` (root alias), `worktree land` | yes | rejected | rejected | yes |

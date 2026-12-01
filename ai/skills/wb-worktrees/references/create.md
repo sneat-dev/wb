@@ -270,3 +270,21 @@ claims append-only. If rollback cannot be proven, inspect the reported exact
 path/backlog with `wb worktree list` and `wb worktree retire`; never guess or
 delete it with raw Git. Prompt and identifier errors are rejected before
 mutation.
+
+## Restore retired worktrees
+
+Use the task name and one saved remote ref per repository. Use
+`owner/repo:branch`, `owner/repo@tag`, or `owner/repo#PR` for a pull request
+whose head belongs to its base repository. Register the invoking session
+before restoring. Supply the model and original prompt for the new Work Logs.
+
+```sh
+wb worktree restore fix-login acme/app:fix-login acme/lib@retired/2026-12-01-fix-login-0123456789ab \
+  --model unknown --original-prompt-file /private/path/to/request
+```
+
+All refs must resolve before any checkout is created. If a repository is refused
+after resolution, correct that repository's error and rerun the same command.
+A clean checkout already at the requested commit keeps its existing Work Log
+and owner. Use `--base` to set the recorded lifecycle base when it differs
+from `main`.

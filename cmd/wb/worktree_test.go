@@ -1560,3 +1560,21 @@ func TestWorktreeCreateRefusesEmptyStdinPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeRestoreAcceptsProjectsRootAndReportsUnresolvedRefs(t *testing.T) {
+	t.Parallel()
+	for _, verb := range []string{"restore", "list"} {
+		var out, stderr bytes.Buffer
+		args := []string{"--projects-root", t.TempDir(), "worktree", verb}
+		if verb == "restore" {
+			args = append(args, "task", "malformed")
+		}
+		code := run(args, &out, &stderr)
+		if verb == "restore" && (code != exitFindings || out.Len() != 0 || !strings.Contains(stderr.String(), "expected owner/repo")) {
+			t.Fatalf("restore = %d, stdout=%q, stderr=%q", code, out.String(), stderr.String())
+		}
+		if verb == "list" && code != exitOK {
+			t.Fatalf("list = %d, stdout=%q, stderr=%q", code, out.String(), stderr.String())
+		}
+	}
+}
