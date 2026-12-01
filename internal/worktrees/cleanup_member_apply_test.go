@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
 
@@ -88,7 +89,8 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				refreshed.RemoteHeadSHA = ""
 			}
 			run := &cleanupRun{
-				ctx: context.Background(),
+				ctx:        context.Background(),
+				resolution: wbhome.Resolution{Write: wbhome.Layout{Home: "/home"}},
 				normalized: CleanupOptions{
 					DeleteRemote:                        tc.fault != "no remote success",
 					beforeCleanupWorktreeRemoval:        func(string) {},
@@ -109,7 +111,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				},
 				outcome: CleanupOutcome{Results: []CleanupResult{{ListResult: refreshed}}},
 			}
-			var stages []string
+			var stages, order []string
 			var gitCalls int
 			var validates, recovered int
 			fenceHeld, fenceReleased := false, false
@@ -210,6 +212,9 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				},
 				WorktreeGit: func(_ context.Context, _ *canonicalRepository, _ *cleanupWorktreeHandle, _ string, args ...string) error {
 					gitCalls++
+					if args[0] == "worktree" {
+						order = append(order, "remove")
+					}
 					if args[0] == "push" && tc.fault == "remote push" {
 						return denied
 					}
@@ -255,6 +260,15 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 					}
 					return nil
 				},
+				SnapshotRemover: func(home string) func(context.Context, string) func() {
+					if home != "/home" {
+						t.Errorf("snapshot remover home = %q", home)
+					}
+					return func(_ context.Context, path string) func() {
+						order = append(order, "resolve "+path)
+						return func() { order = append(order, "delete") }
+					}
+				},
 			}
 			pending := 0
 			err := run.applyCleanupMemberWithPorts(&cleanupTaskHandle{}, 0, nil, false, &pending, ports)
@@ -270,6 +284,13 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("apply err=%v, want %q; stages=%q", err, tc.want, stages)
+			}
+			got := strings.Join(order, ",")
+			if strings.Contains(got, "remove") && !strings.HasPrefix(got, "resolve /worktree,remove") {
+				t.Fatalf("snapshot identity not resolved before the removal: %q", got)
+			}
+			if deleted := strings.HasSuffix(got, "delete"); deleted != run.outcome.Results[0].WorktreeGone {
+				t.Fatalf("snapshot deleted=%t but worktree gone=%t: %q", deleted, run.outcome.Results[0].WorktreeGone, got)
 			}
 			if len(stages) == 0 && gitCalls != 0 {
 				t.Fatalf("Git ran before sealed backlog: %d calls", gitCalls)
