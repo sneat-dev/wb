@@ -120,7 +120,7 @@ func TestListWithFilterSkipsUnselectedCanonicalRegistryGit(t *testing.T) {
 	selected := filepath.Join(projects, "acme", "selected")
 	unrelated := filepath.Join(projects, "other", "repository")
 	for _, canonical := range []string{selected, unrelated} {
-		if err := os.MkdirAll(filepath.Join(canonical, ".git"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(canonical, ".git", "worktrees", "registered"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(filepath.Join(canonical, ".worktrees"), 0o755); err != nil {
@@ -138,6 +138,8 @@ func TestListWithFilterSkipsUnselectedCanonicalRegistryGit(t *testing.T) {
 	t.Setenv("PATH", gitDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(listFilterGitHelperEnv, "1")
 	t.Setenv(listFilterGitHelperLogEnv, logPath)
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
 	t.Setenv(wbhome.EnvOverride, projects)
 	t.Setenv(wbhome.EnvMigrationCompat, "")
 

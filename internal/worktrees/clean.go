@@ -2,9 +2,11 @@ package worktrees
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/discover"
+	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/repofilter"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreebranches"
@@ -97,6 +100,9 @@ type CleanSelection struct {
 // CleanOutcome is one whole pass and its receipt.
 type CleanOutcome struct {
 	SchemaVersion int            `json:"schema_version"`
+	ReportPath    string         `json:"report_path,omitempty"`
+	ElapsedMS     int64          `json:"elapsed_ms"`
+	Interrupted   bool           `json:"interrupted,omitempty"`
 	Apply         bool           `json:"apply"`
 	Selection     CleanSelection `json:"selection"`
 	// Worktrees is absent for --scope remote, which touches no checkout.
@@ -107,6 +113,9 @@ type CleanOutcome struct {
 	Branches           []BranchCleanupResult `json:"branches"`
 	BranchDiagnostics  []string              `json:"branch_diagnostics,omitempty"`
 	BranchReports      []string              `json:"branch_reports,omitempty"`
+	BranchStarted      int                   `json:"branch_started"`
+	BranchCompleted    int                   `json:"branch_completed"`
+	BranchNotStarted   int                   `json:"branch_not_started"`
 	Unmanaged          []OrphanWorktree      `json:"unmanaged,omitempty"`
 	UnmanagedUnscanned []string              `json:"unmanaged_unscanned,omitempty"`
 	Totals             map[string]int        `json:"totals"`
@@ -158,13 +167,15 @@ func cleanWithPorts(ctx context.Context, options CleanOptions, ports cleanPorts)
 	}
 	if options.Scope != CleanScopeRemote {
 		worktreeOutcome, err := ports.gc(ctx, cleanGCOptions(options, selected))
+		outcome.Worktrees = &worktreeOutcome
 		if err != nil {
+			summarizeClean(&outcome)
 			return outcome, err
 		}
-		outcome.Worktrees = &worktreeOutcome
 	}
 	if len(options.Tasks) == 0 && options.Only != CleanClassUnmanaged {
 		if err := cleanBranches(ctx, ports.branches, options, repositories, &outcome); err != nil {
+			summarizeClean(&outcome)
 			return outcome, err
 		}
 	}
@@ -361,6 +372,7 @@ func cleanGCOptions(options CleanOptions, selected cleanRepositorySet) GCOptions
 // cleanBranches runs Branch Hygiene once per selected repository, up to
 // Workers at a time: each repository's fetch and ref deletions are its own.
 func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error), options CleanOptions, repositories []string, outcome *CleanOutcome) error {
+	started := time.Now()
 	scope := worktreebranches.BranchScopeLocal
 	switch options.Scope {
 	case CleanScopeRemote:
@@ -389,6 +401,25 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 	if options.Repository != "" && options.Branch != "" {
 		supersededBy = options.SupersededBy
 	}
+	if options.BranchProgress != nil {
+		options.BranchProgress = &cleanProgressWriter{writer: options.BranchProgress}
+	}
+	var progressMu sync.Mutex
+	completed, startedCount := 0, 0
+	progress := func(event, repository, report string) {
+		progressMu.Lock()
+		defer progressMu.Unlock()
+		switch event {
+		case "started":
+			startedCount++
+		case "completed":
+			completed++
+		}
+		if options.BranchProgress != nil {
+			_, _ = fmt.Fprintf(options.BranchProgress, "clean branches: %s %s selected=%d started=%d completed=%d elapsed=%s report=%s\n", event, repository, len(repositories), startedCount, completed, time.Since(started).Round(time.Millisecond), report)
+		}
+	}
+	progress("selected", "", reportRoot)
 	outcomes := make([]BranchCleanupOutcome, len(repositories))
 	errs := make([]error, len(repositories))
 	jobs := make(chan int)
@@ -397,7 +428,7 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			for index := range jobs {
+			consumeCleanBranchJobs(ctx, jobs, func(index int) {
 				branchOptions := BranchCleanupOptions{
 					ProjectsRoot: options.ProjectsRoot, Base: options.Base, Scope: scope, Apply: options.Apply,
 					// Filter narrows the in-use inventory walk to this repository;
@@ -408,20 +439,30 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 				if reportRoot != "" {
 					branchOptions.ReportDir = filepath.Join(reportRoot, strings.ReplaceAll(repositories[index], "/", "-"))
 				}
+				progress("started", repositories[index], branchOptions.ReportDir)
 				outcomes[index], errs[index] = run(ctx, branchOptions)
-			}
+				progress("completed", repositories[index], outcomes[index].ReportPath)
+			})
 		}()
 	}
+schedule:
 	for index := range repositories {
-		jobs <- index
+		select {
+		case <-ctx.Done():
+			break schedule
+		case jobs <- index:
+		}
 	}
 	close(jobs)
 	group.Wait()
 	for index, branchOutcome := range outcomes {
 		if errs[index] != nil {
 			outcome.BranchDiagnostics = append(outcome.BranchDiagnostics, fmt.Sprintf("%s: %v", repositories[index], errs[index]))
-			outcome.Totals["branch_sweep_failures"]++
-			continue
+			if errors.Is(errs[index], context.Canceled) || errors.Is(errs[index], context.DeadlineExceeded) {
+				outcome.Totals["branch_sweep_interrupted"]++
+			} else {
+				outcome.Totals["branch_sweep_failures"]++
+			}
 		}
 		for _, result := range branchOutcome.Results {
 			if result.Disposition == BranchInUse || result.Disposition == BranchProtected {
@@ -436,7 +477,27 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 			outcome.BranchReports = append(outcome.BranchReports, branchOutcome.ReportPath)
 		}
 	}
-	return nil
+	outcome.BranchStarted, outcome.BranchCompleted, outcome.BranchNotStarted = startedCount, completed, len(repositories)-startedCount
+	outcome.ElapsedMS = time.Since(started).Milliseconds()
+	outcome.Interrupted = ctx.Err() != nil
+	if outcome.Interrupted {
+		progress("interrupted", "", reportRoot)
+	}
+	if reportRoot != "" && options.Scope == CleanScopeRemote {
+		outcome.ReportPath = filepath.Join(reportRoot, "clean.json")
+		// Summarize a copy: the caller folds totals once after all engines.
+		report := *outcome
+		report.Totals = make(map[string]int, len(outcome.Totals))
+		for key, value := range outcome.Totals {
+			report.Totals[key] = value
+		}
+		summarizeClean(&report)
+		if err := writeCleanRunReport(outcome.ReportPath, report); err != nil {
+			return errors.Join(ctx.Err(), fmt.Errorf("persist clean run summary: %w", err))
+		}
+	}
+
+	return ctx.Err()
 }
 
 // cleanUnmanaged reports linked worktrees the inventory did not classify.
@@ -489,9 +550,14 @@ func summarizeClean(outcome *CleanOutcome) {
 	}
 	for _, branch := range outcome.Branches {
 		outcome.Totals["branch_"+branch.Disposition]++
+		if branch.Outcome != "" {
+			outcome.Totals["branch_outcome_"+branch.Outcome]++
+		}
 		switch {
 		case branch.Applied:
 			outcome.Totals["retired"]++
+		case branch.Outcome == "pending" || branch.Outcome == "attempting" || branch.Outcome == "uncertain":
+			outcome.Totals["incomplete"]++
 		case branch.Eligible && !outcome.Apply:
 			outcome.Totals["eligible"]++
 		default:
@@ -538,5 +604,55 @@ func resolveRetireNameWith(ctx context.Context, list func(context.Context, ListO
 		return tasks[0], nil
 	default:
 		return "", fmt.Errorf("branch %q is checked out by tasks %s; name the task", name, strings.Join(tasks, ", "))
+	}
+}
+
+// writeCleanRunReport uses the same durable activation and ancestor guards as
+// branch reports; it contains paths to the independently durable candidate logs.
+func writeCleanRunReport(path string, outcome CleanOutcome) error {
+	return writeCleanRunReportWithSync(path, outcome, syncDirectoryAndAncestors)
+}
+
+func writeCleanRunReportWithSync(path string, outcome CleanOutcome, syncAncestors func(string) error) error {
+	dir := filepath.Dir(path)
+	if err := rejectSymlinkAncestors(dir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := syncAncestors(dir); err != nil {
+		return err
+	}
+	content, err := json.MarshalIndent(outcome, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeDurableFileInjected(path+".tmp", append(content, '\n'), 0o644, nil); err != nil {
+		return err
+	}
+	if err := filewrite.Rename(path+".tmp", path, nil); err != nil {
+		return err
+	}
+	return syncDirectory(dir)
+}
+
+type cleanProgressWriter struct {
+	mu     sync.Mutex
+	writer io.Writer
+}
+
+func (writer *cleanProgressWriter) Write(content []byte) (int, error) {
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	return writer.writer.Write(content)
+}
+
+func consumeCleanBranchJobs(ctx context.Context, jobs <-chan int, run func(int)) {
+	for index := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		run(index)
 	}
 }

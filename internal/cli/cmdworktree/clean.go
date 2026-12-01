@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/cli/shared"
@@ -132,19 +135,22 @@ wb clean --org datatug --format json`,
 			flags := runtime.Flags()
 			progress := deps.Progress(command, verbose)
 			defer progress.Finish()
-			outcome, err := deps.Run(command.Context(), worktrees.CleanOptions{
+			ctx, stop := signal.NotifyContext(command.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			outcome, runErr := deps.Run(ctx, worktrees.CleanOptions{
 				ProjectsRoot: flags.ProjectsRoot, Filter: flags.Filter, Orgs: flags.ExtraOrgs,
 				Repository: repository, Branch: branch, Tasks: tasks, Scope: scope, Only: only,
 				Base: base, OlderThan: olderThan, Apply: apply, AllowResidue: allowResidue,
 				SupersededBy: supersededBy, Workers: parallel, SkipSizes: skipSizes, SkipDetached: skipDetached,
 				TTL: ttl, SessionFreshness: disabledWhenZero(sessionFreshness), ResidueDepth: residueDepth,
 				Progress: progress.Report, ProgressDetail: progress.Detail,
+				BranchProgress: cleanBranchProgress(command, verbose),
 			})
-			if errors.Is(err, worktrees.ErrNoRepositoriesMatched) {
-				return runtime.ExitError(shared.ExitFindings, err.Error())
+			if errors.Is(runErr, worktrees.ErrNoRepositoriesMatched) {
+				return runtime.ExitError(shared.ExitFindings, runErr.Error())
 			}
-			if err != nil {
-				return err
+			if runErr != nil && outcome.SchemaVersion == 0 {
+				return runErr
 			}
 			progress.Finish()
 			if outcome.Worktrees != nil {
@@ -171,6 +177,13 @@ wb clean --org datatug --format json`,
 						return err
 					}
 				}
+			}
+			if runErr != nil {
+				code := shared.ExitFindings
+				if errors.Is(runErr, context.Canceled) {
+					code = 130
+				}
+				return runtime.ExitError(code, fmt.Sprintf("clean incomplete: %v", runErr))
 			}
 			if outcome.Refused() > 0 {
 				return runtime.ExitError(shared.ExitFindings, fmt.Sprintf(
@@ -225,6 +238,9 @@ func (writer *stickyWriter) printf(format string, args ...any) {
 func printClean(command *cobra.Command, outcome worktrees.CleanOutcome) error {
 	out := &stickyWriter{out: command.OutOrStdout()}
 	out.printf("selected %d repositories\n", len(outcome.Selection.Repositories))
+	if outcome.ReportPath != "" {
+		out.printf("clean report: %s\n", outcome.ReportPath)
+	}
 	if outcome.Worktrees != nil {
 		out.printf("\nworktrees\n")
 		if out.err != nil {
@@ -243,6 +259,8 @@ func printClean(command *cobra.Command, outcome worktrees.CleanOutcome) error {
 		switch {
 		case result.Applied:
 			state = "retired"
+		case result.Outcome == "pending" || result.Outcome == "attempting" || result.Outcome == "uncertain" || result.Outcome == "failed":
+			state = result.Outcome
 		case result.Eligible:
 			state = "would retire"
 		}
@@ -281,4 +299,11 @@ func printClean(command *cobra.Command, outcome worktrees.CleanOutcome) error {
 	}
 	out.printf("\n%d %s, %d kept, %d unmanaged\n", count, verb, outcome.Totals["refused"], outcome.Totals["unmanaged"])
 	return out.err
+}
+
+func cleanBranchProgress(command *cobra.Command, verbose bool) io.Writer {
+	if verbose {
+		return command.ErrOrStderr()
+	}
+	return nil
 }

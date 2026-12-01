@@ -309,3 +309,148 @@ func TestGCApplyNeverRunsTwoRetirementsForOneRepositoryOrTaskAtOnce(t *testing.T
 	}
 	runGCApplyConcurrently(nil, 0, func(int) { t.Fatal("nothing to apply") })
 }
+
+func TestCleanCancellationStopsSchedulingAndPreservesPartialBranchReceipt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ports, _, _ := cleanTestPorts("acme/one", "acme/two", "acme/three")
+	calls := 0
+	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
+		calls++
+		cancel()
+		return BranchCleanupOutcome{Results: []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one", Branch: "done"}, Applied: true}}, ReportPath: "receipt"}, context.Canceled
+	}
+	outcome, err := cleanWithPorts(ctx, CleanOptions{ProjectsRoot: t.TempDir(), Scope: CleanScopeRemote, Workers: 1}, ports)
+	if !errors.Is(err, context.Canceled) || calls != 1 || len(outcome.Branches) != 1 || len(outcome.BranchReports) != 1 || outcome.Totals["retired"] != 1 {
+		t.Fatalf("calls=%d outcome=%+v err=%v", calls, outcome, err)
+	}
+}
+
+func TestCleanRemoteApplyPersistsInterruptedSummaryAndProgress(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ports, _, _ := cleanTestPorts("acme/one", "acme/two")
+	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
+		cancel()
+		return BranchCleanupOutcome{ReportPath: "candidate-report"}, context.Canceled
+	}
+	var progress strings.Builder
+	outcome, err := cleanWithPorts(ctx, CleanOptions{ProjectsRoot: t.TempDir(), Scope: CleanScopeRemote, Workers: 1, Apply: true, BranchProgress: &progress}, ports)
+	if !errors.Is(err, context.Canceled) || outcome.ReportPath == "" {
+		t.Fatalf("outcome=%+v err=%v", outcome, err)
+	}
+	content, readErr := os.ReadFile(outcome.ReportPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, want := range []string{`"interrupted": true`, `"branch_started": 1`, `"branch_completed": 1`, `"branch_not_started": 1`, `candidate-report`} {
+		if !strings.Contains(string(content), want) {
+			t.Fatalf("missing %s in %s", want, content)
+		}
+	}
+	for _, want := range []string{"selected", "started", "completed", "interrupted", "elapsed=", "report="} {
+		if !strings.Contains(progress.String(), want) {
+			t.Fatalf("missing %s progress: %s", want, progress.String())
+		}
+	}
+}
+
+func TestCleanRunSummaryRefusesExistingTemporarySymlink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := filepath.Join(root, "preserve")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "clean.json")
+	if err := os.Symlink(target, path+".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCleanRunReport(path, CleanOutcome{}); err == nil {
+		t.Fatal("accepted temporary symlink")
+	}
+	content, err := os.ReadFile(target)
+	if err != nil || string(content) != "original" {
+		t.Fatalf("content=%s err=%v", content, err)
+	}
+}
+
+func TestCleanSummarySeparatesUnattemptedAndUncertainBranchesFromRefusals(t *testing.T) {
+	t.Parallel()
+	outcome := CleanOutcome{Apply: true, Totals: map[string]int{}, Branches: []BranchCleanupResult{{Outcome: "pending"}, {Outcome: "attempting"}, {Outcome: "uncertain"}, {Outcome: "failed"}, {Outcome: "deleted", Applied: true}}}
+	summarizeClean(&outcome)
+	if outcome.Totals["refused"] != 1 || outcome.Totals["incomplete"] != 3 || outcome.Totals["retired"] != 1 {
+		t.Fatalf("totals=%v", outcome.Totals)
+	}
+	for _, state := range []string{"pending", "attempting", "uncertain", "failed", "deleted"} {
+		if outcome.Totals["branch_outcome_"+state] != 1 {
+			t.Fatalf("missing %s: %v", state, outcome.Totals)
+		}
+	}
+}
+
+func TestCleanSummaryRefusesEveryUnsafePersistenceBoundary(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"symlink ancestor", "file parent", "ancestor sync", "invalid timestamp", "rename collision"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := filepath.Join(root, "report", "clean.json")
+			outcome := CleanOutcome{}
+			syncAncestors := syncDirectoryAndAncestors
+			switch kind {
+			case "symlink ancestor":
+				if err := os.Symlink(root, filepath.Join(root, "link")); err != nil {
+					t.Fatal(err)
+				}
+				path = filepath.Join(root, "link", "clean.json")
+			case "file parent":
+				if err := os.WriteFile(filepath.Dir(path), []byte("preserve"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "ancestor sync":
+				syncAncestors = func(string) error { return errors.New("sync refused") }
+			case "invalid timestamp":
+				outcome.Unmanaged = []OrphanWorktree{{LastCommit: time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)}}
+			case "rename collision":
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writeCleanRunReportWithSync(path, outcome, syncAncestors); err == nil {
+				t.Fatalf("accepted %s", kind)
+			}
+		})
+	}
+}
+
+func TestCleanCanceledWorkerLeavesQueuedRepositoryUntouched(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	jobs := make(chan int, 1)
+	jobs <- 0
+	close(jobs)
+	consumeCleanBranchJobs(ctx, jobs, func(int) { t.Fatal("started queued repository after cancellation") })
+}
+
+func TestCleanRemoteApplyReportsSummaryPersistenceFailure(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	ports, _, _ := cleanTestPorts("acme/one")
+	ports.branches = func(_ context.Context, options BranchCleanupOptions) (BranchCleanupOutcome, error) {
+		// Occupy only the run-summary name. The per-repository durable reports
+		// remain available and must be retained in the returned partial outcome.
+		if err := os.MkdirAll(filepath.Join(filepath.Dir(options.ReportDir), "clean.json"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return BranchCleanupOutcome{ReportPath: "preserved-repository-report"}, nil
+	}
+	outcome, err := cleanWithPorts(context.Background(), CleanOptions{ProjectsRoot: root, Scope: CleanScopeRemote, Apply: true, Workers: 1, Now: func() time.Time { return now }}, ports)
+	if err == nil || !strings.Contains(err.Error(), "persist clean run summary") || len(outcome.BranchReports) != 1 || outcome.BranchReports[0] != "preserved-repository-report" {
+		t.Fatalf("outcome=%+v err=%v", outcome, err)
+	}
+}
