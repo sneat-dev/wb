@@ -211,7 +211,7 @@ func RepairMissingRegistration(ctx context.Context, options RepairMissingRegistr
 			return fmt.Errorf("registered checkout reappeared: %v", err)
 		}
 		for _, layout := range resolution.Read {
-			claim, err := activeWorkLogClaimAtPath(layout.Home, options.Worktree, nil)
+			claim, err := activeWorkLogClaimAtPathForRepair(layout.Home, options.Worktree)
 			if err != nil {
 				return fmt.Errorf("cannot prove absent active claim: %w", err)
 			}

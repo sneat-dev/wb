@@ -218,7 +218,11 @@ ordinary source-inventory guard. Fresh origin/main raw ancestry for HEAD and all
 commit roots, exact raw cached index/tree entries, stable no-follow
 common/admin/path identities, and absence of active claims and locks MUST be
 revalidated immediately. Replacements and grafts MUST NOT supply proof; malformed
-exact-path active claims MUST refuse before task filtering. Dirty, unmerged, aliased,
+exact-path active claims MUST refuse before task filtering. Optional pre-claim
+`runs`/`claims` containers MAY be absent. Existing legacy singleton claims MUST
+still be inspected read-only; exact-path legacy ownership, unreadable/unknown
+records, or non-preclaim metadata beside a missing claims container MUST refuse.
+Only this repair MAY exclude a fully static-valid immutable claim before its optional PR projection when held no-follow physical-slot identities and reread immutable bytes positively prove a disjoint subject. Unknown, unsafe, aliased or substituted subjects MUST refuse; normal source readers retain strict projection validation. No terminal disposition or inactivity is inferred. No claim migration or authority mutation is implied. Dirty, unmerged, aliased,
 changed, unfamiliar or unavailable evidence MUST refuse. Historical missing
 working and untracked bytes MUST remain explicitly unknown.
 
