@@ -1276,7 +1276,7 @@ func (lw *listInventoryOp) walkLocalLayouts() error {
 	if len(lw.tasks) > 0 {
 		localLayouts, localDiscoveryDiagnostics = discoverTaskScopedLocalWorktreeLayouts(lw.projectsRoot, taskSelectionSet(lw.tasks))
 	} else {
-		localLayouts, localDiscoveryDiagnostics = discoverCanonicalLocalWorktreeLayouts(lw.ctx, lw.projectsRoot, lw.filter)
+		localLayouts, localDiscoveryDiagnostics = discoverCanonicalLocalWorktreeLayoutsForInventory(lw.ctx, lw.projectsRoot, lw.filter, os.ReadDir, lw.options.ownershipOnly)
 	}
 	lw.outcome.Diagnostics = append(lw.outcome.Diagnostics, localDiscoveryDiagnostics...)
 	// A repository-local root contains candidates for only one canonical clone.
@@ -1411,6 +1411,10 @@ func discoverCanonicalLocalWorktreeLayouts(ctx context.Context, projectsRoot, fi
 }
 
 func discoverCanonicalLocalWorktreeLayoutsWithReadDir(ctx context.Context, projectsRoot, filter string, readDir func(string) ([]os.DirEntry, error)) ([]wbhome.Layout, []ListDiagnostic) {
+	return discoverCanonicalLocalWorktreeLayoutsForInventory(ctx, projectsRoot, filter, readDir, false)
+}
+
+func discoverCanonicalLocalWorktreeLayoutsForInventory(ctx context.Context, projectsRoot, filter string, readDir func(string) ([]os.DirEntry, error), ownershipOnly bool) ([]wbhome.Layout, []ListDiagnostic) {
 	// Owner directories are read through the literal host level when the
 	// first-level entry is a forge hostname, and taken directly otherwise, so
 	// the legacy {owner}/{repository} placement stays discoverable in place.
@@ -1461,8 +1465,10 @@ func discoverCanonicalLocalWorktreeLayoutsWithReadDir(ctx context.Context, proje
 			}
 			// No checkout can be inspected below an empty ordinary store. Read
 			// it before Git identity validation; errors retain the old path.
-			if entries, err := readDir(root); err == nil && len(entries) == 0 {
-				continue
+			if ownershipOnly {
+				if entries, err := readDir(root); err == nil && len(entries) == 0 {
+					continue
+				}
 			}
 			gitDir, commonDir, gitErr := gitDirectories(ctx, canonical)
 			if gitErr != nil {
@@ -1724,7 +1730,7 @@ func listClaimedRegistryWorktreesWithClaimReader(
 		if !filterMatches(filter, clone.repository, clone.path) {
 			continue
 		}
-		if canonicalRegistryDefinitelyEmpty(clone.path) {
+		if policy.ownershipOnly && canonicalRegistryDefinitelyEmpty(clone.path) {
 			continue
 		}
 		linked, err := linkedWorktreesOf(ctx, clone.path)

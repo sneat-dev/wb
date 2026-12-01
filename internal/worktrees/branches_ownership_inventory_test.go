@@ -164,3 +164,27 @@ func TestCanonicalRegistryUnusualLayoutsRetainGitQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestGenericInventoryRetainsMalformedEmptyRepositoryDiagnostics(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	canonical := filepath.Join(root, "projects", "acme", "broken")
+	for _, path := range []string{filepath.Join(canonical, ".git"), filepath.Join(canonical, ".worktrees")} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outcome, err := ListWithDiagnostics(context.Background(), ListOptions{ProjectsRoot: filepath.Join(root, "projects")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localIdentity, registry bool
+	for _, diagnostic := range outcome.Diagnostics {
+		localIdentity = localIdentity || strings.Contains(diagnostic.Message, "verify canonical local Git identity")
+		registry = registry || strings.Contains(diagnostic.Message, "read canonical Git worktree registry")
+	}
+	if !localIdentity || !registry {
+		t.Fatalf("malformed repository diagnostics lost: %+v", outcome.Diagnostics)
+	}
+}
