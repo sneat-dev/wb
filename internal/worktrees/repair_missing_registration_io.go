@@ -1,6 +1,7 @@
 package worktrees
 
 import (
+	"context"
 	"io"
 	"os"
 
@@ -24,6 +25,7 @@ type missingRegistrationIO struct {
 	sync          func(*os.File) error
 	move          func(*os.File, string, *os.File, string, *os.File, func() error) (*os.File, error)
 	absentAt      func(int, string) (bool, error)
+	indexGit      func(context.Context, string, ...string) (string, error)
 }
 
 func (ports missingRegistrationIO) defaults() missingRegistrationIO {
@@ -61,6 +63,9 @@ func (ports missingRegistrationIO) defaults() missingRegistrationIO {
 	}
 	if ports.absentAt == nil {
 		ports.absentAt = worktreesecure.NoFollowChildAbsent
+	}
+	if ports.indexGit == nil {
+		ports.indexGit = retireGitRaw
 	}
 	return ports
 }

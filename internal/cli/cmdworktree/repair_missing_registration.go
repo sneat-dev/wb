@@ -23,8 +23,10 @@ preserves the complete admin metadata before moving only that registration out
 of Git's worktrees namespace. No physical checkout, branch, ref or Work Log is
 removed. Historical working and untracked bytes remain unknown.
 
-Fresh origin/main must contain the detached HEAD, the cached index must equal
-that HEAD, and identity, lock, active-claim and known-metadata checks must pass.
+Fresh origin/main must raw-contain the detached HEAD and every retained
+ORIG_HEAD/reflog commit, ignoring replacements and grafts. The cached index must
+equal the raw HEAD tree, and identity, lock, active-claim and known-metadata checks
+must pass. Malformed exact-path active claims refuse before task filtering.
 Any unavailable, changed, dirty, in-use, unmerged or unfamiliar evidence refuses
 repair. This never prunes other missing registrations or bypasses source inventory.
 Applying uses ordinary mutation admission (--mode agent or --mode manual).`,

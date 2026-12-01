@@ -39,6 +39,7 @@ type MissingRegistrationRepair struct {
 	Head           string            `json:"head"`
 	Target         string            `json:"target"`
 	TargetHead     string            `json:"target_head"`
+	HistoryHeads   []string          `json:"history_heads"`
 	Metadata       map[string]string `json:"metadata_sha256"`
 	Applied        bool              `json:"applied"`
 	Archive        string            `json:"archive,omitempty"`
@@ -179,12 +180,19 @@ func RepairMissingRegistration(ctx context.Context, options RepairMissingRegistr
 	if _, err := gitCanonical(ctx, canonical, "fetch", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
 		return result, err
 	}
-	result.TargetHead, err = gitCanonical(ctx, canonical, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+	result.TargetHead, err = gitCanonicalRawHistory(ctx, canonical, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
 	if err != nil {
 		return result, err
 	}
-	if _, err := gitCanonical(ctx, canonical, "merge-base", "--is-ancestor", head, result.TargetHead); err != nil {
-		return result, fmt.Errorf("detached HEAD is not proved contained in fresh origin/main: %w", err)
+	result.TargetHead = strings.TrimSpace(result.TargetHead)
+	result.HistoryHeads, err = missingRegistrationHistoryHeads(snapshot, head)
+	if err != nil {
+		return result, err
+	}
+	for _, historyHead := range result.HistoryHeads {
+		if _, err := gitCanonicalRawHistory(ctx, canonical, "merge-base", "--is-ancestor", historyHead, result.TargetHead); err != nil {
+			return result, fmt.Errorf("retained registration history is not proved raw-contained in fresh origin/main: %w", err)
+		}
 	}
 	recheck := func() error {
 		if err := canonical.validate(); err != nil {
@@ -218,20 +226,20 @@ func RepairMissingRegistration(ctx context.Context, options RepairMissingRegistr
 		if !sameMissingRegistrationSnapshot(snapshot, current) {
 			return fmt.Errorf("Git registration metadata changed")
 		}
-		target, err := gitCanonical(ctx, canonical, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
-		if err != nil || target != result.TargetHead {
+		target, err := gitCanonicalRawHistory(ctx, canonical, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+		if err != nil || strings.TrimSpace(target) != result.TargetHead {
 			return fmt.Errorf("fresh target identity changed: %v", err)
 		}
 		// Read only: Git uses the selected retained admin index, not the canonical
 		// index. Revalidate exact metadata afterwards; no optional index locks/writes.
-		if _, err := gitWithExtraFiles(ctx, canonical.path, nil, "--no-optional-locks", "--git-dir="+result.Admin, "--work-tree="+options.Worktree, "diff-index", "--cached", "--quiet", head, "--"); err != nil {
+		if _, err := ports.indexGit(ctx, canonical.path, "--no-optional-locks", "--git-dir="+result.Admin, "--work-tree="+options.Worktree, "diff-index", "--cached", "--quiet", head, "--"); err != nil {
 			return fmt.Errorf("selected cached index is dirty or unavailable: %w", err)
 		}
-		staged, err := gitWithExtraFiles(ctx, canonical.path, nil, "--no-optional-locks", "--git-dir="+result.Admin, "ls-files", "--stage", "-z")
+		staged, err := ports.indexGit(ctx, canonical.path, "--no-optional-locks", "--git-dir="+result.Admin, "ls-files", "--stage", "-z")
 		if err != nil {
 			return fmt.Errorf("selected index entries unavailable: %w", err)
 		}
-		tree, err := gitCanonical(ctx, canonical, "ls-tree", "--full-tree", "-r", "-z", head)
+		tree, err := gitCanonicalRawHistory(ctx, canonical, "ls-tree", "--full-tree", "-r", "-z", head)
 		if err != nil {
 			return err
 		}

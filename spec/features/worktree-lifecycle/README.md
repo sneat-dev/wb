@@ -214,9 +214,11 @@ MUST default to a dry run and select one exact absent detached registration.
 Apply MUST preserve all original Git admin metadata in a private recoverable
 quarantine before removing only that registration from Git's worktrees namespace.
 It MUST never remove physical checkout files, refs or Work Logs, or bypass the
-ordinary source-inventory guard. Fresh origin/main ancestry, exact cached index
-entries, stable no-follow common/admin/path identities, and absence of active
-claims and locks MUST be revalidated immediately. Dirty, unmerged, aliased,
+ordinary source-inventory guard. Fresh origin/main raw ancestry for HEAD and all retained ORIG_HEAD/reflog
+commit roots, exact raw cached index/tree entries, stable no-follow
+common/admin/path identities, and absence of active claims and locks MUST be
+revalidated immediately. Replacements and grafts MUST NOT supply proof; malformed
+exact-path active claims MUST refuse before task filtering. Dirty, unmerged, aliased,
 changed, unfamiliar or unavailable evidence MUST refuse. Historical missing
 working and untracked bytes MUST remain explicitly unknown.
 

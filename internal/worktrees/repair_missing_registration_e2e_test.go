@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/sneat-dev/wb/internal/runner"
-	"github.com/sneat-dev/wb/internal/runner/runnertest"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreesecure"
 	"os"
@@ -124,7 +122,7 @@ func TestE2ERepairMissingRegistrationPreservesSourceInventoryGuard(t *testing.T)
 
 //nolint:paralleltest // Native Git fixtures isolate process-wide HOME/config.
 func TestE2ERepairMissingRegistrationRefusesUnsafeEvidence(t *testing.T) {
-	for _, scenario := range []string{"present", "symlink", "parent-alias", "locked", "index-lock", "private-ref", "unknown-file", "dirty-index", "intent-to-add", "unmerged", "fetch-unavailable", "missing-index", "bad-common", "bad-pointer", "active-claim", "malformed-claims", "reappeared", "metadata-replaced", "admin-moved", "target-moved"} {
+	for _, scenario := range []string{"present", "symlink", "parent-alias", "locked", "index-lock", "private-ref", "unknown-file", "dirty-index", "intent-to-add", "unmerged", "fetch-unavailable", "missing-index", "malformed-history", "bad-common", "bad-pointer", "active-claim", "malformed-claims", "reappeared", "metadata-replaced", "admin-moved", "target-moved"} {
 		//nolint:paralleltest // Each native Git case mutates process-wide HOME/config or the immutable-write seam.
 		t.Run(scenario, func(t *testing.T) {
 			fixture, options, admin := missingRegistrationFixture(t)
@@ -180,6 +178,8 @@ func TestE2ERepairMissingRegistrationRefusesUnsafeEvidence(t *testing.T) {
 				if err := os.Remove(filepath.Join(admin, "index")); err != nil {
 					t.Fatal(err)
 				}
+			case "malformed-history":
+				write(filepath.Join(admin, "ORIG_HEAD"), []byte("not-a-commit\n"))
 			case "bad-common":
 				write(filepath.Join(admin, "commondir"), []byte("../elsewhere\n"))
 			case "bad-pointer":
@@ -575,21 +575,15 @@ func TestE2ERepairMissingRegistrationRejectsPointerAndIndexProofRaces(t *testing
 					return s, err
 				}
 			case "index-query-unavailable", "index-query-mismatch":
-				fake := runnertest.New(t)
-				fake.Expect(func(call runnertest.Call) bool {
-					return strings.Contains(strings.Join(call.Args, " "), "diff-index --cached --quiet")
-				}, runner.Result{}, nil)
-				result := runner.Result{}
-				var failure error
-				if scenario == "index-query-unavailable" {
-					failure = errors.New("fixture index query unavailable")
-				} else {
-					result.CombinedOutput = "100644 0000000000000000000000000000000000000000 0\tunexpected\x00"
+				options.ports.indexGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+					if strings.Contains(strings.Join(args, " "), "ls-files --stage -z") {
+						if scenario == "index-query-unavailable" {
+							return "", errors.New("fixture index query unavailable")
+						}
+						return "100644 0000000000000000000000000000000000000000 0\tunexpected\x00", nil
+					}
+					return base.indexGit(ctx, dir, args...)
 				}
-				fake.Expect(func(call runnertest.Call) bool {
-					return strings.Contains(strings.Join(call.Args, " "), "ls-files --stage -z")
-				}, result, failure)
-				ctx = withGitRunner(ctx, fake)
 			}
 			if result, err := RepairMissingRegistration(ctx, options); err == nil || result.Applied {
 				t.Fatalf("unsafe proof accepted: %+v %v", result, err)

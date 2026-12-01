@@ -615,8 +615,10 @@ Consume a library through `wb deps propagate local`; the orchestrator runs
 When source inventory refuses an already absent external detached checkout,
 `wb worktree repair-missing-registration <absolute-repository-path> <absolute-registered-path>`
 provides a bounded dry run. Read its proof before repeating with `--apply` and
-ordinary mutation admission. Fresh `origin/main` must contain the detached HEAD;
-its retained index must equal HEAD. Active claims, locks, aliases, changed or
+ordinary mutation admission. Fresh `origin/main` must raw-contain the detached HEAD and every retained
+ORIG_HEAD/reflog commit root, ignoring replacements and grafts; the retained index
+must equal the raw HEAD tree. Malformed exact-path active claims refuse before
+task filtering. Active claims, locks, aliases, changed or
 unfamiliar metadata, dirty indexes and unavailable proof refuse repair.
 
 Apply preserves the complete Git admin directory and private recovery receipts

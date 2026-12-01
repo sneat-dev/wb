@@ -20013,9 +20013,9 @@
                 "--mode"
               ],
               "modes": [
-                "Dry run proves exactly one absent detached registration with fresh origin/main ancestry and clean cached index.",
+                "Dry run proves exactly one absent detached registration with fresh origin/main raw ancestry for HEAD and all retained ORIG_HEAD/reflog roots, ignoring replacements/grafts, and exact cached index/raw HEAD tree parity.",
                 "Apply privately quarantines metadata only; no physical checkout, refs or Work Logs removed.",
-                "Aliases, active claims, locks, unfamiliar metadata and unavailable or changed evidence refuse."
+                "Aliases, active claims (including malformed exact-path task evidence before filtering), locks, unfamiliar metadata and unavailable or changed evidence refuse."
               ]
             }
           ],

@@ -295,7 +295,9 @@ root that still exists; it preserves checkout Git identity and writes one audit.
 `worktree repair-missing-registration <repository-path> <registered-path>` accepts
 exact absolute paths, `--apply`, `--format text|json`, and ordinary mutation
 admission flags. Dry run fetches `origin/main` and proves a detached contained
-HEAD, clean retained index, absent non-aliased checkout, stable admin identity,
-and no active claim or lock. Apply privately preserves and quarantines exactly
+HEAD and retained ORIG_HEAD/reflog commit roots using raw history, clean retained
+index against the raw HEAD tree, absent non-aliased checkout, stable admin identity,
+and no active claim or lock. Replacements/grafts cannot supply proof; malformed
+exact-path active claims refuse before task filtering. Apply privately preserves and quarantines exactly
 that Git registration; it never deletes checkout files, refs or Work Logs.
 Unknown metadata or unavailable proof refuses repair; other registrations remain.

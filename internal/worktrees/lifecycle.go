@@ -2074,6 +2074,14 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 					_ = runs.Close()
 					return nil, readErr
 				}
+				// Exact-path active ownership is material even when its task is
+				// malformed; filtering first would turn unavailable proof into
+				// apparent absence for a registration repair or inventory caller.
+				if claim.Lifecycle == "active" && filepath.Clean(claim.Worktree) == filepath.Clean(worktree) && !validSafeSegment(claim.Task) {
+					_ = claims.Close()
+					_ = runs.Close()
+					return nil, fmt.Errorf("active exact-path Work Log claim has an unsafe task")
+				}
 				if claim.Lifecycle == "active" && validSafeSegment(claim.Task) && taskSelectionMatches(tasks, claim.Task) && filepath.Clean(claim.Worktree) == filepath.Clean(worktree) {
 					_ = claims.Close()
 					_ = runs.Close()

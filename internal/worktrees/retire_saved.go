@@ -65,12 +65,26 @@ func retireGitRaw(ctx context.Context, dir string, args ...string) (string, erro
 	// Only -C names the directory, as before: a relative dir must not be
 	// applied twice. Local replacement objects and grafts must not rewrite
 	// ancestry.
-	options := runner.RunOptions{Env: append(console.Env(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null")}
+	options := runner.RunOptions{Env: rawHistoryGitEnvironment(console.Env())}
 	result, err := runner.New().RunOpts(ctx, "", options, "git", append([]string{"-C", dir, "--literal-pathspecs"}, args...)...)
 	if err != nil {
 		return "", fmt.Errorf("git %s in %s: %w", strings.Join(args, " "), dir, err)
 	}
 	return result.Stdout, nil
+}
+
+// rawHistoryGitEnvironment is the shared proof environment: local replacement
+// refs and graft files never supply ancestry or object contents for retirement.
+func rawHistoryGitEnvironment(environment []string) []string {
+	return environmentWithValue(environmentWithValue(environment, "GIT_NO_REPLACE_OBJECTS", "1"), "GIT_GRAFT_FILE", os.DevNull)
+}
+
+// gitCanonicalRawHistory retains canonical descriptor/capability custody while
+// applying the same raw-history policy as retireGitRaw. Output remains exact,
+// including NUL-delimited paths; callers trim only scalar object IDs.
+func gitCanonicalRawHistory(ctx context.Context, canonical *canonicalRepository, args ...string) (string, error) {
+	output, err := runCanonicalGitBytes(ctx, canonical, SecureCanonicalGitHelperArgument, "canonical raw-history Git", func() []string { return rawHistoryGitEnvironment(secureHelperEnvironment(ctx)) }, args...)
+	return string(output), err
 }
 
 // retireSaved retires one checkout whose work is saved on the remote.
