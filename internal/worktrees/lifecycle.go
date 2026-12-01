@@ -34,8 +34,11 @@ import (
 
 // ListOptions selects WB-managed task worktrees and optional GitHub PR state.
 type ListOptions struct {
-	ProjectsRoot string
-	Task         string
+	// ownershipOnly retains identity and ownership checks, omitting disposition
+	// evidence. Private so mutation callers cannot mistake it for cleanup proof.
+	ownershipOnly bool
+	ProjectsRoot  string
+	Task          string
 	// Tasks is an exact set of task names. Task remains for compatibility with
 	// callers that select one task; callers must not set both.
 	Tasks []string
@@ -1240,6 +1243,7 @@ func newListInventoryOp(ctx context.Context, options ListOptions) (*listInventor
 		mergeReceiptProofs: lw.options.MergeReceiptProofs,
 		explicitBase:       lw.options.ExplicitBase,
 		skipBase:           lw.options.SkipBaseContainment,
+		ownershipOnly:      lw.options.ownershipOnly,
 	}
 	return lw, nil
 }
@@ -1453,6 +1457,11 @@ func discoverCanonicalLocalWorktreeLayoutsWithReadDir(ctx context.Context, proje
 				continue
 			}
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			// No checkout can be inspected below an empty ordinary store. Read
+			// it before Git identity validation; errors retain the old path.
+			if entries, err := readDir(root); err == nil && len(entries) == 0 {
 				continue
 			}
 			gitDir, commonDir, gitErr := gitDirectories(ctx, canonical)
@@ -1713,6 +1722,9 @@ func listClaimedRegistryWorktreesWithClaimReader(
 	pending := make([]pendingInspect, 0)
 	for _, clone := range clones {
 		if !filterMatches(filter, clone.repository, clone.path) {
+			continue
+		}
+		if canonicalRegistryDefinitelyEmpty(clone.path) {
 			continue
 		}
 		linked, err := linkedWorktreesOf(ctx, clone.path)
@@ -3910,7 +3922,8 @@ type inspectPolicy struct {
 	// fallback for a candidate without a recorded one.
 	explicitBase bool
 	// skipBase mirrors ListOptions.SkipBaseContainment.
-	skipBase bool
+	skipBase      bool
+	ownershipOnly bool
 }
 
 func (policy inspectPolicy) clock() time.Time {
@@ -4080,6 +4093,13 @@ func (i *lifecycleInspection) inspectState() error {
 	i.head, err = git(i.ctx, i.worktree, "rev-parse", "HEAD")
 	if err != nil {
 		return err
+	}
+	if i.policy.ownershipOnly {
+		i.result = ListResult{Task: i.task, Repository: i.slug, CanonicalDir: i.canonical,
+			WorktreeDir: i.worktree, WorktreesRoot: i.layout.WorktreesRoot,
+			Branch: i.branch, Base: i.base, HeadSHA: i.head, External: i.external,
+			Local: i.layout.Local, Detached: i.detached, Placement: listResultPlacement(i.layout, i.external)}
+		return nil
 	}
 	i.clean, err = cleanWorktree(i.ctx, i.worktree)
 	if err != nil {
@@ -5540,4 +5560,33 @@ func writeCleanupReportInjected(
 		report.Tasks = append([]string(nil), options.Tasks...)
 	}
 	return writeLifecycleReportInjected(options.ReportDir, "cleanup", report, inj)
+}
+
+// canonicalRegistryDefinitelyEmpty only recognizes the ordinary standalone
+// .git directory layout. Redirected, linked, symlinked and unreadable layouts
+// must still ask Git, preserving its registry and ownership authority.
+func canonicalRegistryDefinitelyEmpty(canonical string) bool {
+	for _, name := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
+		if _, set := os.LookupEnv(name); set {
+			return false
+		}
+	}
+	gitDir := filepath.Join(canonical, ".git")
+	info, err := os.Lstat(gitDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	registry := filepath.Join(gitDir, "worktrees")
+	info, err = os.Lstat(registry)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	entries, err := os.ReadDir(registry)
+	return err == nil && len(entries) == 0
 }
