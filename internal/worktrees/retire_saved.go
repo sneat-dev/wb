@@ -40,7 +40,7 @@ type retireSavedPorts struct {
 	readTerminal func(home, worktree string) (*workLogTerminalRecord, error)
 	sealWorkLog  func(home, worktree, head string) error
 	publishPin   func(context.Context, *RetireResult) error
-	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error
+	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error, string) error
 	writeReport  func(RetireResult) error
 }
 
@@ -144,7 +144,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 			return result, err
 		}
 	}
-	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase); err != nil {
+	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase, home); err != nil {
 		return result, err
 	}
 	return result, saved.writeReport(result)

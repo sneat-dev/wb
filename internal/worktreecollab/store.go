@@ -30,6 +30,7 @@ type StorePorts struct {
 	Read      func(*os.File, string, any) error
 	Write     func(*os.File, string, any, os.FileMode) error
 	Lock      func(string) lockFile
+	Remove    func(*os.File, string) error
 }
 
 // Store keeps one checkout's snapshot under WB's private state directory. A
@@ -47,6 +48,7 @@ func NewStore(home string) Store {
 		Read:      filewrite.ReadJSONAt,
 		Write:     filewrite.WriteJSONAtomicAt,
 		Lock:      func(path string) lockFile { return flock.New(path) },
+		Remove:    filewrite.RemoveAt,
 	}}
 }
 
@@ -109,12 +111,16 @@ func (store Store) Load(checkout Checkout) (State, bool, error) {
 // snapshot that belongs to a different checkout (Git reuses linked-worktree
 // names, so the ID can outlive its root) is left alone and reported as nil.
 func (store Store) Remove(ctx context.Context, checkout Checkout) error {
-	_, err := store.WithLocked(ctx, checkout, func(_ *State, found bool) error {
+	if store.Ports.Remove == nil {
+		return fmt.Errorf("coordination remove boundary is incomplete")
+	}
+	_, err := store.withLockedAt(ctx, checkout, "", nil, func(directory *os.File, _ *State, found bool) error {
 		if !found {
 			return nil
 		}
-		path := filepath.Join(store.Home, directoryName, checkout.ID+".json")
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Unlink through the held directory, never its pathname, so a directory
+		// swapped in after the lock cannot lose a snapshot.
+		if err := store.Ports.Remove(directory, checkout.ID+".json"); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove coordination state: %w", err)
 		}
 		return nil
@@ -223,13 +229,24 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 	})
 }
 
-func (store Store) withLocked(ctx context.Context, checkout Checkout, allowedPreviousRoot string, beforeWrite func() error, change func(*State, bool) error) (result State, returnErr error) {
-	state, err := New(checkout)
-	if err != nil {
+func (store Store) withLocked(ctx context.Context, checkout Checkout, allowedPreviousRoot string, beforeWrite func() error, change func(*State, bool) error) (State, error) {
+	if _, err := New(checkout); err != nil {
 		return State{}, err
 	}
 	if change == nil {
 		return State{}, fmt.Errorf("coordination operation is required")
+	}
+	return store.withLockedAt(ctx, checkout, allowedPreviousRoot, beforeWrite, func(_ *os.File, state *State, found bool) error {
+		return change(state, found)
+	})
+}
+
+// withLockedAt also hands the change the held private directory, for changes
+// that must act on the snapshot directory itself.
+func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedPreviousRoot string, beforeWrite func() error, change func(*os.File, *State, bool) error) (result State, returnErr error) {
+	state, err := New(checkout)
+	if err != nil {
+		return State{}, err
 	}
 	if store.Ports.OpenHome == nil || store.Ports.OpenChild == nil || store.Ports.Read == nil || store.Ports.Write == nil || store.Ports.Lock == nil {
 		return State{}, fmt.Errorf("coordination store boundaries are incomplete")
@@ -278,7 +295,7 @@ func (store Store) withLocked(ctx context.Context, checkout Checkout, allowedPre
 		}
 	}
 	revision := state.Revision
-	if err := change(&state, found); err != nil {
+	if err := change(directory, &state, found); err != nil {
 		return State{}, err
 	}
 	if state.Revision != revision {

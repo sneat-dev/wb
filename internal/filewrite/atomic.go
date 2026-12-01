@@ -232,3 +232,8 @@ func randomHexToken(byteCount int) string {
 	_, _ = rand.Read(token)
 	return hex.EncodeToString(token)
 }
+
+// RemoveAt unlinks one file by name relative to a held directory descriptor.
+func RemoveAt(directory *os.File, name string) error {
+	return unix.Unlinkat(int(directory.Fd()), name, 0)
+}

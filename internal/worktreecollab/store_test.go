@@ -979,24 +979,46 @@ func TestStoreRemoveReportsLockAndDeleteFailures(t *testing.T) {
 		t.Fatalf("lock error = %v", err)
 	}
 
-	// Swap the snapshot for a non-empty directory right after it is read, so
-	// the unlink itself fails.
-	swapping := store
-	read := store.Ports.Read
-	swapping.Ports.Read = func(directory *os.File, name string, value any) error {
-		if err := read(directory, name, value); err != nil {
-			return err
-		}
-		path := filepath.Join(store.Home, directoryName, name)
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(path, "child"), 0o700); err != nil {
-			return err
-		}
-		return nil
+	if err := store.Remove(context.Background(), Checkout{}); err == nil {
+		t.Fatal("invalid checkout accepted")
 	}
-	if err := swapping.Remove(context.Background(), checkout); err == nil || !strings.Contains(err.Error(), "remove coordination state") {
+	missing := store
+	missing.Ports.Remove = nil
+	if err := missing.Remove(context.Background(), checkout); err == nil {
+		t.Fatal("incomplete remove boundary accepted")
+	}
+	failing := store
+	failing.Ports.Remove = func(*os.File, string) error { return errors.New("unlink failed") }
+	if err := failing.Remove(context.Background(), checkout); err == nil || !strings.Contains(err.Error(), "remove coordination state") {
 		t.Fatalf("delete error = %v", err)
+	}
+}
+
+func TestStoreRemoveNeverTouchesAReplacementDirectory(t *testing.T) {
+	t.Parallel()
+	checkout := testCheckout()
+	store := NewStore(privateTestHome(t))
+	publishTestSnapshot(t, store, checkout)
+	directory := filepath.Join(store.Home, directoryName)
+	moved := directory + ".old"
+	read := store.Ports.Read
+	store.Ports.Read = func(held *os.File, name string, value any) error {
+		if err := read(held, name, value); err != nil {
+			return err
+		}
+		// Replace the directory after the read, with its own snapshot.
+		if err := os.Rename(directory, moved); err != nil {
+			return err
+		}
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(directory, name), []byte("replacement"), 0o600)
+	}
+	if err := store.Remove(context.Background(), checkout); err == nil {
+		t.Fatal("directory replacement was not refused")
+	}
+	if data, err := os.ReadFile(filepath.Join(directory, checkout.ID+".json")); err != nil || string(data) != "replacement" {
+		t.Fatalf("replacement snapshot = %q, %v", data, err)
 	}
 }

@@ -3,80 +3,60 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/worktreecollab"
 )
 
-func TestRetireRemoveLocalAndSnapshotDeletesSnapshotOnlyAfterWorktreeRemoval(t *testing.T) {
+func TestRetireSnapshotRemoverDeletesTheResolvedCheckoutsSnapshot(t *testing.T) {
 	t.Parallel()
 	checkout := worktreecollab.Checkout{ID: "wt-a", Root: "/r", GitDir: "/g", CommonDir: "/c"}
 	boom := errors.New("boom")
 	for _, tc := range []struct {
-		name        string
-		resolveErr  error
-		localErr    error
-		removeErr   error
-		wantErr     error
-		wantRemoved bool
-		wantWarning string
+		name       string
+		resolveErr error
+		removeErr  error
+		wantRemove bool
+		wantWarn   string
 	}{
-		{name: "removes the snapshot", wantRemoved: true},
-		{name: "worktree removal failure keeps the snapshot", localErr: boom, wantErr: boom},
-		{name: "unresolved identity warns", resolveErr: boom, wantWarning: "not removed"},
-		{name: "snapshot failure warns without failing", removeErr: boom, wantRemoved: true, wantWarning: "wt-a not removed"},
+		{name: "removes the snapshot", wantRemove: true},
+		{name: "unresolved identity warns", resolveErr: boom, wantWarn: "coordination snapshot of /wt not removed"},
+		{name: "snapshot failure warns", removeErr: boom, wantRemove: true, wantWarn: "wt-a not removed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var removed bool
 			var warning string
-			var order []string
-			ports := retireSnapshotPorts{
-				resolve: func(_ context.Context, root, path string) (worktreecollab.Checkout, error) {
-					order = append(order, "resolve")
-					if root != "/projects" || path != "/wt" {
+			begin := retireSnapshotRemoverWith("/home",
+				func(_ context.Context, root, path string) (worktreecollab.Checkout, error) {
+					if root != "" || path != "/wt" {
 						t.Fatalf("resolve(%q, %q)", root, path)
 					}
 					return checkout, tc.resolveErr
 				},
-				remove: func(_ context.Context, home string, got worktreecollab.Checkout) error {
-					order = append(order, "remove")
+				func(_ context.Context, home string, got worktreecollab.Checkout) error {
 					removed = home == "/home" && got == checkout
 					return tc.removeErr
 				},
-				removeLocal: func() error { order = append(order, "local"); return tc.localErr },
-				warn:        func(format string, args ...any) { warning = format + " " + args[len(args)-2].(string) },
+				func(format string, args ...any) {
+					warning = fmt.Sprintf(format, args...)
+				})
+			finish := begin(context.Background(), "/wt")
+			if removed {
+				t.Fatal("snapshot removed before the checkout removal was confirmed")
 			}
-			if tc.resolveErr != nil {
-				ports.warn = func(format string, args ...any) { warning = format }
-			}
-			err := retireRemoveLocalAndSnapshot(context.Background(), "/projects", "/home", ListResult{WorktreeDir: "/wt"}, ports)
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("err = %v, want %v", err, tc.wantErr)
-			}
-			if removed != tc.wantRemoved || order[0] != "resolve" || order[1] != "local" {
-				t.Fatalf("removed=%t order=%v", removed, order)
-			}
-			if tc.wantWarning == "" != (warning == "") || !strings.Contains(warning, "not removed") && tc.wantWarning != "" {
-				t.Fatalf("warning = %q, want %q", warning, tc.wantWarning)
+			finish()
+			if removed != tc.wantRemove || (tc.wantWarn == "") != (warning == "") || !strings.Contains(warning, tc.wantWarn) {
+				t.Fatalf("removed=%t warning=%q want %q", removed, warning, tc.wantWarn)
 			}
 		})
 	}
 }
 
-func TestProductionRetireSnapshotPortsAreWired(t *testing.T) {
+func TestRetireSnapshotRemoverProductionWiring(t *testing.T) {
 	t.Parallel()
-	called := false
-	ports := productionRetireSnapshotPorts(func() error { called = true; return nil })
-	if err := ports.removeLocal(); err != nil || !called {
-		t.Fatalf("removeLocal = %v, called %t", err, called)
-	}
-	ports.warn("coordination %s", "x")
-	if err := ports.remove(context.Background(), t.TempDir()+"/.wb", worktreecollab.Checkout{ID: "wt-none", Root: "/r", GitDir: "/g", CommonDir: "/c"}); err != nil {
-		t.Fatalf("remove of absent snapshot = %v", err)
-	}
-	if _, err := ports.resolve(context.Background(), t.TempDir(), t.TempDir()); err == nil {
-		t.Fatal("resolve of a non-checkout succeeded")
-	}
+	finish := retireSnapshotRemover(t.TempDir()+"/.wb")(context.Background(), t.TempDir())
+	finish() // not a linked worktree: warns on stderr and returns
 }

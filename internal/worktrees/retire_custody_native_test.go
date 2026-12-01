@@ -545,3 +545,46 @@ func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing
 		t.Fatalf("coordination read of the reused name: %v", err)
 	}
 }
+
+// TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves is the
+// --saved counterpart: it removes the checkout through the same snapshot cleanup.
+//
+//nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
+func TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	fixture, two, options := savedStack(t)
+	directory := filepath.Join(fixture.home, session.DirName)
+	current := custodyRegisterSession(t, directory, "wbs-saved-snapshot", os.Getpid())
+	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
+	t.Cleanup(func() { SetSessionResolver(nil) })
+	custodyTakeover(t, fixture, two.WorktreeDir, current.WBSessionID, custodyLegacyExpected(t, fixture, two.WorktreeDir))
+	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, two.WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(fixture.home, "worktree-collaboration", checkout.ID+".json")
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := Retire(context.Background(), options); err != nil || result.Phase != "complete" {
+		t.Fatalf("saved retire = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
+		t.Fatalf("snapshot of the saved-retired checkout remains: %v", err)
+	}
+	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot, Operation: "saved-snapshot-next", WorkLog: WorkLogOptions{Model: "unknown"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused.ID != checkout.ID {
+		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
+	}
+	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
+		t.Fatalf("coordination read of the reused name: %v", err)
+	}
+}

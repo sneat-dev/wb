@@ -16,6 +16,10 @@ func TestRetirementLocalRemovalPortsKeepProofBeforeCheckoutMutation(t *testing.T
 			result := RetireResult{Canonical: "canonical", Worktree: "checkout", Branch: "topic", SourceSHA: strings.Repeat("a", 40), Phase: "original_deleted"}
 			var events []string
 			ports := retireLocalRemovalPorts{
+				snapshotRemover: func(context.Context, string) func() {
+					events = append(events, "snapshot-begin")
+					return func() { events = append(events, "snapshot") }
+				},
 				openWorktree: func(*cleanupTaskHandle, CleanupResult) (*cleanupWorktreeHandle, error) {
 					events = append(events, "open")
 					if stage == "open" {
@@ -100,9 +104,9 @@ func TestRetirementLocalRemovalPortsKeepProofBeforeCheckoutMutation(t *testing.T
 				if err != nil || result.Phase != "complete" {
 					t.Fatalf("completion=%+v, %v", result, err)
 				}
-				want := "open,validate,canonical,head,clean,remove,after,branch,parent"
+				want := "open,validate,canonical,head,clean,snapshot-begin,remove,snapshot,after,branch,parent"
 				if after == nil {
-					want = "open,validate,canonical,head,clean,remove,branch,parent"
+					want = "open,validate,canonical,head,clean,snapshot-begin,remove,snapshot,branch,parent"
 				}
 				if got := strings.Join(events, ","); got != want {
 					t.Fatalf("order=%s, want %s", got, want)
@@ -111,6 +115,12 @@ func TestRetirementLocalRemovalPortsKeepProofBeforeCheckoutMutation(t *testing.T
 			}
 			if err == nil || result.Phase != "original_deleted" {
 				t.Fatalf("failure=%+v, %v", result, err)
+			}
+			// A failure after the checkout is gone must not skip the snapshot.
+			if stage == "after" || stage == "branch" || stage == "parent" {
+				if !strings.Contains(","+strings.Join(events, ",")+",", ",snapshot,") {
+					t.Fatalf("snapshot not deleted after removal: %v", events)
+				}
 			}
 			if (stage == "head" || stage == "changed head" || stage == "clean" || stage == "dirty") && strings.Contains(strings.Join(events, ","), "remove") {
 				t.Fatal("checkout removed before exact HEAD and clean recheck")
