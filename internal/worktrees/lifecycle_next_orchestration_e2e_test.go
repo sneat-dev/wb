@@ -24,6 +24,8 @@ func TestE2ELifecycleNextCleanupPropagatesNativeLinkStoreReadFailure(t *testing.
 	}
 	options := CleanupOptions{ProjectsRoot: fixture.projectsRoot, Task: task, Base: "main", Now: func() time.Time { return mergedAt.Add(time.Hour) }}
 	run := &cleanupRun{ctx: context.Background(), normalized: options, now: options.Now(), listed: ListOutcome{Results: []ListResult{{Task: task, Repository: created.Repository, WorktreeDir: created.WorktreeDir, Branch: created.Branch, HeadSHA: head, Clean: true, IntegratedAtOrigin: true}}}}
+	// Match the resolved private home supplied by the real Cleanup constructor.
+	run.resolution.Write.Home = fixture.home
 	if err := run.buildResults(); err == nil || !strings.Contains(err.Error(), "check live link sources") || len(run.outcome.Results) != 0 {
 		t.Fatalf("link-source guard=%+v %v", run.outcome, err)
 	}

@@ -2358,6 +2358,8 @@ func installWorktreeMergeDirectGH(t *testing.T) {
 	body := `#!/bin/sh
 set -eu
 case "$*" in
+  # These direct-route fixtures have no open head/base pull requests.
+  'api --paginate repos/acme/app/pulls?head='*'&per_page=100&state=open'|'api --paginate repos/acme/app/pulls?base='*'&per_page=100&state=open') printf '%s\n' '[]' ;;
   'api repos/acme/app/branches/main --include'|'api repos/acme/app/branches/main') printf '%s\n' '{"protected":false,"protection":{}}' ;;
   'api repos/acme/app/rules/branches/main?per_page=100 --include'|'api repos/acme/app/rules/branches/main?per_page=100') printf '%s\n' '[]' ;;
   'api repos/acme/app/git/ref/heads/main --include'|'api repos/acme/app/git/ref/heads/main')
