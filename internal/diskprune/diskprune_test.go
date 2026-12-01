@@ -54,26 +54,11 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-func mustWrite(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (f *fixture) scratch(name string) string {
 	f.t.Helper()
 	path := filepath.Join(f.tmp, name)
 	mustWrite(f.t, filepath.Join(path, "001", "data"), strings.Repeat("x", 4096))
 	return path
-}
-
-func exists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }
 
 func category(t *testing.T, report Report, name string) CategoryReport {
