@@ -261,6 +261,9 @@ a dry run and under `--apply`, before classification, so an item outside the
 selection can neither appear in the report nor be retired. `--scope local`
 covers checkouts and local branches, `remote` covers remote branches only, and
 `all` covers both and retires a checkout's unchanged origin branch with it.
+An explicit `--only` class selector excludes metadata-only empty task shells:
+these have no landing class, so their separate logical-member inventory and
+retirement MUST NOT run. Unfiltered cleanup retains its existing shell sweep.
 
 #### REQ: unmatched-selection-is-a-finding
 
