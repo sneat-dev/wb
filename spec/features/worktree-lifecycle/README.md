@@ -635,8 +635,11 @@ The checkout's recorded lifecycle base MUST be selected exactly as
 which restore accepts and passes through. It is distinct from the pinned
 starting commit. For restore,
 [nonmutating-verified-base](#req-nonmutating-verified-base) applies to that
-recorded base; the checkout itself starts at the pinned commit. Canonical
-checkout safety is unchanged.
+recorded base; the checkout itself starts at the pinned commit. The new Work
+Log records the merge base of the verified lifecycle branch tip and the pinned
+commit, so its recorded base commit remains an ancestor of the restored HEAD
+even when the lifecycle branch has advanced. When the commits have no shared
+history, creation is refused. Canonical checkout safety is unchanged.
 
 A newly restored checkout MUST be owned by the invoking session, with the same
 `--model` and `--original-prompt-file` provenance as `wb worktree create`, and

@@ -55,10 +55,14 @@ func publishCreatePlans(
 			} else if sharedOperation != nil {
 				physicalOperation = *sharedOperation
 			}
+			pinned := ""
+			if options.restore != nil {
+				pinned = options.restore.sha
+			}
 			if err := ports.addWorktree(ctx, securePublicationRequest{
 				canonical: plan.canonical, operationRoot: physicalOperation.Path, operationDirectory: physicalOperation.Directory,
 				parent: parent, repository: repository, branch: plan.result.Branch, base: plan.result.Base,
-				baseRevision: plan.baseRevision, branchExists: plan.branchExists, publication: &publication,
+				baseRevision: plan.baseRevision, pinned: pinned, branchExists: plan.branchExists, publication: &publication,
 				hooks: securePublicationHooks{
 					beforeAdd:                     options.beforeSecureWorktreeAdd,
 					afterStageDirectoryCreated:    options.afterSecureStageDirectoryCreated,
@@ -83,6 +87,14 @@ func publishCreatePlans(
 		}
 		attempts = append(attempts, createAttempt{plan: plan, operation: physicalOperation, publication: publication})
 		attempt := &attempts[len(attempts)-1]
+		if options.restore != nil {
+			run := func(ctx context.Context, args ...string) (string, error) {
+				return gitCanonical(ctx, plan.canonical, args...)
+			}
+			if err := configureRestoreUpstream(ctx, run, plan.result.Branch, options.restore.upstream); err != nil {
+				return attempts, createPublicationFailure(ctx, home, options, attempts, plan.result.Repository, "configure restored branch", err, ports.recover)
+			}
+		}
 		hooks := workLogPublicationHooks{}
 		if options.afterWorkLogClaim != nil {
 			hooks.afterClaim = func() error { return options.afterWorkLogClaim(plan.result) }
