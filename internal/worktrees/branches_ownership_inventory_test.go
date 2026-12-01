@@ -121,15 +121,16 @@ func TestCanonicalRegistryUnusualLayoutsRetainGitQuery(t *testing.T) {
 				}
 				return
 			}
-			if name == "git-file" {
+			switch name {
+			case "git-file":
 				if err := os.WriteFile(gitDir, []byte("gitdir: elsewhere"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-			} else if name == "git-symlink" {
+			case "git-symlink":
 				if err := os.Symlink(t.TempDir(), gitDir); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			default:
 				if err := os.Mkdir(gitDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
