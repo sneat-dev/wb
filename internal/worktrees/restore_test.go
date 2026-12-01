@@ -322,3 +322,17 @@ func TestRestorePreservesInspectionPreflightErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreRefusesWhenTaskLockCannotBeInspected(t *testing.T) {
+	t.Parallel()
+	options := fakeCreateOptions(t)
+	options.restore = &restorePin{}
+	ports := options.ports
+	path := t.TempDir()
+	ports.worktreePath = func(WorktreePlacement, string, string) (string, error) { return path, nil }
+	home := filepath.Join(options.ProjectsRoot, strings.Repeat("x", 300))
+	got, err := inspectRestoreCheckout(context.Background(), ports, userStorePolicy{}, home, path, "acme/app", options)
+	if got != nil || err == nil || !strings.Contains(err.Error(), "inspect restore task lock") {
+		t.Fatalf("inspect restore = %+v, %v", got, err)
+	}
+}

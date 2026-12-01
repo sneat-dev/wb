@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
 // RestoreOptions selects the task, lifecycle base, and new Work Log provenance.
@@ -242,6 +243,16 @@ func inspectRestoreCheckout(ctx context.Context, ports createWorkflowPorts, poli
 		return nil, err
 	}
 	options.restore.path = found
+	// A checkout is visible before its creator publishes the Work Log.
+	// Refuse a concurrent task operation rather than observe a partial restore.
+	layout := wbhome.Layout{WorktreesRoot: filepath.Join(home, "worktrees")}
+	locked, err := inspectLifecycleTaskLock(home, layout, options.Operation)
+	if err != nil {
+		return nil, fmt.Errorf("inspect restore task lock: %w", err)
+	}
+	if locked {
+		return nil, fmt.Errorf("task %q is locked by another operation; retry once it finishes", options.Operation)
+	}
 	result := CreateResult{Repository: repository, CanonicalDir: canonicalPath, WorktreeDir: found, Base: options.Base}
 	return checkExistingRestore(ctx, createPlan{canonical: canonical, result: result}, options, ports)
 }

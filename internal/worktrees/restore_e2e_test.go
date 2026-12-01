@@ -610,3 +610,32 @@ func TestE2ERestoreRechecksCheckoutAfterWritePreflight(t *testing.T) {
 		t.Fatalf("restore changed concurrent Work Log: %+v, %v", claim, err)
 	}
 }
+
+//nolint:paralleltest // The Git fixture configures process-wide paths and session identity.
+func TestE2ERestoreRefusesWhileAnotherRestoreIsPublishing(t *testing.T) {
+	f := newGitFixture(t)
+	restoreTestSession(t, f, os.Getpid(), "restore-owner", "restore-model")
+	options := restoreTestOptions(t, f)
+	sha := gitTestOutput(t, f.canonical, "rev-parse", "HEAD")
+	gitTest(t, f.canonical, "push", "origin", sha+":refs/heads/topic")
+	refs := []string{"acme/app:topic"}
+	fault := errors.New("injected first restore failure")
+	outer, err := restoreWith(context.Background(), refs, options, runner.New().Run,
+		func(ctx context.Context, repos []string, creation CreateOptions) ([]CreateResult, error) {
+			creation.afterWorkLogClaim = func(CreateResult) error {
+				inner, err := Restore(ctx, refs, options)
+				if err != nil || len(inner) != 1 || inner[0].Action != "refused" ||
+					inner[0].Err == nil || !strings.Contains(inner[0].Err.Error(), "locked by another operation") {
+					t.Errorf("restore during publication = %+v, %v", inner, err)
+				}
+				return fault
+			}
+			return Create(ctx, repos, creation)
+		})
+	if err != nil || len(outer) != 1 || !errors.Is(outer[0].Err, fault) {
+		t.Fatalf("first restore = %+v, %v", outer, err)
+	}
+	if _, err := os.Stat(outer[0].WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("checkout remains after failed publication: %v", err)
+	}
+}
