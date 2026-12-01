@@ -193,7 +193,11 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 			// day, without every verb having to remember to say so. It is
 			// deliberately keyed to the current directory: a fleet-wide sweep
 			// run from somewhere else must not make every lane look busy.
-			worktrees.TouchHeartbeatForCurrentDirectory(id)
+			// A restore refusal or an already-restored checkout must leave
+			// even the invoking checkout's journal unchanged.
+			if id != "worktree restore" {
+				worktrees.TouchHeartbeatForCurrentDirectory(id)
+			}
 			return nil
 		},
 	}
@@ -303,7 +307,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"peers invite": true, "peers join": true, "peers list": true, "peers get": true,
 		"peers block": true, "peers unblock": true, "peers disconnect": true,
 		"layout audit": true, "layout clean": true, "layout migrate": true, "archive clean": true,
-		"worktree abort": true, "worktree create": true, "create": true, "worktree guard": true, "worktree marker": true, "worktree rescue": true,
+		"worktree abort": true, "worktree restore": true, "worktree create": true, "create": true, "worktree guard": true, "worktree marker": true, "worktree rescue": true,
 		"worktree active": true, "worktree list": true, "worktree retire": true, "clean": true, "worktree relocate": true, "worktree rename": true,
 		"worktree land": true, "land": true,
 		"pr land": true, "pr create": true, "pr update": true,

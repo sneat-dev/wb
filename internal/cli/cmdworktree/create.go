@@ -139,16 +139,9 @@ wb worktree create improve-login owner/repository --resume \
 				TaskSummary:           taskSummary,
 				RequireOriginalPrompt: true,
 			}
-			if originalPrompt == "-" {
-				stdinBytes, readErr := io.ReadAll(command.InOrStdin())
-				if readErr != nil {
-					return fmt.Errorf("read --original-prompt-file - from stdin: %w", readErr)
-				}
-				var stdinErr error
-				workLog, stdinErr = workLog.WithOriginalPromptFromStdin(stdinBytes)
-				if stdinErr != nil {
-					return stdinErr
-				}
+			workLog, err := readCreatePrompt(command.InOrStdin(), workLog)
+			if err != nil {
+				return err
 			}
 			repositories := args[1:]
 			if len(repositories) == 0 {
@@ -158,7 +151,6 @@ wb worktree create improve-login owner/repository --resume \
 				}
 				repositories = []string{repository}
 			}
-			var err error
 			repositories, err = worktrees.ValidateRepositories(repositories)
 			if err != nil {
 				return err
@@ -249,4 +241,15 @@ wb worktree create improve-login owner/repository --resume \
 	command.Flags().StringVar(&originalPrompt, "original-prompt-file", "", "required readable non-empty file containing the exact original prompt, or - to read it from stdin; archived under the WB state directory only")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	return command
+}
+
+func readCreatePrompt(stdin io.Reader, log worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {
+	if log.OriginalPrompt != "-" {
+		return log, nil
+	}
+	content, err := io.ReadAll(stdin)
+	if err != nil {
+		return worktrees.WorkLogOptions{}, fmt.Errorf("read --original-prompt-file - from stdin: %w", err)
+	}
+	return log.WithOriginalPromptFromStdin(content)
 }
