@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
@@ -22,6 +23,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 		{fault: "missing history error", want: "attest missing historical Work Log before removing /worktree: denied"},
 		{fault: "open", want: "denied"},
 		{fault: "recheck", want: "denied"},
+		{fault: "activity during PR query", want: "cleanup activity changed"},
 		{fault: "canonical open", want: "open cleanup canonical repository /repo: denied"},
 		{fault: "canonical validate", want: "cleanup canonical repository changed before Git operations: denied"},
 		{fault: "validate 1", want: "denied"},
@@ -88,6 +90,18 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				refreshed.Branch = ""
 				refreshed.RemoteHeadSHA = ""
 			}
+			if tc.fault == "activity during PR query" {
+				refreshed.WorktreeDir = t.TempDir()
+				refreshed.LastCommit = time.Now().Add(-48 * time.Hour)
+				directory, err := openJournalDirectory(refreshed.WorktreeDir, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := directory.Close(); err != nil {
+					t.Fatal(err)
+				}
+				backdateTree(t, refreshed.WorktreeDir, -48*time.Hour)
+			}
 			run := &cleanupRun{
 				ctx:        context.Background(),
 				resolution: wbhome.Resolution{Write: wbhome.Layout{Home: "/home"}},
@@ -112,10 +126,23 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 				outcome: CleanupOutcome{Results: []CleanupResult{{ListResult: refreshed}}},
 			}
 			var stages, order []string
+			if tc.fault == "activity during PR query" {
+				window := time.Hour
+				run.normalized.gcFreshness = &window
+				run.now = time.Now()
+			}
 			var gitCalls int
+			var prCalls int
 			var validates, recovered int
 			fenceHeld, fenceReleased := false, false
 			ports := cleanupApplyMemberPorts{
+				RemotePullRequests: func(_ context.Context, entry ListResult) error {
+					prCalls++
+					if tc.fault == "activity during PR query" {
+						TouchHeartbeat(entry.WorktreeDir, "reader during authoritative PR query")
+					}
+					return nil
+				},
 				RetireMissingHistory: func(context.Context, string, ListResult) (bool, func(), error) {
 					if tc.fault == "missing history error" {
 						return false, func() {}, denied
@@ -272,6 +299,9 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 			}
 			pending := 0
 			err := run.applyCleanupMemberWithPorts(&cleanupTaskHandle{}, 0, nil, false, &pending, ports)
+			if tc.fault == "activity during PR query" && prCalls != 1 {
+				t.Fatalf("activity fixture did not reach exactly the initial PR proof: %d calls", prCalls)
+			}
 			if tc.fault == "missing history success" && (!fenceReleased || fenceHeld) {
 				t.Fatal("cleanup did not release claim fence")
 			}

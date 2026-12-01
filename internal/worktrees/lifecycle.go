@@ -456,6 +456,7 @@ type ListResult struct {
 	// "in use" is decided from, because a live process id is evidence about a
 	// process and the question is about a worktree.
 	LastActivityAt time.Time `json:"last_activity_at,omitempty"`
+	gcFreshness    *time.Duration
 	// TerminalResult, TerminalMessage, FinalizedAt, and ReportPath are
 	// populated only when `wb worktree log finalize --apply` sealed this
 	// worktree's claim: TerminalResult is "success" or "failure",
@@ -633,6 +634,9 @@ type CleanupOptions struct {
 	// Activity threads ListOptions.Activity, so a re-verification under the
 	// task lock asks the same question the plan asked.
 	Activity bool
+	// gcFreshness is set only by GC, including its default window.
+	// Explicit named retirement and landing retain their existing semantics.
+	gcFreshness *time.Duration
 	// beforeCleanupLocks is a test-only seam before cleanup opens and locks
 	// task directories. It exercises substituted task hierarchy rejection.
 	beforeCleanupLocks func()
@@ -640,6 +644,9 @@ type CleanupOptions struct {
 	// before Git removes a worktree. It proves the held descriptor identity is
 	// reauthorized immediately before destructive removal.
 	beforeCleanupWorktreeRemoval func(worktree string)
+	// beforeCleanupTerminalSeal is a native race fixture after slow preflight
+	// and recovery but before the final terminal-authority recheck.
+	beforeCleanupTerminalSeal func(worktree string)
 	// beforeLegacyRelocationReceipt is a test-only seam after an immutable
 	// legacy-checkout intent is durable and before its completion is appended.
 	// It proves an interrupted recovery resumes the same evidence rather than
@@ -3018,7 +3025,15 @@ func (run *cleanupRun) buildResults() error {
 	}
 	results := make([]CleanupResult, len(run.listed.Results))
 	for index, entry := range run.listed.Results {
+		var policyErr error
+		entry.gcFreshness, policyErr = retainedGCCleanupFreshness(run.resolution.Write.Home, entry)
+		if entry.gcFreshness != nil {
+			entry.LastActivityAt = LastActivity(run.ctx, entry)
+		}
 		eligible, reason := cleanupEligibility(entry, run.normalized, run.now)
+		if policyErr != nil {
+			eligible, reason = false, "GC recovery policy unavailable: "+policyErr.Error()
+		}
 		if eligible {
 			if sources, linkErr := locallink.HasLiveLinkSource(linkSourceStore, entry.WorktreeDir); linkErr != nil {
 				return fmt.Errorf("check live link sources for %s: %w", entry.WorktreeDir, linkErr)
@@ -4586,6 +4601,9 @@ func commitTree(ctx context.Context, repository, revision string) (string, error
 func cleanupEligibility(entry ListResult, options CleanupOptions, now time.Time) (bool, string) {
 	if eligible, reason := cleanupSafetyEligibility(entry, options.OlderThan, now, options.AllowResidue); !eligible {
 		return false, reason
+	}
+	if policy := cleanupGCFreshness(options, entry); policy != nil && checkoutIsInUse(entry, GCOptions{SessionFreshness: *policy}, now) {
+		return false, "checkout activity: " + inUseReason(entry, now)
 	}
 	if options.RequireRemoteRetirement && !options.DeleteRemote && entry.RemoteHeadSHA != "" {
 		return false, "origin/" + entry.Branch + " still exists at " + shortSHA(entry.RemoteHeadSHA) +

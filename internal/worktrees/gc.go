@@ -593,6 +593,7 @@ func applyGCEntry(ctx context.Context, options GCOptions, sweepRoot string, entr
 		SupersededBy:    options.SupersededBy,
 		IncludeDetached: !options.SkipDetached,
 		Activity:        true,
+		gcFreshness:     &options.SessionFreshness,
 		OlderThan:       options.OlderThan,
 		TTL:             options.TTL,
 		ResidueDepth:    options.ResidueDepth,

@@ -14,6 +14,9 @@ import (
 // sealed at retiring_remote, and origin still holds the branch the interrupted
 // run had already authorized itself to delete.
 func strandAtRetiringRemote(t *testing.T, fixture *gitFixture, task string) lifecycleBacklogRecord {
+	// Ordinary cleanup now repeats authoritative head/base PR reads before
+	// recovery deletion. Keep this native Git fixture completely offline.
+	installPerCommitPullRequestFixture(t, nil)
 	return strandAtRetiringRemoteDisposition(t, fixture, task, "removed")
 }
 
