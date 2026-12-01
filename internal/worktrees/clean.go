@@ -416,7 +416,7 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 			completed++
 		}
 		if options.BranchProgress != nil {
-			fmt.Fprintf(options.BranchProgress, "clean branches: %s %s selected=%d started=%d completed=%d elapsed=%s report=%s\n", event, repository, len(repositories), startedCount, completed, time.Since(started).Round(time.Millisecond), report)
+			_, _ = fmt.Fprintf(options.BranchProgress, "clean branches: %s %s selected=%d started=%d completed=%d elapsed=%s report=%s\n", event, repository, len(repositories), startedCount, completed, time.Since(started).Round(time.Millisecond), report)
 		}
 	}
 	progress("selected", "", reportRoot)

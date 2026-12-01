@@ -119,7 +119,7 @@ func TestBranchCleanupCheckpointsEachCandidateBeforeContinuing(t *testing.T) {
 func TestBranchCleanupCancellationKeepsLastCheckpointAndStopsNextCandidate(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one"}, Eligible: true}, {BranchEntry: BranchEntry{Repository: "acme/two"}, Eligible: true}}
 	writes := 0
 	err := applyBranchCleanupWithCheckpoint(ctx, results, nil, BranchCleanupOptions{}, func(int) error {
@@ -137,7 +137,7 @@ func TestBranchCleanupCancellationKeepsLastCheckpointAndStopsNextCandidate(t *te
 func TestBranchCleanupCancellationDuringMutationCheckpointsUncertainOutcome(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "done"}, Eligible: true}, {Eligible: true}}
 	snapshots := []string{}
 	calls := 0
@@ -179,7 +179,7 @@ func TestBranchCleanupRecoveryBundleMustSucceedBeforeDeletion(t *testing.T) {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			t.Cleanup(cancel)
 			result := BranchCleanupResult{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "reviewed", Scope: BranchScopeLocal, SupersededAtOrigin: true}, Eligible: true}
 			applyBranchCleanupCandidateWithArchive(ctx, &result, map[string]string{"acme/app": t.TempDir()}, BranchCleanupOptions{}, func(context.Context, string, string, BranchCleanupResult) (string, error) {
 				cancel() // No native ref mutation is permitted by this test fixture.

@@ -262,7 +262,7 @@ func applyBranchCleanupCandidates(ctx context.Context, results []BranchCleanupRe
 			continue
 		}
 		if options.Progress != nil {
-			fmt.Fprintf(options.Progress, "branch cleanup: %s %s (%d/%d)\n", result.Repository, result.Branch, index+1, len(results))
+			_, _ = fmt.Fprintf(options.Progress, "branch cleanup: %s %s (%d/%d)\n", result.Repository, result.Branch, index+1, len(results))
 		}
 		result.Outcome = "attempting"
 		if checkpoint != nil {

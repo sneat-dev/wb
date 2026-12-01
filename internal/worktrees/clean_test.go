@@ -313,7 +313,7 @@ func TestGCApplyNeverRunsTwoRetirementsForOneRepositoryOrTaskAtOnce(t *testing.T
 func TestCleanCancellationStopsSchedulingAndPreservesPartialBranchReceipt(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	ports, _, _ := cleanTestPorts("acme/one", "acme/two", "acme/three")
 	calls := 0
 	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
@@ -330,7 +330,7 @@ func TestCleanCancellationStopsSchedulingAndPreservesPartialBranchReceipt(t *tes
 func TestCleanRemoteApplyPersistsInterruptedSummaryAndProgress(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	ports, _, _ := cleanTestPorts("acme/one", "acme/two")
 	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
 		cancel()
