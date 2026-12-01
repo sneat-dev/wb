@@ -259,6 +259,8 @@ func printClean(command *cobra.Command, outcome worktrees.CleanOutcome) error {
 		switch {
 		case result.Applied:
 			state = "retired"
+		case result.Outcome == "pending" || result.Outcome == "attempting" || result.Outcome == "uncertain":
+			state = result.Outcome
 		case result.Eligible:
 			state = "would retire"
 		}

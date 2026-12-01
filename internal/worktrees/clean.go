@@ -461,7 +461,11 @@ schedule:
 	for index, branchOutcome := range outcomes {
 		if errs[index] != nil {
 			outcome.BranchDiagnostics = append(outcome.BranchDiagnostics, fmt.Sprintf("%s: %v", repositories[index], errs[index]))
-			outcome.Totals["branch_sweep_failures"]++
+			if errors.Is(errs[index], context.Canceled) || errors.Is(errs[index], context.DeadlineExceeded) {
+				outcome.Totals["branch_sweep_interrupted"]++
+			} else {
+				outcome.Totals["branch_sweep_failures"]++
+			}
 		}
 		for _, result := range branchOutcome.Results {
 			if result.Disposition == BranchInUse || result.Disposition == BranchProtected {
@@ -549,9 +553,14 @@ func summarizeClean(outcome *CleanOutcome) {
 	}
 	for _, branch := range outcome.Branches {
 		outcome.Totals["branch_"+branch.Disposition]++
+		if branch.Outcome != "" {
+			outcome.Totals["branch_outcome_"+branch.Outcome]++
+		}
 		switch {
 		case branch.Applied:
 			outcome.Totals["retired"]++
+		case branch.Outcome == "pending" || branch.Outcome == "attempting" || branch.Outcome == "uncertain":
+			outcome.Totals["incomplete"]++
 		case branch.Eligible && !outcome.Apply:
 			outcome.Totals["eligible"]++
 		default:

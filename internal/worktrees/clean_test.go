@@ -376,3 +376,17 @@ func TestCleanRunSummaryRefusesExistingTemporarySymlink(t *testing.T) {
 		t.Fatalf("content=%s err=%v", content, err)
 	}
 }
+
+func TestCleanSummarySeparatesUnattemptedAndUncertainBranchesFromRefusals(t *testing.T) {
+	t.Parallel()
+	outcome := CleanOutcome{Apply: true, Totals: map[string]int{}, Branches: []BranchCleanupResult{{Outcome: "pending"}, {Outcome: "attempting"}, {Outcome: "uncertain"}, {Outcome: "failed"}, {Outcome: "deleted", Applied: true}}}
+	summarizeClean(&outcome)
+	if outcome.Totals["refused"] != 1 || outcome.Totals["incomplete"] != 3 || outcome.Totals["retired"] != 1 {
+		t.Fatalf("totals=%v", outcome.Totals)
+	}
+	for _, state := range []string{"pending", "attempting", "uncertain", "failed", "deleted"} {
+		if outcome.Totals["branch_outcome_"+state] != 1 {
+			t.Fatalf("missing %s: %v", state, outcome.Totals)
+		}
+	}
+}
