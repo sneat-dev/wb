@@ -39,8 +39,15 @@ type RetireOptions struct {
 	// Saved retires only the local checkout of work saved on origin; the
 	// remote branch and its pull requests stay. ContainedIn names the remote
 	// branch that holds the head and also pins it under refs/tags/retired/.
-	Saved           bool
-	ContainedIn     string
+	Saved       bool
+	ContainedIn string
+	// KeepRemote is a saved retirement of a branch deliberately kept
+	// unmerged on origin: the head must EQUAL the freshly fetched
+	// origin/<branch>, and the required one-line Reason is sealed into the
+	// Work Log terminal and recorded in the receipt. The remote ref is never
+	// touched.
+	KeepRemote      bool
+	Reason          string
 	RemoteOwnership func(context.Context, string) error
 	afterPhase      func(string) error // deterministic interruption point for integration tests
 }
@@ -279,6 +286,18 @@ func corroborateRetireResumeReceipt(prior, planned RetireResult, preserve, remot
 func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.KeepRemote {
+		if options.ContainedIn != "" {
+			return RetireOptions{}, fmt.Errorf("--keep-remote proves the head on its own origin branch and cannot be combined with --contained-in")
+		}
+		options.Reason = strings.TrimSpace(options.Reason)
+		if options.Reason == "" || len(options.Reason) > 500 || strings.ContainsAny(options.Reason, "\x00\r\n") {
+			return RetireOptions{}, fmt.Errorf("--reason is required with --keep-remote: one line, at most 500 characters, saying why the branch stays on origin")
+		}
+		options.Saved = true
+	} else if options.Reason != "" {
+		return RetireOptions{}, fmt.Errorf("--reason is valid only with --keep-remote")
 	}
 	if options.ContainedIn != "" && !options.Saved {
 		return RetireOptions{}, fmt.Errorf("--contained-in needs --saved")

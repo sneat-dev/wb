@@ -55,9 +55,15 @@ func corroborateRetirementProjection(home, worktree string, projection workLogPr
 }
 
 func sealRetirementWorkLog(home, worktree, head string) error {
+	return sealRetirementWorkLogWithReason(home, worktree, head, "")
+}
+
+// sealRetirementWorkLogWithReason seals the retired terminal carrying the
+// operator's reason; an empty reason is the ordinary retirement seal.
+func sealRetirementWorkLogWithReason(home, worktree, head, reason string) error {
 	ports := defaultRecycleSealPorts()
 	ports.corroborate = corroborateRetirementClaim
-	return ports.sealWorkLogForRecycleWithEvidence(home, worktree, head, "retired", worktreeclaims.TerminalEvidence{})
+	return ports.sealWorkLogForRecycleWithEvidence(home, worktree, head, "retired", worktreeclaims.TerminalEvidence{Reason: reason})
 }
 
 func readRetirementTerminal(home, worktree string) (*workLogTerminalRecord, error) {

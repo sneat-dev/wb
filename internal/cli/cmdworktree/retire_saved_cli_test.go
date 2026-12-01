@@ -108,3 +108,31 @@ func TestRetireSavedNormalizesTheSelectorOnceAndForcesSavedMode(t *testing.T) {
 		}
 	}
 }
+
+func TestRetireKeepRemotePassesTheReasonAndRefusesAReasonWithoutIt(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	var got worktrees.RetireOptions
+	deps := savedRetireDeps(func(_ context.Context, options worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		got = options
+		return worktrees.RetireResult{Task: "lane", Phase: "complete", SavedProofRef: "refs/heads/lane", Reason: options.Reason}, nil
+	})
+	var out bytes.Buffer
+	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--keep-remote", "--reason", "kept as a reference", "--apply", "--json"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !got.KeepRemote || !got.Saved || got.Reason != "kept as a reference" || !got.Apply || !strings.Contains(out.String(), `"reason":"kept as a reference"`) {
+		t.Fatalf("options = %+v, output = %q", got, out.String())
+	}
+	for _, args := range [][]string{
+		{"lane", "--reason", "why"},
+		{"lane", "--saved", "--reason", "why"},
+		{"lane", "--keep-remote", "--reason", "why", "--remote"},
+		{"lane", "other", "--keep-remote", "--reason", "why"},
+		{"lane", "--recover-terminal-lock", "--merge-receipt", "r.json", "--keep-remote"},
+	} {
+		if err := retirementExecute(NewRetire(retirementRuntime(&root), savedRetireDeps(nil)), args, io.Discard, io.Discard); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+}

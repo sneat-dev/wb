@@ -28,6 +28,7 @@ schedule the sweep.
 | "cleanup refused, but I know this landed" | `wb clean --task <task>`: it decides merged-ness by commit identity |
 | "the sweep sees nothing, these are not WB worktrees" | `wb worktree adopt --all-external` |
 | "the work is unfinished / never merged" | `wb worktree abort <task>`, or `wb worktree retire <task> --preserve branch` |
+| "keep the unmerged branch on origin, drop only my checkout" | `wb worktree retire <task> --keep-remote --reason <why>` |
 | "reuse this worktree for the next task" | `wb worktree rename <old> <new>` |
 
 ## Run it
@@ -185,6 +186,8 @@ wb worktree retire <task> --apply --remote         # retire worktrees and branch
 wb worktree retire batch5 --apply --remote         # a branch name resolves to its task
 wb worktree retire <branch> --repo owner/name      # a bare branch no checkout holds
 wb worktree retire <task> --preserve branch --apply  # work that never landed
+wb worktree retire <task> --saved --apply             # local checkout only; its work is on origin
+wb worktree retire <task> --keep-remote --reason <why> --apply  # branch kept unmerged on origin on purpose
 ```
 
 A name that is not a task is resolved as a branch: the task whose checkout has
@@ -203,6 +206,16 @@ includes a verified `history.bundle` with both `preserved-source` and
 missing Git objects and other mismatches still refuse. Ordinary attachment, park
 and landing checks do not accept this preservation-only exception. See
 [lifecycle.md](lifecycle.md).
+
+`--saved` and `--keep-remote` remove only the local checkout and local branch;
+the remote branch and its pull requests stay, and no retirement archive
+repository is needed. `--saved` accepts a head that is an ancestor of the
+freshly fetched `origin/<branch>` (or of `--contained-in <remote-branch>`).
+`--keep-remote` is for a branch deliberately kept unmerged on origin, such as a
+pull request closed on purpose: the clean head must equal `origin/<branch>`
+exactly, and the required `--reason` is sealed into the Work Log and the
+receipt. Both refuse tracked changes and untracked files, and both release the
+claim. Never hand-roll `git worktree remove` for this.
 
 ## Trap 1: cleanup only sees WB-managed tasks
 

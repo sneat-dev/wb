@@ -20106,6 +20106,7 @@
                 "--format",
                 "--initiator",
                 "--json",
+                "--keep-remote",
                 "--message",
                 "--merge-receipt",
                 "--mode",
@@ -20113,6 +20114,7 @@
                 "--parallel",
                 "--peer-evidence",
                 "--preserve",
+                "--reason",
                 "--recover-stages",
                 "--recover-terminal-lock",
                 "--remote",
@@ -20128,6 +20130,7 @@
                 "Per-item transaction: retires named tasks, or a branch name resolved to the task whose checkout holds it, or a bare branch ref no checkout holds, on the same landing evidence wb clean uses",
                 "Dry-run is the default; --apply removes worktrees and exact local branches, and --remote also deletes an unchanged origin branch with force-with-lease",
                 "--saved [--contained-in <remote-branch>] retires only the local checkout and branch of work saved on origin (head is an ancestor of the fetched remote branch; clean tree, no stash, owner is this session); the remote branch and PRs stay, and --contained-in pins refs/tags/retired/<date>-<task>-<sha12>",
+                "--keep-remote --reason <why> retires only the local checkout and branch of a branch deliberately kept unmerged on origin, with no retirement archive repository: the clean head must equal the freshly fetched origin/<branch> (rechecked under the task lock); the reason is sealed into the Work Log terminal and the receipt, the remote ref is never touched, and the claim is released",
                 "Exact fetched origin target proves integration with or without a merged PR",
                 "Work absorbed into a differently named integration branch is proved by a merged pull-request receipt for the immutable source commit plus local merge-tree containment in both the landing commit and the fetched target",
                 "--absorbed-by names which landing receipt to verify for a cherry-picked absorption and additionally requires the named commit to be exactly where the work entered the target",
@@ -20193,7 +20196,8 @@
               "marker": "## Retire one item",
               "examples": [
                 "wb worktree retire <task> --apply --remote",
-                "wb worktree retire <task> --preserve branch --apply"
+                "wb worktree retire <task> --preserve branch --apply",
+                "wb worktree retire <task> --keep-remote --reason <why> --apply"
               ]
             }
           ],

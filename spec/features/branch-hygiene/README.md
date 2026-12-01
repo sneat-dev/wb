@@ -235,6 +235,23 @@ apply MUST resume from its durable receipt and recheck remote identities.
 After the last repository is removed, WB MUST release its remote task claim;
 a failed release MUST be reported as a partial completion.
 
+#### REQ: kept-on-origin-local-retirement
+
+`wb worktree retire <task> --keep-remote --reason <why>` MUST retire only the
+local checkout of a branch deliberately kept unmerged on origin, without a
+retirement archive repository. It MUST plan without mutation by default and act
+only under `--apply`. It MUST refuse unless the checkout has no tracked change
+and no untracked file and its exact HEAD equals the freshly fetched
+`origin/<branch>`; a head ahead of, behind, or diverged from that ref, and a
+missing origin branch, MUST each be refused with the unmet condition named.
+Under `--apply` every proof MUST be repeated while the task lock is held. The
+one-line `--reason` (at most 500 characters) MUST be required, sealed into the
+Work Log terminal, and recorded in the durable retirement receipt; the public
+outbox MUST NOT copy it. WB MUST then remove the worktree and delete the local
+branch ref, MUST NOT create, move, or delete any remote ref, and MUST release
+the task claim. `--reason` without `--keep-remote`, and `--keep-remote` with
+`--contained-in`, `--preserve`, or `--remote`, MUST be refused.
+
 `wb clean` flags: `--base` (string, default `main`), `--scope`
 (string, one of `local`, `remote`, `all`; default `local`), `--apply` (bool,
 default false), `--older-than` (duration, default `24h`; `0` disables),
@@ -676,6 +693,20 @@ deleted, using force-with-lease against its observed SHA. When pull-request
 evidence is unavailable, then no remote branch is deleted, the missing evidence
 is reported, and local deletion under `--scope all` still proceeds. Hosted
 pull-request metadata MAY be supplied by a deterministic test double.
+
+### AC: kept-on-origin-branch-retires-only-the-local-checkout
+
+**Requirements:** branch-hygiene#req:kept-on-origin-local-retirement
+
+Given a task whose branch is pushed to origin and kept there unmerged, when
+`wb worktree retire <task> --keep-remote --reason <why>` runs with a tracked
+edit, with an untracked file, with a local commit origin does not have, with
+origin one commit ahead of the head, or with the origin branch deleted, then
+each dry run and each `--apply` is refused naming that condition and the
+checkout survives. When the head equals `origin/<branch>` and the checkout is
+clean, `--apply` removes the worktree and the local branch, the remote branch
+still exists at the same commit, the retired Work Log terminal and the receipt
+both carry the reason, and the claim is released.
 
 ### AC: sweeps-report-progress-before-they-finish
 

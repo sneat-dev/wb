@@ -38,7 +38,7 @@ type retireSavedPorts struct {
 	// listFiles runs Git and returns stdout untrimmed, pathspecs literal.
 	listFiles    func(ctx context.Context, dir string, args ...string) (string, error)
 	readTerminal func(home, worktree string) (*workLogTerminalRecord, error)
-	sealWorkLog  func(home, worktree, head string) error
+	sealWorkLog  func(home, worktree, head, reason string) error
 	publishPin   func(context.Context, *RetireResult) error
 	removeLocal  func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error, string) error
 	writeReport  func(RetireResult) error
@@ -48,7 +48,7 @@ func productionRetireSavedPorts() retireSavedPorts {
 	return retireSavedPorts{
 		listFiles:    retireGitRaw,
 		readTerminal: readRetirementTerminal,
-		sealWorkLog:  sealRetirementWorkLog,
+		sealWorkLog:  sealRetirementWorkLogWithReason,
 		publishPin: func(ctx context.Context, result *RetireResult) error {
 			return worktreeretire.PublishSource(ctx, result, retireTransactionPorts())
 		},
@@ -107,7 +107,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	}
 	result := RetireResult{Version: 1, Task: entry.Task, Repository: entry.Repository,
 		Worktree: entry.WorktreeDir, Canonical: entry.CanonicalDir, WorktreesRoot: lifecycleTaskLockRoot(home, wbhome.Layout{WorktreesRoot: entry.WorktreesRoot, Local: entry.Local}), Local: entry.Local,
-		Branch: entry.Branch, Preserve: worktreeretire.PreserveSaved, SourceSHA: entry.HeadSHA, Phase: "planned"}
+		Branch: entry.Branch, Preserve: worktreeretire.PreserveSaved, SourceSHA: entry.HeadSHA, Phase: "planned", Reason: options.Reason}
 	result.ReportPath = retireReportPath(home, result)
 	var task *cleanupTaskHandle
 	if options.Apply {
@@ -135,7 +135,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	}
 	saved := ports.saved
 	if terminal, err := saved.readTerminal(home, entry.WorktreeDir); err != nil || terminal == nil || terminal.FinalCommit != entry.HeadSHA {
-		if err := saved.sealWorkLog(home, entry.WorktreeDir, entry.HeadSHA); err != nil {
+		if err := saved.sealWorkLog(home, entry.WorktreeDir, entry.HeadSHA, options.Reason); err != nil {
 			return RetireResult{}, savedRefusal("the work log cannot be sealed: %w", err)
 		}
 	}
@@ -152,8 +152,12 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 
 // retireSavedProve requires the exact head to be an ancestor of a freshly
 // fetched remote ref: the branch's own origin branch, or --contained-in.
+// --keep-remote requires the head to equal its own origin branch.
 func retireSavedProve(ctx context.Context, ports retireEntryPorts, options RetireOptions, entry ListResult) (string, string, error) {
 	target, hint := entry.Branch, "; name a remote branch that contains it with --contained-in"
+	if options.KeepRemote {
+		hint = "; push the branch first"
+	}
 	if options.ContainedIn != "" {
 		target, hint = options.ContainedIn, ""
 		if !validBranch(ctx, target) {
@@ -180,6 +184,9 @@ func retireSavedProve(ctx context.Context, ports retireEntryPorts, options Retir
 	}
 	if _, err := ports.saved.listFiles(ctx, entry.CanonicalDir, "merge-base", "--is-ancestor", entry.HeadSHA, fetched); err != nil {
 		return "", "", savedRefusal("head %s is not contained in the freshly fetched origin/%s at %s%s", shortSHA(entry.HeadSHA), target, shortSHA(fetched), hint)
+	}
+	if options.KeepRemote && fetched != entry.HeadSHA {
+		return "", "", savedRefusal("head %s is behind the freshly fetched origin/%s at %s; --keep-remote needs the head to equal it, so update the checkout first", shortSHA(entry.HeadSHA), target, shortSHA(fetched))
 	}
 	return ref, fetched, nil
 }

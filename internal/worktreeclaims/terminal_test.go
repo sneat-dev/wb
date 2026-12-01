@@ -262,3 +262,30 @@ func readTerminalTestJSON(t *testing.T, path string, value any) {
 		t.Fatal(err)
 	}
 }
+
+func TestReasonSealKeepsTheReasonPrivateAndImmutable(t *testing.T) {
+	t.Parallel()
+	home, run, request := terminalTestRun(t)
+	ports := terminalTestPorts()
+	request.Disposition, request.Evidence.Reason = "retired", "kept on origin as a reference"
+	if _, err := ports.SealTerminal(home, run, request); err != nil {
+		t.Fatal(err)
+	}
+	var terminal TerminalRecord
+	readTerminalTestJSON(t, filepath.Join(home, "worklogs", "task", "runs", "run", "terminals", request.Claim.ClaimID+".json"), &terminal)
+	if terminal.Disposition != "retired" || terminal.Reason != "kept on origin as a reference" {
+		t.Fatalf("terminal = %q with reason %q", terminal.Disposition, terminal.Reason)
+	}
+	data, err := os.ReadFile(filepath.Join(home, "worklogs", "task", "outbox", "run-"+request.Claim.ClaimID+"-sealed.json"))
+	if err != nil || bytes.Contains(data, []byte("kept on origin")) {
+		t.Fatalf("public outbox carries the private reason: %s, %v", data, err)
+	}
+	if _, err := ports.SealTerminal(home, run, request); err != nil {
+		t.Fatalf("retry with the same reason: %v", err)
+	}
+	changed := request
+	changed.Evidence.Reason = "another reason"
+	if _, err := ports.SealTerminal(home, run, changed); !errors.Is(err, ErrImmutableTerminalConflict) {
+		t.Fatalf("a different reason over a sealed one: %v", err)
+	}
+}
