@@ -624,6 +624,79 @@ never rewrite or delete the original claim. For a batch or any operation that
 lasts over ten seconds, progress MUST be emitted to stderr at least every ten
 seconds while stdout remains parseable with `--format=json`.
 
+### Restore retired work
+
+#### REQ: multi-repository-restore
+
+`wb worktree restore <task> <ref>...` MUST recreate the local worktrees of one
+task, one per repository, from work already saved on the remote. Each `<ref>`
+names exactly one repository. It is `owner/repo#<pr>` (the pull request's head
+branch at its exact head SHA), `owner/repo:<branch>` (the remote branch's
+current SHA), or `owner/repo@<tag>` (the tag's peeled commit, for example the
+`retired/…` pin tag that `wb worktree retire --saved --contained-in` pushes).
+Two refs that name the same repository MUST be refused. A pull request whose
+head repository differs from its base repository MUST be refused.
+
+WB MUST resolve every ref to an exact SHA before it creates anything. If any
+ref fails to resolve, nothing is created, no repository rows are printed, and
+each failure is reported on stderr.
+
+Each restored checkout MUST be at exactly the resolved SHA, in the standard
+placement, under the given task. The local branch is the remote branch's name
+for a branch or pull-request ref, and tracks that remote branch; for a tag ref
+it is named as `wb worktree create` names a task branch, with no upstream. If
+that local branch already exists with a different tip, or is checked out in
+another worktree, the repository MUST be refused, and WB MUST NOT reset,
+move, or delete that branch.
+
+The checkout's recorded lifecycle base MUST be selected exactly as
+`wb worktree create` selects it: `main` unless `--base <branch>` is given,
+which restore accepts and passes through. It is distinct from the pinned
+starting commit. For restore,
+[nonmutating-verified-base](#req-nonmutating-verified-base) applies to that
+recorded base; the checkout itself starts at the pinned commit. The new Work
+Log records the merge base of the verified lifecycle branch tip and the pinned
+commit, so its recorded base commit remains an ancestor of the restored HEAD
+even when the lifecycle branch has advanced. When the commits have no shared
+history, creation is refused. Canonical checkout safety is unchanged.
+
+A newly restored checkout MUST be owned by the invoking session, with the same
+`--model` and `--original-prompt-file` provenance as `wb worktree create`, and
+MUST start a new Work Log. A sealed Work Log from the retired checkout MUST NOT
+be reopened.
+
+Restore MUST create each repository's checkout with its own invocation of the
+shared `wb worktree create` machinery, extended to accept a pinned starting
+commit. It MUST NOT add a second worktree-creation path. A failure in one
+repository MUST NOT undo another repository's completed restore.
+
+#### REQ: idempotent-restore
+
+Each repository gets exactly one outcome, checked in this order:
+
+1. `refused`: the task's checkout exists and has staged, unstaged, or untracked
+   changes, or is at a different SHA, or the local-branch conflict above
+   applies. Nothing in that repository is changed.
+2. `already`: the task's checkout exists, is clean, and is at the resolved SHA.
+   Its existing ownership, claims, and Work Log are left unchanged.
+3. `restored`: otherwise, the checkout is created as above. If that creation
+   fails, the repository is `refused` instead, and the creation error is its
+   reason.
+
+After all repositories are processed, the command MUST exit non-zero if any
+repository was refused or failed. Restore MUST NOT roll back checkouts it has
+already created. Re-running the same command, while every ref still resolves to
+the same SHA and the failure has been cleared, MUST finish a partially completed
+restore.
+
+Output MUST be one stdout line per repository:
+`restored|already|refused <owner/repo> <sha12> <path>`, where `<sha12>` is the
+resolved, requested SHA. Each refusal's reason, including the checkout's actual
+SHA when it differs, MUST be written to stderr.
+
+Out of scope: recovering a task name from retirement receipts, reattaching a
+sealed Work Log or checkpoint, cross-fork pull requests, and rollback.
+
 ## Interaction with Other Features
 
 [Fleet Status](../fleet-status/README.md) reports canonical repository health.
@@ -714,6 +787,47 @@ no-op with the same receipt; and adopted external, dirty, locked, mismatched,
 or destination-colliding worktrees remain at their source with an explicit
 reason. JSON stdout remains one document while batch progress is sent to
 stderr.
+
+### AC: multi-repository-restore-round-trip
+
+**Requirements:** worktree-lifecycle#req:multi-repository-restore, worktree-lifecycle#req:idempotent-restore
+
+**Given** a task with worktrees in two real-git repositories with bare remotes.
+repoA's remote branch tip equals its local HEAD, and the checkout is retired
+with `--saved`. repoB is retired with `--saved --contained-in <other-branch>`,
+which pushes a pin tag. The test then deletes repoB's own remote branch, so only
+`<other-branch>` and the pin tag hold that commit.
+**When** `wb worktree restore <task> repoA:<branch> repoB@<pin-tag>` runs, with
+repoB's creation failing through an injected fault, and then runs again
+**Then** the first run reports `restored` for repoA and exits non-zero, keeping
+repoA's checkout. The second run reports `already` for repoA and `restored` for
+repoB. Both checkouts are at exactly the retired SHAs, repoA's branch tracks its
+remote, repoB's branch has no upstream, each has a new Work Log owned by the
+invoking session, and both record `main` as their base. On the first run,
+repoB's row is `refused repoB <sha12> <path>`, with the injected creation error
+on stderr. A third run, from a different registered session with a different
+`--model`, reports `already` for both and leaves ownership records, claims, and
+Work Logs unchanged.
+
+Further cases, each starting from a fresh fixture:
+- repoA's checkout with a staged, an unstaged, or an untracked change at the
+  resolved SHA is `refused`, and those bytes are preserved.
+- repoA's checkout at a different local commit is `refused`, with its actual SHA
+  on stderr.
+- With repoA's checkout absent but a local branch of the same name holding an
+  unpublished commit, repoA is `refused` and the branch tip is unchanged.
+- With repoA's checkout absent but its branch, at the resolved SHA, checked out
+  in another worktree, repoA is `refused`, and that worktree, its contents, and
+  the branch tip are unchanged.
+- In a repository whose remote default branch is `develop` and that also has
+  `main`, omitting `--base` records `main`, and `--base develop` records
+  `develop`. In both, the checkout HEAD is the requested pinned SHA.
+- When a source remote branch advances after resolution but before creation,
+  the checkout and its output row keep the originally resolved SHA.
+- A run that includes an unresolvable ref creates nothing and prints no rows.
+- A run that names a repository twice is refused.
+- A pull-request ref, resolved through a fake, checks out the exact head SHA,
+  and a cross-fork pull request is refused.
 
 ## Open Questions
 

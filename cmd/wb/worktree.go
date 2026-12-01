@@ -71,6 +71,7 @@ func newWorktreeCmd(inv *invocation) *cobra.Command {
 		{newWorktreeGuardCmd(inv), "recover"},
 		{newWorktreeRescueCmd(inv), "recover"},
 		{newWorktreeRepairMissingRegistrationCmd(inv), "recover"},
+		{cmdworktree.NewRestore(newCLIRuntime(inv), worktrees.Restore, worktreeCreateDependencies(inv)), "recover"},
 		{newWorktreeWorkLogCmd(inv), "recover"},
 		{newWorktreeCheckpointFetchCmd(), "recover"},
 		{newWorktreeOwnCmd(), "recover"},

@@ -80,6 +80,7 @@ type CreateOptions struct {
 	Base               string
 	Resume             bool
 	WorkLog            WorkLogOptions
+	restore            *restorePin
 	// beforeHomeDirectoryOpen is a test-only seam before WB opens or creates
 	// its resolved home hierarchy. It proves a substituted WB_HOME leaf cannot
 	// redirect the initial descriptor chain.
@@ -432,6 +433,7 @@ type securePublicationRequest struct {
 	branch             string
 	base               string
 	baseRevision       string
+	pinned             string
 	branchExists       bool
 	hooks              securePublicationHooks
 	ops                securePublicationOps
@@ -664,7 +666,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 		return nil, err
 	}
 	ports := normalized.ports.withDefaults()
-	if normalized.SessionRequired {
+	if normalized.SessionRequired && normalized.restore == nil {
 		if _, ok := RegisteredIdentity(); !ok {
 			return nil, fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select explicit manual mode")
 		}
@@ -718,10 +720,19 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 	// The canonical paths are read-only derivations, so resolving them here
 	// costs nothing the loop below would not have done anyway.
 	canonicalPaths, requirements, err := ports.writableRequirements(
-		normalized.ProjectsRoot, home, repositories, storePolicy, normalized.Resume,
+		normalized.ProjectsRoot, home, repositories, storePolicy, normalized.Resume && normalized.restore == nil,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if normalized.restore != nil {
+		results, err := inspectRestoreCheckout(ctx, ports, storePolicy, home, canonicalPaths[0], repositories[0], normalized)
+		if err != nil || len(results) != 0 {
+			return results, err
+		}
+		if _, ok := RegisteredIdentity(); !ok {
+			return nil, fmt.Errorf("restoring a new checkout requires a live registered WB session")
+		}
 	}
 	if err := ports.checkWritable(resolution.Root, requirements, normalized.writableProbe); err != nil {
 		return nil, err
@@ -833,7 +844,11 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 		// today's configuration predicts. This runs for both create and resume:
 		// without it a non-resume create after a config flip could duplicate an
 		// already-active task/branch in the same canonical repository.
-		resumedPath, resumeErr := ports.locateResumable(ctx, canonicalHandle, home, normalized.Operation, repository, worktree)
+		locate := ports.locateResumable
+		if normalized.restore != nil {
+			locate = locateRestoreCheckout
+		}
+		resumedPath, resumeErr := locate(ctx, canonicalHandle, home, normalized.Operation, repository, worktree)
 		if resumeErr != nil {
 			canonicalHandle.close()
 			return nil, resumeErr
@@ -850,6 +865,13 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 			Repository: repository, CanonicalDir: canonical, WorktreeDir: worktree,
 			Base: normalized.Base,
 		}}
+		if normalized.restore != nil {
+			normalized.restore.path = worktree
+			if exists {
+				defer canonicalHandle.close()
+				return checkExistingRestore(ctx, plan, normalized, ports)
+			}
+		}
 		if exists {
 			if !normalized.Resume {
 				canonicalHandle.close()
@@ -902,7 +924,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 	}
 
 	workLogs := summarizeCreatePlanWorkLogs(plans)
-	if workLogs.needsWorkLog && !workLogPrepared {
+	if workLogs.needsWorkLog && !workLogPrepared && normalized.restore == nil {
 		if workLogs.existingRunClaim != nil {
 			if workLogs.existingRunsDiffer {
 				return nil, fmt.Errorf("cannot extend one coordinated resume across different active Work Log runs; resume the existing worktrees separately or perform an audited handoff")
@@ -955,13 +977,17 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 			return nil, fmt.Errorf("worktree placement changed while creating %s; retry so every task path is planned from one policy snapshot", plan.result.Repository)
 		}
 		plan.placement = placement
-		branch, branchErr := ports.deriveBranch(ctx, branchNamingOptions{
-			Task: normalized.Operation, ExactBranch: normalized.Branch, ExactBranchChosen: normalized.BranchChosen,
-			CLIPrefix: normalized.BranchPrefix, CLIPrefixChosen: normalized.BranchPrefixChosen,
-			Canonical: plan.canonical, BaseRevision: baseRevision, Base: normalized.Base,
-		})
-		if branchErr != nil {
-			return nil, branchErr
+		branch := normalized.Branch
+		if normalized.restore == nil || branch == "" {
+			var branchErr error
+			branch, branchErr = ports.deriveBranch(ctx, branchNamingOptions{
+				Task: normalized.Operation, ExactBranch: normalized.Branch, ExactBranchChosen: normalized.BranchChosen,
+				CLIPrefix: normalized.BranchPrefix, CLIPrefixChosen: normalized.BranchPrefixChosen,
+				Canonical: plan.canonical, BaseRevision: baseRevision, Base: normalized.Base,
+			})
+			if branchErr != nil {
+				return nil, branchErr
+			}
 		}
 		plan.result.Branch, plan.result.BaseSHA = branch, baseRevision
 		plan.branchExists, err = ports.branchExists(ctx, plan.canonical, branch)
@@ -972,12 +998,46 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 			return nil, fmt.Errorf("branch %q already exists in %s (use --resume or choose --branch)", branch, plan.result.Repository)
 		}
 		if plan.branchExists {
+			if pin := normalized.restore; pin != nil {
+				if err := checkRestoreBranch(ctx, ports, plan.canonical, branch, "", pin.sha); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if occupied, path, branchErr := ports.branchWorktree(ctx, plan.canonical, branch); branchErr != nil {
 				return nil, branchErr
 			} else if occupied && (!normalized.Resume || !plan.placement.Local || !isTaskBoundLocalStageCheckout(path, normalized.Operation)) {
 				return nil, fmt.Errorf("branch %q is already checked out at %s", branch, path)
 			}
 		}
+	}
+
+	if pin := normalized.restore; pin != nil {
+		plan := &plans[0]
+		run := func(ctx context.Context, args ...string) (string, error) {
+			return ports.git(ctx, plan.canonical, args...)
+		}
+		if err := prepareRestoreCommit(ctx, run, *pin); err != nil {
+			return nil, err
+		}
+		// Record an ancestor of the restored commit for the existing Work Log
+		// proof. The verified origin branch still selects lifecycle policy.
+		plan.result.BaseSHA, err = run(ctx, "merge-base", plan.baseRevision, pin.sha)
+		if err != nil {
+			return nil, fmt.Errorf("find Work Log base for %s: %w", plan.result.Repository, err)
+		}
+		if err := prepareWorkLogOptions(); err != nil {
+			return nil, err
+		}
+		if pin.beforeCreate != nil {
+			if err := pin.beforeCreate(resolution.Root, repositories); err != nil {
+				return nil, err
+			}
+		}
+		if err := reserveWorkLog(); err != nil {
+			return nil, err
+		}
+		plan.result.Action = "restored"
 	}
 
 	var sharedOperation *preparedOperationRoot
@@ -1013,7 +1073,7 @@ func Create(ctx context.Context, repositories []string, options CreateOptions) (
 	}
 	for index := range plans {
 		plan := &plans[index]
-		if !normalized.Resume || plan.resumed || !plan.placement.Local {
+		if !normalized.Resume || normalized.restore != nil || plan.resumed || !plan.placement.Local {
 			continue
 		}
 		recovered, recoverErr := ports.recoverLocalStage(ctx, plan.canonical, plan.localRoot, normalized.Operation, plan.result.Branch)
@@ -1265,6 +1325,10 @@ func guardDefaultBase(ctx context.Context, root string) string {
 // shared root while a task is active; its active WB_HOME claim remains the
 // durable authority for resume.
 func locateResumableWorktree(ctx context.Context, canonical *canonicalRepository, home, task, repository, predicted string) (string, error) {
+	return locateResumableWorktreeWithClaim(ctx, canonical, home, task, repository, predicted, activeWorkLogClaim)
+}
+
+func locateResumableWorktreeWithClaim(ctx context.Context, canonical *canonicalRepository, home, task, repository, predicted string, readClaim func(string, string) (workLogClaim, workLogProjection, string, error)) (string, error) {
 	registered, err := gitCanonical(ctx, canonical, "worktree", "list", "--porcelain")
 	if err != nil {
 		return "", fmt.Errorf("list registered worktrees for resume: %w", err)
@@ -1285,7 +1349,7 @@ func locateResumableWorktree(ctx context.Context, canonical *canonicalRepository
 		if !exists {
 			continue
 		}
-		claim, _, _, claimErr := activeWorkLogClaim(home, path)
+		claim, _, _, claimErr := readClaim(home, path)
 		if claimErr == nil {
 			if claim.Task != task || !claimMatchesRepository(home, path, repository, claim) {
 				continue
@@ -1889,7 +1953,7 @@ func normalizeCreateOptions(options CreateOptions) (CreateOptions, error) {
 			return CreateOptions{}, err
 		}
 	}
-	if options.Branch != "" && options.Branch == options.Base {
+	if options.restore == nil && options.Branch != "" && options.Branch == options.Base {
 		return CreateOptions{}, fmt.Errorf("feature branch must differ from base branch %q", options.Base)
 	}
 	return options, nil
@@ -2726,6 +2790,9 @@ func addWorktreeAtSecureDestination(ctx context.Context, request securePublicati
 	canonical, operationRoot, operationDirectory := request.canonical, request.operationRoot, request.operationDirectory
 	parent, repository, branch, base := request.parent, request.repository, request.branch, request.base
 	baseRevision, branchExists := request.baseRevision, request.branchExists
+	if request.pinned != "" {
+		baseRevision = request.pinned
+	}
 	beforeAdd := request.hooks.beforeAdd
 	afterStageDirectoryCreated := request.hooks.afterStageDirectoryCreated
 	afterStageValidation := request.hooks.afterStageValidation
@@ -2961,6 +3028,11 @@ func addWorktreeAtSecureDestination(ctx context.Context, request securePublicati
 		_ = retainedWorktree.Close()
 		_ = retainedOwner.Close()
 		return rollbackPublished(fmt.Errorf("retain published branch head %q: Git returned invalid commit %q", branch, headSHA))
+	}
+	if request.pinned != "" && headSHA != request.pinned {
+		_ = retainedWorktree.Close()
+		_ = retainedOwner.Close()
+		return rollbackPublished(fmt.Errorf("branch %q has commit %s, expected %s", branch, headSHA, request.pinned))
 	}
 	*publication = &createdWorktreePublication{
 		ownerDirectory: retainedOwner, worktreeDirectory: retainedWorktree,

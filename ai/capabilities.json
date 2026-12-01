@@ -20164,6 +20164,78 @@
       "notes": "Preserving and discarding are separate decisions on purpose. git stash is deliberately unused: its stack is shared with every linked worktree, and git stash create omits untracked files, which is exactly the content most at risk. The clean that --restore runs omits -x so ignored paths, including WB's own generated marker, survive."
     },
     {
+      "id": "wb.worktree.restore",
+      "feature_refs": [
+        "spec/features/worktree-lifecycle/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb worktree restore",
+              "flags": [
+                "--base",
+                "--model",
+                "--original-prompt-file"
+              ],
+              "modes": [
+                "Resolve each remote ref before creating any checkout.",
+                "Report restored, already, or refused once per repository."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb worktree restore --help",
+              "contains": [
+                "owner/repo#PR",
+                "--base",
+                "--model",
+                "--original-prompt-file"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-worktrees/references/create.md",
+              "marker": "Restore retired worktrees",
+              "examples": [
+                "wb worktree restore fix-login acme/app:fix-login acme/lib@retired/2026-12-01-fix-login-0123456789ab"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/worktrees/restore_e2e_test.go",
+              "name": "TestE2ERestoreSavedWorktreesAcrossRepositories",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/cli/cmdworktree/restore_test.go",
+              "name": "TestRestoreCommandReportsEachOutcomeAndMarksOnlyNewCheckouts",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Creates new Work Logs for newly restored checkouts. A failure in a later repository leaves earlier checkouts in place."
+    },
+    {
       "id": "wb.worktree.retire",
       "feature_refs": [
         "spec/features/branch-hygiene/README.md",
