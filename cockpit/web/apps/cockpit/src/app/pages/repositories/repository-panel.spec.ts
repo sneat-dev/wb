@@ -2,9 +2,9 @@ import { signal } from '@angular/core'
 import { ComponentFixture, TestBed } from '@angular/core/testing'
 import { Router, provideRouter } from '@angular/router'
 import { vi } from 'vitest'
-import { FETCH, FleetDocument, FleetStore, Session } from '@sneat/dev-console-fleet-data'
-import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-console-fleet-data/testing'
-import { UiClock } from '@sneat/dev-console-ui/control'
+import { FETCH, FleetDocument, FleetStore, Session } from '@sneat/dev-desk-fleet-data'
+import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { UiClock } from '@sneat/dev-desk-ui/control'
 import { RepositoryPanelView } from './repository-panel'
 
 const NOW = Date.parse('2026-10-01T10:05:00Z')

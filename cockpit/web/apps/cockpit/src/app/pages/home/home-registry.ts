@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core'
-import { ActionsResponse, FETCH, RegistryAction } from '@sneat/dev-console-fleet-data'
+import { ActionsResponse, FETCH, RegistryAction } from '@sneat/dev-desk-fleet-data'
 
 /**
  * The registry route of cockpit-actions (REQ:actions-are-discovered).

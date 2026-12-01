@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, InjectionToken, computed, inject, input } from '@angular/core'
-import { CopyCommand, RELOAD_MESSAGE, SchemaMismatch as Mismatch, UPDATE_WB_MESSAGE, selfUpdate } from '@sneat/dev-console-fleet-data'
+import { CopyCommand, RELOAD_MESSAGE, SchemaMismatch as Mismatch, UPDATE_WB_MESSAGE, selfUpdate } from '@sneat/dev-desk-fleet-data'
 import { Icon } from '../ui/icon'
 
 /** The location of the page, which a reload goes through; a test replaces it. */

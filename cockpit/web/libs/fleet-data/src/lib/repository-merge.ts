@@ -1,7 +1,7 @@
 // Merging repository entries across machines into one row per identity
 // (REQ:repository-identity). Not needed by the shell or the first paint of Home,
 // so apart from `repository-identity.ts` (names and staleness) and behind
-// `@sneat/dev-console-fleet-data/list`.
+// `@sneat/dev-desk-fleet-data/list`.
 
 import { Agent, CodeIndexState, PullRequest, Repository, isRunning } from './fleet.types'
 import { MergedRepository, isStale, repositorySlug, splitRepositoryName } from './repository-identity'

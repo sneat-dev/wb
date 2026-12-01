@@ -1,8 +1,8 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { FleetStore } from '@sneat/dev-console-fleet-data'
-import { RegistryAction } from '@sneat/dev-console-fleet-data'
-import { fleetDocument, pullRequest, registryAction, run, worktree } from '@sneat/dev-console-fleet-data/testing'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { RegistryAction } from '@sneat/dev-desk-fleet-data'
+import { fleetDocument, pullRequest, registryAction, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
 import { WorktreePanelView } from './worktree-panel'
 
 const text = (element: Element | null) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim()

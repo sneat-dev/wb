@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { MetricsSample } from '@sneat/dev-console-fleet-data'
-import { ChartView, machineMetricSpecs } from '@sneat/dev-console-ui/chart'
+import { MetricsSample } from '@sneat/dev-desk-fleet-data'
+import { ChartView, machineMetricSpecs } from '@sneat/dev-desk-ui/chart'
 
 /**
  * The last-hour charts of a machine (REQ:machine-detail), each the library's chart with its title and its hidden data

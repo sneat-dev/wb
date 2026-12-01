@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetStore } from '@sneat/dev-console-fleet-data'
-import { buildRepositories, findMergedRepository } from '@sneat/dev-console-fleet-data/list'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { buildRepositories, findMergedRepository } from '@sneat/dev-desk-fleet-data/list'
 import { RepositoryPanelView } from './repository-panel'
 
 /**

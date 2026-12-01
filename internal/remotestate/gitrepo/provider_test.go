@@ -442,7 +442,7 @@ func TestListSurfacesCorruptEntryAsError(t *testing.T) {
 	// Corrupt another machine's file directly in a second clone.
 	other := filepath.Join(t.TempDir(), "other")
 	gitIn(t, t.TempDir(), "clone", "-q", origin, other)
-	bad := filepath.Join(other, "machines", "carol", "console", "snapshot.yaml")
+	bad := filepath.Join(other, "machines", "carol", "desk", "snapshot.yaml")
 	if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestListSurfacesCorruptEntryAsError(t *testing.T) {
 		t.Fatalf("entries = %d, want 2", len(entries))
 	}
 	carol := entries[1]
-	if carol.Snapshot.Login != "carol" || carol.Snapshot.Machine != "console" || !strings.Contains(carol.Error, "schema_version 99") {
+	if carol.Snapshot.Login != "carol" || carol.Snapshot.Machine != "desk" || !strings.Contains(carol.Error, "schema_version 99") {
 		t.Fatalf("corrupt entry = %+v", carol)
 	}
 }

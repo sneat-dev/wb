@@ -11,7 +11,7 @@ import (
 
 func TestReplacePrivateRotatesAnExistingCredential(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "credentials", "console.token")
+	path := filepath.Join(t.TempDir(), "credentials", "desk.token")
 	if err := ReplacePrivate(path, "first"); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestReplacePrivateKeepsThePreviousCredentialOnFailure(t *testing.T) {
 		filewrite.StepSync, filewrite.StepClose, filewrite.StepRename} {
 		t.Run(string(step), func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "console.token")
+			path := filepath.Join(t.TempDir(), "desk.token")
 			if err := ReplacePrivate(path, "old"); err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestReplacePrivateKeepsThePreviousCredentialOnFailure(t *testing.T) {
 	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ReplacePrivate(filepath.Join(blocker, "sub", "console.token"), "x"); err == nil {
+	if err := ReplacePrivate(filepath.Join(blocker, "sub", "desk.token"), "x"); err == nil {
 		t.Fatal("an uncreatable directory must fail")
 	}
 }

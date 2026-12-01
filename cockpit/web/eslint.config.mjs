@@ -15,9 +15,9 @@ export default [
         {
           enforceBuildableLibDependency: true,
           // fleet-data is one project with several entry points, some of which a page imports lazily
-          // (`@sneat/dev-console-fleet-data/lazy-client`, `/home-details`, `/commands`); the rule looks at the project, not the
+          // (`@sneat/dev-desk-fleet-data/lazy-client`, `/home-details`, `/commands`); the rule looks at the project, not the
           // entry point, and would forbid every static import of the first-page entry from those files.
-          checkDynamicDependenciesExceptions: ['^@sneat/dev-console-fleet-data(/.*)?$'],
+          checkDynamicDependenciesExceptions: ['^@sneat/dev-desk-fleet-data(/.*)?$'],
           allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
           depConstraints: [
             {

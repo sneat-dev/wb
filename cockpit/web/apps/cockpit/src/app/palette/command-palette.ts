@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core'
 import { Router } from '@angular/router'
-import { FleetStore, hrefOf } from '@sneat/dev-console-fleet-data'
+import { FleetStore, hrefOf } from '@sneat/dev-desk-fleet-data'
 import { OverlayFocus, focusMainIfLost } from '../shell/overlay-focus'
 import { ShellState } from '../shell/shell-state'
 import { Icon } from '../ui/icon'

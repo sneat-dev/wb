@@ -1,4 +1,4 @@
-import { buildHealth } from '@sneat/dev-console-fleet-data/home-details'
+import { buildHealth } from '@sneat/dev-desk-fleet-data/home-details'
 import { fleet, modelOf } from './home-testing'
 import { healthRows } from './health-rows'
 

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { AppLink, CommandTarget, CopyCommand, FleetModel, InFlightAgent, agentDetailLink, chipLink, formatAge, linkTarget } from '@sneat/dev-console-fleet-data'
-import { GLYPH_CHECK_CIRCLE, Glyph, LazyCopy, RelativeTime, StateBadge } from '@sneat/dev-console-ui/control'
+import { AppLink, CommandTarget, CopyCommand, FleetModel, InFlightAgent, agentDetailLink, chipLink, formatAge, linkTarget } from '@sneat/dev-desk-fleet-data'
+import { GLYPH_CHECK_CIRCLE, Glyph, LazyCopy, RelativeTime, StateBadge } from '@sneat/dev-desk-ui/control'
 import { SkeletonRows } from '../../shell/skeleton-rows'
 import { isoOf } from './home-format'
 import { spanText } from './home-time'
@@ -30,7 +30,7 @@ export interface FlightRow {
 }
 
 /** `wb agent <verb> '<agent-id>'`: the lazy entry point of the library, loaded when a button is pressed. The target is the agent's machine, so that no mutating command is built for another one. */
-const agentCommand = (verb: 'agentStop' | 'agentLogs', id: string, target: CommandTarget) => async (): Promise<CopyCommand> => (await import('@sneat/dev-console-fleet-data/commands'))[verb](id, target)
+const agentCommand = (verb: 'agentStop' | 'agentLogs', id: string, target: CommandTarget) => async (): Promise<CopyCommand> => (await import('@sneat/dev-desk-fleet-data/commands'))[verb](id, target)
 
 /** The words of the machine an agent runs on; undefined when the document does not list it. */
 function machineOf(model: FleetModel, machineId: string): MachineWords | undefined {
