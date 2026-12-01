@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetModel, FleetStore, PanelCommand, RegistryAction, TaskPanel, TaskView, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-console-fleet-data'
-import { buildTaskPanel } from '@sneat/dev-console-fleet-data/panel'
-import { seenElsewhereOnly, taskReason } from '@sneat/dev-console-fleet-data/task-reason'
-import { ActionSlot, PrChip, StateBadge } from '@sneat/dev-console-ui/control'
-import { MachineCell, OwnerStateCell, AgeText } from '@sneat/dev-console-ui/list'
-import { PanelContent, PanelFact, PanelState } from '@sneat/dev-console-ui/panel'
+import { FleetModel, FleetStore, PanelCommand, RegistryAction, TaskPanel, TaskView, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
+import { buildTaskPanel } from '@sneat/dev-desk-fleet-data/panel'
+import { seenElsewhereOnly, taskReason } from '@sneat/dev-desk-fleet-data/task-reason'
+import { ActionSlot, PrChip, StateBadge } from '@sneat/dev-desk-ui/control'
+import { MachineCell, OwnerStateCell, AgeText } from '@sneat/dev-desk-ui/list'
+import { PanelContent, PanelFact, PanelState } from '@sneat/dev-desk-ui/panel'
 
 /** The task of a name, with its panel data and the model they were read from. */
 interface Loaded {

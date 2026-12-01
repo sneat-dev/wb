@@ -1,8 +1,8 @@
 // The pure part of the list: the address of a list state, the sort a header
 // click makes, which columns show, and which rows a virtual window renders.
 
-import { ListPageId, ListQuery, listQueryParams } from '@sneat/dev-console-fleet-data'
-import { VOCABULARY, defaultDirection } from '@sneat/dev-console-fleet-data/list'
+import { ListPageId, ListQuery, listQueryParams } from '@sneat/dev-desk-fleet-data'
+import { VOCABULARY, defaultDirection } from '@sneat/dev-desk-fleet-data/list'
 
 /** The six address parameters of a list (REQ:list-quick-filters-sort-and-url-state). */
 export const ADDRESS_KEYS = ['q', 'sort', 'dir', 'machine', 'chips', 'sel'] as const

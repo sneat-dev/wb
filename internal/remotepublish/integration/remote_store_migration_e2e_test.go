@@ -110,8 +110,8 @@ func TestE2EActiveStoreReaderKeepsReadingAcrossTheMigration(t *testing.T) {
 	remoteGit(t, filepath.Dir(legacy), "clone", "-q", f.origin, legacy)
 	remoteGit(t, legacy, "remote", "set-url", "origin", remotepublish.CloneURL(cfg))
 	remoteGit(t, legacy, "config", "url."+f.origin+".insteadOf", remotepublish.CloneURL(cfg))
-	snapshot := filepath.Join(legacy, filepath.FromSlash(gitrepo.SnapshotPath("bob", "console")))
-	data, err := remotestate.Encode(remotestate.Snapshot{SchemaVersion: remotestate.SchemaVersion, Login: "bob", Machine: "console", PublishedAt: time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC), WBVersion: "v0.1.0"})
+	snapshot := filepath.Join(legacy, filepath.FromSlash(gitrepo.SnapshotPath("bob", "desk")))
+	data, err := remotestate.Encode(remotestate.Snapshot{SchemaVersion: remotestate.SchemaVersion, Login: "bob", Machine: "desk", PublishedAt: time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC), WBVersion: "v0.1.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +122,11 @@ func TestE2EActiveStoreReaderKeepsReadingAcrossTheMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	remoteGit(t, legacy, "add", "machines")
-	remoteGit(t, legacy, "commit", "-q", "-m", "wb: publish bob/console")
+	remoteGit(t, legacy, "commit", "-q", "-m", "wb: publish bob/desk")
 
 	reader := remotepublish.ActiveStoreReader{ProjectsRoot: f.projectsRoot, Config: cfg}
 	if entries, err := reader.ReadLocal(context.Background()); err != nil || len(entries) != 1 {
-		t.Fatalf("before migration: ReadLocal = (%d entries, %v), want bob/console", len(entries), err)
+		t.Fatalf("before migration: ReadLocal = (%d entries, %v), want bob/desk", len(entries), err)
 	}
 	provider, err := remotepublish.Open(cfg, f.projectsRoot, testExitFactory)
 	if err != nil {
@@ -141,6 +141,6 @@ func TestE2EActiveStoreReaderKeepsReadingAcrossTheMigration(t *testing.T) {
 	}
 	entries, err := reader.ReadLocal(context.Background())
 	if err != nil || len(entries) != 2 {
-		t.Fatalf("after migration: ReadLocal = (%v, %v), want bob/console and me/mac", entries, err)
+		t.Fatalf("after migration: ReadLocal = (%v, %v), want bob/desk and me/mac", entries, err)
 	}
 }

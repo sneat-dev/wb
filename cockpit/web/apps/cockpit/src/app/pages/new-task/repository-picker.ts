@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core'
-import { pickRepositories } from '@sneat/dev-console-fleet-data/commands'
+import { pickRepositories } from '@sneat/dev-desk-fleet-data/commands'
 
 /** How many matches the list shows; the rest are reached by narrowing the filter. */
 export const PICKER_ROWS = 8

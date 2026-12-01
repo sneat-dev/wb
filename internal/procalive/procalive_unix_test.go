@@ -118,12 +118,13 @@ func TestAliveReportsRealZombieProcessAsDead(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	becameZombie := false
 	for time.Now().Before(deadline) {
+		// Wait for the stat Alive itself treats as exited: state Z with at
+		// most one thread. A multi-threaded child shows Z on its leader while
+		// its other threads are still exiting, which is not exited yet.
 		data, err := defaultReadProcStat(pid)
-		if err == nil {
-			if state, ok := parseProcStatState(string(data)); ok && state == 'Z' {
-				becameZombie = true
-				break
-			}
+		if err == nil && isDeadProcStat(data) {
+			becameZombie = true
+			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

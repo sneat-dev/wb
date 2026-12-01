@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { CommandTarget, CopyCommand } from '@sneat/dev-console-fleet-data'
-import { ActionSlot, SlotCopy, copyLabel } from '@sneat/dev-console-ui/control'
+import { CommandTarget, CopyCommand } from '@sneat/dev-desk-fleet-data'
+import { ActionSlot, SlotCopy, copyLabel } from '@sneat/dev-desk-ui/control'
 import { HomeRegistry, PUSH_ACTION } from './home-registry'
 import { WorkOffer } from './needs-you-rows'
 
 /** `wb pr create '<task>' --commit-all --message=<<<edit:message>>>`: the library's template, loaded when the button is pressed. */
-const commitAndOpen = (task: string, target: CommandTarget) => async (): Promise<CopyCommand> => (await import('@sneat/dev-console-fleet-data/commands')).pullRequestCreate(task, target)
+const commitAndOpen = (task: string, target: CommandTarget) => async (): Promise<CopyCommand> => (await import('@sneat/dev-desk-fleet-data/commands')).pullRequestCreate(task, target)
 
 /**
  * The secondary action of a work-at-risk row (REQ:home-needs-you), after its primary "Open task": one action slot.

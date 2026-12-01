@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { fleetDocument } from '@sneat/dev-console-fleet-data/testing'
+import { fleetDocument } from '@sneat/dev-desk-fleet-data/testing'
 import { openPage } from '../test-harness'
 import { agentsDocument } from './agents-fixture'
 import { AgentDetailPage } from './agent-detail-page'

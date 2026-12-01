@@ -1073,7 +1073,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 		".machine.Transport":    "set at publication, from the transport that produced the entries",
 		".machine.RemoteError":  "set at publication, from the last failure",
 		".machine.PublishError": "the diagnostic of this machine's own periodic publish: local only, never read from another machine's document",
-		".machine.ConsoleError": "the diagnostic of this machine's own Console publish: local only, never read from another machine's document",
+		".machine.DeskError":    "the diagnostic of this machine's own Desk publish: local only, never read from another machine's document",
 	}
 	var document Document
 	setAll(reflect.ValueOf(&document).Elem(), now)
@@ -1141,7 +1141,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 	notPublished := map[string]string{
 		".machine.RemoteError":  "empty: the last export succeeded",
 		".machine.PublishError": "local only: the diagnostic of this machine's own publish, never carried for another machine",
-		".machine.ConsoleError": "local only: the diagnostic of this machine's own Console publish, never carried for another machine",
+		".machine.DeskError":    "local only: the diagnostic of this machine's own Desk publish, never carried for another machine",
 	}
 	snapshotter, _ := newLive(t, oneRepoSources("/repos/widgets"), &fakeExporter{answer: failing(errBoom)}, nil)
 	refreshAndSettle(t, snapshotter)

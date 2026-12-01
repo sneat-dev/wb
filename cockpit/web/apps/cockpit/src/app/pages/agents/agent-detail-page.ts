@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetStore } from '@sneat/dev-console-fleet-data'
+import { FleetStore } from '@sneat/dev-desk-fleet-data'
 import { AgentPanelView } from './agent-panel'
 
 /**

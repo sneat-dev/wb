@@ -1,7 +1,7 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { Machine } from '@sneat/dev-console-fleet-data'
-import { machine } from '@sneat/dev-console-fleet-data/testing'
+import { Machine } from '@sneat/dev-desk-fleet-data'
+import { machine } from '@sneat/dev-desk-fleet-data/testing'
 import { MachineChip } from './machine-chip'
 import { UiClock } from './ui-clock'
 

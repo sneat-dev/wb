@@ -1,5 +1,5 @@
-import { FleetDocument, MachineMetrics, Session } from '@sneat/dev-console-fleet-data'
-import { agent, fleetDocument, machine, repository, run, worktree } from '@sneat/dev-console-fleet-data/testing'
+import { FleetDocument, MachineMetrics, Session } from '@sneat/dev-desk-fleet-data'
+import { agent, fleetDocument, machine, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
 import { sample } from '../machines/machines-fixture'
 
 /**

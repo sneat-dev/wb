@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, Injectable, computed, inject, input } from '@angular/core'
-import { FleetStore, splitRepositoryName } from '@sneat/dev-console-fleet-data'
+import { FleetStore, splitRepositoryName } from '@sneat/dev-desk-fleet-data'
 
 /** The repositories of the document by entry id, and whether the fleet has more than one host; derived once per document. */
 @Injectable({ providedIn: 'root' })

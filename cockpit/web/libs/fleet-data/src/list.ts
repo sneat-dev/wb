@@ -1,4 +1,4 @@
-// `@sneat/dev-console-fleet-data/list`: everything the list pages and the palette need that the
+// `@sneat/dev-desk-fleet-data/list`: everything the list pages and the palette need that the
 // shell and the first paint of Home do not: the list rows of each page, the matching
 // half of the matcher (`matchesTerms`, `globMatch`), `applyListQuery`, the full filter
 // vocabulary (`VOCABULARY` with the chips' labels and hints), reading a list's address

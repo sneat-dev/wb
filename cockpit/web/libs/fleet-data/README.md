@@ -1,17 +1,17 @@
-# @sneat/dev-console-fleet-data
+# @sneat/dev-desk-fleet-data
 
 Cockpit fleet document types, client/store services, and pure helpers shared by WB Cockpit and
-Sneat Dev Console (Nx project `fleet-data`).
+Sneat Dev Desk (Nx project `fleet-data`).
 
 The library holds the schema 2 types and client, the filter matcher and vocabulary, the task
 state, the memoised view model, the copy-command templates and the shared fixtures. Pages are
-built only from this library's exports; fixtures come from `@sneat/dev-console-fleet-data/testing`.
+built only from this library's exports; fixtures come from `@sneat/dev-desk-fleet-data/testing`.
 Contract: `spec/features/cockpit-views/README.md` (REQ:field-tables for every field). Pure
 TypeScript except `FleetClient` and `FleetStore`, which are Angular services.
 
 ## Publishing
 
-Published to npm as `@sneat/dev-console-fleet-data` by manually dispatching
+Published to npm as `@sneat/dev-desk-fleet-data` by manually dispatching
 `sneat-co/sneat-libs` `.github/workflows/publish-extension.yml` with:
 
 - `repository: sneat-dev/wb`
@@ -33,14 +33,14 @@ to chunks by file, so a lazy name must not live in a file the first page imports
 
 | Entry | What is in it | Who imports it |
 |---|---|---|
-| `@sneat/dev-console-fleet-data` | the types, `FleetClient`, `FleetStore`, `FleetModel`/`FleetModels` with the Home sections above the fold (`needsYou`, `readyToLand`, `inFlight`, `resume`, `machines`, `tasks`, `taskNamed`, `worktreePullRequests`, `homeBadge`, `homeBadgeLabel`, `runningAgentCount`), the task state, `webAddress`, the link builders and `ListQuery` (`vocabulary.ts`), `parseQuery`, the helpers of `fleet-view.ts` (freshness `formatAge`, labels, `emptyDocument`, the small entity filters), the control types, and the few commands Home and the shell copy (`PLACEHOLDERS`, `pullRequestLand`, `selfUpdate`, ...) | the shell, Home, everything |
-| `@sneat/dev-console-fleet-data/home-details` | Home below the fold as functions over a model: `buildCleanup`, `buildHealth`, `buildThroughput`, `remoteErrorText`, `remoteFix` | Home after its first paint (`import()`), and the list entry (the cleanup sets) |
-| `@sneat/dev-console-fleet-data/panel` | the entity panels: `buildWorktreePanel(model, id)`, `buildTaskPanel`, `buildRepositoryPanel`, `buildAgentPanel`, `buildMachinePanel`, `buildPullRequestPanel` and their types | pages that open a panel |
-| `@sneat/dev-console-fleet-data/task-reason` | `taskReason(model, name)`, the plain-words sentence for a task's state, and `seenElsewhereOnly` | the Tasks panel, Home's rows and the palette |
-| `@sneat/dev-console-fleet-data/lazy-client` | the reads that only some pages make, as functions of the fetch (`inject(FETCH)`): `readBranches(fetcher, repositoryId)`, `readMachineMetrics(fetcher, machineId, signal?)`, `readReadme(fetcher, repositoryId)` | pages that open a repository, the metrics poller and the README section, with `import()` |
-| `@sneat/dev-console-fleet-data/commands` | every Copy-command template (and what the main entry has) | pages and the New task form |
-| `@sneat/dev-console-fleet-data/list` | `buildTaskRows(model)` and the other row builders, `applyListQuery`, the matching half of the matcher (`matchesTerms`, `globMatch`, `Subject`, `MatchEnv`, `StepCounter`), the full filter vocabulary (`VOCABULARY`, `chipOf`, `SEL_KEYS`, `defaultDirection`), `parseListQuery`/`emptyListQuery`/`termLink` and the count-cell links, `buildRepositories(model)` and `mergeRepositories`, the page helpers (`worktreeLabel`, `codeIndexText`, `readmeFailureText`, ...) | list pages and the palette |
-| `@sneat/dev-console-fleet-data/testing` | fixtures | specs |
+| `@sneat/dev-desk-fleet-data` | the types, `FleetClient`, `FleetStore`, `FleetModel`/`FleetModels` with the Home sections above the fold (`needsYou`, `readyToLand`, `inFlight`, `resume`, `machines`, `tasks`, `taskNamed`, `worktreePullRequests`, `homeBadge`, `homeBadgeLabel`, `runningAgentCount`), the task state, `webAddress`, the link builders and `ListQuery` (`vocabulary.ts`), `parseQuery`, the helpers of `fleet-view.ts` (freshness `formatAge`, labels, `emptyDocument`, the small entity filters), the control types, and the few commands Home and the shell copy (`PLACEHOLDERS`, `pullRequestLand`, `selfUpdate`, ...) | the shell, Home, everything |
+| `@sneat/dev-desk-fleet-data/home-details` | Home below the fold as functions over a model: `buildCleanup`, `buildHealth`, `buildThroughput`, `remoteErrorText`, `remoteFix` | Home after its first paint (`import()`), and the list entry (the cleanup sets) |
+| `@sneat/dev-desk-fleet-data/panel` | the entity panels: `buildWorktreePanel(model, id)`, `buildTaskPanel`, `buildRepositoryPanel`, `buildAgentPanel`, `buildMachinePanel`, `buildPullRequestPanel` and their types | pages that open a panel |
+| `@sneat/dev-desk-fleet-data/task-reason` | `taskReason(model, name)`, the plain-words sentence for a task's state, and `seenElsewhereOnly` | the Tasks panel, Home's rows and the palette |
+| `@sneat/dev-desk-fleet-data/lazy-client` | the reads that only some pages make, as functions of the fetch (`inject(FETCH)`): `readBranches(fetcher, repositoryId)`, `readMachineMetrics(fetcher, machineId, signal?)`, `readReadme(fetcher, repositoryId)` | pages that open a repository, the metrics poller and the README section, with `import()` |
+| `@sneat/dev-desk-fleet-data/commands` | every Copy-command template (and what the main entry has) | pages and the New task form |
+| `@sneat/dev-desk-fleet-data/list` | `buildTaskRows(model)` and the other row builders, `applyListQuery`, the matching half of the matcher (`matchesTerms`, `globMatch`, `Subject`, `MatchEnv`, `StepCounter`), the full filter vocabulary (`VOCABULARY`, `chipOf`, `SEL_KEYS`, `defaultDirection`), `parseListQuery`/`emptyListQuery`/`termLink` and the count-cell links, `buildRepositories(model)` and `mergeRepositories`, the page helpers (`worktreeLabel`, `codeIndexText`, `readmeFailureText`, ...) | list pages and the palette |
+| `@sneat/dev-desk-fleet-data/testing` | fixtures | specs |
 
 The views are free functions over a model, not methods of it (`model.worktreeView(id)` is
 `buildWorktreePanel(model, id)`, `model.taskRows` is `buildTaskRows(model)`, `model.repositories` is
@@ -52,7 +52,7 @@ The views are free functions over a model, not methods of it (`model.worktreeVie
 
 | Export | What it is |
 |---|---|
-| `FleetClient` | `readFleet(etag?, expected = SCHEMA_VERSION)` (200 or 304; a body of another schema throws `FleetSchemaError` with the message `update wb on this machine` (daemon older) or `reload` (page older)), `readSession()`, the three lazy reads are not methods of the client but functions in `@sneat/dev-console-fleet-data/lazy-client`: `readBranches(fetcher, repositoryId)` (lazy route, `{branches, reason?}`), `readMachineMetrics(fetcher, machineId, signal?)` (`{machine, route, fetched_at?, samples, reason?}`; `signal` cancels the request, which the metrics poller does when its last page leaves; the request timeout still applies) and `readReadme(fetcher, id)` |
+| `FleetClient` | `readFleet(etag?, expected = SCHEMA_VERSION)` (200 or 304; a body of another schema throws `FleetSchemaError` with the message `update wb on this machine` (daemon older) or `reload` (page older)), `readSession()`, the three lazy reads are not methods of the client but functions in `@sneat/dev-desk-fleet-data/lazy-client`: `readBranches(fetcher, repositoryId)` (lazy route, `{branches, reason?}`), `readMachineMetrics(fetcher, machineId, signal?)` (`{machine, route, fetched_at?, samples, reason?}`; `signal` cancels the request, which the metrics poller does when its last page leaves; the request timeout still applies) and `readReadme(fetcher, id)` |
 | `FETCH` | injection token for `fetch`; tests replace it. The default adds the session key this origin holds to every request to its own origin (`SessionKeys.sign`) |
 | `takeLoginKey`, `LOGIN_KEY`, `SessionKeys`, `SESSION_KEY_HEADER` | the session key (cockpit#req:session-key): `main.ts` takes it out of the login URL's fragment before the router reads the address and provides it as `LOGIN_KEY`; the store keeps it in the origin's local storage once the daemon says it opens an owner session |
 | `FleetStore` | polls, keeps the last document, exposes `document`, `model` (the memoised view model of the current document), `schemaMismatch`, `error`, `session`, `now`, `warmingUp`, `progress` |
@@ -87,7 +87,7 @@ through `onError`, and is listed in `model.failedDerivations`.
 | `resume` | the last 5 tasks by activity |
 | `buildCleanup(model)` (`/home-details`) | `{safeCount, lookCount, safeIds, lookIds, reviewLink, bars (age term links), unknownAge}` (indicative); `lookIds` includes the at-risk worktrees of tasks older than the Needs you window |
 | `machines` | `MachineView[]`: `live`/`cached`/`stale`, age, `outdated`, running agents, uptime |
-| `buildHealth(model)` (`/home-details`) | `FleetHealth`: `ok`, stale machines, older WB, remote errors (each with its fix command, or a reason when there is nothing to run), `publishErrors` (this machine's `publish_error`, with its guidance and the command to copy: `wb remote publish --dry-run`, `wb remote status`, `wb remote publish`, or the reason for the hub that is too old), `consoleErrors` (this machine's `console_error`, with its guidance and the command to copy: `wb console connect`, `wb console status`, `wb console push`, `wb self-update`, or the reason when the daemon retries on its own), `exportDropped` ("N entries left out of <machine>'s export"), scan errors |
+| `buildHealth(model)` (`/home-details`) | `FleetHealth`: `ok`, stale machines, older WB, remote errors (each with its fix command, or a reason when there is nothing to run), `publishErrors` (this machine's `publish_error`, with its guidance and the command to copy: `wb remote publish --dry-run`, `wb remote status`, `wb remote publish`, or the reason for the hub that is too old), `deskErrors` (this machine's `desk_error`, with its guidance and the command to copy: `wb desk connect`, `wb desk status`, `wb desk push`, `wb self-update`, or the reason when the daemon retries on its own), `exportDropped` ("N entries left out of <machine>'s export"), scan errors |
 | `buildThroughput(model)` (`/home-details`) | `ThroughputSeries`: `perDay` (every day of the window, zero-filled: `finished`, `dropped`, `landed`), `totalFinished`, `totalDropped`, `maxPerDay`, `hasLanded` (draw the landed series only then), `slowest` (five, slowest first), `medianSeconds`, `p90Seconds`, `capped`; non-linking; `undefined` without the block |
 | `buildTaskRows(model)`, `buildRepositoryRows`, `buildWorktreeRows`, `buildAgentRows`, `buildMachineRows` (`/list`) | `ListRow<T>[]` per page (below) |
 | `worktreePullRequests` | `ReadonlyMap<worktreeId, PullRequest[]>`: the ONE worktree-to-pull-request join. A pull request that names a worktree of the document joins that worktree only; one that names none (or a missing one) joins the worktrees with its repository entry and branch. The `pr` chip, the worktree rows, the worktree, task and agent panels all read it; a page must not re-derive it || `repositoryName(id)`, `taskOfPullRequest(pr)`, `tasksOfAgent(agent)`, `taskNamed(name)` (from `taskMap`), `worktreeById`, `agentById`, `pullRequestById`, `machineById` | lookups |
@@ -103,7 +103,7 @@ gives the "not reported" outcome, never a guess.
 
 ## Entity panels
 
-Each `build*Panel(model, id)` (`@sneat/dev-console-fleet-data/panel`) returns `{summary, related, commands, raw}`: the summary facts, the related entities, the
+Each `build*Panel(model, id)` (`@sneat/dev-desk-fleet-data/panel`) returns `{summary, related, commands, raw}`: the summary facts, the related entities, the
 Copy-command list (`PanelCommand {title, command: CopyCommand}`; already quoted, each with `needsEdit`
 and, for another machine without an SSH route, the label "run on <machine>") and the raw entries
 exactly as the read model sent them (the `related` pull requests and `summary.url` carry only a checked `webAddress`, else no `url`). A dispatched run has the agent verbs; any other session has no
@@ -145,7 +145,7 @@ Repositories `sel`.
 
 ## Filter vocabulary (REQ:filter-vocabulary)
 
-`VOCABULARY[page]` (`@sneat/dev-console-fleet-data/list`) holds, per page, the data below, with `chips` as `{id, label, hint}` so a list renders its chips from the page alone (`chipOf(page, id)` also answers the dynamic `runtime-<name>` chip of agents); `declaredFields(page)` (main entry) the `field:` names. The ids, `state:` values, fields and sorts that link validation needs are `PAGE_RULES` in the main entry, which `VOCABULARY` is built on.
+`VOCABULARY[page]` (`@sneat/dev-desk-fleet-data/list`) holds, per page, the data below, with `chips` as `{id, label, hint}` so a list renders its chips from the page alone (`chipOf(page, id)` also answers the dynamic `runtime-<name>` chip of agents); `declaredFields(page)` (main entry) the `field:` names. The ids, `state:` values, fields and sorts that link validation needs are `PAGE_RULES` in the main entry, which `VOCABULARY` is built on.
 
 | Page | Bare term searches | Chips | `state:` values | Fields | `sel` | Sort columns |
 |---|---|---|---|---|---|---|
@@ -178,7 +178,7 @@ an id cannot split the list.
 
 ## Copy command (REQ:copy-the-command)
 
-Pure templates (`@sneat/dev-console-fleet-data/commands`; the ones Home and the shell copy and `PLACEHOLDERS` are also in the main entry) returning `CopyCommand` (`{ok: true, text, label?, needsEdit}` or `{ok: false, reason}`).
+Pure templates (`@sneat/dev-desk-fleet-data/commands`; the ones Home and the shell copy and `PLACEHOLDERS` are also in the main entry) returning `CopyCommand` (`{ok: true, text, label?, needsEdit}` or `{ok: false, reason}`).
 A placeholder (`<<<edit:message>>>`, `<<<edit:model>>>`, `<<<edit:file>>>`, `<<<edit:profile>>>`, `<<<edit:task>>>`,
 `<<<edit:brief>>>`, `<<<edit:hub-url>>>`; exported as `PLACEHOLDERS`, which the UI marks) is written bare, never quoted, and
 `needsEdit` is true. It is a shell syntax error in every position (`<<<` is a here-string, `>>>` a redirection with no
@@ -198,7 +198,7 @@ Health lines say where the command runs: "run here" for the ssh form and `wb rem
 "run on <machine>" otherwise. A unit test
 parses every template against `ai/capabilities.json`.
 
-## Fixtures (`@sneat/dev-console-fleet-data/testing`)
+## Fixtures (`@sneat/dev-desk-fleet-data/testing`)
 
 `fleetDocument`, `machine`, `repository`, `worktree`, `pullRequest`, `agent`, `run`;
 `performanceFixture()` (500 repository entries, 600 worktrees, 4,000 branches served per repository,

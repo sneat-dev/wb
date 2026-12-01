@@ -116,13 +116,13 @@ func newStateClone(t *testing.T, published time.Time) string {
 	gitIn(t, clone, "init", "--initial-branch=main")
 	gitIn(t, clone, "remote", "add", "origin", unreachableURL)
 	data, err := remotestate.Encode(remotestate.Snapshot{
-		SchemaVersion: remotestate.SchemaVersion, Login: "alice", Machine: "console", PublishedAt: published, WBVersion: "v0.9.0",
+		SchemaVersion: remotestate.SchemaVersion, Login: "alice", Machine: "desk", PublishedAt: published, WBVersion: "v0.9.0",
 		KnownRepositories: []string{"acme/widgets"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(clone, "machines", "alice", "console", "snapshot.yaml")
+	path := filepath.Join(clone, "machines", "alice", "desk", "snapshot.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestE2ESnapshottingARealRepositoryNeverWritesToItOrFetches(t *testing.T) {
 	if len(document.Worktrees) != 1 || document.Worktrees[0].Task != "task-a" || document.Worktrees[0].OwnerState != OwnerUnknown {
 		t.Errorf("worktrees = %+v", document.Worktrees)
 	}
-	if len(document.Machines) != 2 || document.Machines[0].Machine != "console" || document.Machines[0].Route != RouteCached || !document.Machines[0].ObservedAt.Equal(published) {
+	if len(document.Machines) != 2 || document.Machines[0].Machine != "desk" || document.Machines[0].Route != RouteCached || !document.Machines[0].ObservedAt.Equal(published) {
 		t.Errorf("machines = %+v, want the state clone's machine, cached", document.Machines)
 	}
 	body, _ := jsonString(document)
