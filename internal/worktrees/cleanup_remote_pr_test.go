@@ -69,11 +69,12 @@ func TestCleanupRemoteMutationRechecksHeadBaseAndUnavailablePRs(t *testing.T) {
 					}
 				}
 				options := CleanupOptions{ProjectsRoot: fixture.projectsRoot, Tasks: []string{"cleanup-pr-fence"}, Apply: true, DeleteRemote: true}
-				if phase == "before seal" {
+				switch phase {
+				case "before seal":
 					options.beforeCleanupWorktreeRemoval = change
-				} else if phase == "before terminal" {
+				case "before terminal":
 					options.beforeCleanupTerminalSeal = change
-				} else {
+				default:
 					options.beforeCleanupNetworkBranchOperation = change
 				}
 				_, err := Cleanup(t.Context(), options)
