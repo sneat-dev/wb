@@ -309,3 +309,70 @@ func TestGCApplyNeverRunsTwoRetirementsForOneRepositoryOrTaskAtOnce(t *testing.T
 	}
 	runGCApplyConcurrently(nil, 0, func(int) { t.Fatal("nothing to apply") })
 }
+
+func TestCleanCancellationStopsSchedulingAndPreservesPartialBranchReceipt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ports, _, _ := cleanTestPorts("acme/one", "acme/two", "acme/three")
+	calls := 0
+	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
+		calls++
+		cancel()
+		return BranchCleanupOutcome{Results: []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one", Branch: "done"}, Applied: true}}, ReportPath: "receipt"}, context.Canceled
+	}
+	outcome, err := cleanWithPorts(ctx, CleanOptions{ProjectsRoot: t.TempDir(), Scope: CleanScopeRemote, Workers: 1}, ports)
+	if !errors.Is(err, context.Canceled) || calls != 1 || len(outcome.Branches) != 1 || len(outcome.BranchReports) != 1 || outcome.Totals["retired"] != 1 {
+		t.Fatalf("calls=%d outcome=%+v err=%v", calls, outcome, err)
+	}
+}
+
+func TestCleanRemoteApplyPersistsInterruptedSummaryAndProgress(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ports, _, _ := cleanTestPorts("acme/one", "acme/two")
+	ports.branches = func(context.Context, BranchCleanupOptions) (BranchCleanupOutcome, error) {
+		cancel()
+		return BranchCleanupOutcome{ReportPath: "candidate-report"}, context.Canceled
+	}
+	var progress strings.Builder
+	outcome, err := cleanWithPorts(ctx, CleanOptions{ProjectsRoot: t.TempDir(), Scope: CleanScopeRemote, Workers: 1, Apply: true, BranchProgress: &progress}, ports)
+	if !errors.Is(err, context.Canceled) || outcome.ReportPath == "" {
+		t.Fatalf("outcome=%+v err=%v", outcome, err)
+	}
+	content, readErr := os.ReadFile(outcome.ReportPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, want := range []string{`"interrupted": true`, `"branch_started": 1`, `"branch_completed": 1`, `"branch_not_started": 1`, `candidate-report`} {
+		if !strings.Contains(string(content), want) {
+			t.Fatalf("missing %s in %s", want, content)
+		}
+	}
+	for _, want := range []string{"selected", "started", "completed", "interrupted", "elapsed=", "report="} {
+		if !strings.Contains(progress.String(), want) {
+			t.Fatalf("missing %s progress: %s", want, progress.String())
+		}
+	}
+}
+
+func TestCleanRunSummaryRefusesExistingTemporarySymlink(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := filepath.Join(root, "preserve")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "clean.json")
+	if err := os.Symlink(target, path+".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCleanRunReport(path, CleanOutcome{}); err == nil {
+		t.Fatal("accepted temporary symlink")
+	}
+	content, err := os.ReadFile(target)
+	if err != nil || string(content) != "original" {
+		t.Fatalf("content=%s err=%v", content, err)
+	}
+}

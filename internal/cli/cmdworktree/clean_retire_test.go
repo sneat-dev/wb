@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"github.com/spf13/cobra"
@@ -320,3 +324,48 @@ func TestCleanPrintsTheFloorNoticeOnStderr(t *testing.T) {
 type failingCleanWriter struct{}
 
 func (failingCleanWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestCleanCommandRendersPartialOutcomeOnCancellation(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	root := "root"
+	outcome := worktrees.CleanOutcome{SchemaVersion: 1, Apply: true, BranchReports: []string{"checkpoint.json"}, Totals: map[string]int{"retired": 1}}
+	err := retirementExecute(NewClean(retirementRuntime(&root), cleanDeps(outcome, context.Canceled)), []string{"--format", "json"}, &out, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "coded 130: clean incomplete: context canceled") || !strings.Contains(out.String(), "checkpoint.json") {
+		t.Fatalf("output=%s err=%v", out.String(), err)
+	}
+}
+
+func TestCleanCommandHandlesInterruptSignal(t *testing.T) {
+	if os.Getenv("WB_TEST_CLEAN_INTERRUPT") == "1" {
+		root := "root"
+		deps := cleanDeps(worktrees.CleanOutcome{}, nil)
+		deps.Run = func(ctx context.Context, _ worktrees.CleanOptions) (worktrees.CleanOutcome, error) {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				return worktrees.CleanOutcome{}, err
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				return worktrees.CleanOutcome{}, errors.New("interrupt did not cancel clean")
+			}
+			return worktrees.CleanOutcome{SchemaVersion: 1, BranchReports: []string{"last-checkpoint"}}, ctx.Err()
+		}
+		var out bytes.Buffer
+		err := retirementExecute(NewClean(retirementRuntime(&root), deps), []string{"--format", "json"}, &out, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "coded 130:") || !strings.Contains(out.String(), "last-checkpoint") {
+			t.Fatalf("output=%s err=%v", out.String(), err)
+		}
+		return
+	}
+	t.Parallel()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(executable, "-test.run=^TestCleanCommandHandlesInterruptSignal$")
+	command.Env = append(os.Environ(), "WB_TEST_CLEAN_INTERRUPT=1")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("signal helper: %v: %s", err, output)
+	}
+}

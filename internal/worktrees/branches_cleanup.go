@@ -197,6 +197,11 @@ func branchCleanupWithPorts(ctx context.Context, options BranchCleanupOptions, p
 	if err := validateBranchCleanupReportDir(ctx, reportDir, paths); err != nil {
 		return BranchCleanupOutcome{}, err
 	}
+	for index := range results {
+		if results[index].Eligible {
+			results[index].Outcome = "pending"
+		}
+	}
 	// durable-audit: the plan is written before the first destructive Git
 	// operation, then rewritten as each candidate's outcome is known.
 	reportPath, err := ports.writeReport(reportDir, normalized, now, results)
@@ -218,17 +223,20 @@ func branchCleanupWithPorts(ctx context.Context, options BranchCleanupOptions, p
 		return BranchCleanupOutcome{Base: normalized.Base, Scope: normalized.Scope, Apply: true, Results: results, Diagnostics: diagnostics, Totals: worktreebranches.TallyCleanupOutcomes(results), ReportPath: reportPath, ElapsedMS: time.Since(started).Milliseconds()}, nil
 	}
 	normalized.ReportDir = reportDir
-	applyBranchCleanup(ctx, results, paths, normalized, now)
-
+	applyErr := applyBranchCleanupWithCheckpoint(ctx, results, paths, normalized, func(index int) error {
+		_, err := ports.writeReport(filepath.Join(reportDir, "candidates", fmt.Sprintf("%08d", index)), normalized, now, results[index:index+1])
+		return err
+	})
 	if _, err := ports.writeReport(reportDir, normalized, now, results); err != nil {
-		return BranchCleanupOutcome{}, err
+		applyErr = errors.Join(applyErr, err)
 	}
-
-	return BranchCleanupOutcome{
+	outcome := BranchCleanupOutcome{
 		Base: normalized.Base, Scope: normalized.Scope, Apply: true,
 		Results: results, Diagnostics: diagnostics, Totals: worktreebranches.TallyCleanupOutcomes(results),
 		ReportPath: reportPath, ElapsedMS: time.Since(started).Milliseconds(),
-	}, nil
+	}
+	return outcome, applyErr
+
 }
 
 // applyBranchCleanup deletes every eligible candidate after repeating its
@@ -236,30 +244,66 @@ func branchCleanupWithPorts(ctx context.Context, options BranchCleanupOptions, p
 // plan and apply refuses only itself, with the moved SHA reported, and never
 // aborts the run.
 func applyBranchCleanup(ctx context.Context, results []BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, now time.Time) {
+	_ = applyBranchCleanupWithCheckpoint(ctx, results, paths, options, nil)
+}
+
+// A durable checkpoint must succeed before the next candidate can mutate.
+func applyBranchCleanupWithCheckpoint(ctx context.Context, results []BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, checkpoint func(int) error) error {
+	return applyBranchCleanupCandidates(ctx, results, paths, options, checkpoint, applyBranchCleanupCandidate)
+}
+
+func applyBranchCleanupCandidates(ctx context.Context, results []BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, checkpoint func(int) error, apply func(context.Context, *BranchCleanupResult, map[string]string, BranchCleanupOptions)) error {
 	for index := range results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		result := &results[index]
 		if !result.Eligible {
 			continue
 		}
-		path, ok := paths[result.Repository]
-		if !ok {
-			result.Outcome, result.Error = "failed", "repository path was not retained from the plan"
-			continue
+		if options.Progress != nil {
+			fmt.Fprintf(options.Progress, "branch cleanup: %s %s (%d/%d)\n", result.Repository, result.Branch, index+1, len(results))
 		}
-		if result.SupersededAtOrigin {
-			bundle, err := archiveReviewedBranch(ctx, options.ReportDir, path, *result)
-			if err != nil {
-				result.Outcome, result.Error = "failed", fmt.Sprintf("create verified recovery bundle: %v", err)
-				continue
+		result.Outcome = "attempting"
+		if checkpoint != nil {
+			if err := checkpoint(index); err != nil {
+				result.Outcome = "pending"
+				return fmt.Errorf("checkpoint branch cleanup before %s %s: %w", result.Repository, result.Branch, err)
 			}
-			result.RecoveryBundle = bundle
 		}
-		if result.Scope == BranchScopeLocal {
-			applyLocalBranchDeletion(ctx, path, result, options)
-			continue
+		apply(ctx, result, paths, options)
+		if ctx.Err() != nil && !result.Applied {
+			result.Outcome = "uncertain"
+			result.Error = strings.TrimSpace(result.Error + "; interrupted; re-audit the exact branch before retrying: " + ctx.Err().Error())
 		}
-		applyRemoteBranchDeletion(ctx, path, result, options)
+		if checkpoint != nil {
+			if err := checkpoint(index); err != nil {
+				return fmt.Errorf("checkpoint branch cleanup after %s %s: %w", result.Repository, result.Branch, err)
+			}
+		}
 	}
+	return ctx.Err()
+}
+
+func applyBranchCleanupCandidate(ctx context.Context, result *BranchCleanupResult, paths map[string]string, options BranchCleanupOptions) {
+	path, ok := paths[result.Repository]
+	if !ok {
+		result.Outcome, result.Error = "failed", "repository path was not retained from the plan"
+		return
+	}
+	if result.SupersededAtOrigin {
+		bundle, err := archiveReviewedBranch(ctx, options.ReportDir, path, *result)
+		if err != nil {
+			result.Outcome, result.Error = "failed", fmt.Sprintf("create verified recovery bundle: %v", err)
+			return
+		}
+		result.RecoveryBundle = bundle
+	}
+	if result.Scope == BranchScopeLocal {
+		applyLocalBranchDeletion(ctx, path, result, options)
+		return
+	}
+	applyRemoteBranchDeletion(ctx, path, result, options)
 }
 
 type reviewedBranchRecoveryManifest struct {

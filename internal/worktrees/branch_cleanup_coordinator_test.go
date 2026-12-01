@@ -89,3 +89,63 @@ func TestBranchCleanupCoordinatorFaultsPreserveReportOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestBranchCleanupCheckpointsEachCandidateBeforeContinuing(t *testing.T) {
+	t.Parallel()
+	for _, failAt := range []int{1, 2} {
+		results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one", Branch: "one"}, Eligible: true}, {BranchEntry: BranchEntry{Repository: "acme/two", Branch: "two"}, Eligible: true}}
+		writes := 0
+		err := applyBranchCleanupWithCheckpoint(context.Background(), results, nil, BranchCleanupOptions{}, func(int) error {
+			writes++
+			want := "attempting"
+			if writes == 2 {
+				want = "failed"
+			}
+			if results[0].Outcome != want || results[1].Outcome != "" {
+				t.Fatalf("checkpoint not between candidates: %+v", results)
+			}
+			if writes == failAt {
+				return errors.New("disk full")
+			}
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "disk full") || writes != failAt || results[1].Outcome != "" {
+			t.Fatalf("writes=%d results=%+v err=%v", writes, results, err)
+		}
+	}
+}
+
+func TestBranchCleanupCancellationKeepsLastCheckpointAndStopsNextCandidate(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one"}, Eligible: true}, {BranchEntry: BranchEntry{Repository: "acme/two"}, Eligible: true}}
+	writes := 0
+	err := applyBranchCleanupWithCheckpoint(ctx, results, nil, BranchCleanupOptions{}, func(int) error {
+		writes++
+		if writes == 2 {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || writes != 2 || results[0].Outcome != "failed" || results[1].Outcome != "" {
+		t.Fatalf("writes=%d results=%+v err=%v", writes, results, err)
+	}
+}
+
+func TestBranchCleanupCancellationDuringMutationCheckpointsUncertainOutcome(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "done"}, Eligible: true}, {Eligible: true}}
+	snapshots := []string{}
+	calls := 0
+	err := applyBranchCleanupCandidates(ctx, results, nil, BranchCleanupOptions{}, func(index int) error { snapshots = append(snapshots, results[index].Outcome); return nil }, func(_ context.Context, result *BranchCleanupResult, _ map[string]string, _ BranchCleanupOptions) {
+		calls++
+		result.Error = "stale info from transport"
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) || calls != 1 || strings.Join(snapshots, ",") != "attempting,uncertain" || !strings.Contains(results[0].Error, "stale info from transport") || results[1].Outcome != "" {
+		t.Fatalf("calls=%d snapshots=%v results=%+v err=%v", calls, snapshots, results, err)
+	}
+}
