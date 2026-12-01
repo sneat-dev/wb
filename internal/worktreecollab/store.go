@@ -104,6 +104,27 @@ func (store Store) Load(checkout Checkout) (State, bool, error) {
 	return state, true, nil
 }
 
+// Remove deletes the checkout's snapshot, under the per-checkout lock, only
+// when it records exactly this checkout. A missing snapshot is a no-op, and a
+// snapshot that belongs to a different checkout (Git reuses linked-worktree
+// names, so the ID can outlive its root) is left alone and reported as nil.
+func (store Store) Remove(ctx context.Context, checkout Checkout) error {
+	_, err := store.WithLocked(ctx, checkout, func(_ *State, found bool) error {
+		if !found {
+			return nil
+		}
+		path := filepath.Join(store.Home, directoryName, checkout.ID+".json")
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove coordination state: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, errCheckoutMismatch) {
+		return nil
+	}
+	return err
+}
+
 // WithLocked loads, validates, and optionally publishes a snapshot while one
 // cross-process lock is held. The callback must not mutate external authority
 // before it returns: a failed callback never writes coordination state. A
