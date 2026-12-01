@@ -481,3 +481,110 @@ func TestE2ERetireCustodyRefusesAmbiguousRegisteredSession(t *testing.T) {
 		t.Fatalf("ambiguous session = %v", err)
 	}
 }
+
+// TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves proves a
+// retired checkout's snapshot is deleted, so a later worktree that Git gives
+// the same linked-worktree name can read its own coordination state.
+//
+//nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
+func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	fixture := newGitFixture(t)
+	created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot, Operation: "retire-snapshot-a", WorkLog: WorkLogOptions{Model: "unknown"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := created[0].WorktreeDir
+	directory := filepath.Join(fixture.home, session.DirName)
+	current := custodyRegisterSession(t, directory, "wbs-snapshot", os.Getpid())
+	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
+	t.Cleanup(func() { SetSessionResolver(nil) })
+	custodyTakeover(t, fixture, worktree, current.WBSessionID, custodyLegacyExpected(t, fixture, worktree))
+	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(fixture.home, "worktree-collaboration", checkout.ID+".json")
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	gitTest(t, worktree, "push", "-u", "origin", "retire-snapshot-a")
+	archive := filepath.Join(t.TempDir(), "archive.git")
+	gitTest(t, t.TempDir(), "init", "--bare", "--initial-branch=main", archive)
+	testenv.ConfigureGitAutoMaintenanceOff(t, archive)
+	applied, err := Retire(context.Background(), RetireOptions{ProjectsRoot: fixture.projectsRoot, Task: "retire-snapshot-a",
+		ArchiveRemote: archive, Apply: true, RemoteOwnership: retireAllowRemoteOwner,
+		Inspect: func(_ context.Context, repository string) (RetiredArchiveInspection, error) {
+			return RetiredArchiveInspection{Exists: true, Private: true, Repository: repository}, nil
+		},
+		OpenPullRequests: func(context.Context, string, string, string) (bool, error) { return false, nil },
+	})
+	if err != nil || applied.Phase != "complete" {
+		t.Fatalf("retire = %+v, %v", applied, err)
+	}
+	if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
+		t.Fatalf("snapshot of the retired checkout remains: %v", err)
+	}
+
+	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot, Operation: "retire-snapshot-b", WorkLog: WorkLogOptions{Model: "unknown"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused.ID != checkout.ID || reused.Root == checkout.Root {
+		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
+	}
+	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
+		t.Fatalf("coordination read of the reused name: %v", err)
+	}
+}
+
+// TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves is the
+// --saved counterpart: it removes the checkout through the same snapshot cleanup.
+//
+//nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
+func TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	fixture, two, options := savedStack(t)
+	directory := filepath.Join(fixture.home, session.DirName)
+	current := custodyRegisterSession(t, directory, "wbs-saved-snapshot", os.Getpid())
+	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
+	t.Cleanup(func() { SetSessionResolver(nil) })
+	custodyTakeover(t, fixture, two.WorktreeDir, current.WBSessionID, custodyLegacyExpected(t, fixture, two.WorktreeDir))
+	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, two.WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(fixture.home, "worktree-collaboration", checkout.ID+".json")
+	if _, err := os.Stat(snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := Retire(context.Background(), options); err != nil || result.Phase != "complete" {
+		t.Fatalf("saved retire = %+v, %v", result, err)
+	}
+	if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
+		t.Fatalf("snapshot of the saved-retired checkout remains: %v", err)
+	}
+	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot, Operation: "saved-snapshot-next", WorkLog: WorkLogOptions{Model: "unknown"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused.ID != checkout.ID {
+		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
+	}
+	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
+		t.Fatalf("coordination read of the reused name: %v", err)
+	}
+}

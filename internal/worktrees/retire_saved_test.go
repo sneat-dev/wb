@@ -65,7 +65,7 @@ func retireSavedFixture(t *testing.T) (RetireOptions, retireEntryPorts, *savedFa
 			rec.pin = r
 			return nil
 		},
-		removeLocal: func(_ context.Context, _ *cleanupTaskHandle, _ ListResult, r *RetireResult, _ func(string) error) error {
+		removeLocal: func(_ context.Context, _ *cleanupTaskHandle, _ ListResult, r *RetireResult, _ func(string) error, _ string) error {
 			rec.order = append(rec.order, "remove")
 			r.Phase = "complete"
 			return nil
@@ -198,7 +198,7 @@ func TestSavedRetirementRefusesEachUnmetCondition(t *testing.T) {
 			p.saved.sealWorkLog = func(string, string, string) error { return errSavedBoom }
 		}, "the work log cannot be sealed"},
 		{"removal fails", func(_ *RetireOptions, p *retireEntryPorts, _ *savedFake) {
-			p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error) error {
+			p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error, string) error {
 				return errSavedBoom
 			}
 		}, "injected saved failure"},

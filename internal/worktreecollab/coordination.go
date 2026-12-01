@@ -220,12 +220,14 @@ func New(checkout Checkout) (State, error) {
 		Requests: map[string]SendReceipt{}, Cursors: map[string]uint64{}}, nil
 }
 
+var errCheckoutMismatch = errors.New("coordination state does not match the exact checkout")
+
 func (state State) Validate(checkout Checkout) error {
 	if err := state.validateEnvelope(); err != nil {
 		return err
 	}
 	if state.Checkout != checkout {
-		return fmt.Errorf("coordination state does not match the exact checkout")
+		return errCheckoutMismatch
 	}
 	return nil
 }

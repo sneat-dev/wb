@@ -282,7 +282,7 @@ func TestRetirementGitFailureBoundaries(t *testing.T) {
 	if committed, err := retireCommitSource(context.Background(), canonical, &cleanupWorktreeHandle{}, "message", nil); err == nil || committed {
 		t.Fatalf("invalid held checkout commit = (%t, %v)", committed, err)
 	}
-	if err := retireRemoveLocal(context.Background(), &cleanupTaskHandle{}, ListResult{}, &result, nil); err == nil {
+	if err := retireRemoveLocal(context.Background(), &cleanupTaskHandle{}, ListResult{}, &result, nil, ""); err == nil {
 		t.Fatal("local removal without a held task was accepted")
 	}
 }

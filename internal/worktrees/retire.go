@@ -17,6 +17,7 @@ import (
 	unix "github.com/sneat-dev/wb/internal/unixcompat"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreebranches"
+	"github.com/sneat-dev/wb/internal/worktreecollab"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
 
@@ -825,14 +826,46 @@ func retireTransactionOperation(options RetireOptions, projectsRoot, home string
 				if !fence.same(current) {
 					return fmt.Errorf("retirement custody changed before local removal")
 				}
-				return retireRemoveLocal(ctx, task, entry, result, options.afterPhase)
+				return retireRemoveLocal(ctx, task, entry, result, options.afterPhase, home)
 			},
 		},
 	}
 }
 
-func retireRemoveLocal(ctx context.Context, task *cleanupTaskHandle, entry ListResult, result *RetireResult, afterPhase func(string) error) error {
-	return retireRemoveLocalWithPorts(ctx, task, entry, result, afterPhase, productionRetireLocalRemovalPorts())
+// retireSnapshotRemover resolves the checkout's identity while its path still
+// exists and returns the function that deletes its coordination snapshot. Git
+// reuses linked-worktree names, so a snapshot left behind makes a later
+// checkout with the same ID fail every coordination read. Failures only warn.
+// The identity is not persisted for an interrupted retirement: a stale
+// snapshot is then recovered with `wb worktree rebind`.
+func retireSnapshotRemover(home string) func(context.Context, string) func() {
+	return retireSnapshotRemoverWith(home, ResolveCollaborationCheckout, func(ctx context.Context, home string, checkout worktreecollab.Checkout) error {
+		return worktreecollab.NewStore(home).Remove(ctx, checkout)
+	}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...) })
+}
+
+func retireSnapshotRemoverWith(home string,
+	resolve func(context.Context, string, string) (worktreecollab.Checkout, error),
+	remove func(context.Context, string, worktreecollab.Checkout) error,
+	warn func(string, ...any)) func(context.Context, string) func() {
+	return func(ctx context.Context, worktree string) func() {
+		// A path resolves without the projects root.
+		checkout, err := resolve(ctx, "", worktree)
+		if err != nil {
+			return func() { warn("coordination snapshot of %s not removed: %v", worktree, err) }
+		}
+		return func() {
+			if err := remove(ctx, home, checkout); err != nil {
+				warn("coordination snapshot %s not removed: %v", checkout.ID, err)
+			}
+		}
+	}
+}
+
+func retireRemoveLocal(ctx context.Context, task *cleanupTaskHandle, entry ListResult, result *RetireResult, afterPhase func(string) error, home string) error {
+	ports := productionRetireLocalRemovalPorts()
+	ports.snapshotRemover = retireSnapshotRemover(home)
+	return retireRemoveLocalWithPorts(ctx, task, entry, result, afterPhase, ports)
 }
 
 type retireLocalRemovalPorts struct {
@@ -844,6 +877,9 @@ type retireLocalRemovalPorts struct {
 	removeWorktree func(context.Context, *canonicalRepository, *cleanupWorktreeHandle, string) error
 	deleteBranch   func(context.Context, *canonicalRepository, RetireResult) error
 	removeParent   func(*cleanupWorktreeHandle) error
+	// snapshotRemover is called before the checkout is removed and returns the
+	// snapshot deletion to run once the removal is confirmed.
+	snapshotRemover func(context.Context, string) func()
 }
 
 func productionRetireLocalRemovalPorts() retireLocalRemovalPorts {
@@ -884,9 +920,11 @@ func retireRemoveLocalWithPorts(ctx context.Context, task *cleanupTaskHandle, en
 	if clean, err := ports.clean(ctx, result.Worktree); err != nil || !clean {
 		return fmt.Errorf("checkout changed before removal: %w", err)
 	}
+	removeSnapshot := ports.snapshotRemover(ctx, result.Worktree)
 	if err := ports.removeWorktree(ctx, canonical, worktree, result.Worktree); err != nil {
 		return err
 	}
+	removeSnapshot()
 	if afterPhase != nil {
 		if err := afterPhase("worktree_removed"); err != nil {
 			return err

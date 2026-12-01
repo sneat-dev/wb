@@ -930,3 +930,95 @@ func TestStoreRecoverInactiveOwnerAuditKeepsComparedBindingAfterLaterRevision(t 
 			audited.Reason, audited.Expected, audited.Resulting, recovery.Reason, wantExpected, wantResulting)
 	}
 }
+
+func publishTestSnapshot(t *testing.T, store Store, checkout Checkout) string {
+	t.Helper()
+	if _, err := store.WithLocked(context.Background(), checkout, func(state *State, _ bool) error {
+		return state.Take(TakeRequest{Caller: "owner", ExpectedOwner: NoOwner, At: testNow})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(store.Home, directoryName, checkout.ID+".json")
+}
+
+func TestStoreRemoveDeletesOnlyTheExactCheckoutSnapshot(t *testing.T) {
+	t.Parallel()
+	checkout := testCheckout()
+	store := NewStore(privateTestHome(t))
+	path := publishTestSnapshot(t, store, checkout)
+
+	other := checkout
+	other.Root = "/root/reused-name"
+	if err := store.Remove(context.Background(), other); err != nil {
+		t.Fatalf("different root: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("snapshot of another checkout was removed: %v", err)
+	}
+
+	if err := store.Remove(context.Background(), checkout); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot still present: %v", err)
+	}
+	if err := store.Remove(context.Background(), checkout); err != nil {
+		t.Fatalf("absent snapshot: %v", err)
+	}
+}
+
+func TestStoreRemoveReportsLockAndDeleteFailures(t *testing.T) {
+	t.Parallel()
+	checkout := testCheckout()
+	store := NewStore(privateTestHome(t))
+	publishTestSnapshot(t, store, checkout)
+
+	locked := store
+	locked.Ports.Lock = func(string) lockFile { return &testLock{lockErr: errors.New("boom")} }
+	if err := locked.Remove(context.Background(), checkout); err == nil || !strings.Contains(err.Error(), "lock") {
+		t.Fatalf("lock error = %v", err)
+	}
+
+	if err := store.Remove(context.Background(), Checkout{}); err == nil {
+		t.Fatal("invalid checkout accepted")
+	}
+	missing := store
+	missing.Ports.Remove = nil
+	if err := missing.Remove(context.Background(), checkout); err == nil {
+		t.Fatal("incomplete remove boundary accepted")
+	}
+	failing := store
+	failing.Ports.Remove = func(*os.File, string) error { return errors.New("unlink failed") }
+	if err := failing.Remove(context.Background(), checkout); err == nil || !strings.Contains(err.Error(), "remove coordination state") {
+		t.Fatalf("delete error = %v", err)
+	}
+}
+
+func TestStoreRemoveNeverTouchesAReplacementDirectory(t *testing.T) {
+	t.Parallel()
+	checkout := testCheckout()
+	store := NewStore(privateTestHome(t))
+	publishTestSnapshot(t, store, checkout)
+	directory := filepath.Join(store.Home, directoryName)
+	moved := directory + ".old"
+	read := store.Ports.Read
+	store.Ports.Read = func(held *os.File, name string, value any) error {
+		if err := read(held, name, value); err != nil {
+			return err
+		}
+		// Replace the directory after the read, with its own snapshot.
+		if err := os.Rename(directory, moved); err != nil {
+			return err
+		}
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(directory, name), []byte("replacement"), 0o600)
+	}
+	if err := store.Remove(context.Background(), checkout); err == nil {
+		t.Fatal("directory replacement was not refused")
+	}
+	if data, err := os.ReadFile(filepath.Join(directory, checkout.ID+".json")); err != nil || string(data) != "replacement" {
+		t.Fatalf("replacement snapshot = %q, %v", data, err)
+	}
+}
