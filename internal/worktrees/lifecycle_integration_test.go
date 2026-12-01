@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2852,12 +2853,12 @@ func installOpenTargetPullRequestFixture(t *testing.T, head, branch string) stri
 			"ref": branch, "sha": head,
 			"repo": map[string]any{"full_name": "acme/app"},
 		},
-		"base": map[string]any{"ref": "main", "sha": ""},
+		"base": map[string]any{"ref": "main", "sha": "", "repo": map[string]any{"full_name": "acme/app"}},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return installPullRequestResponses(t, string(payload), "")
+	return installPullRequestResponses(t, string(payload), "", pullRequestOpenViews{Repository: "acme/app", Head: branch, Base: "main", Open: true})
 }
 
 func assertPullRequestFixtureWasReadOnly(t *testing.T, logPath string) {
@@ -2871,9 +2872,24 @@ func assertPullRequestFixtureWasReadOnly(t *testing.T, logPath string) {
 		t.Fatal("cleanup did not query pull-request evidence")
 	}
 	for _, line := range lines {
-		if !strings.HasPrefix(line, "api --paginate repos/acme/app/commits/") || !strings.HasSuffix(line, "/pulls") {
-			t.Fatalf("cleanup mutated or queried unexpected pull-request state: %q", line)
+		if strings.HasPrefix(line, "api --paginate repos/acme/app/commits/") && strings.HasSuffix(line, "/pulls") {
+			continue
 		}
+		if strings.HasPrefix(line, "api --paginate repos/acme/app/pulls?") {
+			endpoint, err := url.Parse(strings.TrimPrefix(line, "api --paginate "))
+			if err == nil {
+				values, queryErr := url.ParseQuery(endpoint.RawQuery)
+				role := "base"
+				if values.Get("head") != "" {
+					role = "head"
+				}
+				scope := values.Get(role)
+				if queryErr == nil && endpoint.Path == "repos/acme/app/pulls" && len(values) == 3 && len(values[role]) == 1 && scope != "" && (role != "head" || strings.HasPrefix(scope, "acme:")) && len(values["per_page"]) == 1 && values.Get("per_page") == "100" && len(values["state"]) == 1 && values.Get("state") == "open" {
+					continue
+				}
+			}
+		}
+		t.Fatalf("cleanup mutated or queried unexpected pull-request state: %q", line)
 	}
 }
 

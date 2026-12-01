@@ -2037,9 +2037,9 @@ func activeWorkLogClaimAtPathWithPolicy(home, worktree string, tasks map[string]
 		}
 		runs, runErr := openPrivateChild(effortDirectory, "runs", false)
 		_ = effortDirectory.Close()
-		// Prompt/parking-only effort namespaces can precede any run authority,
-		// as collectClaimsInEffort already permits. Other open failures refuse.
-		if errors.Is(runErr, os.ErrNotExist) {
+		// Only the repair-specific proof permits optional preclaim containers.
+		// Ordinary ownership readers retain their missing-container refusal.
+		if scope != nil && errors.Is(runErr, os.ErrNotExist) {
 			continue
 		}
 		if runErr != nil {
@@ -2061,15 +2061,17 @@ func activeWorkLogClaimAtPathWithPolicy(home, worktree string, tasks map[string]
 				_ = runs.Close()
 				return nil, openErr
 			}
-			// Older runs can hold a singleton claim without a claims directory.
-			// Inspect it read-only before treating an absent container as empty.
-			if legacyErr := inspectLegacyClaimForMissingPath(runDirectory, effort, run, worktree); legacyErr != nil {
-				_ = runDirectory.Close()
-				_ = runs.Close()
-				return nil, fmt.Errorf("inspect legacy Work Log claim %s: %w", filepath.Join(home, "worklogs", effort, "runs", run, "claim.json"), legacyErr)
+			if scope != nil {
+				// Older runs can hold a singleton claim without a claims directory.
+				// Inspect it read-only before treating an absent container as empty.
+				if legacyErr := inspectLegacyClaimForMissingPath(runDirectory, effort, run, worktree); legacyErr != nil {
+					_ = runDirectory.Close()
+					_ = runs.Close()
+					return nil, fmt.Errorf("inspect legacy Work Log claim %s: %w", filepath.Join(home, "worklogs", effort, "runs", run, "claim.json"), legacyErr)
+				}
 			}
 			claims, claimsErr := openPrivateChild(runDirectory, "claims", false)
-			if errors.Is(claimsErr, os.ErrNotExist) {
+			if scope != nil && errors.Is(claimsErr, os.ErrNotExist) {
 				absentErr := inspectUnclaimedRunMetadata(runDirectory, readNames)
 				_ = runDirectory.Close()
 				if absentErr != nil {

@@ -78,3 +78,27 @@ func TestMissingClaimRepairRefusesUnsafeEffortAuthority(t *testing.T) {
 		t.Fatalf("normal reader contract changed: claim=%v error=%v", claim, err)
 	}
 }
+
+func TestMissingClaimOptionalContainersRemainRepairSpecific(t *testing.T) {
+	t.Parallel()
+	for _, container := range []string{"runs", "claims"} {
+		t.Run(container, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			selected := filepath.Join(t.TempDir(), "missing")
+			dir := filepath.Join(home, "worklogs", "effort")
+			if container == "claims" {
+				dir = filepath.Join(dir, "runs", "run")
+			}
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if claim, err := activeWorkLogClaimAtPathForRepair(home, selected); claim != nil || err != nil {
+				t.Fatalf("repair optional %s: claim=%v error=%v", container, claim, err)
+			}
+			if claim, err := activeWorkLogClaimAtPath(home, selected, nil); claim != nil || err == nil {
+				t.Fatalf("ordinary reader accepted missing %s: claim=%v error=%v", container, claim, err)
+			}
+		})
+	}
+}
