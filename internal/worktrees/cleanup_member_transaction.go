@@ -247,6 +247,9 @@ type cleanupApplyMemberPorts struct {
 	ValidateTask         func(*cleanupTaskHandle) error
 	RemoveParent         func(*cleanupWorktreeHandle, func(string), func(string)) error
 	RemoveAdopted        func(*cleanupTaskHandle, string, string) error
+	// SnapshotRemover resolves the checkout's collaboration snapshot before
+	// removal and returns the deletion to run once the removal is confirmed.
+	SnapshotRemover func(home string) func(context.Context, string) func()
 }
 
 func productionCleanupApplyMemberPorts() cleanupApplyMemberPorts {
@@ -279,6 +282,8 @@ func productionCleanupApplyMemberPorts() cleanupApplyMemberPorts {
 		ValidateTask:  (*cleanupTaskHandle).validate,
 		RemoveParent:  (*cleanupWorktreeHandle).removeEmptyParent,
 		RemoveAdopted: removeAdoptedRegistration,
+
+		SnapshotRemover: retireSnapshotRemover,
 	}
 }
 

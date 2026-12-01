@@ -126,6 +126,9 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 	if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageRemovingWorktree); err != nil {
 		return err
 	}
+	// The identity is resolved while the checkout still exists; the same
+	// remover as `wb worktree retire`, on the same home.
+	removeSnapshot := ports.SnapshotRemover(run.resolution.Write.Home)(run.ctx, refreshed.WorktreeDir)
 	if removeErr := ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, "worktree", "remove", refreshed.WorktreeDir); removeErr != nil {
 		// Git deletes the working tree first and the registration
 		// second, and it deletes the registration even when the
@@ -149,6 +152,7 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		}
 		run.outcome.Results[index].WorktreeResidueRemoved = removed
 	}
+	removeSnapshot()
 	run.outcome.Results[index].WorktreeGone = true
 	if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageWorktreeRemoved); err != nil {
 		return err
