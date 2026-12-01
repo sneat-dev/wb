@@ -41,7 +41,7 @@ func branchInventoryService() worktreebranches.InventoryService {
 			return selected, nil
 		},
 		ListInUse: func(ctx context.Context, root, filter string) ([]worktreebranches.BranchUse, error) {
-			outcome, err := ListWithDiagnostics(ctx, ListOptions{ProjectsRoot: root, Filter: filter})
+			outcome, err := ListWithDiagnostics(ctx, ListOptions{ProjectsRoot: root, Filter: filter, ownershipOnly: true})
 			if err != nil {
 				return nil, err
 			}
