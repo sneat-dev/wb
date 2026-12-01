@@ -286,13 +286,17 @@ func applyBranchCleanupCandidates(ctx context.Context, results []BranchCleanupRe
 }
 
 func applyBranchCleanupCandidate(ctx context.Context, result *BranchCleanupResult, paths map[string]string, options BranchCleanupOptions) {
+	applyBranchCleanupCandidateWithArchive(ctx, result, paths, options, archiveReviewedBranch)
+}
+
+func applyBranchCleanupCandidateWithArchive(ctx context.Context, result *BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, archive func(context.Context, string, string, BranchCleanupResult) (string, error)) {
 	path, ok := paths[result.Repository]
 	if !ok {
 		result.Outcome, result.Error = "failed", "repository path was not retained from the plan"
 		return
 	}
 	if result.SupersededAtOrigin {
-		bundle, err := archiveReviewedBranch(ctx, options.ReportDir, path, *result)
+		bundle, err := archive(ctx, options.ReportDir, path, *result)
 		if err != nil {
 			result.Outcome, result.Error = "failed", fmt.Sprintf("create verified recovery bundle: %v", err)
 			return

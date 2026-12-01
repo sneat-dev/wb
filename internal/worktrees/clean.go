@@ -428,10 +428,7 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			for index := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
+			consumeCleanBranchJobs(ctx, jobs, func(index int) {
 				branchOptions := BranchCleanupOptions{
 					ProjectsRoot: options.ProjectsRoot, Base: options.Base, Scope: scope, Apply: options.Apply,
 					// Filter narrows the in-use inventory walk to this repository;
@@ -445,7 +442,7 @@ func cleanBranches(ctx context.Context, run func(context.Context, BranchCleanupO
 				progress("started", repositories[index], branchOptions.ReportDir)
 				outcomes[index], errs[index] = run(ctx, branchOptions)
 				progress("completed", repositories[index], outcomes[index].ReportPath)
-			}
+			})
 		}()
 	}
 schedule:
@@ -613,6 +610,10 @@ func resolveRetireNameWith(ctx context.Context, list func(context.Context, ListO
 // writeCleanRunReport uses the same durable activation and ancestor guards as
 // branch reports; it contains paths to the independently durable candidate logs.
 func writeCleanRunReport(path string, outcome CleanOutcome) error {
+	return writeCleanRunReportWithSync(path, outcome, syncDirectoryAndAncestors)
+}
+
+func writeCleanRunReportWithSync(path string, outcome CleanOutcome, syncAncestors func(string) error) error {
 	dir := filepath.Dir(path)
 	if err := rejectSymlinkAncestors(dir); err != nil {
 		return err
@@ -620,7 +621,7 @@ func writeCleanRunReport(path string, outcome CleanOutcome) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := syncDirectoryAndAncestors(dir); err != nil {
+	if err := syncAncestors(dir); err != nil {
 		return err
 	}
 	content, err := json.MarshalIndent(outcome, "", "  ")
@@ -645,4 +646,13 @@ func (writer *cleanProgressWriter) Write(content []byte) (int, error) {
 	writer.mu.Lock()
 	defer writer.mu.Unlock()
 	return writer.writer.Write(content)
+}
+
+func consumeCleanBranchJobs(ctx context.Context, jobs <-chan int, run func(int)) {
+	for index := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		run(index)
+	}
 }
