@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +119,7 @@ func TestBranchCleanupCheckpointsEachCandidateBeforeContinuing(t *testing.T) {
 func TestBranchCleanupCancellationKeepsLastCheckpointAndStopsNextCandidate(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/one"}, Eligible: true}, {BranchEntry: BranchEntry{Repository: "acme/two"}, Eligible: true}}
 	writes := 0
 	err := applyBranchCleanupWithCheckpoint(ctx, results, nil, BranchCleanupOptions{}, func(int) error {
@@ -136,7 +137,7 @@ func TestBranchCleanupCancellationKeepsLastCheckpointAndStopsNextCandidate(t *te
 func TestBranchCleanupCancellationDuringMutationCheckpointsUncertainOutcome(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "done"}, Eligible: true}, {Eligible: true}}
 	snapshots := []string{}
 	calls := 0
@@ -159,5 +160,44 @@ func TestBranchCleanupCheckpointDoesNotLookLikeAnAggregateReceipt(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(root, "cleanup.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("checkpoint created aggregate report: %v", err)
+	}
+}
+
+func TestBranchCleanupProgressNamesAttemptedRef(t *testing.T) {
+	t.Parallel()
+	var progress strings.Builder
+	results := []BranchCleanupResult{{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "done"}, Eligible: true}}
+	applyBranchCleanup(context.Background(), results, nil, BranchCleanupOptions{Progress: &progress}, time.Now())
+	if !strings.Contains(progress.String(), "acme/app done (1/1)") || results[0].Outcome != "failed" {
+		t.Fatalf("progress=%s result=%+v", progress.String(), results)
+	}
+}
+
+func TestBranchCleanupRecoveryBundleMustSucceedBeforeDeletion(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			result := BranchCleanupResult{BranchEntry: BranchEntry{Repository: "acme/app", Branch: "reviewed", Scope: BranchScopeLocal, SupersededAtOrigin: true}, Eligible: true}
+			applyBranchCleanupCandidateWithArchive(ctx, &result, map[string]string{"acme/app": t.TempDir()}, BranchCleanupOptions{}, func(context.Context, string, string, BranchCleanupResult) (string, error) {
+				cancel() // No native ref mutation is permitted by this test fixture.
+				if fail {
+					return "", errors.New("archive refused")
+				}
+				return "durable.bundle", nil
+			})
+			if result.Applied {
+				t.Fatal("deleted a ref without native evidence")
+			}
+			if fail {
+				if !strings.Contains(result.Error, "archive refused") || result.RecoveryBundle != "" {
+					t.Fatalf("result=%+v", result)
+				}
+			} else if result.RecoveryBundle != "durable.bundle" {
+				t.Fatalf("lost recovery bundle: %+v", result)
+			}
+		})
 	}
 }

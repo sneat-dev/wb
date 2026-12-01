@@ -369,3 +369,24 @@ func TestCleanCommandHandlesInterruptSignal(t *testing.T) {
 		t.Fatalf("signal helper: %v: %s", err, output)
 	}
 }
+
+func TestCleanTextNamesTheRunReportAndEveryIncompleteOrFailedState(t *testing.T) {
+	t.Parallel()
+	outcome := worktrees.CleanOutcome{SchemaVersion: 1, Apply: true, ReportPath: "run-summary.json", Totals: map[string]int{}}
+	for _, state := range []string{"pending", "attempting", "uncertain", "failed"} {
+		outcome.Branches = append(outcome.Branches, worktrees.BranchCleanupResult{BranchEntry: worktrees.BranchEntry{Repository: "acme/app", Branch: state}, Eligible: true, Outcome: state})
+	}
+	var out bytes.Buffer
+	root := "root"
+	if err := retirementExecute(NewClean(retirementRuntime(&root), cleanDeps(outcome, nil)), nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "clean report: run-summary.json") || strings.Contains(out.String(), "would retire") {
+		t.Fatalf("output=%s", out.String())
+	}
+	for _, state := range []string{"pending", "attempting", "uncertain", "failed"} {
+		if strings.Count(out.String(), state) != 2 {
+			t.Fatalf("state %s must name ref and outcome: %s", state, out.String())
+		}
+	}
+}
