@@ -35,6 +35,11 @@ func newLegacyLandedFixture(t *testing.T) *legacyLandedFixture {
 	f.ctx = githubobserver.WithReader(t.Context(), githubobserver.Reader{
 		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
 			if len(args) > 1 && args[0] == "api" && args[1] == "--paginate" {
+				// The merged receipt remains available by commit; open head/base
+				// queries are a distinct authoritative view with no open rows.
+				if len(args) == 3 && strings.Contains(args[2], "/pulls?") && strings.HasSuffix(args[2], "&state=open") {
+					return githubobserver.CommandResponse{Stdout: []byte("[]")}
+				}
 				return githubobserver.CommandResponse{Stdout: f.pullJSON()}
 			}
 			return githubobserver.CommandResponse{Err: fmt.Errorf("unexpected GitHub execute %q", args)}

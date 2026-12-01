@@ -104,7 +104,9 @@ There is deliberately no force flag. --allow-residue and --superseded-by are
 the only widenings, and both print the evidence they widen past.
 Work Logs and event logs are never touched. Sizes of eligible checkouts are reported
 apparent and unshared, because pnpm hard-links node_modules into its store;
---skip-sizes skips the measurement.
+--skip-sizes skips the measurement. An explicit --only class selector also
+excludes empty task namespaces, which have no checkout or branch landing class;
+their separate inventory and retirement run only in an unfiltered sweep.
 
 Exit codes: 0 when nothing needed attention, 1 when something was kept or the
 selection matched nothing, 2 on a usage error.`,

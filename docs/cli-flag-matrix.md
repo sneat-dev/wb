@@ -290,3 +290,15 @@ root that still exists; it preserves checkout Git identity and writes one audit.
 `worktree retire --preserve branch|tag` can archive a worktree whose recorded base is not an ancestor of its live head. All other claim and custody proofs remain mandatory. Its private archive includes `history.bundle` with `preserved-source` and `preserved-base` refs; the original claim is retained unchanged. Normal attachment, park, landing, and deletion without preservation still reject the mismatch.
 
 `worktree retire --saved [--contained-in <remote-branch>]` retires only the local checkout and local branch of work already saved on origin (the remote branch and pull requests stay; an open pull request does not block it). It is exclusive with `--preserve`, `--remote`, `--resume-interrupted`, `--recover-stages`, `--absorbed-by` and `--superseded-by`, and takes exactly one task. Another process writing into the checkout during retirement is not guarded against. `--contained-in` also pushes `refs/tags/retired/<date>-<task>-<sha12>` at the exact head.
+
+| `worktree repair-missing-registration` | yes | rejected | rejected | yes |
+
+`worktree repair-missing-registration <repository-path> <registered-path>` accepts
+exact absolute paths, `--apply`, `--format text|json`, and ordinary mutation
+admission flags. Dry run fetches `origin/main` and proves a detached contained
+HEAD and retained ORIG_HEAD/reflog commit roots using raw history, clean retained
+index against the raw HEAD tree, absent non-aliased checkout, stable admin identity,
+and no active claim or lock. Replacements/grafts cannot supply proof; malformed
+exact-path active claims refuse before task filtering. Apply privately preserves and quarantines exactly
+that Git registration; it never deletes checkout files, refs or Work Logs.
+Unknown metadata or unavailable proof refuses repair; other registrations remain.

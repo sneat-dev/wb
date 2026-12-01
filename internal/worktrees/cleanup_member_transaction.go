@@ -29,6 +29,7 @@ type cleanupMemberRecheckPorts struct {
 	Acknowledgement func(context.Context, string, *ListResult) error
 	Supersession    func(context.Context, string, *ListResult)
 	Eligible        func(ListResult, CleanupOptions, time.Time) (bool, string)
+	RecoveryPolicy  func(string, ListResult) (*time.Duration, error)
 }
 
 type cleanupRefKind uint8
@@ -67,6 +68,7 @@ func productionCleanupMemberRecheckPorts(worktree *cleanupWorktreeHandle) cleanu
 		Acknowledgement: applyAbsorbedConflictAcknowledgementCleanupProof,
 		Supersession:    applySupersessionReceipt,
 		Eligible:        cleanupEligibility,
+		RecoveryPolicy:  retainedGCCleanupFreshness,
 	}
 }
 
@@ -80,6 +82,13 @@ func recheckCleanupMember(ctx context.Context, request cleanupMemberRecheck, por
 			return ListResult{}, fmt.Errorf("preflight cleanup %s: %w", request.Entry.Repository, err)
 		}
 		return ListResult{}, err
+	}
+	refreshed.gcFreshness, err = ports.RecoveryPolicy(request.Home, refreshed)
+	if err != nil {
+		return ListResult{}, err
+	}
+	if refreshed.gcFreshness != nil {
+		refreshed.LastActivityAt = LastActivity(ctx, refreshed)
 	}
 	if err := ports.MergeProof(ctx, request.Options, &refreshed); err != nil {
 		if request.Preflight {
@@ -167,6 +176,7 @@ type cleanupBacklogPorts struct {
 	ValidateCanonical func(*canonicalRepository) error
 	CloseCanonical    func(*canonicalRepository)
 	RemoteHead        func(context.Context, *lifecycleBacklogRecord) (string, error)
+	RecheckGCActivity func(context.Context, *lifecycleBacklogRecord) error
 	DeleteRemote      func(context.Context, *canonicalRepository, *lifecycleBacklogRecord) error
 	Persist           func(string, *lifecycleBacklogRecord, string) error
 	Registrations     func(context.Context, *canonicalRepository) (map[string]bool, error)
@@ -194,7 +204,18 @@ func productionCleanupBacklogPorts() cleanupBacklogPorts {
 		ValidateCanonical: (*canonicalRepository).validate,
 		CloseCanonical:    (*canonicalRepository).close,
 		RemoteHead:        detachedAwareRemoteBranchHead,
+		RecheckGCActivity: recheckGCBacklogActivity,
 		DeleteRemote: func(ctx context.Context, canonical *canonicalRepository, record *lifecycleBacklogRecord) error {
+			// Explicit discard/create recovery retains its separate authority.
+			// This fence belongs to normal Cleanup/GC retirement records.
+			if record.Disposition == "removed" && record.RecoveryKind == "" {
+				if err := cleanupRemotePullRequestGuard(ctx, ListResult{Repository: record.Repository, CanonicalDir: record.CanonicalDir, Branch: record.Branch}); err != nil {
+					return err
+				}
+			}
+			if err := recheckGCBacklogActivity(ctx, record); err != nil {
+				return err
+			}
 			return invokeCleanupExactRefDelete(cleanupRemoteRef, record.Branch, record.RemoteHeadSHA, func(args ...string) error {
 				return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", args...)
 			})
@@ -232,6 +253,7 @@ type cleanupApplyMemberPorts struct {
 	CloseCanonical       func(*canonicalRepository)
 	ValidateCanonical    func(*canonicalRepository) error
 	ValidateWorktree     func(*cleanupWorktreeHandle) error
+	RemotePullRequests   func(context.Context, ListResult) error
 	RetireMissingHistory func(context.Context, string, ListResult) (bool, func(), error)
 	PreflightWorkLog     func(string, string, string) error
 	RecoverLegacy        func(context.Context, string, string, ListResult, func() error) error
@@ -263,6 +285,7 @@ func productionCleanupApplyMemberPorts() cleanupApplyMemberPorts {
 		CloseCanonical:       (*canonicalRepository).close,
 		ValidateCanonical:    (*canonicalRepository).validate,
 		ValidateWorktree:     (*cleanupWorktreeHandle).validate,
+		RemotePullRequests:   cleanupRemotePullRequestGuard,
 		RetireMissingHistory: retireCleanupMissingHistory,
 		PreflightWorkLog:     preflightWorkLogSeal,
 		RecoverLegacy:        recordLegacyRepositoryRelocationForCleanup,

@@ -58,18 +58,20 @@ type lifecycleBacklogRecord struct {
 	// shape every pull-request review creates. It changes only which branch
 	// operations the record owes: a detached checkout has no ref to retire, so
 	// resuming one must not go looking for a branch named "".
-	Detached            bool      `json:"detached,omitempty"`
-	Disposition         string    `json:"disposition"`
-	RecoveryKind        string    `json:"recovery_kind,omitempty"`
-	WorkLogEffort       string    `json:"work_log_effort_id,omitempty"`
-	WorkLogRun          string    `json:"work_log_run_id,omitempty"`
-	WorkLogClaim        string    `json:"work_log_claim_id,omitempty"`
-	PreserveLocalBranch bool      `json:"preserve_local_branch,omitempty"`
-	Failure             string    `json:"failure,omitempty"`
-	RemoteHeadSHA       string    `json:"remote_head_sha,omitempty"`
-	Stage               string    `json:"stage"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
+	Detached            bool   `json:"detached,omitempty"`
+	Disposition         string `json:"disposition"`
+	RecoveryKind        string `json:"recovery_kind,omitempty"`
+	WorkLogEffort       string `json:"work_log_effort_id,omitempty"`
+	WorkLogRun          string `json:"work_log_run_id,omitempty"`
+	WorkLogClaim        string `json:"work_log_claim_id,omitempty"`
+	PreserveLocalBranch bool   `json:"preserve_local_branch,omitempty"`
+	Failure             string `json:"failure,omitempty"`
+	RemoteHeadSHA       string `json:"remote_head_sha,omitempty"`
+	// Retain the GC-only inactivity fence when a late refusal leaves recovery.
+	GCFreshness *time.Duration `json:"gc_session_freshness,omitempty"`
+	Stage       string         `json:"stage"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
 }
 
 // DiscardedLifecycleBacklogProof is WB's durable proof that one exact
@@ -534,6 +536,9 @@ func resumeLifecycleBacklogWithPorts(ctx context.Context, home string, record *l
 		if record.RemoteHeadSHA == "" || remoteHead != record.RemoteHeadSHA {
 			return fmt.Errorf("resume lifecycle backlog %s: origin/%s advanced from %s to %s since the interrupted run observed it", record.ID, record.Branch, record.RemoteHeadSHA, remoteHead)
 		}
+		if err := ports.RecheckGCActivity(ctx, record); err != nil {
+			return err
+		}
 		if err := ports.DeleteRemote(ctx, canonical, record); err != nil {
 			return fmt.Errorf("resume exact remote branch retirement %s: %w", record.Branch, err)
 		}
@@ -554,6 +559,9 @@ func resumeLifecycleBacklogWithPorts(ctx context.Context, home string, record *l
 	// already let go of it, so finishing that deletion is what resuming means.
 	// Anything still registered was refused and returned above.
 	if _, err := ports.Lstat(record.WorktreeDir); err == nil {
+		if err := ports.RecheckGCActivity(ctx, record); err != nil {
+			return err
+		}
 		worktree, openErr := ports.OpenWorktree(task, CleanupResult{ListResult: ListResult{WorktreeDir: record.WorktreeDir, External: record.External}})
 		if openErr != nil {
 			return fmt.Errorf("resume lifecycle backlog %s: %w", record.ID, openErr)

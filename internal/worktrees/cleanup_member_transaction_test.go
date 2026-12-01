@@ -56,6 +56,9 @@ func TestCleanupMemberRecheckProofBoundaries(t *testing.T) {
 		{name: "ineligible", change: func(p *cleanupMemberRecheckPorts) {
 			p.Eligible = func(ListResult, CleanupOptions, time.Time) (bool, string) { return false, "dirty" }
 		}, want: "cleanup safety changed for acme/app: dirty"},
+		{name: "recovery policy unavailable", change: func(p *cleanupMemberRecheckPorts) {
+			p.RecoveryPolicy = func(string, ListResult) (*time.Duration, error) { return nil, denied }
+		}, want: "denied"},
 		{name: "head moved", change: func(p *cleanupMemberRecheckPorts) {
 			p.Inspect = func(context.Context, cleanupMemberRecheck) (ListResult, error) {
 				return ListResult{Repository: "acme/app", HeadSHA: "other"}, nil
@@ -65,7 +68,8 @@ func TestCleanupMemberRecheckProofBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ports := cleanupMemberRecheckPorts{
-				Validate: func() error { return nil },
+				RecoveryPolicy: func(string, ListResult) (*time.Duration, error) { return nil, nil },
+				Validate:       func() error { return nil },
 				Inspect: func(context.Context, cleanupMemberRecheck) (ListResult, error) {
 					return ListResult{Repository: "acme/app", HeadSHA: "head"}, nil
 				},
@@ -146,6 +150,15 @@ func TestCleanupBacklogResumeFaultMatrix(t *testing.T) {
 			r.Stage = lifecycleStageRetiringRemote
 			p.RemoteHead = func(context.Context, *lifecycleBacklogRecord) (string, error) { return "abc", nil }
 		}},
+		{name: "activity before remote", change: func(r *lifecycleBacklogRecord, p *cleanupBacklogPorts) {
+			r.Stage = lifecycleStageRetiringRemote
+			p.RemoteHead = func(context.Context, *lifecycleBacklogRecord) (string, error) { return "abc", nil }
+			p.RecheckGCActivity = func(context.Context, *lifecycleBacklogRecord) error { return denied }
+		}, want: "denied"},
+		{name: "activity before residue", change: func(_ *lifecycleBacklogRecord, p *cleanupBacklogPorts) {
+			p.Lstat = func(string) (os.FileInfo, error) { return nil, nil }
+			p.RecheckGCActivity = func(context.Context, *lifecycleBacklogRecord) error { return denied }
+		}, want: "denied"},
 		{name: "remote push", change: func(r *lifecycleBacklogRecord, p *cleanupBacklogPorts) {
 			r.Stage = lifecycleStageRetiringRemote
 			p.RemoteHead = func(context.Context, *lifecycleBacklogRecord) (string, error) { return "abc", nil }
@@ -246,6 +259,7 @@ func TestCleanupBacklogResumeFaultMatrix(t *testing.T) {
 			t.Parallel()
 			record := base
 			ports := cleanupBacklogPorts{
+				RecheckGCActivity: func(context.Context, *lifecycleBacklogRecord) error { return nil },
 				ValidateRecord:    func(lifecycleBacklogRecord) error { return nil },
 				AcquireTask:       func(string, string, bool) (*cleanupTaskHandle, error) { return &cleanupTaskHandle{}, nil },
 				ReleaseTask:       func(*cleanupTaskHandle) {},

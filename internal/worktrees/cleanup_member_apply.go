@@ -41,6 +41,17 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 	if err := ports.ValidateWorktree(worktree); err != nil {
 		return err
 	}
+	if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
+		return err
+	}
+	if run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "" {
+		if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
+			return err
+		}
+		if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
+			return err
+		}
+	}
 	missingHistory, releaseClaim, err := ports.RetireMissingHistory(run.ctx, run.resolution.Write.Home, refreshed)
 	if err != nil {
 		return fmt.Errorf("attest missing historical Work Log before removing %s: %w", refreshed.WorktreeDir, err)
@@ -55,6 +66,17 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		// Archive the recoverable run record while every Git asset still
 		// exists. Remote branch deletion is destructive too, so it must never
 		// precede the durable terminal/outbox record.
+		if run.normalized.beforeCleanupTerminalSeal != nil {
+			run.normalized.beforeCleanupTerminalSeal(refreshed.WorktreeDir)
+		}
+		if run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "" {
+			if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
+				return err
+			}
+		}
+		if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
+			return err
+		}
 		var sealErr error
 		if refreshed.SupersededAtOrigin && refreshed.supersessionReceipt != nil {
 			sealErr = ports.SealSupersession(run.resolution.Write.Home, refreshed.WorktreeDir, refreshed.HeadSHA, refreshed.supersessionReceipt)
@@ -66,6 +88,7 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		}
 	}
 	backlogRecord := ports.NewBacklog(run.normalized.ProjectsRoot, refreshed, "removed")
+	backlogRecord.GCFreshness = cleanupGCFreshness(run.normalized, refreshed)
 	if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageSealed); err != nil {
 		return err
 	}
@@ -99,6 +122,12 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 			if err := ports.ValidateRecovered(recoveredTransaction, task); err != nil {
 				return err
 			}
+			if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
+				return err
+			}
+			if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
+				return err
+			}
 			if err := invokeCleanupExactRefDelete(cleanupRemoteRef, refreshed.Branch, refreshed.RemoteHeadSHA, func(args ...string) error {
 				return ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, args...)
 			}); err != nil {
@@ -129,6 +158,9 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 	// The identity is resolved while the checkout still exists; the same
 	// remover as `wb worktree retire`, on the same home.
 	removeSnapshot := ports.SnapshotRemover(run.resolution.Write.Home)(run.ctx, refreshed.WorktreeDir)
+	if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
+		return err
+	}
 	if removeErr := ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, "worktree", "remove", refreshed.WorktreeDir); removeErr != nil {
 		// Git deletes the working tree first and the registration
 		// second, and it deletes the registration even when the

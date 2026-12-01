@@ -207,6 +207,25 @@ and MUST be a dry run unless `--apply` is explicit. A named task defaults to an
 immediate (zero) merged-PR window; `wb clean` applies a 24-hour window by
 default, and zero MUST explicitly disable it.
 
+#### REQ: exact-missing-registration-repair
+
+`wb worktree repair-missing-registration <repository-path> <registered-path>`
+MUST default to a dry run and select one exact absent detached registration.
+Apply MUST preserve all original Git admin metadata in a private recoverable
+quarantine before removing only that registration from Git's worktrees namespace.
+It MUST never remove physical checkout files, refs or Work Logs, or bypass the
+ordinary source-inventory guard. Fresh origin/main raw ancestry for HEAD and all retained ORIG_HEAD/reflog
+commit roots, exact raw cached index/tree entries, stable no-follow
+common/admin/path identities, and absence of active claims and locks MUST be
+revalidated immediately. Replacements and grafts MUST NOT supply proof; malformed
+exact-path active claims MUST refuse before task filtering. Optional pre-claim
+`runs`/`claims` containers MAY be absent. Existing legacy singleton claims MUST
+still be inspected read-only; exact-path legacy ownership, unreadable/unknown
+records, or non-preclaim metadata beside a missing claims container MUST refuse.
+Only this repair MAY exclude a fully static-valid immutable claim before its optional PR projection when held no-follow physical-slot identities and reread immutable bytes positively prove a disjoint subject. Unknown, unsafe, aliased or substituted subjects MUST refuse; normal source readers retain strict projection validation. No terminal disposition or inactivity is inferred. No claim migration or authority mutation is implied. Dirty, unmerged, aliased,
+changed, unfamiliar or unavailable evidence MUST refuse. Historical missing
+working and untracked bytes MUST remain explicitly unknown.
+
 #### REQ: exact-remote-target-evidence
 
 A repository MUST be eligible only when it is clean and unlocked, has no open

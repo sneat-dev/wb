@@ -456,6 +456,7 @@ type ListResult struct {
 	// "in use" is decided from, because a live process id is evidence about a
 	// process and the question is about a worktree.
 	LastActivityAt time.Time `json:"last_activity_at,omitempty"`
+	gcFreshness    *time.Duration
 	// TerminalResult, TerminalMessage, FinalizedAt, and ReportPath are
 	// populated only when `wb worktree log finalize --apply` sealed this
 	// worktree's claim: TerminalResult is "success" or "failure",
@@ -633,6 +634,9 @@ type CleanupOptions struct {
 	// Activity threads ListOptions.Activity, so a re-verification under the
 	// task lock asks the same question the plan asked.
 	Activity bool
+	// gcFreshness is set only by GC, including its default window.
+	// Explicit named retirement and landing retain their existing semantics.
+	gcFreshness *time.Duration
 	// beforeCleanupLocks is a test-only seam before cleanup opens and locks
 	// task directories. It exercises substituted task hierarchy rejection.
 	beforeCleanupLocks func()
@@ -640,6 +644,9 @@ type CleanupOptions struct {
 	// before Git removes a worktree. It proves the held descriptor identity is
 	// reauthorized immediately before destructive removal.
 	beforeCleanupWorktreeRemoval func(worktree string)
+	// beforeCleanupTerminalSeal is a native race fixture after slow preflight
+	// and recovery but before the final terminal-authority recheck.
+	beforeCleanupTerminalSeal func(worktree string)
 	// beforeLegacyRelocationReceipt is a test-only seam after an immutable
 	// legacy-checkout intent is durable and before its completion is appended.
 	// It proves an interrupted recovery resumes the same evidence rather than
@@ -1992,6 +1999,18 @@ func activeWorkLogClaimAtPath(home, worktree string, tasks map[string]bool) (*wo
 
 func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[string]bool,
 	readNames func(*os.File) ([]string, error)) (*workLogClaim, error) {
+	return activeWorkLogClaimAtPathWithPolicy(home, worktree, tasks, readNames, nil)
+}
+
+// The repair-specific scope proof never changes ordinary inventory/source
+// readers' invalid-projection refusal.
+func activeWorkLogClaimAtPathForRepair(home, worktree string) (*workLogClaim, error) {
+	return activeWorkLogClaimAtPathWithPolicy(home, worktree, nil, func(f *os.File) ([]string, error) { return f.Readdirnames(-1) }, func(effort, run string, claims *os.File, name string, files map[string]bool) error {
+		return proveDisjointMissingPathSubject(home, effort, run, claims, name, files, worktree, missingClaimScopeIO{})
+	})
+}
+
+func activeWorkLogClaimAtPathWithPolicy(home, worktree string, tasks map[string]bool, readNames func(*os.File) ([]string, error), scope func(string, string, *os.File, string, map[string]bool) error) (*workLogClaim, error) {
 	worklogs, err := openAbsoluteDirectoryNoFollow(filepath.Join(home, "worklogs"), false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -2007,6 +2026,9 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 	sort.Strings(efforts)
 	for _, effort := range efforts {
 		if !validSafeSegment(effort) {
+			if scope != nil {
+				return nil, fmt.Errorf("unsafe Work Log effort %q", effort)
+			}
 			continue
 		}
 		effortDirectory, openErr := openPrivateChild(worklogs, effort, false)
@@ -2015,8 +2037,13 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 		}
 		runs, runErr := openPrivateChild(effortDirectory, "runs", false)
 		_ = effortDirectory.Close()
+		// Only the repair-specific proof permits optional preclaim containers.
+		// Ordinary ownership readers retain their missing-container refusal.
+		if scope != nil && errors.Is(runErr, os.ErrNotExist) {
+			continue
+		}
 		if runErr != nil {
-			return nil, runErr
+			return nil, fmt.Errorf("open Work Log runs %s: %w", filepath.Join(home, "worklogs", effort, "runs"), runErr)
 		}
 		runNames, readErr := readNames(runs)
 		if readErr != nil {
@@ -2034,11 +2061,29 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 				_ = runs.Close()
 				return nil, openErr
 			}
+			if scope != nil {
+				// Older runs can hold a singleton claim without a claims directory.
+				// Inspect it read-only before treating an absent container as empty.
+				if legacyErr := inspectLegacyClaimForMissingPath(runDirectory, effort, run, worktree); legacyErr != nil {
+					_ = runDirectory.Close()
+					_ = runs.Close()
+					return nil, fmt.Errorf("inspect legacy Work Log claim %s: %w", filepath.Join(home, "worklogs", effort, "runs", run, "claim.json"), legacyErr)
+				}
+			}
 			claims, claimsErr := openPrivateChild(runDirectory, "claims", false)
+			if scope != nil && errors.Is(claimsErr, os.ErrNotExist) {
+				absentErr := inspectUnclaimedRunMetadata(runDirectory, readNames)
+				_ = runDirectory.Close()
+				if absentErr != nil {
+					_ = runs.Close()
+					return nil, fmt.Errorf("inspect absent Work Log claims %s: %w", filepath.Join(home, "worklogs", effort, "runs", run, "claims"), absentErr)
+				}
+				continue
+			}
 			_ = runDirectory.Close()
 			if claimsErr != nil {
 				_ = runs.Close()
-				return nil, claimsErr
+				return nil, fmt.Errorf("open Work Log claims %s: %w", filepath.Join(home, "worklogs", effort, "runs", run, "claims"), claimsErr)
 			}
 			claimNames, namesErr := readNames(claims)
 			if namesErr != nil {
@@ -2055,7 +2100,13 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 				// A claim landed through a pull request keeps a WB-written
 				// sidecar beside it; only a validated one is passed over.
 				if strings.HasSuffix(name, worktreeclaims.PullRequestBindingSuffix) {
-					if bindingErr := worktreeclaims.ValidatePullRequestBindingEntry(claims, name, claimFiles, readJSONAt); bindingErr != nil {
+					var bindingErr error
+					if scope != nil {
+						bindingErr = scope(effort, run, claims, name, claimFiles)
+					} else {
+						bindingErr = worktreeclaims.ValidatePullRequestBindingEntry(claims, name, claimFiles, readJSONAt)
+					}
+					if bindingErr != nil {
 						_ = claims.Close()
 						_ = runs.Close()
 						return nil, fmt.Errorf("unsafe Work Log claim entry %q: %w", name, bindingErr)
@@ -2074,6 +2125,14 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 					_ = runs.Close()
 					return nil, readErr
 				}
+				// Exact-path active ownership is material even when its task is
+				// malformed; filtering first would turn unavailable proof into
+				// apparent absence for a registration repair or inventory caller.
+				if claim.Lifecycle == "active" && filepath.Clean(claim.Worktree) == filepath.Clean(worktree) && !validSafeSegment(claim.Task) {
+					_ = claims.Close()
+					_ = runs.Close()
+					return nil, fmt.Errorf("active exact-path Work Log claim has an unsafe task")
+				}
 				if claim.Lifecycle == "active" && validSafeSegment(claim.Task) && taskSelectionMatches(tasks, claim.Task) && filepath.Clean(claim.Worktree) == filepath.Clean(worktree) {
 					_ = claims.Close()
 					_ = runs.Close()
@@ -2081,6 +2140,13 @@ func activeWorkLogClaimAtPathWithReadNames(home, worktree string, tasks map[stri
 						return nil, fmt.Errorf("immutable Work Log claim entry identity mismatch")
 					}
 					return &claim, nil
+				}
+				if scope != nil {
+					if err := scope(effort, run, claims, name, claimFiles); err != nil {
+						_ = claims.Close()
+						_ = runs.Close()
+						return nil, fmt.Errorf("unknown Work Log subject %q: %w", name, err)
+					}
 				}
 			}
 			_ = claims.Close()
@@ -3018,7 +3084,15 @@ func (run *cleanupRun) buildResults() error {
 	}
 	results := make([]CleanupResult, len(run.listed.Results))
 	for index, entry := range run.listed.Results {
+		var policyErr error
+		entry.gcFreshness, policyErr = retainedGCCleanupFreshness(run.resolution.Write.Home, entry)
+		if entry.gcFreshness != nil {
+			entry.LastActivityAt = LastActivity(run.ctx, entry)
+		}
 		eligible, reason := cleanupEligibility(entry, run.normalized, run.now)
+		if policyErr != nil {
+			eligible, reason = false, "GC recovery policy unavailable: "+policyErr.Error()
+		}
 		if eligible {
 			if sources, linkErr := locallink.HasLiveLinkSource(linkSourceStore, entry.WorktreeDir); linkErr != nil {
 				return fmt.Errorf("check live link sources for %s: %w", entry.WorktreeDir, linkErr)
@@ -4586,6 +4660,9 @@ func commitTree(ctx context.Context, repository, revision string) (string, error
 func cleanupEligibility(entry ListResult, options CleanupOptions, now time.Time) (bool, string) {
 	if eligible, reason := cleanupSafetyEligibility(entry, options.OlderThan, now, options.AllowResidue); !eligible {
 		return false, reason
+	}
+	if policy := cleanupGCFreshness(options, entry); policy != nil && checkoutIsInUse(entry, GCOptions{SessionFreshness: *policy}, now) {
+		return false, "checkout activity: " + inUseReason(entry, now)
 	}
 	if options.RequireRemoteRetirement && !options.DeleteRemote && entry.RemoteHeadSHA != "" {
 		return false, "origin/" + entry.Branch + " still exists at " + shortSHA(entry.RemoteHeadSHA) +

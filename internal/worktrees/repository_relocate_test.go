@@ -279,8 +279,8 @@ func TestCleanupRecoversLegacyRepositoryTransferClaim(t *testing.T) {
 
 func installTransferredPullRequestFixture(t *testing.T, branch, head string, mergedAt time.Time) {
 	t.Helper()
-	payload := `[{"number":8,"html_url":"https://github.com/newco/renamed/pull/8","state":"closed","merged_at":"` + mergedAt.Format(time.RFC3339) + `","head":{"ref":"` + branch + `","sha":"` + head + `"},"base":{"ref":"main","sha":""},"merge_commit_sha":""}]`
-	installPullRequestResponses(t, payload, "")
+	payload := `[{"number":8,"html_url":"https://github.com/newco/renamed/pull/8","state":"closed","merged_at":"` + mergedAt.Format(time.RFC3339) + `","head":{"ref":"` + branch + `","sha":"` + head + `","repo":{"full_name":"newco/renamed"}},"base":{"ref":"main","sha":"","repo":{"full_name":"newco/renamed"}},"merge_commit_sha":""}]`
+	installPullRequestResponses(t, payload, "", pullRequestOpenViews{Repository: "newco/renamed", Head: branch, Base: "main", Open: false})
 }
 func TestRelocateRepositoryReturnsResumableCleanupPending(t *testing.T) {
 	fixture := newRepositoryTransferFixture(t)

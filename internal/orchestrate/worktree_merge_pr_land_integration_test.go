@@ -95,6 +95,10 @@ base_repo="${WB_TEST_PR_BASE_REPO:-acme/app}"
 merge_sha=""
 if [ "$merged" = true ]; then merge_sha=$(git --git-dir="$WB_TEST_REMOTE" rev-parse refs/heads/main); fi
 case "$*" in
+  'api --paginate repos/acme/app/pulls?head='*'&per_page=100&state=open'|'api --paginate repos/acme/app/pulls?base='*'&per_page=100&state=open')
+    # Cleanup follows the real merge transition. Do not invent absence while open.
+    if [ "$merged" = true ] || [ "$state" != OPEN ]; then printf '%s\n' '[]'
+    else echo "unexpected open pull-request query before fixture merge" >&2; exit 2; fi ;;
   'api repos/acme/app/branches/main --include'|'api repos/acme/app/branches/main')
     # free-plan: a private repository whose plan offers neither classic
     # protection nor rulesets; GitHub refuses both policy reads with a 403.

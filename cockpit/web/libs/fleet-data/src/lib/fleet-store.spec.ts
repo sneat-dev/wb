@@ -169,6 +169,8 @@ describe('FleetStore', () => {
 
   // cockpit-views#ac:compressed-responses-once-per-snapshot
   it('moves the checked-at time on a 304 without building a new model, and falls back to snapshot_at without the header', async () => {
+    // Keep these polls in one model clock bucket; crossing a minute intentionally rebuilds it.
+    vi.setSystemTime(Date.parse('2026-10-01T10:00:00Z'))
     const stamp = (seconds: number) => Date.parse('2026-10-01T10:00:00Z') + seconds * 1000
     const readFleet = vi
       .fn<(etag?: string, expected?: number) => Promise<FleetRead>>()
