@@ -207,6 +207,19 @@ and MUST be a dry run unless `--apply` is explicit. A named task defaults to an
 immediate (zero) merged-PR window; `wb clean` applies a 24-hour window by
 default, and zero MUST explicitly disable it.
 
+#### REQ: exact-missing-registration-repair
+
+`wb worktree repair-missing-registration <repository-path> <registered-path>`
+MUST default to a dry run and select one exact absent detached registration.
+Apply MUST preserve all original Git admin metadata in a private recoverable
+quarantine before removing only that registration from Git's worktrees namespace.
+It MUST never remove physical checkout files, refs or Work Logs, or bypass the
+ordinary source-inventory guard. Fresh origin/main ancestry, exact cached index
+entries, stable no-follow common/admin/path identities, and absence of active
+claims and locks MUST be revalidated immediately. Dirty, unmerged, aliased,
+changed, unfamiliar or unavailable evidence MUST refuse. Historical missing
+working and untracked bytes MUST remain explicitly unknown.
+
 #### REQ: exact-remote-target-evidence
 
 A repository MUST be eligible only when it is clean and unlocked, has no open

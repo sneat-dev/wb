@@ -310,7 +310,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"pr batch add": true, "integration merge": true,
 		"worktree merge acknowledge-unpublished-conflict": true,
 		"worktree merge": true, "worktree merge prepare": true, "worktree merge land": true, "worktree merge resume": true, "worktree merge revert": true, "worktree merge acknowledge-landed-failed": true, "worktree merge acknowledge-stranded-landing": true, "worktree merge acknowledge-absorbed-conflict": true, "worktree merge acknowledge-retired-prepare-candidate": true, "worktree merge seal-validation-failed": true, "worktree merge supersede-validation-failed": true, "worktree merge prepare-conflict-replacement": true,
-		"worktree backfill": true, "worktree adopt": true, "worktree log": true, "worktree info": true,
+		"worktree backfill": true, "worktree adopt": true, "worktree repair-missing-registration": true, "worktree log": true, "worktree info": true,
 		"worktree own": true,
 		"stream start": true, "stream join": true, "stream status": true, "stream end": true, "stream delete": true, "stream sync": true,
 		"umbrella show": true, "umbrella close": true,

@@ -609,3 +609,20 @@ before every single `wb worktree list`.
 
 Consume a library through `wb deps propagate local`; the orchestrator runs
 `remote` at the end. End with `wb worktree end`.
+
+## One missing detached registration
+
+When source inventory refuses an already absent external detached checkout,
+`wb worktree repair-missing-registration <absolute-repository-path> <absolute-registered-path>`
+provides a bounded dry run. Read its proof before repeating with `--apply` and
+ordinary mutation admission. Fresh `origin/main` must contain the detached HEAD;
+its retained index must equal HEAD. Active claims, locks, aliases, changed or
+unfamiliar metadata, dirty indexes and unavailable proof refuse repair.
+
+Apply preserves the complete Git admin directory and private recovery receipts
+under the repository common Git directory's `wb-missing-registration-recovery/`,
+then removes only its registration from Git's `worktrees/` namespace by a
+no-replace move. It never removes physical checkout files, refs or Work Logs and
+does not certify historical working/untracked bytes. Unrelated missing
+registrations remain visible to the ordinary source guard. Unsupported secure
+filesystem operations fail closed; this is never a fleet prune workaround.

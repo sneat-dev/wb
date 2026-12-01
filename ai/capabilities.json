@@ -19995,6 +19995,86 @@
       "notes": "Safe removal remains the default lifecycle path; recycle is explicit and audited."
     },
     {
+      "id": "wb.worktree.repair-missing-registration",
+      "feature_refs": [
+        "spec/features/worktree-lifecycle/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb worktree repair-missing-registration",
+              "flags": [
+                "--apply",
+                "--format",
+                "--initiator",
+                "--mode"
+              ],
+              "modes": [
+                "Dry run proves exactly one absent detached registration with fresh origin/main ancestry and clean cached index.",
+                "Apply privately quarantines metadata only; no physical checkout, refs or Work Logs removed.",
+                "Aliases, active claims, locks, unfamiliar metadata and unavailable or changed evidence refuse."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb worktree repair-missing-registration --help",
+              "contains": [
+                "--apply",
+                "--format",
+                "Fresh origin/main",
+                "No physical checkout",
+                "--mode agent"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-worktrees/references/clean.md",
+              "marker": "## One missing detached registration",
+              "examples": [
+                "wb worktree repair-missing-registration <absolute-repository-path> <absolute-registered-path>"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/worktrees/repair_missing_registration_e2e_test.go",
+              "name": "TestE2ERepairMissingRegistrationQuarantinesOnlyExactSelectedMetadata",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/worktrees/repair_missing_registration_e2e_test.go",
+              "name": "TestE2ERepairMissingRegistrationPreservesSourceInventoryGuard",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/worktrees/repair_missing_registration_e2e_test.go",
+              "name": "TestE2ERepairMissingRegistrationRefusesUnsafeEvidence",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Exact missing-registration metadata repair only; no source-inventory admission bypass, physical checkout removal, ref deletion or Work Log mutation."
+    },
+    {
       "id": "wb.worktree.rescue",
       "feature_refs": [
         "spec/features/worktree-lifecycle/README.md"
