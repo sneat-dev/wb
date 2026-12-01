@@ -224,7 +224,7 @@ func branchCleanupWithPorts(ctx context.Context, options BranchCleanupOptions, p
 	}
 	normalized.ReportDir = reportDir
 	applyErr := applyBranchCleanupWithCheckpoint(ctx, results, paths, normalized, func(index int) error {
-		_, err := ports.writeReport(filepath.Join(reportDir, "candidates", fmt.Sprintf("%08d", index)), normalized, now, results[index:index+1])
+		_, err := writeBranchCleanupReportNamed(filepath.Join(reportDir, "candidates", fmt.Sprintf("%08d", index)), "checkpoint.json", normalized, now, results[index:index+1], nil, syncDirectoryAndAncestors, syncDirectory)
 		return err
 	})
 	if _, err := ports.writeReport(reportDir, normalized, now, results); err != nil {
@@ -742,6 +742,10 @@ func writeBranchCleanupReportInjected(reportDir string, options BranchCleanupOpt
 }
 
 func writeBranchCleanupReportWithSync(reportDir string, options BranchCleanupOptions, now time.Time, results []BranchCleanupResult, inj *filewrite.Injector, syncAncestors, syncFinal func(string) error) (string, error) {
+	return writeBranchCleanupReportNamed(reportDir, "cleanup.json", options, now, results, inj, syncAncestors, syncFinal)
+}
+
+func writeBranchCleanupReportNamed(reportDir, name string, options BranchCleanupOptions, now time.Time, results []BranchCleanupResult, inj *filewrite.Injector, syncAncestors, syncFinal func(string) error) (string, error) {
 	if err := rejectSymlinkAncestors(reportDir); err != nil {
 		return "", err
 	}
@@ -760,7 +764,7 @@ func writeBranchCleanupReportWithSync(reportDir string, options BranchCleanupOpt
 		return "", fmt.Errorf("encode branch cleanup report: %w", err)
 	}
 	content = append(content, '\n')
-	path := filepath.Join(reportDir, "cleanup.json")
+	path := filepath.Join(reportDir, name)
 	temporary := path + ".tmp"
 	if err := writeDurableFileInjected(temporary, content, 0o644, inj); err != nil {
 		return "", fmt.Errorf("write branch cleanup report: %w", err)

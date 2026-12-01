@@ -149,3 +149,15 @@ func TestBranchCleanupCancellationDuringMutationCheckpointsUncertainOutcome(t *t
 		t.Fatalf("calls=%d snapshots=%v results=%+v err=%v", calls, snapshots, results, err)
 	}
 }
+
+func TestBranchCleanupCheckpointDoesNotLookLikeAnAggregateReceipt(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path, err := writeBranchCleanupReportNamed(root, "checkpoint.json", BranchCleanupOptions{}, time.Now(), []BranchCleanupResult{{Applied: true}}, nil, syncDirectoryAndAncestors, syncDirectory)
+	if err != nil || filepath.Base(path) != "checkpoint.json" {
+		t.Fatalf("path=%s err=%v", path, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cleanup.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkpoint created aggregate report: %v", err)
+	}
+}
