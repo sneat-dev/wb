@@ -22,7 +22,7 @@ type ExportRequest struct {
 	Root        string
 	MetricsOnly bool
 	// WithThroughput also reads the daemon's own throughput block, which the
-	// scoped read leaves out, for the Console publish (console-connect#req:publish-on-change).
+	// scoped read leaves out, for the Desk publish (desk-connect#req:publish-on-change).
 	// A failure to read it is not a failure of the export.
 	WithThroughput bool
 }
@@ -31,8 +31,8 @@ type ExportResult struct {
 	Drops   cockpitfleet.ExportDrops
 	Failure ExportFailure
 	// Throughput is the daemon's own throughput block, which the envelope
-	// leaves out; read only with ExportRequest.WithThroughput, for the Console
-	// publish to put it back (console-connect#req:publish-on-change).
+	// leaves out; read only with ExportRequest.WithThroughput, for the Desk
+	// publish to put it back (desk-connect#req:publish-on-change).
 	Throughput *cockpitfleet.Throughput
 }
 

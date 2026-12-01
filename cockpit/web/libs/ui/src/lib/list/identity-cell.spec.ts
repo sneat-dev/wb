@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { Router, provideRouter } from '@angular/router'
-import { agentDetailLink, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@sneat/dev-console-fleet-data'
+import { agentDetailLink, repositoryDetailLink, taskDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
 import { IdentityCell } from './identity-cell'
 
 function render(inputs: Record<string, unknown>) {

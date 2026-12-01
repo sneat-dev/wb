@@ -575,7 +575,7 @@ func TestRemoteMachinesAreCachedAndSkipOurOwnPublication(t *testing.T) {
 		{Snapshot: remotestate.Snapshot{Login: "me", Machine: testMachine, PublishedAt: published, ProjectsRoot: "/projects"}},
 		{Snapshot: remotestate.Snapshot{Login: "a", Machine: "broken", PublishedAt: published}, Error: "bad yaml"},
 		{Snapshot: remotestate.Snapshot{
-			Login: "a", Machine: "console", PublishedAt: published, WBVersion: "v1",
+			Login: "a", Machine: "desk", PublishedAt: published, WBVersion: "v1",
 			Worktrees: []remotestate.WorktreeState{
 				{Task: "t", Repository: "o/r", Branch: "b", PullRequest: &remotestate.PullRequestState{Number: 1, State: "MERGED"}},
 				{Task: "t", Repository: "o/r", Branch: "b", PullRequest: &remotestate.PullRequestState{Number: 2, State: "open"}},
@@ -1043,7 +1043,7 @@ func (b blockingRemote) Machines(context.Context) ([]remotestate.Entry, error) {
 		close(b.started)
 	}
 	<-b.release
-	return []remotestate.Entry{{Snapshot: remotestate.Snapshot{Login: "a", Machine: "console", PublishedAt: remotePublishedAt()}}}, nil
+	return []remotestate.Entry{{Snapshot: remotestate.Snapshot{Login: "a", Machine: "desk", PublishedAt: remotePublishedAt()}}}, nil
 }
 
 // TestRemoteReadNeitherGatesTheWarmUpNorHoldsTheRefresh holds the other
@@ -1147,7 +1147,7 @@ func TestRemoteEntriesThatAreUnusableOrOurOwnAreSkipped(t *testing.T) {
 		{Snapshot: remotestate.Snapshot{Login: "a", Machine: `dir\name`, PublishedAt: published}},
 		{Snapshot: remotestate.Snapshot{Login: "me", Machine: testMachine, PublishedAt: published, ProjectsRoot: "/projects"}},
 		{Snapshot: remotestate.Snapshot{Login: "someone-else", Machine: testMachine, PublishedAt: published, ProjectsRoot: "/elsewhere"}},
-		{Snapshot: remotestate.Snapshot{Login: "a", Machine: "console", PublishedAt: published}},
+		{Snapshot: remotestate.Snapshot{Login: "a", Machine: "desk", PublishedAt: published}},
 	}
 	names := func(view remoteView) string {
 		var listed []string
@@ -1157,14 +1157,14 @@ func TestRemoteEntriesThatAreUnusableOrOurOwnAreSkipped(t *testing.T) {
 		return strings.Join(listed, ",")
 	}
 	byLogin := names(mapRemoteForTest("me", "/projects", entries))
-	if byLogin != testMachine+"@"+remotePublish+",console@"+remotePublish {
+	if byLogin != testMachine+"@"+remotePublish+",desk@"+remotePublish {
 		t.Errorf("machines when the login is known = %s, want another login's machine of the same name kept", byLogin)
 	}
 	byRoot := names(mapRemoteForTest("", "/projects", entries))
-	if byRoot != testMachine+"@"+remotePublish+",console@"+remotePublish {
+	if byRoot != testMachine+"@"+remotePublish+",desk@"+remotePublish {
 		t.Errorf("machines when the login is unknown = %s, want only the one with our projects root skipped", byRoot)
 	}
-	if byName := names(mapRemoteForTest("", "", entries)); !strings.Contains(byName, "console@") || strings.Count(byName, testMachine+"@") != 2 {
+	if byName := names(mapRemoteForTest("", "", entries)); !strings.Contains(byName, "desk@") || strings.Count(byName, testMachine+"@") != 2 {
 		t.Errorf("machines when neither login nor projects root is known = %s, want none skipped", byName)
 	}
 }

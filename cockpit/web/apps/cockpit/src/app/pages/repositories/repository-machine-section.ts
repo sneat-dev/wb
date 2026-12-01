@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { Branch, FETCH, FleetRequestError, FleetStore, Machine, RepositoryCheckout, Worktree, linkTarget, taskDetailLink, worktreeDetailLink, routeLabel } from '@sneat/dev-console-fleet-data'
-import { CodeIndexPanel } from '@sneat/dev-console-ui/code-index-panel'
-import { MachineChip, StateBadge, SyncBadges } from '@sneat/dev-console-ui/control'
-import { AgeText } from '@sneat/dev-console-ui/list'
+import { Branch, FETCH, FleetRequestError, FleetStore, Machine, RepositoryCheckout, Worktree, linkTarget, taskDetailLink, worktreeDetailLink, routeLabel } from '@sneat/dev-desk-fleet-data'
+import { CodeIndexPanel } from '@sneat/dev-desk-ui/code-index-panel'
+import { MachineChip, StateBadge, SyncBadges } from '@sneat/dev-desk-ui/control'
+import { AgeText } from '@sneat/dev-desk-ui/list'
 
 /** How long a section waits after it opens before it asks for its branches, so that browsing past a row with j and k asks for none. */
 export const BRANCHES_DELAY_MS = 150
@@ -77,7 +77,7 @@ export class RepositoryMachineSection {
   protected async load(): Promise<void> {
     this.branches.set({ kind: 'loading' })
     try {
-      const { readBranches } = await import('@sneat/dev-console-fleet-data/lazy-client')
+      const { readBranches } = await import('@sneat/dev-desk-fleet-data/lazy-client')
       const { branches, reason } = await readBranches(this.fetcher, this.checkout().repository.id)
       this.all.set(branches)
       this.branches.set({ kind: 'ready', branches, reason })

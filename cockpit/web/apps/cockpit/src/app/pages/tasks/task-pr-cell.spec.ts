@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { PullRequest } from '@sneat/dev-console-fleet-data'
-import { pullRequest } from '@sneat/dev-console-fleet-data/testing'
+import { PullRequest } from '@sneat/dev-desk-fleet-data'
+import { pullRequest } from '@sneat/dev-desk-fleet-data/testing'
 import { PULL_REQUESTS_SHOWN, TaskPrCell } from './task-pr-cell'
 
 const text = (element: Element | null) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim()

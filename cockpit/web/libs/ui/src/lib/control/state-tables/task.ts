@@ -1,4 +1,4 @@
-import { TASK_STATES, taskStateInfo, type TaskStateId } from '@sneat/dev-console-fleet-data'
+import { TASK_STATES, taskStateInfo, type TaskStateId } from '@sneat/dev-desk-fleet-data'
 import { GLYPH_ACTIVITY, GLYPH_BAN, GLYPH_CHECK_CIRCLE, GLYPH_CLOCK, GLYPH_GIT_MERGE, GLYPH_HELP, GLYPH_MINUS_CIRCLE, GLYPH_SHIELD_ALERT, GLYPH_X_CIRCLE } from '../glyphs-state'
 import { type BadgeSpec, type Entry, unreportedSpec } from './shared'
 

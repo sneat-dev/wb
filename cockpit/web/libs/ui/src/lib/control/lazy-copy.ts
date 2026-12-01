@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, signal } from '@angular/core'
-import type { CopyCommand } from '@sneat/dev-console-fleet-data'
+import type { CopyCommand } from '@sneat/dev-desk-fleet-data'
 import { ClipboardWriter } from './clipboard'
 import { COPIED_FEEDBACK_MS } from './copy-button'
 import { Glyph } from './glyph'

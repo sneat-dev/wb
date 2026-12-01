@@ -47,7 +47,7 @@
       "wb-deps",
       "wb-dependency-campaign"
     ],
-    "console": [
+    "desk": [
       "wb-fleet"
     ],
     "disk": [

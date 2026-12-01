@@ -1,30 +1,30 @@
 # ui
 
 Components the Cockpit pages share. Import each from its own entry point, never from the
-`@sneat/dev-console-ui` barrel, which holds only the code-index label and panel:
+`@sneat/dev-desk-ui` barrel, which holds only the code-index label and panel:
 
 | Entry point | What it holds |
 |---|---|
-| `@sneat/dev-console-ui/list` | `ListView` (`<app-list>`), `ListCell`, `ListPanelTemplate`, `ListColumn`, and the cells: `IdentityCell`, `OwnerStateCell`, `PrCell`, `MachineCell`, `CodeIndexCell`, `AgeText`, `RepoName`, `CountLink`, `CopyIcon` |
-| `@sneat/dev-console-ui/list-host` | `LIST_SHORTCUTS`, which the application provides once (`{ provide: LIST_SHORTCUTS, useExisting: Shortcuts }` in app.config) |
-| `@sneat/dev-console-ui/panel` | `SidePanel`, `PanelContent` with `PanelFact`, `PanelRelated`, and `PanelState` (the state header of a panel) |
-| `@sneat/dev-console-ui/control` | the control surface: state badge, sync badges, PR chip, machine chip, relative time and `UiClock`, copy-command list, action slot, and every `GLYPH_*` (`glyphs.ts`) |
-| `@sneat/dev-console-ui/code-index-label`, `/code-index-panel` | the single components of those names |
-| `@sneat/dev-console-ui/viewport-mount` | `ViewportMount` (`<app-viewport-mount [load] [inputs]>`): creates a lazily imported component when its place scrolls near the viewport; the place's height is the CSS property `--viewport-slot-height` of its container |
-| `@sneat/dev-console-ui/chart` | `ChartView`, the chart specs and `machineMetricSpecs` (CPU, load, memory used, disk free) |
+| `@sneat/dev-desk-ui/list` | `ListView` (`<app-list>`), `ListCell`, `ListPanelTemplate`, `ListColumn`, and the cells: `IdentityCell`, `OwnerStateCell`, `PrCell`, `MachineCell`, `CodeIndexCell`, `AgeText`, `RepoName`, `CountLink`, `CopyIcon` |
+| `@sneat/dev-desk-ui/list-host` | `LIST_SHORTCUTS`, which the application provides once (`{ provide: LIST_SHORTCUTS, useExisting: Shortcuts }` in app.config) |
+| `@sneat/dev-desk-ui/panel` | `SidePanel`, `PanelContent` with `PanelFact`, `PanelRelated`, and `PanelState` (the state header of a panel) |
+| `@sneat/dev-desk-ui/control` | the control surface: state badge, sync badges, PR chip, machine chip, relative time and `UiClock`, copy-command list, action slot, and every `GLYPH_*` (`glyphs.ts`) |
+| `@sneat/dev-desk-ui/code-index-label`, `/code-index-panel` | the single components of those names |
+| `@sneat/dev-desk-ui/viewport-mount` | `ViewportMount` (`<app-viewport-mount [load] [inputs]>`): creates a lazily imported component when its place scrolls near the viewport; the place's height is the CSS property `--viewport-slot-height` of its container |
+| `@sneat/dev-desk-ui/chart` | `ChartView`, the chart specs and `machineMetricSpecs` (CPU, load, memory used, disk free) |
 
 Tokens come from `apps/cockpit/src/styles/tokens.css`.
 
 ## A list page in about 25 lines
 
 `<app-list>` does the filter box (the grammar of REQ:list-filter-and-matcher), the machine chips and the page's
-quick-filter chips (their labels and hints are the vocabulary's, `VOCABULARY[page].chips`, from `@sneat/dev-console-fleet-data/list`), sortable headers, the "37 of 438" count, virtual one-line rows under a sticky header, the keys `j` `k`
+quick-filter chips (their labels and hints are the vocabulary's, `VOCABULARY[page].chips`, from `@sneat/dev-desk-fleet-data/list`), sortable headers, the "37 of 438" count, virtual one-line rows under a sticky header, the keys `j` `k`
 PageUp PageDown Home End Enter `o` (open the entity's page) `c` (copy its name) `s` (sort by the next column; Shift S reverses; the header buttons are outside the grid's one Tab stop) Esc, the empty and no-match
 states, the placeholder rows, the side panel and the whole address state (`q`, `sort`, `dir`, `machine`, `chips`,
 `sel`; `prefix` renames them for a second list on one page). The page gives its `page` id, the columns, and
 templates for the cells that are more than text and for the panel; the noun, the rows, the chips, the address of
 an entity's page and the name `c` copies come from the page id; matching, sorting and the link vocabulary
-from `@sneat/dev-console-fleet-data`. The list is one tab stop: the links and buttons in its rows are out of the tab order.
+from `@sneat/dev-desk-fleet-data`. The list is one tab stop: the links and buttons in its rows are out of the tab order.
 
 ```ts
 @Component({
@@ -80,7 +80,7 @@ export class WorktreesPage {
   `[listFooter]` projects the page's notes under the rows (a region that takes no space while empty).
 * A detail address whose id is a path segment (`worktreeDetailLink`, `agentDetailLink`, `machineDetailLink`,
   `repositoryDetailLink`) carries router commands as well as its encoded `path`; bind
-  `[routerLink]="target(link)"` (with `protected readonly target = linkTarget`, from `@sneat/dev-console-fleet-data`: a template
+  `[routerLink]="target(link)"` (with `protected readonly target = linkTarget`, from `@sneat/dev-desk-fleet-data`: a template
   function, not a pipe, so no pipe machinery reaches the first page) so the router encodes the id once (a string `link.path` would be encoded a second time: `a%252Fb`). A repository
   whose name is not exactly `owner/name` (GitLab `group/sub/project`) opens by entry id, `/repositories/<id>`.
 * A selection that was open and is gone shows "no longer in the fleet" in the panel and offers close.

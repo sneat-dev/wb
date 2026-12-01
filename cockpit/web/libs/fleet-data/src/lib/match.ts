@@ -1,7 +1,7 @@
 // The matching half of the matcher (REQ:list-filter-and-matcher): the glob scan, the
 // age terms of a row and `matchesTerms`. `matcher.ts` reads the text into terms
 // and holds the caps; this is only needed where rows are matched, so it is behind
-// `@sneat/dev-console-fleet-data/list` and the first page does not carry it.
+// `@sneat/dev-desk-fleet-data/list` and the first page does not carry it.
 
 import { AgeTerm, Term } from './matcher'
 import type { Subject } from './view-types'

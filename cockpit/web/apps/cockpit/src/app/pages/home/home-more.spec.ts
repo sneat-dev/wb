@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { ClipboardWriter } from '@sneat/dev-console-ui/control'
+import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
 import { FIXED_CLOCK, fleet, modelOf } from './home-testing'
 import { HomeMore } from './home-more'
 

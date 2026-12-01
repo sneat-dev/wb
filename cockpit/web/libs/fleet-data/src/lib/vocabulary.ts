@@ -14,7 +14,7 @@ export type PageId = 'home' | ListPageId
  * What link validation needs of a page: where it lives, the `field:` names, the
  * chip and sort ids and the `state:` values. The rest of the vocabulary (what a
  * bare term searches, the default sort, the chips' labels and hints) is for the
- * list and lives in `filter-vocabulary.ts`, behind `@sneat/dev-console-fleet-data/list`.
+ * list and lives in `filter-vocabulary.ts`, behind `@sneat/dev-desk-fleet-data/list`.
  */
 export interface PageRules {
   /** The page's route. */

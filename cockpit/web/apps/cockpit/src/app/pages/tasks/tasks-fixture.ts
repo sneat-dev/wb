@@ -1,5 +1,5 @@
-import { FleetDocument } from '@sneat/dev-console-fleet-data'
-import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-console-fleet-data/testing'
+import { FleetDocument } from '@sneat/dev-desk-fleet-data'
+import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
 import { NOW } from '../test-harness'
 
 const DAY = 24 * 60 * 60 * 1000

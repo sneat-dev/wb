@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core'
-import { FETCH, OWNER_SESSION_COMMAND, ReadmeRequestError, SessionStatus } from '@sneat/dev-console-fleet-data'
-import { readmeFailureText } from '@sneat/dev-console-fleet-data/list'
+import { FETCH, OWNER_SESSION_COMMAND, ReadmeRequestError, SessionStatus } from '@sneat/dev-desk-fleet-data'
+import { readmeFailureText } from '@sneat/dev-desk-fleet-data/list'
 import { ReadmeContent } from './readme-content'
 
 type ReadmeState = { kind: 'idle' } | { kind: 'loading' } | { kind: 'failed'; text: string } | { kind: 'ready'; source: string }
@@ -42,7 +42,7 @@ export class ReadmeSection {
       let stale = false
       onCleanup(() => (stale = true))
       this.state.set({ kind: 'loading' })
-      import('@sneat/dev-console-fleet-data/lazy-client')
+      import('@sneat/dev-desk-fleet-data/lazy-client')
         .then(({ readReadme }) => readReadme(this.fetcher, repository))
         .then(
           (source) => !stale && this.state.set({ kind: 'ready', source }),

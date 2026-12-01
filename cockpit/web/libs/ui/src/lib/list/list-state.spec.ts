@@ -1,4 +1,4 @@
-import { emptyListQuery } from '@sneat/dev-console-fleet-data/list'
+import { emptyListQuery } from '@sneat/dev-desk-fleet-data/list'
 import {
   ADDRESS_KEYS,
   ALWAYS,

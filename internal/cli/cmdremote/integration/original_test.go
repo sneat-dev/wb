@@ -945,7 +945,7 @@ func TestRemoteStatusMachineFilterAndErrorRowsDoNotFail(t *testing.T) {
 	f, at := publishTwo(t)
 	other := filepath.Join(t.TempDir(), "other")
 	remoteGit(t, t.TempDir(), "clone", "-q", f.origin, other)
-	bad := filepath.Join(other, "machines", "carol", "console", "snapshot.yaml")
+	bad := filepath.Join(other, "machines", "carol", "desk", "snapshot.yaml")
 	if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -977,13 +977,13 @@ func TestRemoteStatusMachineFilterNoMatchWritesToStderr(t *testing.T) {
 	t.Parallel()
 	f, at := publishTwo(t)
 	var out, errOut bytes.Buffer
-	if code := runRemoteStatus(f.deps("alice", at), f.projectsRoot, 24*time.Hour, "carol/console", false, &out, &errOut); code != nil {
+	if code := runRemoteStatus(f.deps("alice", at), f.projectsRoot, 24*time.Hour, "carol/desk", false, &out, &errOut); code != nil {
 		t.Fatalf("err = %v, want nil (exit code stays 0)", code)
 	}
 	if out.String() != "" {
 		t.Fatalf("stdout = %q, want empty when nothing matched", out.String())
 	}
-	if !strings.Contains(errOut.String(), "no machine carol/console in the remote store") {
+	if !strings.Contains(errOut.String(), "no machine carol/desk in the remote store") {
 		t.Fatalf("stderr = %q, want the no-match message", errOut.String())
 	}
 }

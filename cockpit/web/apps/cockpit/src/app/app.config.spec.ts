@@ -1,4 +1,4 @@
-import { LOGIN_KEY } from '@sneat/dev-console-fleet-data'
+import { LOGIN_KEY } from '@sneat/dev-desk-fleet-data'
 import { createAppConfig } from './app.config'
 
 describe('createAppConfig', () => {

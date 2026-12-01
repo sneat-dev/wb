@@ -1,6 +1,6 @@
 import { signal } from '@angular/core'
-import { FleetDocument, FleetModel, FleetModels } from '@sneat/dev-console-fleet-data'
-import { UiClock } from '@sneat/dev-console-ui/control'
+import { FleetDocument, FleetModel, FleetModels } from '@sneat/dev-desk-fleet-data'
+import { UiClock } from '@sneat/dev-desk-ui/control'
 import { SNAPSHOT, homeStates } from './home-fixtures'
 
 /** The clock of the specs: ten seconds after the snapshot of the fleets in home-fixtures.ts. */

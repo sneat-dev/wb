@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { FleetModel, MachineLoad, MachineStateId, formatAge, machineLoad } from '@sneat/dev-console-fleet-data'
-import { StateBadge } from '@sneat/dev-console-ui/control'
+import { FleetModel, MachineLoad, MachineStateId, formatAge, machineLoad } from '@sneat/dev-desk-fleet-data'
+import { StateBadge } from '@sneat/dev-desk-ui/control'
 import { MetricsPoller } from '../../metrics/metrics-poller'
 import { sampleWords } from '../machines/machine-text'
 
