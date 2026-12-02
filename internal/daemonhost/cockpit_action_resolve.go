@@ -57,16 +57,19 @@ func (r *cockpitReviews) registerResolve(server *cockpit.Server) {
 }
 func (r *cockpitReviews) resolveActions(kind, id, repo string, p cockpit.Principal) []cockpitAction {
 	target, known := r.resolve.ResolveReviewTarget(kind, id, repo)
-	candidates := []struct{ id, title, safety string }{}
+	type descriptor struct{ id, title, safety string }
+	var candidates []descriptor
 	switch kind {
 	case "worktree":
-		candidates = append(candidates, struct{ id, title, safety string }{"worktree.retire", "Clean worktree and origin branch when proven safe", "destructive"})
+		candidates = []descriptor{{"worktree.retire", "Clean worktree and origin branch when proven safe", "destructive"}}
 		known = known && !target.Canonical && target.Task != ""
 	case "branch":
-		candidates = append(candidates, struct{ id, title, safety string }{"branch.delete", "Delete unused local and origin branch when proven safe", "destructive"})
+		candidates = []descriptor{{"branch.delete", "Delete unused local and origin branch when proven safe", "destructive"}}
 	case "pull_request":
-		for _, a := range []struct{ id, title, safety string }{{"pr.land", "Land pull request with WB guards", "guarded"}, {"pr.close", "Close pull request", "guarded"}, {"pr.comment", "Comment on pull request", "guarded"}} {
-			candidates = append(candidates, a)
+		candidates = []descriptor{
+			{"pr.land", "Land pull request with WB guards", "guarded"},
+			{"pr.close", "Close pull request", "guarded"},
+			{"pr.comment", "Comment on pull request", "guarded"},
 		}
 	}
 	result := []cockpitAction{}
@@ -153,6 +156,9 @@ func (r *cockpitReviews) resolvePreview(w http.ResponseWriter, q *http.Request, 
 	r.resolvePreviews[token] = preview
 	r.mu.Unlock()
 	summary := fmt.Sprintf("%s: %s · %s · %s. Current local and remote refs will be checked again by the selected worker. WB guards must prove landing or safe cleanup before lifecycle changes.", action, snapshot.Repository, snapshot.Branch, snapshot.Head)
+	if action == "review.run" {
+		summary = fmt.Sprintf("Inspect %s in %s with a read-only review agent. Cockpit will verify the current commit when you submit. The review includes local uncommitted changes.", input.Target.Kind+" "+input.Target.ID, snapshot.Repository)
+	}
 	if action == "worktree.retire" || action == "branch.delete" {
 		summary += " This removes the selected local worktree/ref and its unchanged origin branch only after WB verifies landing and archival evidence."
 	}

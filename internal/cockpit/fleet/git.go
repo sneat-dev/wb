@@ -189,7 +189,7 @@ func ReadLocalGit(ctx context.Context, run runner.Runner, binary, dir string, ar
 		// asking Git to inspect the worktree.
 		keys, err := readGit(ctx, run, binary, dir, "config", "--name-only", "--null", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`)
 		var exit exitError
-		if err != nil && !(errors.As(err, &exit) && exit.code == 1) {
+		if err != nil && (!errors.As(err, &exit) || exit.code != 1) {
 			return nil, err
 		}
 		hardened := []string{"-c", "core.attributesFile=/dev/null"}

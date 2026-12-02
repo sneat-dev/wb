@@ -31,7 +31,7 @@ func (q *fakeReviewQueue) CockpitSnapshot(string) ([]*daemonv1.Operation, []daem
 }
 func (q *fakeReviewQueue) SubmitOperation(_ context.Context, input *connect.Request[daemonv1.SubmitOperationRequest]) (*connect.Response[daemonv1.Operation], error) {
 	q.submissions = append(q.submissions, input.Msg)
-	op := &daemonv1.Operation{OperationId: "operation", IdempotencyKey: input.Msg.IdempotencyKey, State: daemonv1.OperationState_OPERATION_STATE_QUEUED}
+	op := &daemonv1.Operation{OperationId: "operation", IdempotencyKey: input.Msg.IdempotencyKey, TargetWorkerId: input.Msg.TargetWorkerId, State: daemonv1.OperationState_OPERATION_STATE_QUEUED}
 	q.operations = append(q.operations, op)
 	return connect.NewResponse(op), nil
 }
@@ -72,10 +72,13 @@ func TestCockpitReviewUsesBoundedWorkerAndDurableIdempotency(t *testing.T) {
 	}
 	input := q.submissions[0]
 	args := strings.Join(input.Argv, " ")
-	for _, required := range []string{"--task-type cockpit-review", "--harness codex", "--model gpt-6.1-sol", "--worktree /managed/task", "--no-validate", "--allow-dirty", "--wait --json"} {
+	for _, required := range []string{"--task-type cockpit-review", "--worktree /managed/task", "--no-validate", "--allow-dirty", "--wait --json"} {
 		if !strings.Contains(args, required) {
 			t.Errorf("missing %s: %s", required, args)
 		}
+	}
+	if strings.Contains(args, "--model") || strings.Contains(args, "--harness") {
+		t.Fatal("review must use the worker owner's configured profile")
 	}
 	if input.LocalRawCommand || input.TargetWorkerId != "local" || len(input.Environment) > 0 {
 		t.Fatal("escaped worker authority")
@@ -140,3 +143,34 @@ func TestReviewProgressKeepsBatchAndDistinguishesDispositionAndLostStructuredRes
 	}
 }
 func reviewKeyForTest(key reviewOperationKey) (string, error) { return reviewKey(key) }
+
+func TestReadOnlyReviewRetryReturnsOriginalOperationAfterTargetAndWorkerDisappear(t *testing.T) {
+	t.Parallel()
+	reviews, queue := testReviews(t)
+	replay := func(target, worker string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body := `{"target":{"kind":"worktree","id":"` + target + `"},"worker_id":"` + worker + `","idempotency_key":"one-intent"}`
+		reviews.run(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		return w
+	}
+	if first := replay("known", "local"); first.Code != 202 {
+		t.Fatalf("admission: %d %s", first.Code, first.Body)
+	}
+	reviews.resolve = reviewResolveFunc(func(_, _, _ string) (cockpitfleet.ReviewTarget, bool) {
+		t.Fatal("retry attempted fresh target resolution")
+		return cockpitfleet.ReviewTarget{}, false
+	})
+	queue.workers = nil
+	if retry := replay("known", "local"); retry.Code != 200 || !strings.Contains(retry.Body.String(), "operation_id") {
+		t.Fatalf("retry: %d %s", retry.Code, retry.Body)
+	}
+	for _, intent := range [][2]string{{"known", "different-worker"}, {"different-target", "local"}} {
+		if conflict := replay(intent[0], intent[1]); conflict.Code != 409 || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+			t.Fatalf("changed intent: %d %s", conflict.Code, conflict.Body)
+		}
+	}
+	if len(queue.submissions) != 1 {
+		t.Fatalf("retry enqueued %d operations", len(queue.submissions))
+	}
+}

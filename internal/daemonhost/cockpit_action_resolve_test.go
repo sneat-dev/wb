@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sneat-dev/wb/internal/cockpit"
+
 	"github.com/sneat-dev/wb/internal/githubobserver/testfixture"
+	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/sneat-dev/wb/internal/cockpit"
 	cockpitfleet "github.com/sneat-dev/wb/internal/cockpit/fleet"
 	"github.com/sneat-dev/wb/internal/cockpitaction"
 	"github.com/sneat-dev/wb/internal/daemon"
@@ -358,5 +360,64 @@ func TestMutationAssessmentUsesRealHardenedSourceReaderWithFakeProvider(t *testi
 	snapshot, e := r.assessResolve(context.Background(), reviewSelection{Kind: "worktree", ID: "selected"})
 	if e != nil || snapshot.LocalHead == "" || snapshot.RemoteHead != "remote-head" {
 		t.Fatalf("fresh snapshot %+v %v", snapshot, e)
+	}
+}
+
+func TestRegisteredDispositionEndpointsRequireOwnerAndValidateRequests(t *testing.T) {
+	t.Parallel()
+	reviews, _ := mutationFixture(t)
+	server := cockpit.New(cockpit.Options{CanonicalHost: "127.0.0.1"})
+	reviews.registerResolve(server)
+	mounts := server.Mounts()
+	const origin = "http://127.0.0.1:8766"
+	login, err := server.MintLoginCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := httptest.NewRecorder()
+	mounts[cockpit.PagePrefix].ServeHTTP(session, httptest.NewRequest(http.MethodGet, origin+cockpit.LoginPath+"?code="+login.Code, nil))
+	if session.Code != http.StatusSeeOther || len(session.Result().Cookies()) != 1 {
+		t.Fatalf("local login failed: status %d", session.Code)
+	}
+	for _, path := range []string{"actions/review.run/preview", "actions/worktree.retire/run"} {
+		request := func(owner bool) *httptest.ResponseRecorder {
+			q := httptest.NewRequest(http.MethodPost, origin+cockpit.APIPrefix+path, strings.NewReader(`{}`))
+			q.Header.Set("Origin", origin)
+			q.Header.Set("Content-Type", "application/json")
+			if owner {
+				q.AddCookie(session.Result().Cookies()[0])
+				q.Header.Set(cockpit.SessionKeyHeader, login.Key)
+			}
+			w := httptest.NewRecorder()
+			mounts[cockpit.APIPrefix].ServeHTTP(w, q)
+			return w
+		}
+		if result := request(false); result.Code != http.StatusUnauthorized {
+			t.Fatalf("anonymous %s: %d", path, result.Code)
+		}
+		result := request(true)
+		// Once authenticated, the empty intent is rejected by the registered action.
+		if result.Code != http.StatusBadRequest && result.Code != http.StatusConflict {
+			t.Fatalf("owner %s: %d %s", path, result.Code, result.Body)
+		}
+	}
+}
+
+type failingFreshReviewResolver struct{ mutationResolver }
+
+func (failingFreshReviewResolver) AssessReviewTarget(context.Context, string, string, string) (cockpitfleet.ReviewTarget, error) {
+	return cockpitfleet.ReviewTarget{}, errors.New("dirty worktree held by an owner")
+}
+
+func TestDispositionRefusesWhenFreshEvidenceIsUnavailable(t *testing.T) {
+	t.Parallel()
+	reviews, _ := testReviews(t)
+	target := reviewSelection{Kind: "worktree", ID: "known"}
+	if _, err := reviews.assessResolve(context.Background(), target); err == nil || err.Error() != "fresh assessment unavailable" {
+		t.Fatalf("resolver without a live assessment returned %v", err)
+	}
+	reviews.resolve = failingFreshReviewResolver{}
+	if _, err := reviews.assessResolve(context.Background(), target); err == nil || !strings.Contains(err.Error(), "held by an owner") {
+		t.Fatalf("lost refusal from the live assessment: %v", err)
 	}
 }

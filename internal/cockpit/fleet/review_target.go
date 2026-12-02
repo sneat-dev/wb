@@ -5,10 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/sneat-dev/wb/internal/prwatch"
-	"github.com/sneat-dev/wb/internal/worktrees"
 	"strings"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/prwatch"
+	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
 // ReviewTarget is resolved from local observations, never client supplied paths.
@@ -88,8 +89,8 @@ func (s *Snapshotter) ResolveReviewTarget(kind, id, repository string) (ReviewTa
 	return ReviewTarget{Repository: state.repo.Slug(), Branch: branch, Label: label, Path: path, Canonical: canonical, RepositoryID: repoID, Task: task, Number: number}, true
 }
 
-// AssessReviewTarget pins the local ref and dirty content, and for a PR the
-// freshly observed provider head. A same-named local branch is never treated
+// AssessReviewTarget pins the local ref, records a digest of Git status, and
+// verifies the provider head for a PR. Dirty file contents stay live. A same-named local branch is never treated
 // as proof of a fork PR's head. Missing objects and unavailable provider reads
 // refuse the review rather than reviewing different code.
 func (s *Snapshotter) AssessReviewTarget(ctx context.Context, kind, id, repository string) (ReviewTarget, error) {
@@ -141,10 +142,5 @@ func reviewSHA(value string) bool {
 	if len(value) != 40 && len(value) != 64 {
 		return false
 	}
-	for _, char := range value {
-		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
-			return false
-		}
-	}
-	return true
+	return strings.Trim(value, "0123456789abcdef") == ""
 }

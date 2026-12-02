@@ -81,3 +81,54 @@ func TestReviewAssessmentPinsExactProviderObjectAndCurrentOwner(t *testing.T) {
 		t.Fatal("missing provider admitted")
 	}
 }
+
+func TestReviewResolvesOnlyOneRecordedCheckoutForSameBranch(t *testing.T) {
+	t.Parallel()
+	first := LinkedWorktree{Path: "/work/one", Branch: "topic"}
+	second := LinkedWorktree{Path: "/work/two", Branch: "topic"}
+	repo := &repoState{repo: discover.Repo{Org: "acme", Name: "app"}, scanned: true, linked: []LinkedWorktree{first, second}}
+	s := &Snapshotter{repos: map[string]*repoState{"repository": repo}}
+	s.doc.Worktrees = []Worktree{{Entry: Entry{ID: "worktree", Route: RouteLocal}, Repository: "repository", Branch: "topic", Task: "fix"}}
+	repo.recorded = []recordedWorktree{{linked: first, record: WorktreeRecord{Task: "other"}}}
+	if _, ok := s.ResolveReviewTarget("worktree", "worktree", ""); ok {
+		t.Fatal("resolved a checkout belonging to another task")
+	}
+	repo.recorded = append(repo.recorded, recordedWorktree{linked: second, record: WorktreeRecord{Task: "fix"}})
+	target, ok := s.ResolveReviewTarget("worktree", "worktree", "")
+	if !ok || target.Canonical || target.Path != second.Path {
+		t.Fatalf("unique matching checkout = %+v, %v", target, ok)
+	}
+	repo.recorded[0].record.Task = "fix"
+	if _, ok := s.ResolveReviewTarget("worktree", "worktree", ""); ok {
+		t.Fatal("ambiguous matching checkouts were accepted")
+	}
+}
+
+func TestReviewRequiresVerifiableCommitAndReadableWorktree(t *testing.T) {
+	t.Parallel()
+	head := strings.Repeat("a", 40)
+	for _, tc := range []struct {
+		name, id, providerHead, localHead, problem string
+		configExit                                 int
+	}{
+		{"unknown target", "absent", head, head, "target unavailable", 0},
+		{"incomplete provider hash", "pr", "abc", head, "exact pull request head could not be verified", 0},
+		{"nonhex provider hash", "pr", strings.Repeat("z", 40), head, "exact pull request head could not be verified", 0},
+		{"invalid local commit", "pr", head, "unresolved", "selected commit is unavailable locally", 0},
+		{"different local commit", "pr", head, strings.Repeat("b", 40), "local object differs", 0},
+		{"configuration read failed", "pr", head, head, "working content cannot be assessed", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			git := newFakeGit(t).
+				when(func(c gitCall) bool { return c.String() == "version" }, gitReply{Out: "git version 2.47.0"}).
+				when(func(c gitCall) bool { return strings.HasPrefix(c.String(), "rev-parse ") }, gitReply{Out: tc.localHead}).
+				when(func(c gitCall) bool { return strings.HasPrefix(c.String(), "config ") }, gitReply{Exit: tc.configExit})
+			obs := &fakeObserver{script: map[int][]observeStep{1: {{outcome: snapshotOutcome(prsnapshot.Snapshot{State: "open", Head: tc.providerHead}, prwatch.KindChecksPending)}}}}
+			s := &Snapshotter{reviewGit: git, repos: map[string]*repoState{"repo": {scanned: true, repo: discover.Repo{Org: "acme", Name: "app", Path: "/repo"}}}, pullObserver: obs}
+			s.doc.PullRequests = []PullRequest{{Entry: Entry{ID: "pr", Route: RouteLocal}, Repository: "repo", Branch: "topic", Number: 1}}
+			if _, err := s.AssessReviewTarget(t.Context(), "pull_request", tc.id, ""); err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Fatalf("assessment error = %v; want %q", err, tc.problem)
+			}
+		})
+	}
+}

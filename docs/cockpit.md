@@ -60,6 +60,30 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
 - Nothing the application does changes state. A "Copy command" entry is text for the operator;
   actions are the registry of `cockpit-actions`, which fills the action slots.
 
+## Review and resolve selected work
+
+In a local owner session, open Tasks, choose **Review and resolve**, select the
+exact local worktrees, branches or pull requests and preview the action. Select
+a connected action worker before submitting. Read-only review captures the
+current commit at admission. The worker inspects that Git object and any
+uncommitted content present in the checkout when it runs. Review findings
+and subsequent dispositions are separate decisions. For a guarded disposition,
+the server verifies the preview and the worker checks the approved target again.
+Refresh an expired preview or a target that has changed.
+
+A worker running a review needs a configured Codex execution profile. Use
+`wb agent profiles` on that machine to see the available profiles. Set
+`agents.task_types.cockpit-review.profile` in its `wb.yaml` to an existing
+Codex profile with a supported provider and its credential configured, or
+use the configured default profile. The agent runs with a read-only sandbox.
+The browser never receives provider credentials. See the [execution profile
+reference](../ai/skills/wb-agent/references/profiles.md).
+
+Each item has an operation ID and a worker. Reopening Tasks shows the durable
+queue state, progress, and terminal review or disposition outcome. A refused
+admission can be retried after correcting its cause. Replaying a submitted
+item with the same idempotency key and worker returns its original operation.
+
 ## Trust rule
 
 Anonymous-local readers get only the closed list of metadata in the `cockpit` Feature: no

@@ -1,14 +1,110 @@
-:host { display: block; }
-.review-resolve { margin: 12px 0; padding: 12px; border-block: 1px solid var(--border, #8888); }
-label { display: block; margin-block: 8px; overflow-wrap: anywhere; }
-.target { display: flex; align-items: start; gap: 8px; }
-fieldset { max-height: 280px; overflow: auto; margin-block: 12px; }
-input, select, textarea, button { font: inherit; max-width: 100%; }
-button { margin: 4px; padding: 6px 12px; }
-select, textarea { display: block; margin-top: 6px; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-.assessment, .job { border-block-start: 1px solid var(--border, #8888); padding-block: 8px; }
+:host {
+  display: block;
+  min-width: 0;
+}
 
-.filters { display:flex; flex-wrap:wrap; gap:12px; }
-.filters label { flex:1 1 200px; }
-input[type="search"] { display:block; width:100%; }
+.review-resolve {
+  display: grid;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+}
+
+label {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-2);
+}
+
+input, select, textarea, button {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+}
+
+textarea {
+  min-height: 4rem;
+}
+
+button {
+  justify-self: start;
+  padding: var(--space-2) var(--space-3);
+}
+
+.primary:enabled {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+fieldset, .assessment, .job {
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.targets {
+  max-height: 17.5rem;
+  overflow: auto;
+}
+
+.target {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+h3, h4, p, pre, ol {
+  margin: 0;
+}
+
+h3 {
+  font-size: var(--fs-lg);
+}
+
+h4 {
+  font-size: var(--fs-md);
+}
+
+p, pre, li {
+  line-height: var(--lh-normal);
+}
+
+.assessment, .job, [role="status"] {
+  display: grid;
+  gap: var(--space-2);
+}
+
+pre {
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  white-space: pre-wrap;
+  font: inherit;
+}
+
+[role="alert"] {
+  color: var(--bad);
+}

@@ -38,3 +38,28 @@ func TestCockpitQueueSnapshotExposesOnlyItsOperationsAndCompatibleLiveWorkers(t 
 		t.Fatal("expired worker remains available")
 	}
 }
+
+func TestCockpitSnapshotOrdersWorkersByNameAndReviewsByNewest(t *testing.T) {
+	root := t.TempDir()
+	service, err := newTestService(t, root, "build", "generation", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerWorkerForTest(t, service, "second", root)
+	registerWorkerForTest(t, service, "first", root)
+	older := submitWorkerTestOperation(t, service, root, "cockpit-review/older", "second")
+	newer := submitWorkerTestOperation(t, service, root, "cockpit-review/newer", "first")
+	service.mu.Lock()
+	for _, record := range service.records {
+		if record.Operation.IdempotencyKey == older.IdempotencyKey {
+			record.Operation.SubmittedUnixMilli = 1
+		} else {
+			record.Operation.SubmittedUnixMilli = 2
+		}
+	}
+	service.mu.Unlock()
+	ops, workers := service.CockpitSnapshot(root)
+	if len(workers) != 2 || workers[0].ID != "first" || workers[1].ID != "second" || len(ops) != 2 || ops[0].IdempotencyKey != newer.IdempotencyKey || ops[1].IdempotencyKey != older.IdempotencyKey {
+		t.Fatalf("workers=%v operations=%v", workers, ops)
+	}
+}

@@ -95,10 +95,8 @@ func reviewDecode(w http.ResponseWriter, r *http.Request, value any) bool {
 	return decoder.Decode(&trailing) == io.EOF
 }
 func reviewKey(key reviewOperationKey) (string, error) {
-	body, err := json.Marshal(key)
-	if err != nil {
-		return "", err
-	}
+	// reviewOperationKey contains only strings. Its JSON representation is always encodable.
+	body, _ := json.Marshal(key)
 	encoded := reviewOperationPrefix + base64.RawURLEncoding.EncodeToString(body)
 	if len(encoded) > 256 {
 		return "", fmt.Errorf("selection identity exceeds operation key bound")
@@ -162,7 +160,7 @@ func (r *cockpitReviews) item(operation *daemonv1.Operation, key reviewOperation
 		}
 		if result.Terminal && result.Status != agents.StatusCompleted {
 			item.State = "failed"
-			item.Error = "Review agent ended without a completed review. Inspect its local run record."
+			item.Error = "Review agent ended without a completed review. Check the worker’s agent run record and its configured cockpit-review Codex profile."
 		}
 	}
 	if key.Action == "review.run" && item.State == "completed" && !parsedReview {
@@ -272,29 +270,6 @@ func (r *cockpitReviews) run(w http.ResponseWriter, request *http.Request) {
 		reviewReply(w, 400, map[string]string{"error": "invalid_request"})
 		return
 	}
-	target, known := r.resolve.ResolveReviewTarget(input.Target.Kind, input.Target.ID, input.Target.Repository)
-	if !known {
-		reviewReply(w, 409, map[string]string{"error": "target_unavailable"})
-		return
-	}
-	assessor, ok := r.resolve.(interface {
-		AssessReviewTarget(context.Context, string, string, string) (cockpitfleet.ReviewTarget, error)
-	})
-	if ok {
-		assessed, err := assessor.AssessReviewTarget(request.Context(), input.Target.Kind, input.Target.ID, input.Target.Repository)
-		if err != nil {
-			reviewReply(w, 409, map[string]string{"error": "target_evidence_unavailable", "reason": err.Error()})
-			return
-		}
-		target = assessed
-	} else if input.Target.Kind == "pull_request" {
-		reviewReply(w, 409, map[string]string{"error": "exact_provider_head_required"})
-		return
-	}
-	if target.Path == "" {
-		reviewReply(w, 409, map[string]string{"error": "target_path_unavailable"})
-		return
-	}
 	key, keyErr := reviewKey(reviewOperationKey{Batch: input.IdempotencyKey, Kind: input.Target.Kind, ID: input.Target.ID, Repository: input.Target.Repository, Action: "review.run"})
 	if keyErr != nil {
 		reviewReply(w, 400, map[string]string{"error": "invalid_scope"})
@@ -304,10 +279,16 @@ func (r *cockpitReviews) run(w http.ResponseWriter, request *http.Request) {
 	defer r.mu.Unlock()
 	operations, workers := r.queue.CockpitSnapshot(r.root)
 	for _, operation := range operations {
-		if operation.IdempotencyKey == key {
-			reviewReply(w, 200, map[string]string{"operation_id": operation.OperationId})
+		prior, found := parseReviewKey(operation.IdempotencyKey)
+		if !found || prior.Batch != input.IdempotencyKey {
+			continue
+		}
+		if operation.IdempotencyKey != key || operation.TargetWorkerId != input.WorkerID {
+			reviewReply(w, http.StatusConflict, map[string]string{"error": "idempotency_conflict"})
 			return
 		}
+		reviewReply(w, http.StatusOK, map[string]string{"operation_id": operation.OperationId})
+		return
 	}
 	active := 0
 	activeWorkers := map[string]bool{}
@@ -335,6 +316,29 @@ func (r *cockpitReviews) run(w http.ResponseWriter, request *http.Request) {
 		reviewReply(w, 409, map[string]string{"error": "local_worker_unavailable"})
 		return
 	}
+	target, known := r.resolve.ResolveReviewTarget(input.Target.Kind, input.Target.ID, input.Target.Repository)
+	if !known {
+		reviewReply(w, 409, map[string]string{"error": "target_unavailable"})
+		return
+	}
+	assessor, ok := r.resolve.(interface {
+		AssessReviewTarget(context.Context, string, string, string) (cockpitfleet.ReviewTarget, error)
+	})
+	if ok {
+		assessed, err := assessor.AssessReviewTarget(request.Context(), input.Target.Kind, input.Target.ID, input.Target.Repository)
+		if err != nil {
+			reviewReply(w, 409, map[string]string{"error": "target_evidence_unavailable", "reason": err.Error()})
+			return
+		}
+		target = assessed
+	} else if input.Target.Kind == "pull_request" {
+		reviewReply(w, 409, map[string]string{"error": "exact_provider_head_required"})
+		return
+	}
+	if target.Path == "" {
+		reviewReply(w, 409, map[string]string{"error": "target_path_unavailable"})
+		return
+	}
 	// Review executes in the selected existing checkout with a kernel-enforced
 	// read-only Codex sandbox. It sees dirty content instead of silently omitting
 	// it in a branch-only copy, and can never perform a disposition itself.
@@ -342,7 +346,7 @@ func (r *cockpitReviews) run(w http.ResponseWriter, request *http.Request) {
 	if target.Head != "" {
 		task += fmt.Sprintf(" The authoritative selected commit is %s. Review that exact Git object; do not substitute a similarly named branch. Working-status digest at admission: %s.", target.Head, target.Digest)
 	}
-	argv := []string{r.executable, "--projects-root", r.root, "agent", "run", "--task-type", "cockpit-review", "--harness", "codex", "--model", "gpt-6.1-sol", "--worktree", target.Path, "--allow-dirty", "--no-validate", "--task", task, "--wait", "--json", "--timeout", "30m"}
+	argv := []string{r.executable, "--projects-root", r.root, "agent", "run", "--task-type", "cockpit-review", "--worktree", target.Path, "--allow-dirty", "--no-validate", "--task", task, "--wait", "--json", "--timeout", "30m"}
 	if target.Canonical {
 		argv = append(argv, "--allow-canonical")
 	}

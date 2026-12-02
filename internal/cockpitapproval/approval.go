@@ -36,7 +36,7 @@ func checkRef(s Snapshot, branch, head string, remote bool) error {
 		expected = s.Remote
 	}
 	if branch != s.Branch || head == "" || head != expected {
-		return errors.New("Cockpit approval changed: exact branch or head differs; obtain a new preview")
+		return errors.New("the Cockpit approval changed: exact branch or head differs; obtain a new preview")
 	}
 	return nil
 }
@@ -45,7 +45,7 @@ func checkRef(s Snapshot, branch, head string, remote bool) error {
 func Repository(repository string) error {
 	s := current()
 	if retirement(s) && repository != s.Repository {
-		return errors.New("Cockpit approval does not include this repository")
+		return errors.New("the Cockpit approval does not include this repository")
 	}
 	return nil
 }
@@ -63,7 +63,7 @@ func checkPR(s Snapshot, repository string, number int, branch, head, base strin
 		return nil
 	}
 	if head != s.Head || branch != s.Branch || (!merged && base != s.Base) {
-		return errors.New("Cockpit approval changed: pull request head or target differs; obtain a new preview")
+		return errors.New("the Cockpit approval changed: pull request head or target differs; obtain a new preview")
 	}
 	return nil
 }
