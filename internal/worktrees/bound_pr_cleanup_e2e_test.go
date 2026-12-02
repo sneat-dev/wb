@@ -138,6 +138,37 @@ func TestE2EBoundMergedPRCleanupPreservesLocalCustodyAndUnmergedOriginal(t *test
 	if err != nil || manifest.Repository != "acme/app" {
 		t.Fatalf("manifest changed: %+v %v", manifest, err)
 	}
+	// A matching destination and source commit do not authorize retiring a
+	// different local task. Reject the conflicting proof before any seal.
+	projection, err := readWorkLogProjection(source.WorktreeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongTask := proof
+	wrongTask.SourceTask = "another-task"
+	listed, listErr := ListWithDiagnostics(ctx, ListOptions{ProjectsRoot: fixture.projectsRoot, Tasks: []string{source.Branch}, Filter: "acme/app", Base: "main", GitHub: true, MergeReceiptProofs: []MergeReceiptCleanupProof{wrongTask}})
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	foundIdentityRefusal := false
+	for _, diagnostic := range listed.Diagnostics {
+		foundIdentityRefusal = foundIdentityRefusal || strings.Contains(diagnostic.Message, "bound pull-request cleanup source identity changed")
+	}
+	if len(listed.Results) != 0 || !foundIdentityRefusal {
+		t.Fatalf("conflicting local task was not diagnosed: %+v", listed)
+	}
+	refused, refusalErr := Cleanup(ctx, CleanupOptions{ProjectsRoot: fixture.projectsRoot, Tasks: []string{source.Branch}, ExactRepository: "acme/app", Base: "main", Apply: true, MergeReceiptProofs: []MergeReceiptCleanupProof{wrongTask}})
+	// The exact-repository controller rejects the now-excluded producer;
+	// the diagnostic above proves which native inspection veto excluded it.
+	if refusalErr == nil || !strings.Contains(refusalErr.Error(), `has no repository "acme/app"`) || len(refused.Results) != 0 {
+		t.Fatalf("conflicting local task cleanup accepted: %+v %v", refused, refusalErr)
+	}
+	if hasExistingWorkLogTerminal(fixture.home, projection) {
+		t.Fatal("conflicting proof sealed the source claim")
+	}
+	if got := gitTestOutput(t, source.WorktreeDir, "rev-parse", "HEAD"); got != head {
+		t.Fatal("conflicting proof changed the source", got)
+	}
 	if err := ValidateBoundCleanupPush(ctx, proof, r.origin); err != nil {
 		t.Fatal(err)
 	}
