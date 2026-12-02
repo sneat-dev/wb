@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/cockpitapproval"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
@@ -43,6 +44,9 @@ const (
 // freshly sealed cleanup and a validated recovery record. Its caller retains
 // the held descriptors, remote authority, phase journal and error wording.
 func invokeCleanupExactRefDelete(kind cleanupRefKind, branch, expectedSHA string, run func(...string) error) error {
+	if err := cockpitapproval.Ref(branch, expectedSHA, kind == cleanupRemoteRef); err != nil {
+		return err
+	}
 	if kind == cleanupRemoteRef {
 		return run("push", "--force-with-lease=refs/heads/"+branch+":"+expectedSHA,
 			"origin", ":refs/heads/"+branch)
@@ -82,6 +86,17 @@ func recheckCleanupMember(ctx context.Context, request cleanupMemberRecheck, por
 			return ListResult{}, fmt.Errorf("preflight cleanup %s: %w", request.Entry.Repository, err)
 		}
 		return ListResult{}, err
+	}
+	if err := cockpitapproval.Repository(refreshed.Repository); err != nil {
+		return ListResult{}, err
+	}
+	if err := cockpitapproval.Ref(refreshed.Branch, refreshed.HeadSHA, false); err != nil {
+		return ListResult{}, err
+	}
+	if refreshed.RemoteHeadSHA != "" {
+		if err := cockpitapproval.Ref(refreshed.Branch, refreshed.RemoteHeadSHA, true); err != nil {
+			return ListResult{}, err
+		}
 	}
 	refreshed.gcFreshness, err = ports.RecoveryPolicy(request.Home, refreshed)
 	if err != nil {

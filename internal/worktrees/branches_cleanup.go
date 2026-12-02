@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/cockpitapproval"
 	"io"
 	"os"
 	"path/filepath"
@@ -290,6 +291,10 @@ func applyBranchCleanupCandidate(ctx context.Context, result *BranchCleanupResul
 }
 
 func applyBranchCleanupCandidateWithArchive(ctx context.Context, result *BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, archive func(context.Context, string, string, BranchCleanupResult) (string, error)) {
+	if err := cockpitapproval.Repository(result.Repository); err != nil {
+		result.Outcome, result.Error = "failed", err.Error()
+		return
+	}
 	path, ok := paths[result.Repository]
 	if !ok {
 		result.Outcome, result.Error = "failed", "repository path was not retained from the plan"

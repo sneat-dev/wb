@@ -302,3 +302,24 @@ func TestRecentActionsKeepsOnlyTheRequestedWindow(t *testing.T) {
 		t.Fatalf("condense did not bound the line: %d", len(condensed))
 	}
 }
+
+func TestCockpitReviewCodexLaunchUsesReadOnlySandboxWithoutApprovals(t *testing.T) {
+	t.Parallel()
+	options := codexOptions()
+	options.ReadOnly = true
+	argv, err := CodexArgv(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "-s read-only") || strings.Contains(joined, "workspace-write") || strings.Contains(joined, "dangerously-bypass") {
+		t.Fatalf("review gained write authority: %s", joined)
+	}
+	if configValues(t, argv)["approval_policy"] != `"never"` {
+		t.Fatal("review can request elevation")
+	}
+	launch, err := (codexHarness{}).Prepare(Launch{ReadOnly: true, WorktreeDir: options.WorktreeDir, Model: options.Model, ProviderName: options.ProviderName, Provider: options.Provider})
+	if err != nil || !strings.Contains(strings.Join(launch.Argv, " "), "-s read-only") {
+		t.Fatalf("adapter lost review bound: %+v %v", launch, err)
+	}
+}

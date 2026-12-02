@@ -275,7 +275,11 @@ func runOwnerWithSave(ctx context.Context, store Store, agentID string, deps Own
 		routing.CredentialEnv = credential.EnvName
 	}
 	routing.CredentialFile = ""
+	if record.TaskType == "cockpit-review" && record.Resolved.Harness != HarnessCodex {
+		return finish(StateFailed, "cockpit-review requires the enforced read-only Codex sandbox", FailureConfig)
+	}
 	launch, err := adapter.Prepare(Launch{
+		ReadOnly:        record.TaskType == "cockpit-review",
 		Timeout:         time.Duration(record.TimeoutMS) * time.Millisecond,
 		RunDir:          store.Dir(agentID),
 		WorktreeDir:     record.WorktreeDir,

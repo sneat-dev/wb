@@ -1,0 +1,44 @@
+@if (owner()) {
+  <section aria-label="Review and resolve" class="review-resolve">
+    <button type="button" (click)="open()" [attr.aria-expanded]="opened()">Review and resolve</button>
+    @if (error()) { <p role="alert">{{ error() }}</p> }
+ @if(progressError()){<p role="alert">{{ progressError() }}</p>}
+    @if (opened()) {
+      <p>Select exact local targets, choose one action, then inspect the current assessment. Worker progress survives a page reload.</p>
+      <div class="filters">
+        <label>Find targets <input type="search" [value]="query()" (input)="query.set(text($event))" placeholder="Task, branch, repository or PR" /></label>
+        <label>Target type <select aria-label="Target type" [value]="kind()" (change)="kind.set(text($event))"><option value="">All types</option><option value="worktree">Worktrees</option><option value="branch">Branches</option><option value="pull_request">Pull requests</option></select></label>
+        <label>Repository <select aria-label="Target repository" [value]="repository()" (change)="filterRepository(text($event))"><option value="">All repositories (choose one to load branches)</option>@for (repo of store.document().repositories; track repo.id) { @if (repo.route === 'local') {<option [value]="repo.id">{{ repo.name }}</option>} }</select></label>
+      </div>
+      <p>{{ visible().length }} matching targets · {{ selected().size }} selected. Showing up to 100 matches.</p>
+      <fieldset [disabled]="busy()"><legend>Targets (up to 20)</legend>
+        @for (choice of visible().slice(0,100); track key(choice)) {
+          <label class="target"><input type="checkbox" [checked]="selected().has(key(choice))" (change)="toggle(choice, checked($event))" />{{ choice.label }}</label>
+        } @empty { <p>No local targets in this task.</p> }
+      </fieldset>
+      <label>Allowed action <select [value]="authority()" (change)="changeAuthority(text($event))" [disabled]="busy()">
+        @for (action of actions(); track action.id) { <option [value]="action.id" [disabled]="!action.applicable || !action.authorized">{{ action.title }}{{ action.reason ? ' · ' + action.reason : '' }}</option> }
+      </select></label>
+      @if (authority() === 'pr.close' || authority() === 'pr.comment') { <p>This action applies to the selected pull request, including commits arriving after the worker’s final head check.</p> }
+      @if (authority() === 'pr.comment') { <label>Comment <textarea [value]="comment()" (input)="changeComment(text($event))" [disabled]="busy()"></textarea></label> }
+      <button type="button" (click)="preview()" [disabled]="busy() || selected().size === 0">Preview selected targets</button>
+      @if (snapshot().workers.length === 0) { <p>No local worker is registered. Start a worker from your authorized terminal: <code>wb worker connect --id cockpit-local --root &lt;projects-root&gt;</code>. Then choose it below.</p> }
+      @if (prepared().length > 0) {
+        <h3>Confirm exact targets</h3>
+        @for (item of prepared(); track item.key) {
+          <div class="assessment"><strong>{{ item.action.title }}: {{ item.choice.label }}</strong><pre>{{ item.preview.summary }}</pre><p>Preview expires {{ item.preview.expires_at }}</p>
+            @if (item.preview.confirmation) { <label>Type {{ item.preview.confirmation }} to confirm <input [value]="item.confirmation" (input)="confirm(item, text($event))" [disabled]="busy()" /></label> }
+            @if (item.submitted) { <p>Submitted; progress below.</p> }
+          </div>
+        }
+        <label>Worker <select aria-label="Action worker" [value]="worker()" (change)="worker.set(text($event))" [disabled]="busy()"><option value="">Choose a local worker</option>@for (w of snapshot().workers; track w.id) { <option [value]="w.id" [disabled]="w.busy">{{ w.id }} · {{ w.build }}{{ w.busy ? ' · busy' : '' }}</option> }</select></label>
+        <button type="button" (click)="run()" [disabled]="busy() || !ready() || !worker()">Confirm and run selected action</button>
+      }
+    }
+    @if (jobs().length > 0) {
+      <div role="status" aria-live="polite"><h3>Worker progress</h3><p>{{ counts().total }} items · {{ counts().queued }} queued · {{ counts().running }} running · {{ counts().finished }} finished · {{ counts().attention }} need attention</p>
+        @for (job of jobs(); track job.id) { <section class="job"><p>{{ job.authority }} · {{ job.status }} · {{ job.items.length }} targets</p><ol>@for (item of job.items; track item.operation_id) { <li><strong>{{ item.label }}</strong> · {{ item.state }} @if (item.progress) { <p>{{ item.progress }}</p> } @if (item.output) { <pre>{{ item.output }}</pre> } @if (item.error) { <p role="alert">{{ item.error }}</p> }</li> }</ol></section> }
+      </div>
+    }
+  </section>
+} @else {<p class="owner-hint">Review and resolve requires an owner session. Open the sign-in link printed by <code>wb cockpit</code>.</p>}
