@@ -32,7 +32,7 @@ function documentOf(extra: Partial<FleetDocument> = {}): FleetDocument {
       repository('far', 'beta', { name: 'acme/far', host: undefined, route: 'cached', worktree_count: 0, active_agent_count: undefined }),
     ],
     worktrees: [{ ...worktree('w1', 'go-a', 'alpha'), task: 'fix-ci', branch: 'topic' }, { ...worktree('w2', 'go-a', 'alpha'), task: 'add-search' }, { ...worktree('w3', 'go-b', 'beta'), task: 'far-task', route: 'cached' as const }],
-    pull_requests: [pullRequest('p1', 'go-a', 'w1', { number: 7 }), pullRequest('p2', 'go-a', undefined, { number: 8, state: undefined, url: 'javascript:alert(1)' })],
+    pull_requests: [pullRequest('p1', 'go-a', 'w1', { number: 7, title: 'Fix the branch count' }), pullRequest('p2', 'go-a', undefined, { number: 8, state: undefined, url: 'javascript:alert(1)' })],
     agents: [run('run-1', 'running', { repository: 'go-a' }), agent('s2', 'go-a', 'idle')],
     ...extra,
   })
@@ -123,9 +123,13 @@ describe('RepositoryPanelView', () => {
     expect(links.map(text)).toEqual(['Open on github.com', 'Browse code'])
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['https://github.com/sneat-co/sneat-go', 'https://codegrapher.dev/github.com/sneat-co/sneat-go'])
     expect(links.every((link) => link.getAttribute('rel') === 'noopener noreferrer')).toBe(true)
-    expect([...root.querySelectorAll('[aria-label="Pull requests"] li')].map(text)).toEqual(['#7 open', '#8'])
+    expect([...root.querySelectorAll('[aria-label="Pull requests"] li')].map(text)).toEqual(['#7 Fix the branch count · open', '#8'])
     expect(root.querySelectorAll('[aria-label="Pull requests"] a')).toHaveLength(1)
+    expect(root.querySelector('a[panelHeader]')?.getAttribute('href')).toBe('/repositories/github.com/sneat-co/sneat-go')
     expect([...root.querySelectorAll('[aria-label="Agents"] a')].map((link) => link.getAttribute('href'))).toEqual(['/agents/run-1', '/agents/s2'])
+    const page = await render('sneat-co/sneat-go', { page: true })
+    expect(page.root.querySelector('a[panelHeader]')).toBeNull()
+    expect([...page.root.querySelectorAll('[aria-label="Pull requests"] li')].map(text)).toEqual(['#7 Fix the branch count · open', '#8'])
   })
 
   it('offers no link to the host without a checked address, and none to the code browser without one configured', async () => {

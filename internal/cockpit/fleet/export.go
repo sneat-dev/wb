@@ -206,6 +206,7 @@ func ownEntries(document Document, now time.Time) (Document, ExportDrops) {
 	}
 	own.PullRequests = make([]PullRequest, 0, len(document.PullRequests))
 	for _, pull := range keepLocal(document.PullRequests, func(pull PullRequest) Entry { return pull.Entry }) {
+		pull.Title = ""
 		host := hostOf[pull.Repository]
 		if dropped[pull.Repository] || !valid(pull.Entry, pull) || (host != "" && pull.URL != "" && !strings.EqualFold(urlHost(pull.URL), host)) {
 			drops.PullRequests++

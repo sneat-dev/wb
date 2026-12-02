@@ -51,7 +51,8 @@ const (
 	// pullRequestWorkers is how many observations of one pass run at once.
 	pullRequestWorkers = 4
 	// maxFailedCheckText caps the failing check's name.
-	maxFailedCheckText = 100
+	maxFailedCheckText  = 100
+	maxPullRequestTitle = 256
 )
 
 // PullRequestObserver is the watcher the snapshotter runs for the pull
@@ -77,7 +78,7 @@ var mergeableStates = []string{"clean", "blocked", "dirty", "behind", "unstable"
 // mergeUnknown that GitHub still reports no merge state, and unknowns in how
 // many observations in a row it did.
 type pullObservation struct {
-	state, mergeable, failedCheck           string
+	state, mergeable, failedCheck, title    string
 	total, passed, failed, skipped, pending int
 	green, done, checksAwaited              bool
 	mergeUnknown                            bool
@@ -106,7 +107,7 @@ func observationOf(outcome prwatch.Outcome, at time.Time) (pullObservation, bool
 		return pullObservation{}, false
 	}
 	observation := pullObservation{
-		state: "open", green: snapshot.Green, checkedAt: at, done: outcome.Kind == prwatch.KindMerged,
+		state: "open", title: strings.TrimSpace(plainTextMax(snapshot.Title, maxPullRequestTitle)), green: snapshot.Green, checkedAt: at, done: outcome.Kind == prwatch.KindMerged,
 		passed: snapshot.Checks["pass"], failed: snapshot.Checks["fail"] + snapshot.Checks["cancel"],
 		skipped: snapshot.Checks["skipping"], pending: snapshot.Checks["pending"],
 	}
@@ -160,6 +161,7 @@ func failedCheckName(failed []string) string {
 // applyTo puts the observation's fields on a pull request entry.
 func (o pullObservation) applyTo(pull *PullRequest) {
 	pull.State, pull.Mergeable, pull.FailedCheck, pull.CheckedAt = o.state, o.mergeable, o.failedCheck, o.checkedAt
+	pull.Title = o.title
 	pull.ChecksTotal, pull.ChecksPassed, pull.ChecksFailed, pull.ChecksSkipped, pull.ChecksPending = &o.total, &o.passed, &o.failed, &o.skipped, &o.pending
 	pull.ChecksGreen = &o.green
 }

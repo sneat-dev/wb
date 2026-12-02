@@ -37,6 +37,7 @@ func TestCheckLevelRefusesEachWithheldFieldAtRepositoriesAndNamesOnlyItsPath(t *
 		"fleet.worktrees[].branch":           `{"fleet":{"repositories":[{"id":"r1","default_branch":"main"}],"worktrees":[{"repository":"r1","branch":"secret-value"}]}}`,
 		"fleet.pull_requests[].worktree":     `{"fleet":{"pull_requests":[{"worktree":"secret-value"}]}}`,
 		"fleet.pull_requests[].branch":       `{"fleet":{"pull_requests":[{"branch":"secret-value"}]}}`,
+		"fleet.pull_requests[].title":        `{"fleet":{"pull_requests":[{"title":"secret-value"}]}}`,
 		"fleet.pull_requests[].failed_check": `{"fleet":{"pull_requests":[{"failed_check":"secret-value"}]}}`,
 		"fleet.agents[].task":                `{"fleet":{"agents":[{"task":"secret-value"}]}}`,
 		"fleet.agents[].worktrees":           `{"fleet":{"agents":[{"worktrees":["secret-value"]}]}}`,
