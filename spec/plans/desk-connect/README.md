@@ -15,7 +15,7 @@ status: Draft
 Implement the open-source half of [desk-connect](../../features/desk-connect/README.md): the
 public `api/desk` wire contract, the machine-side detail reduction, the `wb desk` command
 family, and the daemon's Desk publisher and heartbeat. The Desk server is private
-(`sneat-co/sneat-go`, [decision 0005](../../decisions/0005-sneat-dev-desk.md)). Every task
+(`sneat-co/sneat-go`, [decision 0005](../../decisions/archived/0005-sneat-dev-desk.md)). Every task
 here is therefore tested against an in-process fake Desk built from `api/desk` types, never
 against a live service.
 

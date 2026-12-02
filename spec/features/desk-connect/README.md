@@ -9,7 +9,7 @@ status: Draft
 
 **Status:** Draft
 **Source Ideas:** —
-**Decision:** [0005](../../decisions/0005-sneat-dev-desk.md)
+**Decision:** [0006](../../decisions/0006-workbench-and-cockpit.md)
 
 ## Summary
 
