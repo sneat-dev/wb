@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,7 +24,6 @@ import (
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/process"
-	"net/url"
 )
 
 // Snapshot is the immutable identity approved by the operator.
@@ -62,22 +63,32 @@ func defaultPorts(get func(context.Context, githubobserver.GetRequest) (githubob
 		},
 		PR: githubchecks.ReadPullRequest,
 		Remote: func(ctx context.Context, repo, branch string) (string, error) {
-			response, e := get(ctx, githubobserver.GetRequest{Repository: repo, Target: branch, Endpoint: "repos/" + repo + "/git/ref/heads/" + url.PathEscape(branch), FreshWindow: 0})
-			if response.StatusCode == 404 {
-				return "", nil
-			}
-			if e != nil {
+			// A missing ref and an inaccessible private repository can both return
+			// 404. Only an authoritative listing can establish that a ref is absent.
+			endpoint := "repos/" + repo + "/git/matching-refs/heads/" + url.PathEscape(branch)
+			response, err := get(ctx, githubobserver.GetRequest{Repository: repo, Target: branch, Endpoint: endpoint, FreshWindow: 0})
+			if err != nil || response.StatusCode != http.StatusOK || response.Headers["link"] != "" {
 				return "", errors.New("remote ref could not be established")
 			}
-			var ref struct {
+			var refs []struct {
+				Ref    string `json:"ref"`
 				Object struct {
 					SHA string `json:"sha"`
 				} `json:"object"`
 			}
-			if json.Unmarshal(response.Body, &ref) != nil || ref.Object.SHA == "" {
+			if json.Unmarshal(response.Body, &refs) != nil || refs == nil {
 				return "", errors.New("remote ref response invalid")
 			}
-			return ref.Object.SHA, nil
+			wanted := "refs/heads/" + branch
+			for _, ref := range refs {
+				if !strings.HasPrefix(ref.Ref, wanted) || len(ref.Object.SHA) != 40 || strings.Trim(ref.Object.SHA, "0123456789abcdef") != "" {
+					return "", errors.New("remote ref response invalid")
+				}
+				if ref.Ref == wanted {
+					return ref.Object.SHA, nil
+				}
+			}
+			return "", nil
 		},
 		Run: func(ctx context.Context, dir, name string, args []string, out, errOut io.Writer) error {
 			c := process.CommandContext(ctx, name, args...)
@@ -258,7 +269,7 @@ func Execute(ctx context.Context, p Payload, executable string, ports Ports, out
 	argv := []string{"--projects-root", p.Root, "--filter", fresh.Repository}
 	switch p.Action {
 	case "pr.land":
-		argv = append(argv, "pr", "land", fmt.Sprintf("%s#%d", fresh.Repository, fresh.Number), "--no-update-branch", "--format", "json")
+		argv = append(argv, "pr", "land", fmt.Sprintf("%s#%d", fresh.Repository, fresh.Number), "--no-update-branch", "--no-auto-merge", "--format", "json")
 	case "worktree.retire":
 		argv = append(argv, "worktree", "retire", fresh.Task, "--apply", "--remote", "--format", "json")
 	case "branch.delete":

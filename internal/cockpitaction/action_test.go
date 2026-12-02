@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,9 @@ func TestWorkerExecutesOnlyFixedDispositionForApprovedSnapshot(t *testing.T) {
 				if name != "/wb" || strings.Contains(strings.Join(argv, " "), "force") {
 					t.Fatalf("unguarded action %s %v", name, argv)
 				}
+			}
+			if action == "pr.land" && (!slices.Contains(argv, "--no-auto-merge") || !slices.Contains(argv, "--no-update-branch")) {
+				t.Fatalf("landing can outlive or replace the approved head: %v", argv)
 			}
 			if action == "pr.comment" && argv[len(argv)-1] != "body="+p.Comment {
 				t.Fatal("comment altered")
@@ -330,17 +334,32 @@ func TestWorkerHelperUsesPublicAssignmentKeyWithoutCredentialFiles(t *testing.T)
 
 func TestRemoteEvidenceUsesFixedProviderEndpointAndRejectsUnreadableResponse(t *testing.T) {
 	t.Parallel()
+	head := strings.Repeat("a", 40)
+	match := `{"ref":"refs/heads/feature/part","object":{"sha":"` + head + `"}}`
+	similar := `{"ref":"refs/heads/feature/partial","object":{"sha":"` + head + `"}}`
 	for _, tc := range []struct {
 		status  int
 		body    string
+		link    string
 		failure bool
 		want    string
-	}{{200, `{"object":{"sha":"remote-head"}}`, false, "remote-head"}, {404, "", false, ""}, {500, "", true, ""}, {200, `{broken`, true, ""}, {200, `{}`, true, ""}} {
+	}{
+		{200, "[" + similar + "," + match + "]", "", false, head},
+		{200, "[" + similar + "]", "", false, ""},
+		{200, "[]", "", false, ""},
+		{200, "[]", "<next>; rel=next", true, ""},
+		{404, "", "", true, ""},
+		{500, "", "", true, ""},
+		{200, `{broken`, "", true, ""},
+		{200, `null`, "", true, ""},
+		{200, `[{}]`, "", true, ""},
+		{200, `[{"ref":"refs/heads/feature/part","object":{"sha":"unverified"}}]`, "", true, ""},
+	} {
 		ports := defaultPorts(func(_ context.Context, r githubobserver.GetRequest) (githubobserver.Response, error) {
-			if r.Endpoint != "repos/org/repo/git/ref/heads/feature%2Fpart" || r.Dir != "" || r.FreshWindow != 0 {
+			if r.Endpoint != "repos/org/repo/git/matching-refs/heads/feature%2Fpart" || r.Dir != "" || r.FreshWindow != 0 {
 				t.Fatalf("unsafe remote selector %+v", r)
 			}
-			response := githubobserver.Response{StatusCode: tc.status, Body: []byte(tc.body)}
+			response := githubobserver.Response{StatusCode: tc.status, Body: []byte(tc.body), Headers: map[string]string{"link": tc.link}}
 			if tc.status == 500 {
 				return response, errors.New("private provider error")
 			}
