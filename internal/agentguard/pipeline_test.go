@@ -286,6 +286,7 @@ func TestBashRefusesAPipedStateChangingWBVerb(t *testing.T) {
 		{"the 2026-10-02 incident shape", maskedPipelineCommand},
 		{"pr create into tail", "wb pr create | tail -1"},
 		{"pr land with 2>&1", "wb pr land sneat-dev/wb#5 2>&1 | tail -3"},
+		{"source path value is not a help flag", "wb pr land --source-worktree --help sneat-dev/wb#5 | tail -3"},
 		{"pipe-ampersand", "wb worktree land . |& tail"},
 		{"wb invoked through an absolute path", "/opt/homebrew/bin/wb land . | grep landed"},
 		{"wb invoked through a relative path", "./bin/wb worktree create t o/r --original-prompt-file p | tail"},
