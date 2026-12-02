@@ -317,6 +317,8 @@ type PullRequest struct {
 	Number     int    `json:"number"`
 	State      string `json:"state,omitempty"`
 	URL        string `json:"url,omitempty"`
+	// Title is local Cockpit metadata. Fleet exports omit it.
+	Title string `json:"title,omitempty"`
 	// The fields below come from the daemon's last successful observation of
 	// the pull request and are omitted until one has succeeded
 	// (cockpit-views#req:pull-request-fields). On a `live-remote` entry they,

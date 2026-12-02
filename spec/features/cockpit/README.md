@@ -237,7 +237,8 @@ is this closed set of fields:
   `ahead` and `behind` commit counts, its `upstream_gone` flag and whether it
   has an upstream (`has_upstream`); an owner state is one of those four values
   or absent, and a value outside them from another machine is dropped;
-- pull request number, URL (only when it is `https` with a host of ASCII
+- pull request number, title on the observing machine (plain text, at most 256
+  characters, omitted from fleet exports), URL (only when it is `https` with a host of ASCII
   letters, digits, dots and hyphens, no port and no user information) and state
   (`open`, `merged`, `closed` or `draft`), the merge state GitHub reports as a
   closed set (`mergeable`), the counts of checks total, passed, failed, skipped

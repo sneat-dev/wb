@@ -334,6 +334,7 @@ var stringRules = map[string]textRule{
 	"PullRequest.url":           isSafeURL,
 	"PullRequest.mergeable":     oneOf("clean", "blocked", "dirty", "behind", "unstable", "has_hooks", "draft", "unknown"),
 	"PullRequest.failed_check":  isText,
+	"PullRequest.title":         oneOf(), // Local Cockpit metadata, never exported.
 	"Agent.kind":                required(oneOf(AgentSession, AgentRun)),
 	"Agent.session_id":          matching(tokenPattern),
 	"Agent.run_id":              matching(tokenPattern),

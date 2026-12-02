@@ -76,6 +76,14 @@ test('filter, chip, select, panel with lazily read branches, detail page, back',
   const go = listRows(page).filter({ hasText: 'sneat-go' })
   await expect(go.locator('a.machine')).toHaveText(['alpha', /beta\s*3 h/, /gamma\s*2 d · stale/])
   await expect(page.locator('.count')).toHaveText('3 of 3')
+  await expect(go).toHaveCSS('cursor', 'pointer')
+  const repositoryName = go.locator('app-repo-name strong')
+  await repositoryName.hover()
+  await expect(repositoryName).toHaveCSS('text-decoration-line', 'underline')
+  const machineName = go.locator('a.machine .machine-name').first()
+  await machineName.hover()
+  await expect(machineName).toHaveCSS('cursor', 'pointer')
+  await expect(machineName).toHaveCSS('text-decoration-line', 'underline')
 
   // A wildcard filter, then a chip.
   await page.getByRole('textbox', { name: 'Filter repositories' }).fill('sneat-*/*')
@@ -107,7 +115,11 @@ test('filter, chip, select, panel with lazily read branches, detail page, back',
   await expect(panel.getByText('Copy template')).toBeVisible()
 
   // The detail page is the same content.
-  await page.getByRole('link', { name: 'Open sneat-co/sneat-go', exact: true }).click()
+  const details = panel.getByRole('link', { name: 'Open repository details', exact: true })
+  await details.hover()
+  await expect(details).toHaveCSS('cursor', 'pointer')
+  await expect(details).toHaveCSS('text-decoration-line', 'underline')
+  await details.click()
   await expect(page).toHaveURL(/\/cockpit\/repositories\/github\.com\/sneat-co\/sneat-go$/)
   const content = page.locator('app-repository-panel')
   await expect(content.getByRole('heading', { level: 2 })).toHaveText('sneat-co/sneat-go')
