@@ -125,7 +125,9 @@ esac
     await panel.getByRole('button', { name: 'Review and resolve', exact: true }).click()
     await panel.getByLabel('Target repository').selectOption({ label: 'journey/review' })
     if (modelURL) {
-      test.setTimeout(1_200_000)
+      // The daemon grants a read-only review 30 minutes. Include browser startup,
+      // polling and the guarded follow-up after the worker finishes.
+      test.setTimeout(35 * 60_000)
       writeFileSync(join(repo, 'duration.js'), 'export function minutesFromHours(hours) { return hours * 17 }\n')
       await panel.getByRole('checkbox', { name: /candidate-a/ }).check()
       await panel.getByLabel('Allowed action').selectOption('review.run')
@@ -138,7 +140,7 @@ esac
       const reviewReceipt = await admission.json() as { operation_id: string }
       const review = panel.locator('.job').filter({ hasText: 'review.run' })
       await expect(review).toContainText('candidate-a')
-      await expect(review).toContainText(/review\.run · (completed|needs_attention)/, { timeout: 1_080_000 })
+      await expect(review).toContainText(/review\.run · (completed|needs_attention)/, { timeout: 32 * 60_000 })
       await expect(review).toContainText('review.run · completed')
       const recommendation = await review.locator('pre').innerText()
       evidence['review'] = { ...reviewReceipt, model: process.env['WB_REVIEW_JOURNEY_MODEL'], recommendation }
