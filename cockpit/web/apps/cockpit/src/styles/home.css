@@ -174,8 +174,12 @@ a.home-count:hover {
   font-size: var(--fs-sm);
 }
 
-a.home-task,
-.home-task-repositories a {
+app-home-task-navigation a {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  max-inline-size: 100%;
   cursor: pointer;
 }
 
@@ -338,11 +342,16 @@ a.home-task,
     height: 2.75rem;
   }
 
+  app-home-task-navigation a {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+  }
+
   .home-count,
   .home-pr-number,
   .flight-label,
   .cleanup-text a,
-  a.home-task,
+  a.home-task:not(.home-task-name),
   .home-foot a {
     position: relative;
   }
@@ -351,7 +360,7 @@ a.home-task,
   .home-pr-number::after,
   .flight-label::after,
   .cleanup-text a::after,
-  a.home-task::after,
+  a.home-task:not(.home-task-name)::after,
   .home-foot a::after {
     content: '';
     position: absolute;

@@ -252,9 +252,11 @@ test('when the charts chunk cannot be fetched Throughput says so with a Retry, a
   await serve(page)
   let failing = true
   await page.route('**/*.js', async (route) => {
+    if (!failing) return route.continue()
     const response = await route.fetch()
-    if (failing && (await response.text()).includes('app-throughput-charts')) return route.abort()
-    return route.fulfill({ response })
+    const body = await response.text()
+    if (body.includes('app-throughput-charts')) return route.abort()
+    return route.fulfill({ status: response.status(), headers: response.headers(), body })
   })
   await page.goto('/cockpit/')
   const slot = page.locator('.throughput-slot')

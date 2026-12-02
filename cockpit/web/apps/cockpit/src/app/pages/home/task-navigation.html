@@ -1,4 +1,4 @@
-<a class="home-task" [routerLink]="task().path" [queryParams]="task().query">{{ name() }}</a>
+<a class="home-task home-task-name" [routerLink]="task().path" [queryParams]="task().query">{{ name() }}</a>
 @if (repositories().length > 0) {
   <div class="home-task-repositories">
     @for (repository of repositories(); track repository.link.path; let last = $last) {
