@@ -120,6 +120,7 @@ export class RepositoriesPage {
         branchesTitle: [
           'Local branches / remote-tracking branches',
           'Totals add the counts reported by each machine. A dash means no machine reported that count.',
+          'There is no branches list page.',
           ...branchBreakdown,
         ].join('\n'),
         indexTitle: `The worst code-index state across ${machines} ${machines === 1 ? 'machine' : 'machines'}`,

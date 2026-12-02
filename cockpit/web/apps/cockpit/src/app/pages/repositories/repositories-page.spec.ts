@@ -134,6 +134,7 @@ describe('RepositoriesPage', () => {
     expect(title?.split('\n')).toEqual([
       'Local branches / remote-tracking branches',
       'Totals add the counts reported by each machine. A dash means no machine reported that count.',
+      'There is no branches list page.',
       'alpha — Local 5, remote-tracking 12',
       'beta (cached snapshot) — Local 3, remote-tracking 4',
       'gamma (stale snapshot) — Local not reported, remote-tracking not reported',
