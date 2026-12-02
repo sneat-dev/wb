@@ -57,6 +57,8 @@ legend {
 
 .presets label:hover {
   background: var(--surface-hover);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .presets label.on {
@@ -88,6 +90,10 @@ legend {
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
+}
+
+.identity app-repo-name:hover {
+  --repo-name-decoration: underline;
 }
 
 .scan-error {
@@ -130,7 +136,11 @@ legend {
 
 .machine:hover {
   background: var(--surface-hover);
-  text-decoration: none;
+}
+
+.machine:hover .machine-name {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .machine-name {

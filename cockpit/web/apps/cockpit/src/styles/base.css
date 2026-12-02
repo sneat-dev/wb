@@ -30,7 +30,13 @@ a {
   text-decoration: none;
 }
 
-a:hover {
+a[href],
+button:enabled {
+  cursor: pointer;
+}
+
+a[href]:hover,
+button:enabled:hover {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }

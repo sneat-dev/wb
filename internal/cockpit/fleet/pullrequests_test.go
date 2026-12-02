@@ -124,7 +124,7 @@ func TestPullRequestEntriesCarryStateAndChecks(t *testing.T) {
 	observer := &fakeObserver{script: map[int][]observeStep{
 		12: {openChecks(map[string]int{"pass": 3, "skipping": 1, "fail": 1, "pending": 1}, "check-run:go-ci / test")},
 		13: {openChecks(map[string]int{"pass": 2, "pending": 1}), {err: errors.New("github is down")}},
-		14: {{outcome: snapshotOutcome(prsnapshot.Snapshot{State: "closed", Merged: true}, prwatch.KindMerged)}},
+		14: {{outcome: snapshotOutcome(prsnapshot.Snapshot{State: "closed", Merged: true, Title: "Fix \u202echeckout counts"}, prwatch.KindMerged)}},
 		15: {openChecks(nil)},
 		16: {openChecks(nil)},
 	}}
@@ -140,6 +140,15 @@ func TestPullRequestEntriesCarryStateAndChecks(t *testing.T) {
 	first := pullEntry(t, snapshotter, 13)
 	if first.State != "open" || first.CheckedAt.IsZero() {
 		t.Fatalf("13 after the first read = %+v", first)
+	}
+	if pull := pullEntry(t, snapshotter, 14); pull.Title != "Fix checkout counts" {
+		t.Fatalf("title = %q, want sanitized title", pull.Title)
+	}
+	exported := snapshotter.Export(false)
+	if exported.Fleet == nil || !slices.ContainsFunc(exported.Fleet.PullRequests, func(pull PullRequest) bool {
+		return pull.Number == 14 && pull.Title == ""
+	}) {
+		t.Fatal("export must retain the pull request and omit its title")
 	}
 	clock.advance(2 * time.Minute)
 	refreshAndSettle(t, snapshotter)
@@ -526,10 +535,11 @@ func TestBindingsReadWithoutAnObserverIsQuiet(t *testing.T) {
 // TestObservedPullRequestLeaksNothingButTheAllowedFields feeds the observer a
 // snapshot with a sentinel in every field (head, base, address, failure
 // details, blocked checks) and requires that the document carries none of
-// them, except the first failing check's name, which the metadata set allows.
+// them, except the title and first failing check's name in the metadata set.
 func TestObservedPullRequestLeaksNothingButTheAllowedFields(t *testing.T) {
 	t.Parallel()
 	snapshot := filled[prsnapshot.Snapshot]()
+	snapshot.Title = "PR title"
 	snapshot.State, snapshot.Merged, snapshot.Draft, snapshot.Mergeable, snapshot.Err = "open", false, false, "clean", nil
 	snapshot.Checks, snapshot.Failed = map[string]int{"fail": 1}, []string{"status:go-ci / test"}
 	outcome := filled[prwatch.Outcome]()
@@ -542,7 +552,7 @@ func TestObservedPullRequestLeaksNothingButTheAllowedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pullEntry(t, snapshotter, 7); got.FailedCheck != "go-ci / test" || got.Mergeable != "clean" {
+	if got := pullEntry(t, snapshotter, 7); got.Title != "PR title" || got.FailedCheck != "go-ci / test" || got.Mergeable != "clean" {
 		t.Fatalf("entry = %+v", got)
 	}
 	if strings.Contains(body, sentinel) {
