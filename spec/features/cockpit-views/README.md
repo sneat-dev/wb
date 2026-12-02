@@ -426,9 +426,9 @@ with no task", whose action opens Agents with chip `blocked`. The kinds, in rank
 #### REQ: home-ready-to-land
 
 Serves J2. The second section, "Ready to land", MUST list the tasks in state `ready`, one row
-per task: the task, the number of repositories, the pull request numbers, the checks passed
+per task: the task, its repositories, the pull request numbers, the checks passed
 over total and the age of the pull request observation (`checked_at`, the oldest among them).
-A task whose `stateSource` is `remote` (REQ:task-state) is listed with "as reported by <machine>" and with no action at all, and the pull requests of a task decided here show the machine each one came from. The action is a list of per-pull-request action slots (REQ:action-slots), one for each of the
+A task whose `stateSource` is `remote` (REQ:task-state) is listed with "as reported by <machine>" and with no landing action, and the pull requests of a task decided here show the machine each one came from. The action is a list of per-pull-request action slots (REQ:action-slots), one for each of the
 task's local pull requests (a pull request another machine reported has no land command: its row says "reported by <machine>"), offering the registry's landing action, and otherwise "Copy command" with
 `wb pr land '<owner/repository>#<number>'` for each. Tasks in state `not-ready` that wait only
 on checks are shown below them muted, with how long ago their checks were read and no action.
@@ -451,7 +451,8 @@ in three words everywhere: `local`, `live` (the wire value `live-remote`) and `c
 #### REQ: home-resume
 
 Serves J2. The fourth section, "Resume", MUST list the last 5 tasks by last activity, each with
-its state badge and an "Open" action that selects it on Tasks.
+its state badge. Task names in Needs you, Ready to land, In flight and Resume link to task
+details. The comma-separated repositories beneath a task link to their repository details.
 
 #### REQ: home-cleanup
 

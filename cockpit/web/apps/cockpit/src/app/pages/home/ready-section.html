@@ -17,13 +17,11 @@
         <li class="home-row ready-row">
           <app-state-badge kind="task" size="small" value="ready" />
           <div class="home-main">
-            <strong class="home-task">{{ row.task }}</strong>
+            <app-home-task-navigation [model]="model()" [name]="row.task" />
             <span class="home-reason">
               @if (row.stateSource === 'remote') {
                 as reported by {{ reportedBy(row) }} ·
               }
-              {{ counted(row.repositories.length, 'repository', 'repositories') }}
-              ·
               @if (row.checksPassed !== undefined && row.checksTotal !== undefined) {
                 <span title="Checks passed over total. Not a link: it is a fact of one pull request, whose link is its number">{{ row.checksPassed }}/{{ row.checksTotal }} checks</span>
               } @else {
@@ -56,7 +54,7 @@
         <li class="home-row ready-row muted-row">
           <app-state-badge kind="task" size="small" value="not-ready" />
           <div class="home-main">
-            <span class="home-task">{{ row.task }}</span>
+            <app-home-task-navigation [model]="model()" [name]="row.task" />
             <span class="home-reason">waiting on checks · checked <app-relative-time [at]="iso(row.checkedAt)" /></span>
           </div>
         </li>

@@ -3,9 +3,10 @@ import { RouterLink } from '@angular/router'
 import { FleetModel, ReadyPullRequest, ReadyToLand, ReadyToLandRow, chipLink } from '@sneat/dev-desk-fleet-data'
 import { ActionSlot, GLYPH_CHECK_CIRCLE, Glyph, RelativeTime, SlotCopy, StateBadge, copyLabel } from '@sneat/dev-desk-ui/control'
 import { SkeletonRows } from '../../shell/skeleton-rows'
-import { counted, isoOf } from './home-format'
+import { isoOf } from './home-format'
 import { minutesBetween } from './home-time'
 import { HomeRegistry, LAND_ACTION } from './home-registry'
+import { HomeTaskNavigation } from './task-navigation'
 
 /**
  * The quiet note under "Ready to land" when the daemon's hourly budget cut the last pull request
@@ -27,7 +28,7 @@ export function throttleNote(model: FleetModel, rows: ReadyToLand): string | und
  */
 @Component({
   selector: 'app-ready-to-land',
-  imports: [ActionSlot, Glyph, RelativeTime, RouterLink, SkeletonRows, StateBadge],
+  imports: [ActionSlot, HomeTaskNavigation, Glyph, RelativeTime, RouterLink, SkeletonRows, StateBadge],
   templateUrl: './ready-section.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -43,7 +44,6 @@ export class ReadySection {
   protected readonly empty = computed(() => this.rows().ready.length === 0 && this.rows().notReady.length === 0)
   protected readonly note = computed(() => throttleNote(this.model(), this.rows()))
   protected readonly iso = isoOf
-  protected readonly counted = counted
 
   /** The machines that reported a task this machine has no entry of. */
   protected reportedBy(row: ReadyToLandRow): string {

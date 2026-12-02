@@ -7,6 +7,7 @@ import { isoOf } from './home-format'
 import { spanText } from './home-time'
 import { MachineWords, machineWords } from './machine-words'
 import { MachineStrip } from './machine-strip'
+import { HomeTaskNavigation } from './task-navigation'
 
 /** One running agent as a row shows it. */
 export interface FlightRow {
@@ -16,6 +17,7 @@ export interface FlightRow {
   link: AppLink
   /** The task, or "session, started 2 h ago" when the agent has no work link. */
   work: string
+  task?: string
   machine: MachineWords | undefined
   /** On another machine: the snapshot's age is shown and there is no action. */
   remote: boolean
@@ -44,6 +46,7 @@ export function flightRows(model: FleetModel): FlightRow[] {
     id: flight.agent.id,
     label: flight.label,
     link: agentDetailLink(flight.agent.id),
+    task: flight.task,
     work: flight.task ?? (flight.agent.started_at === undefined ? 'session' : `session, started ${formatAge(flight.agent.started_at, model.now)}`),
     machine: machineOf(model, flight.machineId),
     remote: flight.remote,
@@ -64,7 +67,7 @@ export function flightRows(model: FleetModel): FlightRow[] {
  */
 @Component({
   selector: 'app-in-flight',
-  imports: [RouterLink, Glyph, LazyCopy, MachineStrip, RelativeTime, SkeletonRows, StateBadge],
+  imports: [HomeTaskNavigation, RouterLink, Glyph, LazyCopy, MachineStrip, RelativeTime, SkeletonRows, StateBadge],
   templateUrl: './in-flight-section.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

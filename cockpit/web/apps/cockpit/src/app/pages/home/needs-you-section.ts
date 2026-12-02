@@ -5,6 +5,7 @@ import { GLYPH_CHECK_CIRCLE, Glyph, TaskStateBadge } from '@sneat/dev-desk-ui/st
 import { SkeletonRows } from '../../shell/skeleton-rows'
 import { LazyMount } from './lazy-mount'
 import { needsYouRows } from './needs-you-rows'
+import { HomeTaskNavigation } from './task-navigation'
 
 /** The secondary action of work at risk (the registry's Push or a "Copy template" icon): a lazy chunk, since it depends on the registry. */
 const loadWorkAction = () => import('./work-action').then((module) => module.WorkAction)
@@ -18,7 +19,7 @@ const loadWorkAction = () => import('./work-action').then((module) => module.Wor
  */
 @Component({
   selector: 'app-needs-you',
-  imports: [RouterLink, Glyph, LazyMount, SkeletonRows, TaskStateBadge],
+  imports: [HomeTaskNavigation, RouterLink, Glyph, LazyMount, SkeletonRows, TaskStateBadge],
   templateUrl: './needs-you-section.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

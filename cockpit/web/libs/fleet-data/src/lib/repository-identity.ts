@@ -20,6 +20,36 @@ export function repositorySlug(repository: Pick<Repository, 'name' | 'host'>): s
   return splitRepositoryName(repository).slug
 }
 
+/**
+ * Groups repository entries by lower-cased `owner/name`, across machines.
+ * Two entries that both carry a host and differ in it stay apart; an entry
+ * with no host joins the first host group of its identity.
+ */
+export function* groupRepositories(rows: readonly Repository[]): IterableIterator<[string, Repository[]]> {
+  const byIdentity = new Map<string, Repository[]>()
+  for (const row of rows) {
+    const identity = repositorySlug(row).toLowerCase()
+    byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), row])
+  }
+  for (const [identity, group] of byIdentity) {
+    const byHost = new Map<string, Repository[]>()
+    for (const row of group) {
+      const host = splitRepositoryName(row).host?.toLowerCase()
+      if (host !== undefined) byHost.set(host, [...(byHost.get(host) ?? []), row])
+    }
+    if (byHost.size <= 1) {
+      yield [identity, group]
+      continue
+    }
+    const hostless = group.filter((row) => splitRepositoryName(row).host === undefined)
+    let first = true
+    for (const [host, hostRows] of byHost) {
+      yield [`${host}/${identity}`, first ? [...hostRows, ...hostless] : hostRows]
+      first = false
+    }
+  }
+}
+
 /** A cached entry older than this is stale (REQ:home-fleet-health). */
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
