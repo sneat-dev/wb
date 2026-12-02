@@ -97,6 +97,7 @@
 }
 
 .row {
+  cursor: pointer;
   border-bottom: 1px solid var(--border);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;

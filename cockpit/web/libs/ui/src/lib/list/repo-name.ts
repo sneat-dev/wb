@@ -36,6 +36,11 @@ export class RepositoryNames {
       overflow: hidden;
       white-space: nowrap;
     }
+    .muted,
+    strong {
+      text-decoration: var(--repo-name-decoration, none);
+      text-underline-offset: 0.2em;
+    }
     .muted {
       flex: 0 1 auto;
       min-width: 0;
