@@ -44,7 +44,7 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 	if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
 		return err
 	}
-	if run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "" {
+	if (run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "") || refreshed.boundRemote != nil {
 		if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		if run.normalized.beforeCleanupTerminalSeal != nil {
 			run.normalized.beforeCleanupTerminalSeal(refreshed.WorktreeDir)
 		}
-		if run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "" {
+		if (run.normalized.DeleteRemote && refreshed.RemoteHeadSHA != "") || refreshed.boundRemote != nil {
 			if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
 				return err
 			}
@@ -160,6 +160,11 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 	removeSnapshot := ports.SnapshotRemover(run.resolution.Write.Home)(run.ctx, refreshed.WorktreeDir)
 	if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
 		return err
+	}
+	if refreshed.boundRemote != nil {
+		if err := ports.RemotePullRequests(run.ctx, refreshed); err != nil {
+			return err
+		}
 	}
 	if removeErr := ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, "worktree", "remove", refreshed.WorktreeDir); removeErr != nil {
 		// Git deletes the working tree first and the registration

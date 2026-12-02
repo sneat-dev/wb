@@ -1,3 +1,4 @@
+<app-review-resolve />
 <app-list page="tasks" [columns]="columns" [panelLabel]="panelLabel">
   <ng-template appCell="task" let-t><app-identity-cell [name]="t.name" [secondary]="repositories(t)" [link]="taskLink(t)" copyLabel="Copy task name" /></ng-template>
   <ng-template appCell="state" let-t>

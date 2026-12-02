@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/cockpitapproval"
 	"github.com/sneat-dev/wb/internal/githubobserver"
 )
 
@@ -87,6 +88,9 @@ func ReadPullRequest(ctx context.Context, repository, selector string) (PullRequ
 	}
 	if view.Number == 0 {
 		return PullRequestView{}, fmt.Errorf("pull request %s#%s returned no identity", repository, number)
+	}
+	if err := cockpitapproval.PullRequest(repository, view.Number, view.Head.Ref, view.Head.SHA, view.Base.Ref+"@"+view.Base.SHA, view.Merged); err != nil {
+		return PullRequestView{}, err
 	}
 	return view, nil
 }

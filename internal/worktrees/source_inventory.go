@@ -47,6 +47,11 @@ func ListSourceWithDiagnostics(ctx context.Context, options SourceListOptions) (
 	if err != nil || canonicalPath == "" {
 		return outcome, err
 	}
+	return listSourceInCanonical(ctx, options, root, canonicalPath)
+}
+
+func listSourceInCanonical(ctx context.Context, options SourceListOptions, root, canonicalPath string) (ListOutcome, error) {
+	outcome := ListOutcome{SchemaVersion: 1}
 	home, err := wbhome.Root(root)
 	if err != nil {
 		return outcome, err

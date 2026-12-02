@@ -8,6 +8,9 @@ import (
 // A contained source can still be the base of another open pull request.
 // This is the same authoritative paginated head/base evidence as bare refs.
 func cleanupRemotePullRequestGuard(ctx context.Context, entry ListResult) error {
+	if entry.boundRemote != nil {
+		return verifyBoundCleanupRemote(ctx, *entry.boundRemote)
+	}
 	evidence := openBranchPullRequests(ctx, entry.CanonicalDir, entry.Repository, entry.Branch)
 	if evidence.err != nil {
 		return fmt.Errorf("recheck remote cleanup pull-request evidence: %w", evidence.err)

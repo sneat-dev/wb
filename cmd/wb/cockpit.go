@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdcockpit"
 	"github.com/sneat-dev/wb/internal/cockpit"
+	"github.com/sneat-dev/wb/internal/cockpitaction"
 	"github.com/sneat-dev/wb/internal/cockpitrun"
 	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/daemonruntime"
@@ -14,8 +16,26 @@ import (
 )
 
 func newCockpitCmd(inv *invocation) *cobra.Command {
-	return cmdcockpit.New(newCLIRuntime(inv), newCockpitDependencies())
+	command := cmdcockpit.New(newCLIRuntime(inv), newCockpitDependencies())
+	command.AddCommand(newCockpitApplyActionCmd(os.Executable))
+	return command
 }
+
+func newCockpitApplyActionCmd(currentExecutable func() (string, error)) *cobra.Command {
+	return &cobra.Command{
+		Use:    "apply-action <public-key> <signed-action>",
+		Hidden: true,
+		Args:   cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			executable, err := currentExecutable()
+			if err != nil {
+				return err
+			}
+			return cockpitaction.ApplySigned(c.Context(), args[0], args[1], executable, c.OutOrStdout(), c.ErrOrStderr())
+		},
+	}
+}
+
 func newCockpitDependencies() cmdcockpit.Dependencies {
 	return cmdcockpit.Dependencies{
 		Local: func(ctx context.Context, request cockpitrun.LocalRequest) (cockpitrun.LocalSession, error) {

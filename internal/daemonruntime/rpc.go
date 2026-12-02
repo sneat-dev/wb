@@ -63,7 +63,7 @@ func OperationClient(ctx context.Context, deps Dependencies, root string, progre
 
 func operationClientWithProbe(ctx context.Context, controller Controller, progress io.Writer, probe operationProbe) (daemonv1connect.DaemonServiceClient, error) {
 	deps, root := controller.deps, controller.root
-	result, err := controller.Start(ctx, DefaultListen)
+	result, err := controller.StartForClient(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("start local daemon: %w", err)
 	}

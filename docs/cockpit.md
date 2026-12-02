@@ -57,8 +57,35 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
 - `FleetModel` (in `@sneat/dev-desk-fleet-data`) derives merged repositories, tasks with their state,
   "Needs you", "Ready to land", cleanup counts and fleet health once per document. Pages never
   re-derive them.
-- Nothing the application does changes state. A "Copy command" entry is text for the operator;
-  actions are the registry of `cockpit-actions`, which fills the action slots.
+- Inventory views are read-only. **Copy command** puts the command on the
+  clipboard. Owners can submit typed operations from **Review and resolve**.
+
+## Review and resolve selected work
+
+In a local owner session, open Tasks, choose **Review and resolve**, select the
+exact local worktrees, branches or pull requests and preview the action. Select
+a connected action worker before submitting. Read-only review captures the
+current commit at admission. The worker inspects that Git object and any
+uncommitted content present in the checkout when it runs. Review findings
+and subsequent dispositions are separate decisions. For a guarded disposition,
+the server verifies the preview and the worker checks the approved target again.
+Refresh an expired preview or a target that has changed.
+
+A worker running a review needs a configured Codex execution profile. Use
+`wb agent profiles` on that machine to see the available profiles. Set
+`agents.task_types.cockpit-review.profile` in its `wb.yaml` to an existing
+Codex profile with a supported provider and its credential configured, or
+use the configured default profile. The agent runs with a read-only sandbox.
+The browser never receives provider credentials. See the [execution profile
+reference](../ai/skills/wb-agent/references/profiles.md).
+
+Each item has an operation ID and a worker. Reopening Tasks shows the durable
+queue state, progress, and terminal review or disposition outcome. A refused
+admission can be retried after correcting its cause. Retry an unconfirmed
+submission in the open panel to reuse the original worker and per-item key.
+For a guarded action, replay also needs the original session and preview. If
+the preview has been evicted or the daemon has restarted, check the durable
+worker progress before preparing another action.
 
 ## Trust rule
 
