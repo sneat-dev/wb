@@ -120,6 +120,9 @@ func TestMutationNonceBindsSessionParametersConfirmationAndIdempotency(t *testin
 	if strings.Contains(strings.Join(argv, " "), "owner=session") || queue.submissions[0].LocalRawCommand || queue.submissions[0].TargetWorkerId != "named-local" {
 		t.Fatal("escaped worker authority")
 	}
+	if len(argv) != 6 || argv[3] != "--" {
+		t.Fatalf("signed arguments must follow the end-of-options marker: %v", argv)
+	}
 	public, e := base64.RawURLEncoding.DecodeString(argv[len(argv)-2])
 	if e != nil {
 		t.Fatal(e)

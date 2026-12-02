@@ -81,7 +81,7 @@ func TestCockpitApplyActionRequiresExecutableAndSignedInput(t *testing.T) {
 	unavailable := errors.New("cannot locate this executable")
 	command := newCockpitApplyActionCmd(func() (string, error) { return "", unavailable })
 	command.SilenceUsage, command.SilenceErrors = true, true
-	command.SetArgs([]string{"public-key", "receipt"})
+	command.SetArgs([]string{"--", "-leading-dash-public-key", "receipt"})
 	if err := command.Execute(); !errors.Is(err, unavailable) {
 		t.Fatalf("missing executable error = %v", err)
 	}

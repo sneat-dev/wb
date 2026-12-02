@@ -275,7 +275,7 @@ func (r *cockpitReviews) resolveRun(w http.ResponseWriter, q *http.Request, acti
 	preview.Worker = input.WorkerID
 	preview.Signed = signed
 	r.resolvePreviews[input.PreviewToken] = preview
-	argv := []string{r.executable, "cockpit", "apply-action", base64.RawURLEncoding.EncodeToString(r.resolveSigningPublic), signed}
+	argv := []string{r.executable, "cockpit", "apply-action", "--", base64.RawURLEncoding.EncodeToString(r.resolveSigningPublic), signed}
 	result, e := r.queue.SubmitOperation(q.Context(), connect.NewRequest(&daemonv1.SubmitOperationRequest{IdempotencyKey: key, WorkingDirectory: fresh.Path, Argv: argv, TargetWorkerId: input.WorkerID, CpuUnits: 1}))
 	if e != nil {
 		reviewReply(w, 503, map[string]string{"error": "worker_submission_failed"})
