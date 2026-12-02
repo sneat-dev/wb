@@ -45,6 +45,7 @@ func TestAgentCommandFamilyIsPublicAndDiscoverable(t *testing.T) {
 		t.Fatalf("the catalog does not surface wb agent dispatch:\n%s", stdout)
 	}
 }
+
 // Cockpit queues agent run with an explicit projects root so the agent record
 // belongs to the same fleet as its worker operation.
 func TestAgentRunAcceptsTheSelectedProjectsRoot(t *testing.T) {

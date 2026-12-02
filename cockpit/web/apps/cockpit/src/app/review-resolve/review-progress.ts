@@ -37,7 +37,11 @@ export class ReviewProgress {
   private readonly fetch = inject(FETCH)
   private readonly store = inject(FleetStore)
   private readonly readers = signal(0)
-  private readonly enabled = computed(() => this.readers() > 0 && this.store.session()?.principal === 'owner')
+  readonly canReview = computed(() => {
+    const session = this.store.session()
+    return session?.principal === 'owner' && session.capabilities.includes('review.run')
+  })
+  private readonly enabled = computed(() => this.readers() > 0 && this.canReview())
   private poll?: Poll
 
   readonly snapshot = signal<ReviewSnapshot>({ jobs: [], workers: [] })

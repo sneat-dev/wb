@@ -54,7 +54,7 @@ async function setup(respond?: Responder, document = doc, owner = true) {
     throw new Error(`Unexpected request ${path}`)
   })
   const store = {
-    session: signal({ principal: owner ? 'owner' : 'anonymous-local' }),
+    session: signal({ principal: owner ? 'owner' : 'anonymous-local', capabilities: owner ? ['review.run'] : [] }),
     document: signal(document),
     repositoryName: () => 'org/repo',
   }
@@ -398,11 +398,19 @@ it('keeps queued progress through a transient poll failure and renders the next 
   expect(page.root.textContent).toContain('1 need attention')
 })
 
+it('avoids the review endpoint when an owner lacks the review capability', async () => {
+  const page = await setup(undefined, doc, false)
+  page.store.session.set({ principal: 'owner', capabilities: ['fleet.read'] })
+  await page.settle()
+  expect(page.fetcher).not.toHaveBeenCalled()
+  expect(page.root.querySelector('button')).toBeNull()
+})
+
 it('stops private reads immediately when the owner session ends', async () => {
   const page = await setup()
   const progress = TestBed.inject(ReviewProgress)
   await vi.waitFor(() => expect(progress.snapshot().workers).toEqual(workers))
-  page.store.session.set({ principal: 'anonymous-local' })
+  page.store.session.set({ principal: 'anonymous-local', capabilities: [] })
   await progress.refresh()
   await page.settle()
   expect(page.fetcher).toHaveBeenCalledTimes(1)

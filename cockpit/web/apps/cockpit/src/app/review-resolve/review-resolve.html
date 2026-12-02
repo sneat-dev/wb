@@ -1,4 +1,4 @@
-@if (owner()) {
+@if (canReview()) {
   <section aria-label="Review and resolve" class="review-resolve">
     <button type="button" (click)="open()" [attr.aria-expanded]="opened()">Review and resolve</button>
     @if (error()) {
@@ -156,5 +156,5 @@
     }
   </section>
 } @else {
-  <p class="owner-hint">Review and resolve requires an owner session. Open the sign-in link printed by <code>wb cockpit</code>.</p>
+  <p class="owner-hint">Review and resolve requires an owner session with review access. Open the sign-in link printed by <code>wb cockpit</code>.</p>
 }

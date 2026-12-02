@@ -67,7 +67,7 @@ func testPayload(t *testing.T, action string) Payload {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return Payload{Action: action, Target: s, Comment: "", Root: "/projects", Worker: "native", Key: "request-1", Expires: time.Unix(200, 0)}
+	return Payload{Action: action, Target: s, Comment: "", Root: "/projects", Worker: "native", Key: "request-1", Expires: time.Unix(200, 0).UTC()}
 }
 func TestSignedActionRejectsTamperingExpiryAndCredentialRotation(t *testing.T) {
 	t.Parallel()

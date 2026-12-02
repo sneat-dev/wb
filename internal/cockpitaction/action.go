@@ -229,11 +229,11 @@ func Verify(raw string, public []byte, now time.Time) (Payload, error) {
 	if !ok {
 		return p, errors.New("invalid signed action")
 	}
-	body, e := base64.RawURLEncoding.DecodeString(data)
+	body, e := base64.RawURLEncoding.Strict().DecodeString(data)
 	if e != nil {
 		return p, errors.New("invalid signed action")
 	}
-	signature, e := base64.RawURLEncoding.DecodeString(sig)
+	signature, e := base64.RawURLEncoding.Strict().DecodeString(sig)
 	if e != nil || !ed25519.Verify(public, body, signature) {
 		return p, errors.New("invalid signed action")
 	}
@@ -322,7 +322,7 @@ func applySigned(ctx context.Context, publicKey, signed, executable string, port
 	if os.Getenv("WB_OPERATION_ID") == "" {
 		return errors.New("a governed worker operation is required")
 	}
-	public, e := base64.RawURLEncoding.DecodeString(publicKey)
+	public, e := base64.RawURLEncoding.Strict().DecodeString(publicKey)
 	if e != nil {
 		return errors.New("invalid public verification key")
 	}

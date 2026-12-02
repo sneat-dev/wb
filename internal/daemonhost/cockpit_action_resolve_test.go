@@ -359,9 +359,10 @@ func TestMutationRunEnforcesQueueBoundsAndImmutableIntentOnFailure(t *testing.T)
 func TestMutationAssessmentUsesRealHardenedSourceReaderWithFakeProvider(t *testing.T) {
 	r, _ := mutationFixture(t)
 	r.resolveInspect = nil
-	_ = testfixture.InstallGH(t, "#!/bin/sh\nprintf '{\"object\":{\"sha\":\"remote-head\"}}'\n")
+	head := strings.Repeat("a", 40)
+	_ = testfixture.InstallGH(t, "#!/bin/sh\nprintf '%s' '[{\"ref\":\"refs/heads/feature\",\"object\":{\"sha\":\""+head+"\"}}]'\n")
 	snapshot, e := r.assessResolve(context.Background(), reviewSelection{Kind: "worktree", ID: "selected"})
-	if e != nil || snapshot.LocalHead == "" || snapshot.RemoteHead != "remote-head" {
+	if e != nil || snapshot.LocalHead == "" || snapshot.RemoteHead != head {
 		t.Fatalf("fresh snapshot %+v %v", snapshot, e)
 	}
 }

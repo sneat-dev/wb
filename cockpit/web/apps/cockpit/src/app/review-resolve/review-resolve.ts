@@ -69,7 +69,7 @@ export class ReviewResolve {
   private readonly progress = inject(ReviewProgress)
   protected readonly snapshot = this.progress.snapshot
   protected readonly progressError = this.progress.error
-  protected readonly owner = computed(() => this.store.session()?.principal === 'owner')
+  protected readonly canReview = this.progress.canReview
   protected readonly opened = signal(false)
   private readonly branches = signal<Choice[]>([])
   private readonly choices = computed<Choice[]>(() => {
