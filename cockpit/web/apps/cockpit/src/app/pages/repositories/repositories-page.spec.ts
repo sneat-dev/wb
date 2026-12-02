@@ -130,7 +130,15 @@ describe('RepositoriesPage', () => {
     expect(cell(go, 'worktrees').querySelector('a')?.getAttribute('href')).toBe('/worktrees?q=repo:%22sneat-co%2Fsneat-go%22')
     expect(text(cell(go, 'branches'))).toBe('8 / 16')
     expect(cell(go, 'branches').querySelector('a')).toBeNull()
-    expect(cell(go, 'branches').querySelector('span')?.getAttribute('title')).toContain('Not a link: there is no branches list page')
+    const title = cell(go, 'branches').querySelector('span')?.getAttribute('title')
+    expect(title?.split('\n')).toEqual([
+      'Local branches / remote-tracking branches',
+      'Totals add the counts reported by each machine. A dash means no machine reported that count.',
+      'There is no branches list page.',
+      'alpha — Local 5, remote-tracking 12',
+      'beta (cached snapshot) — Local 3, remote-tracking 4',
+      'gamma (stale snapshot) — Local not reported, remote-tracking not reported',
+    ])
     expect(text(cell(wb, 'branches'))).toBe('9 / 20')
     // A repository whose machines report no branch counts says so, and a zero is quiet and not a link.
     expect(text(cell(lone, 'branches'))).toBe('—')
@@ -160,7 +168,10 @@ describe('RepositoriesPage', () => {
     const { root } = await open('/repositories', half)
     const branches = rowsOf(root).map((row) => cell(row, 'branches').querySelector('span') as HTMLElement)
     expect(branches.map(text)).toEqual(['— / 7', '2 / —'])
-    expect(branches.map((span) => span.title)).toEqual(['not reported local, 7 remote. Not a link: there is no branches list page', '2 local, not reported remote. Not a link: there is no branches list page'])
+    expect(branches.map((span) => span.title.split('\n').at(-1))).toEqual([
+      'alpha — Local not reported, remote-tracking 7',
+      'alpha — Local 2, remote-tracking not reported',
+    ])
   })
 
   it('does not link a count whose repository name cannot be written as a filter, and says why', async () => {

@@ -83,8 +83,10 @@ test('Tasks, Repositories and Machines: the counts are links with only vocabular
   expect(await query(first().locator('a[href^="/cockpit/agents?"]'))).toBe(`/agents?q=repo:"${repository}"`)
   expect(await query(first().locator('a[href^="/cockpit/tasks?"]'))).toBe(`/tasks?q=repo:"${repository}"&chips=pr`)
   // The branch counts: no branches list page, so plain text with the reason in the title.
-  const branches = first().locator('[title^="5 local, 7 remote"]')
-  await expect(branches).toHaveAttribute('title', '5 local, 7 remote. Not a link: there is no branches list page')
+  const branches = first().locator('[title^="Local branches / remote-tracking branches"]')
+  await expect(branches).toHaveText('5 / 7')
+  await expect(branches).toHaveAttribute('title', /There is no branches list page\./)
+  await expect(branches).toHaveAttribute('title', /Local 5, remote-tracking 7/)
   await expect(first().locator('a', { hasText: '5 / 7' })).toHaveCount(0)
 
   await page.goto('/cockpit/machines')
