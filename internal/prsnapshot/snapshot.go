@@ -33,6 +33,7 @@ import (
 type Snapshot struct {
 	Repository string
 	Number     string
+	Title      string
 	// State is GitHub's raw pull-request state, exactly as the API reports
 	// it: "open" or "closed". It is never rewritten to "merged" here — Merged
 	// carries that fact instead, so a caller decides for itself how to
@@ -108,6 +109,7 @@ func observe(ctx context.Context, repository, selector string, lean bool) Snapsh
 		snapshot.Err = err
 		return snapshot
 	}
+	snapshot.Title = view.Title
 	snapshot.State = view.State
 	snapshot.Merged = view.Merged
 	snapshot.Draft = view.Draft

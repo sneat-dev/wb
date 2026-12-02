@@ -1,5 +1,8 @@
 @if (view(); as data) {
   <app-panel-content kind="Repository" [heading]="data.summary.slug" [copyHeading]="true" [facts]="facts()" [related]="related()" [commands]="data.commands" [raw]="data.raw" [page]="page()">
+    @if (!page()) {
+      <a panelHeader [routerLink]="fullPage()">Open repository details</a>
+    }
     <section class="machines" aria-label="Machines">
       <h3>Machines</h3>
       @for (checkout of data.summary.checkouts; track checkout.repository.id; let first = $first) {

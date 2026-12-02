@@ -168,6 +168,7 @@ const OPTIONAL_CHECKS: Partial<Record<(typeof COLLECTIONS)[number], Record<strin
     last_activity_at: isText,
   },
   pull_requests: {
+    title: isText,
     mergeable: isOneOf(MERGEABLE_STATES),
     state: isOneOf(PULL_REQUEST_STATES),
     checks_total: isCount,
