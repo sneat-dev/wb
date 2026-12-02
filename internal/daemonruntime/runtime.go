@@ -1199,14 +1199,26 @@ func (controller Controller) Start(ctx context.Context, listen string) (Result, 
 }
 
 func (controller Controller) StartWithProgress(ctx context.Context, listen string, progress func(string), forceDetached bool) (Result, error) {
+	return controller.start(ctx, listen, progress, startOptions{forceDetached: forceDetached})
+}
+
+// StartForClient starts the local daemon if needed and preserves a live daemon’s
+// listen address. An explicit client address must match the running daemon.
+func (controller Controller) StartForClient(ctx context.Context, listen string) (Result, error) {
+	return controller.start(ctx, listen, nil, startOptions{reuseListen: true})
+}
+
+type startOptions struct {
+	forceDetached bool
+	reuseListen   bool
+}
+
+func (controller Controller) start(ctx context.Context, listen string, progress func(string), options startOptions) (Result, error) {
 	release, err := controller.lifecycleLock()
 	if err != nil {
 		return Result{}, err
 	}
 	defer release()
-	if err := RequireLoopbackAddress(listen); err != nil {
-		return Result{}, controller.deps.UsageError(err.Error())
-	}
 	// Refuse before binding when a daemon still serves the runtime directory
 	// this build no longer writes to. Starting a second daemon there would put
 	// two daemons on two homes, each invisible to the other's supervisor, and
@@ -1218,7 +1230,22 @@ func (controller Controller) StartWithProgress(ctx context.Context, listen strin
 	}
 	state, found, err := controller.state.load()
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("read the local daemon record: %w", err)
+	}
+	if options.reuseListen {
+		// Choose under the lifecycle lock so a concurrent start cannot change
+		// the address between reading the record and deciding to launch.
+		if found && state.Status != daemon.StatusStopped && state.PID > 0 && controller.deps.Alive(state.PID) {
+			if listen != "" && listen != state.Listen {
+				return Result{}, fmt.Errorf("a local daemon is already running on %s, not the requested %s; use `wb cockpit --listen %s`, or stop it first with `wb daemon stop`", state.Listen, listen, state.Listen)
+			}
+			listen = state.Listen
+		} else {
+			listen = daemonListenOrDefault(listen)
+		}
+	}
+	if err := RequireLoopbackAddress(listen); err != nil {
+		return Result{}, controller.deps.UsageError(err.Error())
 	}
 	current, err := controller.Provenance()
 	if err != nil {
@@ -1235,7 +1262,7 @@ func (controller Controller) StartWithProgress(ctx context.Context, listen strin
 			// never phrased as "if it is not running" (sneat-dev/wb#622
 			// review item 15), and refused/allowed the same way as any other
 			// live-under-a-supervisor case below.
-			if refusal := controller.refuseDetachedStartUnderSupervisor(state, found, true, listen, forceDetached); refusal != "" {
+			if refusal := controller.refuseDetachedStartUnderSupervisor(state, found, true, listen, options.forceDetached); refusal != "" {
 				return Result{Action: "start", Managed: true, State: PublicStateOf(state), Identity: identity, IdentityDetail: identityDetail}, errors.New(refusal)
 			}
 		} else if state.Provenance.SameBinary(current) {
@@ -1298,7 +1325,7 @@ func (controller Controller) StartWithProgress(ctx context.Context, listen strin
 	// Nothing alive to hand off from. A runtime this build's own records show
 	// as owned by a supervisor must be started through that supervisor, not by
 	// a detached process this command would spawn itself.
-	if refusal := controller.refuseDetachedStartUnderSupervisor(state, found, false, listen, forceDetached); refusal != "" {
+	if refusal := controller.refuseDetachedStartUnderSupervisor(state, found, false, listen, options.forceDetached); refusal != "" {
 		return Result{Action: "start", Managed: found, State: PublicStateOf(state)}, errors.New(refusal)
 	}
 	return controller.launch(ctx, OptionalState(state, found), listen, current, "start", found)

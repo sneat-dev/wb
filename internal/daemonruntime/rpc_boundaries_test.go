@@ -18,7 +18,7 @@ import (
 
 func TestOperationClientUsesStoredOwnerAuthorityAndReportsCurrentFailures(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"native-handler", "local-client-refusal", "cancelled-probe", "start-refusal", "supervised-warning", "supervised-health-refusal"} {
+	for _, mode := range []string{"native-handler", "custom-listener", "local-client-refusal", "cancelled-probe", "start-refusal", "supervised-warning", "supervised-health-refusal"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			root := cwWtDaemonRoot(t)
@@ -28,7 +28,15 @@ func TestOperationClientUsesStoredOwnerAuthorityAndReportsCurrentFailures(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			state := daemonTestState(t, root, DefaultListen, provenance, "owner", deps.Now())
+			listen := DefaultListen
+			if mode == "custom-listener" {
+				listen = "127.0.0.1:43001"
+				deps.Start = func(string, []string, string) (int, error) {
+					t.Fatal("RPC bootstrap tried to launch a replacement daemon")
+					return 0, nil
+				}
+			}
+			state := daemonTestState(t, root, listen, provenance, "owner", deps.Now())
 			state.MarkReady(900, deps.Now())
 			deps.Alive = func(pid int) bool { return pid == 900 }
 			if mode == "supervised-warning" || mode == "supervised-health-refusal" {
@@ -81,7 +89,7 @@ func TestOperationClientUsesStoredOwnerAuthorityAndReportsCurrentFailures(t *tes
 			var progress bytes.Buffer
 			client, err := OperationClient(ctx, deps, root, &progress)
 			switch mode {
-			case "native-handler", "supervised-warning", "supervised-health-refusal":
+			case "native-handler", "custom-listener", "supervised-warning", "supervised-health-refusal":
 				if err != nil || client == nil || calls != 1 {
 					t.Fatalf("client=%v err=%v calls=%d", client, err, calls)
 				}
@@ -216,5 +224,23 @@ func TestOperationProbeRefusalsPreserveActualStartupAndStoredAuthority(t *testin
 				}
 			}
 		})
+	}
+}
+
+func TestClientStartupHonoursTheRequestedAddress(t *testing.T) {
+	t.Parallel()
+	root := cwWtDaemonRoot(t)
+	deps := daemonTestDependencies(t, root)
+	controller := NewController(deps, root)
+	started, err := controller.StartForClient(context.Background(), "")
+	if err != nil || started.State.Listen != DefaultListen {
+		t.Fatalf("first start listen=%q err=%v", started.State.Listen, err)
+	}
+	if _, err := controller.StartForClient(context.Background(), "127.0.0.1:43001"); err == nil || !strings.Contains(err.Error(), DefaultListen) {
+		t.Fatalf("expected refusal naming the existing listener: %v", err)
+	}
+	reused, err := controller.StartForClient(context.Background(), DefaultListen)
+	if err != nil || !reused.AlreadyRunning || reused.State.PID != started.State.PID || reused.State.Listen != started.State.Listen {
+		t.Fatalf("existing daemon=%+v reused=%+v err=%v", started.State, reused, err)
 	}
 }
