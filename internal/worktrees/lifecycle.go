@@ -327,6 +327,8 @@ type PullRequest = worktreebranches.PullRequest
 
 // ListResult describes one linked checkout below the WB task hierarchy.
 type ListResult struct {
+	// Explicit merged-PR authority; the local custody namespace is unchanged.
+	boundRemote              *MergeReceiptCleanupProof
 	Task                     string `json:"task"`
 	Repository               string `json:"repository"`
 	CanonicalDir             string `json:"canonical_dir"`
@@ -706,6 +708,11 @@ type MergeReceiptCleanupProof struct {
 	SourceSHA      string
 	CandidateSHA   string
 	LandingSHA     string
+	// Only explicit already-merged PR recovery carries a remote route.
+	RemoteRepository   string
+	RemoteRepositoryID int64
+	PullRequest        int
+	CanonicalDir       string
 }
 
 // CleanupResult records one repository's cleanup decision and outcome.
@@ -4219,6 +4226,20 @@ func (i *lifecycleInspection) enrichOwnership() error {
 func (i *lifecycleInspection) checkGitHubIntegration() error {
 	var err error
 	if i.withGitHub {
+		repository := i.slug
+		for _, proof := range i.policy.mergeReceiptProofs {
+			if proof.RemoteRepository == "" || proof.SourceWorktree != i.worktree {
+				continue
+			}
+			if proof.Repository != i.slug || proof.CanonicalDir != i.canonical || proof.SourceTask != i.task || proof.SourceBranch != i.branch || proof.SourceSHA != i.head || proof.Target != i.base {
+				return fmt.Errorf("bound pull-request cleanup source identity changed")
+			}
+			if err := verifyBoundCleanupRemote(i.ctx, proof); err != nil {
+				return err
+			}
+			i.result.boundRemote = &proof
+			repository = proof.RemoteRepository
+		}
 		markInspectStep(i.ctx, "pull requests")
 		var pullRequests []githubPullRequest
 		var known bool
@@ -4266,7 +4287,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 				// merge it associates the source head with its PR into the
 				// deleted stream, not with the stream PR that landed it on the
 				// default branch.
-				receipt, receiptErr := exactDeletedTargetDefaultBranchReceipt(i.ctx, i.worktree, i.slug, i.base, defaultBase, i.head)
+				receipt, receiptErr := exactDeletedTargetDefaultBranchReceipt(i.ctx, i.worktree, repository, i.base, defaultBase, i.head)
 				if receiptErr != nil {
 					return receiptErr
 				}
@@ -4296,22 +4317,22 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 					// task a "malformed candidate" that list, end, abort and gc
 					// could no longer see at all.
 					var pullRequestErr error
-					pullRequests, known, pullRequestErr = githubPullRequestsForCommit(i.ctx, i.worktree, i.slug, i.head)
+					pullRequests, known, pullRequestErr = githubPullRequestsForCommit(i.ctx, i.worktree, repository, i.head)
 					if pullRequestErr != nil {
 						return pullRequestErr
 					}
 					i.result.HeadUnknownToRemote = !known
-					i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, i.slug, integrationBase, i.branch, i.head)
+					i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, repository, integrationBase, i.branch, i.head)
 				}
 			}
 		} else {
 			var pullRequestErr error
-			pullRequests, known, pullRequestErr = githubPullRequestsForCommit(i.ctx, i.worktree, i.slug, i.head)
+			pullRequests, known, pullRequestErr = githubPullRequestsForCommit(i.ctx, i.worktree, repository, i.head)
 			if pullRequestErr != nil {
 				return pullRequestErr
 			}
 			i.result.HeadUnknownToRemote = !known
-			i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, i.slug, i.base, i.branch, i.head)
+			i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, repository, i.base, i.branch, i.head)
 			integratedIntoRecordedTarget, integrationErr := isAncestor(i.ctx, i.canonical, i.head, i.result.RemoteTargetSHA)
 			if integrationErr != nil {
 				return integrationErr
@@ -4334,7 +4355,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 					}
 					i.result.RecordedBase = i.base
 					integrationBase = recoveredBase
-					i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, i.slug, recoveredBase, i.branch, i.head)
+					i.result.OpenPullRequest, i.result.MergedPullRequest = matchingPullRequests(pullRequests, repository, recoveredBase, i.branch, i.head)
 				}
 			}
 		}
@@ -4389,7 +4410,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 		// pointer is supplied lets ordinary ancestry additionally satisfy it.
 		if !i.result.IntegratedAtOrigin || i.absorbedBy != "" {
 			receipt, rejection, err := absorbedLandingReceipt(
-				i.ctx, i.worktree, i.canonical, i.slug, i.head, i.base, i.result.RemoteTargetSHA, i.absorbedBy, pullRequests,
+				i.ctx, i.worktree, i.canonical, repository, i.head, i.base, i.result.RemoteTargetSHA, i.absorbedBy, pullRequests,
 			)
 			if err != nil {
 				return err
@@ -4410,7 +4431,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 			// of it. Reporting that is the difference between "awaiting push"
 			// and "landed, and here are the two commits that did not".
 			i.result.Landing, err = landingEvidence(
-				i.ctx, i.worktree, i.canonical, i.slug, i.head, i.base, i.result.RemoteTargetSHA, i.policy.residueDepth,
+				i.ctx, i.worktree, i.canonical, repository, i.head, i.base, i.result.RemoteTargetSHA, i.policy.residueDepth,
 			)
 			if err != nil {
 				return err
