@@ -105,7 +105,15 @@ func TestWorkerExecutesOnlyFixedDispositionForApprovedSnapshot(t *testing.T) {
 			ports := testPorts()
 			var name string
 			var argv []string
-			ports.Run = func(_ context.Context, _ string, n string, a []string, _ io.Writer, _ io.Writer) error {
+			ports.Run = func(ctx context.Context, _ string, n string, a []string, _ io.Writer, _ io.Writer) error {
+				if action == "worktree.retire" || action == "branch.delete" {
+					env := ctx.Value(approvalEnvironment{}).([]string)
+					for _, binding := range []string{"ACTION=" + action, "PATH=" + p.Target.Path, "TASK=" + p.Target.Task} {
+						if !slices.Contains(env, "WB_COCKPIT_APPROVED_"+binding) {
+							t.Fatalf("worker command lost signed target binding %s", binding)
+						}
+					}
+				}
 				name = n
 				argv = a
 				return nil
@@ -329,6 +337,15 @@ func TestWorkerHelperUsesPublicAssignmentKeyWithoutCredentialFiles(t *testing.T)
 	var output bytes.Buffer
 	if e = ports.Run(context.Background(), root, "/bin/sh", []string{"-c", "printf worker-output"}, &output, io.Discard); e != nil || output.String() != "worker-output" {
 		t.Fatalf("output=%s %v", output.String(), e)
+	}
+	ports.Run = func(_ context.Context, _, _ string, _ []string, out, _ io.Writer) error {
+		_, _ = io.WriteString(out, `{"refusal_code":"head-changed","body":"PRIVATE PROVIDER BODY"}`)
+		return errors.New("exit status 1")
+	}
+	output.Reset()
+	e = applySigned(context.Background(), key, signed, executable, ports, &output, io.Discard)
+	if e == nil || !strings.Contains(output.String(), "head-changed") || strings.Contains(output.String(), "PRIVATE PROVIDER BODY") {
+		t.Fatalf("refusal receipt = %s, error = %v", output.String(), e)
 	}
 }
 

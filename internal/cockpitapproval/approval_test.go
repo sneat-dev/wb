@@ -36,10 +36,13 @@ func TestExactDeletionAndProviderGuardsAddNoAuthority(t *testing.T) {
 	}
 }
 func TestWorkerEnvironmentActivatesAdditionalCustodyFence(t *testing.T) {
-	s := Snapshot{Action: "branch.delete", Repository: "org/repo", Branch: "feature", Head: "local", Remote: "remote", Base: "main@base", Number: 0}
+	s := Snapshot{Action: "branch.delete", Repository: "org/repo", Path: "/local/repo", Branch: "feature", Head: "local", Remote: "remote", Base: "main@base", Number: 0}
 	for _, entry := range Environment(s) {
 		name, value, _ := strings.Cut(entry, "=")
 		t.Setenv(name, value)
+	}
+	if !SelectsBareBranch(s.Branch) || SelectsBareBranch("other") {
+		t.Fatal("typed branch approval did not select its exact bare ref")
 	}
 	if current() != s {
 		t.Fatalf("environment lost approved identity %+v", current())
@@ -47,10 +50,10 @@ func TestWorkerEnvironmentActivatesAdditionalCustodyFence(t *testing.T) {
 	if e := Ref("feature", "local", false); e != nil {
 		t.Fatal(e)
 	}
-	if e := Repository("org/repo"); e != nil {
+	if e := RetirementTarget("branch.delete", "org/repo", "/local/repo", ""); e != nil {
 		t.Fatal(e)
 	}
-	if e := Repository("other/repo"); e == nil {
+	if e := RetirementTarget("branch.delete", "other/repo", "/local/repo", ""); e == nil {
 		t.Fatal("expanded approval to another repository")
 	}
 	if e := PullRequest("org/repo", 7, "feature", "moved", "main@base", false); e != nil {
@@ -58,5 +61,31 @@ func TestWorkerEnvironmentActivatesAdditionalCustodyFence(t *testing.T) {
 	}
 	if os.Getenv(prefix+"ACTION") != "branch.delete" {
 		t.Fatal("missing action")
+	}
+}
+
+func TestRetirementTargetPreservesTheApprovedKindAndCheckout(t *testing.T) {
+	s := Snapshot{Action: "worktree.retire", Repository: "org/repo", Path: "/local/checkout", Task: "issue"}
+	for _, entry := range Environment(s) {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
+	for _, tc := range []struct {
+		action, path, task string
+		wantError          bool
+	}{
+		{"worktree.retire", s.Path, s.Task, false},
+		{"branch.delete", s.Path, "", true},
+		{"worktree.retire", s.Path, "unrelated", true},
+		{"worktree.retire", s.Path, "", true},
+		{"worktree.retire", "/elsewhere", s.Task, true},
+	} {
+		if err := RetirementTarget(tc.action, s.Repository, tc.path, tc.task); (err != nil) != tc.wantError {
+			t.Errorf("action=%q path=%q task=%q err=%v", tc.action, tc.path, tc.task, err)
+		}
+	}
+	t.Setenv(prefix+"ACTION", "")
+	if err := RetirementTarget("worktree.retire", "another/repo", "/another/path", "other-task"); err != nil {
+		t.Fatal(err)
 	}
 }

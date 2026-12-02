@@ -291,13 +291,13 @@ func applyBranchCleanupCandidate(ctx context.Context, result *BranchCleanupResul
 }
 
 func applyBranchCleanupCandidateWithArchive(ctx context.Context, result *BranchCleanupResult, paths map[string]string, options BranchCleanupOptions, archive func(context.Context, string, string, BranchCleanupResult) (string, error)) {
-	if err := cockpitapproval.Repository(result.Repository); err != nil {
-		result.Outcome, result.Error = "failed", err.Error()
-		return
-	}
 	path, ok := paths[result.Repository]
 	if !ok {
 		result.Outcome, result.Error = "failed", "repository path was not retained from the plan"
+		return
+	}
+	if err := cockpitapproval.RetirementTarget("branch.delete", result.Repository, path, ""); err != nil {
+		result.Outcome, result.Error = "failed", err.Error()
 		return
 	}
 	if result.SupersededAtOrigin {

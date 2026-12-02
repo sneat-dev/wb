@@ -87,7 +87,7 @@ func recheckCleanupMember(ctx context.Context, request cleanupMemberRecheck, por
 		}
 		return ListResult{}, err
 	}
-	if err := cockpitapproval.Repository(refreshed.Repository); err != nil {
+	if err := cockpitapproval.RetirementTarget("worktree.retire", refreshed.Repository, refreshed.WorktreeDir, refreshed.Task); err != nil {
 		return ListResult{}, err
 	}
 	if err := cockpitapproval.Ref(refreshed.Branch, refreshed.HeadSHA, false); err != nil {

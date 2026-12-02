@@ -262,10 +262,15 @@ func Execute(ctx context.Context, p Payload, executable string, ports Ports, out
 	if e = ValidateAction(p.Action, fresh, p.Comment); e != nil {
 		return e
 	}
-	ctx = context.WithValue(ctx, approvalEnvironment{}, cockpitapproval.Environment(cockpitapproval.Snapshot{Action: p.Action, Repository: fresh.Repository, Branch: fresh.Branch, Head: fresh.LocalHead, Remote: fresh.RemoteHead, Base: fresh.Base, Number: fresh.Number}))
-	if p.Action == "pr.land" {
-		ctx = context.WithValue(ctx, approvalEnvironment{}, cockpitapproval.Environment(cockpitapproval.Snapshot{Action: p.Action, Repository: fresh.Repository, Branch: fresh.Branch, Head: fresh.Head, Base: fresh.Base, Number: fresh.Number}))
+	approved := cockpitapproval.Snapshot{
+		Action: p.Action, Repository: fresh.Repository, Branch: fresh.Branch,
+		Head: fresh.LocalHead, Remote: fresh.RemoteHead, Base: fresh.Base,
+		Path: fresh.Path, Task: fresh.Task, Number: fresh.Number,
 	}
+	if p.Action == "pr.land" {
+		approved.Head = fresh.Head
+	}
+	ctx = context.WithValue(ctx, approvalEnvironment{}, cockpitapproval.Environment(approved))
 	argv := []string{"--projects-root", p.Root, "--filter", fresh.Repository}
 	switch p.Action {
 	case "pr.land":
@@ -297,12 +302,11 @@ func applySigned(ctx context.Context, publicKey, signed, executable string, port
 		state := "completed"
 		summary := receiptSummary
 		if summary == "" {
-			summary = "Action did not produce a verified receipt."
+			summary = "Action did not produce a verified receipt. Inspect the local operation before retrying."
 		}
 		message := ""
 		if err != nil {
 			state = "failed"
-			summary = "Action did not complete; inspect the local operation before retrying."
 			message = err.Error()
 		}
 		_ = json.NewEncoder(out).Encode(struct {

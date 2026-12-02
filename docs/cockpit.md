@@ -57,8 +57,8 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
 - `FleetModel` (in `@sneat/dev-desk-fleet-data`) derives merged repositories, tasks with their state,
   "Needs you", "Ready to land", cleanup counts and fleet health once per document. Pages never
   re-derive them.
-- Nothing the application does changes state. A "Copy command" entry is text for the operator;
-  actions are the registry of `cockpit-actions`, which fills the action slots.
+- Inventory views are read-only. **Copy command** puts the command on the
+  clipboard. Owners can submit typed operations from **Review and resolve**.
 
 ## Review and resolve selected work
 
@@ -81,8 +81,11 @@ reference](../ai/skills/wb-agent/references/profiles.md).
 
 Each item has an operation ID and a worker. Reopening Tasks shows the durable
 queue state, progress, and terminal review or disposition outcome. A refused
-admission can be retried after correcting its cause. Replaying a submitted
-item with the same idempotency key and worker returns its original operation.
+admission can be retried after correcting its cause. Retry an unconfirmed
+submission in the open panel to reuse the original worker and per-item key.
+For a guarded action, replay also needs the original session and preview. If
+the preview has been evicted or the daemon has restarted, check the durable
+worker progress before preparing another action.
 
 ## Trust rule
 

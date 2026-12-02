@@ -160,7 +160,7 @@ func (r *cockpitReviews) resolvePreview(w http.ResponseWriter, q *http.Request, 
 		summary = fmt.Sprintf("Inspect %s in %s with a read-only review agent. Cockpit will verify the current commit when you submit. The review includes local uncommitted changes.", input.Target.Kind+" "+input.Target.ID, snapshot.Repository)
 	}
 	if action == "worktree.retire" || action == "branch.delete" {
-		summary += " This removes the selected local worktree/ref and its unchanged origin branch only after WB verifies landing and archival evidence."
+		summary += " This removes the selected local worktree/ref and its unchanged origin branch after WB verifies landing evidence and any required recovery records."
 	}
 	if action == "pr.close" || action == "pr.comment" {
 		summary += fmt.Sprintf(" This action applies to pull request %s#%d, including any commits arriving after the worker's final head check. GitHub does not provide an atomic head-conditional close or comment.", snapshot.Repository, snapshot.Number)
