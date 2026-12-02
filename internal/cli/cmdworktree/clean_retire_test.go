@@ -10,8 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -337,11 +337,19 @@ func TestCleanCommandRendersPartialOutcomeOnCancellation(t *testing.T) {
 }
 
 func TestCleanCommandHandlesInterruptSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Process.Signal cannot send os.Interrupt on Windows")
+	}
 	if os.Getenv("WB_TEST_CLEAN_INTERRUPT") == "1" {
 		root := "root"
 		deps := cleanDeps(worktrees.CleanOutcome{}, nil)
 		deps.Run = func(ctx context.Context, _ worktrees.CleanOptions) (worktrees.CleanOutcome, error) {
-			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+			self, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				return worktrees.CleanOutcome{}, err
+			}
+			defer func() { _ = self.Release() }()
+			if err := self.Signal(os.Interrupt); err != nil {
 				return worktrees.CleanOutcome{}, err
 			}
 			select {
