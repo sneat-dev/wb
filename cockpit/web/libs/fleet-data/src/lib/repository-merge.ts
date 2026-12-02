@@ -4,7 +4,7 @@
 // `@sneat/dev-desk-fleet-data/list`.
 
 import { Agent, CodeIndexState, PullRequest, Repository, isRunning } from './fleet.types'
-import { MergedRepository, isStale, repositorySlug, splitRepositoryName } from './repository-identity'
+import { MergedRepository, groupRepositories, isStale, splitRepositoryName } from './repository-identity'
 import { webAddress } from './web-address'
 
 /** Code-index states from worst to best; the merged row shows the worst across machines. */
@@ -93,34 +93,7 @@ function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeL
   }
 }
 
-/**
- * Merges the repository entries by lower-cased `owner/name`, across machines.
- * Two entries that both carry a host and differ in it stay apart; an entry
- * with no host joins the first host group of its identity.
- */
+/** Merges the repository entries across machines, one row per repository identity. */
 export function mergeRepositories(rows: readonly Repository[], now: number, lists?: MergeLists): MergedRepository[] {
-  const byIdentity = new Map<string, Repository[]>()
-  for (const row of rows) {
-    const identity = repositorySlug(row).toLowerCase()
-    byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), row])
-  }
-  const merged: MergedRepository[] = []
-  for (const [identity, group] of byIdentity) {
-    const byHost = new Map<string, Repository[]>()
-    for (const row of group) {
-      const host = splitRepositoryName(row).host?.toLowerCase()
-      if (host !== undefined) byHost.set(host, [...(byHost.get(host) ?? []), row])
-    }
-    if (byHost.size <= 1) {
-      merged.push(mergeGroup(identity, group, now, lists))
-      continue
-    }
-    const hostless = group.filter((row) => splitRepositoryName(row).host === undefined)
-    let first = true
-    for (const [host, hostRows] of byHost) {
-      merged.push(mergeGroup(`${host}/${identity}`, first ? [...hostRows, ...hostless] : hostRows, now, lists))
-      first = false
-    }
-  }
-  return merged
+  return [...groupRepositories(rows)].map(([key, group]) => mergeGroup(key, group, now, lists))
 }

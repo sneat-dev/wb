@@ -101,6 +101,16 @@ test('Home lists what needs the operator with one action each, and what is ready
   await expect(flight.getByRole('button', { name: /^Copy wb agent stop/ })).toBeVisible()
   await expect(flight.getByLabel('Machines').locator('.home-tile')).toHaveCount(1)
   expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThan(0.01)
+
+  const task = needs.getByRole('link', { name: 'refactor-cache', exact: true })
+  await task.hover()
+  await expect(task).toHaveCSS('cursor', 'pointer')
+  await expect(task).toHaveCSS('text-decoration-line', 'underline')
+  await task.click()
+  await expect(page).toHaveURL(/\/cockpit\/tasks\/detail\?task=refactor-cache$/)
+  await page.goBack()
+  await needs.getByRole('link', { name: 'acme/web', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/cockpit\/repositories\/github\.com\/acme\/web$/)
   await expectClean()
 })
 
@@ -242,9 +252,11 @@ test('when the charts chunk cannot be fetched Throughput says so with a Retry, a
   await serve(page)
   let failing = true
   await page.route('**/*.js', async (route) => {
+    if (!failing) return route.continue()
     const response = await route.fetch()
-    if (failing && (await response.text()).includes('app-throughput-charts')) return route.abort()
-    return route.fulfill({ response })
+    const body = await response.text()
+    if (body.includes('app-throughput-charts')) return route.abort()
+    return route.fulfill({ status: response.status(), headers: response.headers(), body })
   })
   await page.goto('/cockpit/')
   const slot = page.locator('.throughput-slot')
