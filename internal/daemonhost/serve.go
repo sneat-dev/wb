@@ -252,6 +252,7 @@ func (host *Host) servePrepared(projectsRoot string, ctx context.Context, out, e
 	fleetOptions.Remotes = withoutOwnAddress(fleetOptions.Remotes, address, fleetOptions.Logf)
 	fleetSnapshotter := registerCockpitFleet(cockpitServer, fleetOptions)
 	registerCockpitAgentStats(cockpitServer, projectsRoot)
+	registerCockpitReviews(cockpitServer, projectsRoot, fleetSnapshotter, queue)
 	mount.serveExportOf(fleetSnapshotter, cockpitConfig)
 	// A hub write is the owner's alone: the same session check the log uses.
 	mount.authorizeOwnerWith(cockpitServer.IsOwner)

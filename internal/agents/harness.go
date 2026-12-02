@@ -112,6 +112,7 @@ type HarnessSummary struct {
 
 // Launch is everything an adapter needs to build one non-interactive run.
 type Launch struct {
+	ReadOnly        bool
 	Timeout         time.Duration
 	RunDir          string
 	WorktreeDir     string

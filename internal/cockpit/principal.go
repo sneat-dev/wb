@@ -13,6 +13,7 @@ type Capability string
 // The capability vocabulary. A Feature that defines an action adds the
 // action's capability.
 const (
+	CapabilityReviewRun       Capability = "review.run"
 	CapabilityFleetRead       Capability = "fleet.read"
 	CapabilityMachineRead     Capability = "machine.read"
 	CapabilityRepoRead        Capability = "repo.read"
@@ -36,7 +37,7 @@ var (
 		CapabilityFleetRead, CapabilityMachineRead, CapabilityRepoRead, CapabilityWorktreeRead,
 		CapabilityBranchRead, CapabilityPRRead, CapabilityAgentRead,
 	}
-	contentCapabilities = []Capability{CapabilityRepoContentRead}
+	contentCapabilities = []Capability{CapabilityRepoContentRead, CapabilityReviewRun, Capability("action.resolve")}
 )
 
 // Principal is who a request acts as and what it may do.

@@ -972,3 +972,22 @@ func (c *ownerFixtureDeadline) Err() error {
 	}
 }
 func (c *ownerFixtureDeadline) trigger() { c.once.Do(func() { close(c.done) }) }
+
+func TestOwnerRefusesCockpitReviewWithUnsupportedHarness(t *testing.T) {
+	store, record, _ := ownedRun(t, "review selected work", time.Minute)
+	record.TaskType = "cockpit-review"
+	record.Resolved.Harness = HarnessOpenCode
+	if err := store.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	deps := DefaultOwnerDeps()
+	deps.LoadExecutionPolicy = noMandatoryExecutionPolicy
+	deps.LookPath = func(string) (string, error) { return "/unused/review-harness", nil }
+	if err := RunOwner(t.Context(), store, record.AgentID, deps); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load(record.AgentID)
+	if err != nil || got.State != StateFailed || !strings.Contains(got.Failure, "read-only Codex sandbox") {
+		t.Fatalf("unsupported review outcome = %+v, %v", got, err)
+	}
+}
