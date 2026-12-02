@@ -28,13 +28,13 @@ describe('ResumeSection', () => {
     expect(text(rows[0].querySelector('app-relative-time'))).toBe('20 min ago')
   })
 
-  it('opens the task on Tasks from one link that covers the row, named for the task', async () => {
+  it('lets the task name and repository names open their own detail pages', async () => {
     const { rows } = await render()
-    const link = rows[1].querySelector('a.home-act') as HTMLAnchorElement
-    expect(text(link)).toBe('Open')
-    expect(link.classList.contains('stretched')).toBe(true)
-    expect(link.getAttribute('href')).toBe('/tasks?sel=fix-ci-race')
-    expect(link.getAttribute('aria-label')).toBe('Open task fix-ci-race')
+    const task = rows[0].querySelector('a.home-task')
+    expect(text(task)).toBe('improve-docs')
+    expect(task?.getAttribute('href')).toBe('/tasks/detail?task=improve-docs')
+    expect(text(rows[0].querySelector('.home-task-repositories'))).toBe('sneat-dev/wb, sneat-co/sneat-go')
+    expect(rows[0].querySelector('.home-task-repositories a')?.getAttribute('href')).toBe('/repositories/github.com/sneat-dev/wb')
   })
 
   it('shows an idle task as quiet plain text, not a badge', async () => {

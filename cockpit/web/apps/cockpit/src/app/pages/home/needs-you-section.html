@@ -17,12 +17,18 @@
         <li class="home-row needs-row">
           <app-task-state-badge size="small" [value]="row.state" />
           <div class="home-main">
-            <strong class="home-task">{{ row.task }}</strong>
+            @if (row.id === 'without-task') {
+              <strong class="home-task">{{ row.task }}</strong>
+            } @else {
+              <app-home-task-navigation [model]="model()" [name]="row.task" />
+            }
             <span class="home-reason">{{ row.reason }}</span>
           </div>
           <div class="home-meta">
             @for (place of row.places; track $index) {
-              <span class="home-place">{{ place.repository }}@if (place.branch) {<code>{{ place.branch }}</code>}</span>
+              @if (place.branch) {
+                <span class="home-place" [attr.title]="place.repository"><code>{{ place.branch }}</code></span>
+              }
             }
             @if (row.machine; as machine) {
               <span class="home-machine" [attr.title]="machine.title"><span class="home-machine-name">{{ machine.name }}</span>@if (machine.chip) {<span class="home-chip" [class.stale]="machine.stale">{{ machine.chip }}</span>}</span>

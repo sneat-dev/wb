@@ -20,17 +20,6 @@ app-home-rest {
   color: var(--text-2);
 }
 
-/* The whole row is the click target of a link that carries the class. */
-.home-act.stretched::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-}
-
-.home-row:has(.stretched:hover) {
-  background: var(--surface-hover);
-}
-
 .muted-row .home-task,
 .muted-row .home-reason {
   color: var(--text-3);
@@ -75,7 +64,7 @@ app-home-rest {
 }
 
 .resume-row {
-  grid-template-columns: 7.5rem minmax(0, 1fr) 6rem 4.5rem;
+  grid-template-columns: 7.5rem minmax(0, 1fr) 6rem;
 }
 
 .flight-row {

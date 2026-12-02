@@ -12,13 +12,10 @@
             <app-state-badge kind="task" size="small" [value]="task.state" />
           }
           <div class="home-main">
-            <strong class="home-task">{{ task.name }}</strong>
+            <app-home-task-navigation [model]="model()" [name]="task.name" />
             <span class="home-reason">{{ where(task) }}</span>
           </div>
           <div class="home-meta"><app-relative-time [at]="iso(task.lastActivityAt)" /></div>
-          <div class="home-action">
-            <a class="home-act quiet stretched" [routerLink]="link(task).path" [queryParams]="link(task).query" [attr.aria-label]="'Open task ' + task.name">Open</a>
-          </div>
         </li>
       }
     </ul>

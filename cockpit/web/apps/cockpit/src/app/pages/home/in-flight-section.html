@@ -26,7 +26,11 @@
             <li class="home-row flight-row">
               <div class="home-main">
                 <a class="home-task flight-label" [routerLink]="target(row.link)">{{ row.label }}</a>
-                <span class="home-reason">{{ row.work }}</span>
+                @if (row.task; as task) {
+                  <app-home-task-navigation [model]="model()" [name]="task" />
+                } @else {
+                  <span class="home-reason">{{ row.work }}</span>
+                }
                 <div class="flight-meta">
                   @if (row.machine; as machine) {
                     <span class="home-machine" [attr.title]="machine.title"><span class="home-machine-name">{{ machine.name }}</span>@if (machine.chip) {<span class="home-chip" [class.stale]="machine.stale">{{ machine.chip }}</span>}</span>

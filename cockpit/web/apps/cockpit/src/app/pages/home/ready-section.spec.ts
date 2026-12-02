@@ -29,9 +29,11 @@ describe('ReadySection', () => {
     expect(root.querySelector('h2 a.home-count')?.getAttribute('href')).toBe('/tasks?chips=ready')
     expect(rows).toHaveLength(3)
     expect(text(rows[0].querySelector('.home-task'))).toBe('improve-docs')
-    expect(text(rows[0].querySelector('.home-reason'))).toBe('2 repositories · 10/10 checks · checked 9 min ago')
-    expect(text(rows[1].querySelector('.home-reason'))).toBe('1 repository · 5/5 checks · checked 6 min ago')
+    expect(text(rows[0].querySelector('.home-reason'))).toBe('10/10 checks · checked 9 min ago')
+    expect(text(rows[1].querySelector('.home-reason'))).toBe('5/5 checks · checked 6 min ago')
     expect(text(rows[0].querySelector('app-state-badge'))).toContain('ready to land')
+    expect(rows[0].querySelector('a.home-task')?.getAttribute('href')).toBe('/tasks/detail?task=improve-docs')
+    expect(text(rows[0].querySelector('.home-task-repositories'))).toBe('sneat-dev/wb, sneat-co/sneat-go')
   })
 
   it('has one pull request line per pull request, each linking out safely, with "Copy" for `wb pr land`', async () => {
@@ -67,8 +69,9 @@ describe('ReadySection', () => {
   it('lists the tasks that wait on checks below, muted, with how long ago the checks were read and no action', async () => {
     const { rows } = await render()
     expect(rows[2].classList.contains('muted-row')).toBe(true)
-    expect(text(rows[2])).toContain('add-telemetrywaiting on checks · checked 4 min ago')
-    expect(rows[2].querySelectorAll('a, button')).toHaveLength(0)
+    expect(text(rows[2].querySelector('.home-reason'))).toBe('waiting on checks · checked 4 min ago')
+    expect(rows[2].querySelector('a.home-task')?.getAttribute('href')).toBe('/tasks/detail?task=add-telemetry')
+    expect(rows[2].querySelectorAll('button')).toHaveLength(0)
   })
 
   it('says a task another machine reported, names the machine of its pull requests and offers nothing for them', async () => {

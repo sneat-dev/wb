@@ -101,6 +101,16 @@ test('Home lists what needs the operator with one action each, and what is ready
   await expect(flight.getByRole('button', { name: /^Copy wb agent stop/ })).toBeVisible()
   await expect(flight.getByLabel('Machines').locator('.home-tile')).toHaveCount(1)
   expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThan(0.01)
+
+  const task = needs.getByRole('link', { name: 'refactor-cache', exact: true })
+  await task.hover()
+  await expect(task).toHaveCSS('cursor', 'pointer')
+  await expect(task).toHaveCSS('text-decoration-line', 'underline')
+  await task.click()
+  await expect(page).toHaveURL(/\/cockpit\/tasks\/detail\?task=refactor-cache$/)
+  await page.goBack()
+  await needs.getByRole('link', { name: 'acme/web', exact: true }).first().click()
+  await expect(page).toHaveURL(/\/cockpit\/repositories\/github\.com\/acme\/web$/)
   await expectClean()
 })
 

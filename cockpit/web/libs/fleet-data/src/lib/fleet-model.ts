@@ -6,7 +6,7 @@
 import { Agent, FleetDocument, Machine, MachineMetrics, MachineRoute, PullRequest, Repository, Worktree, anyAgentsTruncated, isRunning } from './fleet.types'
 import { CommandTarget, CopyCommand, SshRoute, commandTarget, pullRequestLand, sshRouteOf } from './command-core'
 import { agentTitle } from './fleet-view'
-import { isStale, repositorySlug } from './repository-identity'
+import { groupRepositories, isStale, repositorySlug, splitRepositoryName } from './repository-identity'
 import {
   TaskInputs,
   TaskStateId,
@@ -38,13 +38,14 @@ import {
   ReadyToLandRow,
   TaskView,
 } from './view-types'
-import { agentDetailLink, chipLink, selectionLink } from './vocabulary'
+import { AppLink, agentDetailLink, chipLink, repositoryDetailLink, selectionLink } from './vocabulary'
 import { webAddress } from './web-address'
 
 /** The derivations that are counted, so a test can prove each ran once per document. */
 export type Derivation =
   | 'index'
   | 'repositories'
+  | 'repositoryLinks'
   | 'tasks'
   | 'taskMap'
   | 'needsYou'
@@ -320,6 +321,21 @@ export class FleetModel {
   repositoryName(id: string): string {
     const repository = this.index.repositoryById.get(id)
     return repository ? repositorySlug(repository) : id
+  }
+
+  /** The details link of a repository entry, shared by every checkout of that identity. */
+  repositoryNavigation(id: string): { name: string; link: AppLink } | undefined {
+    return this.memo('repositoryLinks', new Map<string, { name: string; link: AppLink }>(), () => {
+      const byId = new Map<string, { name: string; link: AppLink }>()
+      for (const [, group] of groupRepositories(this.document.repositories)) {
+        const preferred = group.find((repository) => repository.route === 'local') ?? group[0]
+        const { slug, host } = splitRepositoryName(preferred)
+        const knownHost = host ?? group.map((repository) => splitRepositoryName(repository).host).find((candidate) => candidate !== undefined)
+        const navigation = { name: slug, link: repositoryDetailLink(knownHost, slug, preferred.id) }
+        for (const repository of group) byId.set(repository.id, navigation)
+      }
+      return byId
+    }).get(id)
   }
 
   /** The task a pull request belongs to: through its worktree, or its repository and branch. */

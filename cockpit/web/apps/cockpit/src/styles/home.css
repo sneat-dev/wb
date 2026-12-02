@@ -169,6 +169,16 @@ a.home-count:hover {
   font-weight: var(--fw-semibold);
 }
 
+.home-task-repositories {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+
+a.home-task,
+.home-task-repositories a {
+  cursor: pointer;
+}
+
 .home-reason {
   color: var(--text-2);
   font-size: var(--fs-sm);

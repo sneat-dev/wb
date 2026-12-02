@@ -62,7 +62,9 @@ describe('NeedsYouSection', () => {
 
   it("says where the work is, and which machine reported a task that is not this one's", async () => {
     const { rows } = await render()
-    expect([...rows[0].querySelectorAll('.home-place')].map((place) => text(place))).toEqual(['sneat-dev/wb', 'sneat-co/sneat-go'])
+    expect(rows[0].querySelector('a.home-task')?.getAttribute('href')).toBe('/tasks/detail?task=refactor-cache')
+    expect(text(rows[0].querySelector('.home-task-repositories'))).toBe('sneat-dev/wb, sneat-co/sneat-go')
+    expect(rows[5].querySelector('a.home-task')).toBeNull()
     expect(rows[0].querySelector('.home-machine')).toBeNull()
     expect(text(rows[4].querySelector('.home-machine'))).toBe('mac')
     expect(rows[4].querySelector('.home-chip')).toBeNull()
@@ -78,7 +80,7 @@ describe('NeedsYouSection', () => {
     const document = fleet()
     document.worktrees.find((worktree) => worktree.task === 'add-search')!.branch = 'codex/split-cache'
     const { rows } = await render(document)
-    expect(text(rows[1].querySelector('.home-place'))).toBe('sneat-co/sneat-gocodex/split-cache')
+    expect(rows[1].querySelector('.home-place')?.getAttribute('title')).toBe('sneat-co/sneat-go')
     expect(rows[1].querySelector('.home-place code')?.textContent).toBe('codex/split-cache')
   })
 
