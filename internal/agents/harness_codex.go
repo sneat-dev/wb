@@ -13,6 +13,7 @@ import (
 // configuration-key spelling lives in exactly one file: a harness version
 // change is a one-file change.
 type HarnessOptions struct {
+	ReadOnly    bool
 	WorktreeDir string
 	Model       string
 	Reasoning   string
@@ -65,10 +66,14 @@ func CodexArgv(options HarnessOptions) ([]string, error) {
 		// cannot read the key that pays for the run.
 		{"shell_environment_policy.inherit", "core"},
 	}
+	sandbox := "workspace-write"
+	if options.ReadOnly {
+		sandbox = "read-only"
+	}
 	argv := []string{
 		"exec", "--ephemeral", "--json", "--ignore-user-config",
 		"-C", options.WorktreeDir,
-		"-s", "workspace-write",
+		"-s", sandbox,
 		"-m", options.Model,
 	}
 	for _, override := range overrides {
@@ -109,6 +114,7 @@ func (codexHarness) Capabilities() HarnessCapabilities {
 
 func (codexHarness) Prepare(launch Launch) (HarnessLaunch, error) {
 	argv, err := CodexArgv(HarnessOptions{
+		ReadOnly:    launch.ReadOnly,
 		WorktreeDir: launch.WorktreeDir, Model: launch.Model, Reasoning: launch.Effort,
 		ProviderName: launch.ProviderName, Provider: launch.Provider,
 		LastMessagePath: launch.LastMessagePath,

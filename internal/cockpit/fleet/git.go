@@ -174,3 +174,41 @@ func gitVersionUsable(output string) bool {
 	minor, minorErr := strconv.Atoi(parts[1])
 	return majorErr == nil && minorErr == nil && (major > minGitMajor || (major == minGitMajor && minor >= minGitMinor))
 }
+
+// ReadLocalGit exposes the snapshotter's bounded, hardened local-only reader to
+// typed Cockpit actions. Transport, hooks, fsmonitor, environment configuration
+// and lazy object fetching remain disabled. Unsupported Git is refused first.
+func ReadLocalGit(ctx context.Context, run runner.Runner, binary, dir string, args ...string) ([]byte, error) {
+	version, err := readGit(ctx, run, binary, dir, "version")
+	if err != nil || !gitVersionUsable(string(version)) {
+		return nil, errGit
+	}
+	if len(args) > 0 && args[0] == "status" {
+		// status may run clean filters while hashing modified files. Enumerating
+		// config keys is local data-only; suppress every configured driver before
+		// asking Git to inspect the worktree.
+		keys, err := readGit(ctx, run, binary, dir, "config", "--name-only", "--null", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`)
+		var exit exitError
+		if err != nil && !(errors.As(err, &exit) && exit.code == 1) {
+			return nil, err
+		}
+		hardened := []string{"-c", "core.attributesFile=/dev/null"}
+		seen := map[string]bool{}
+		for _, key := range strings.Split(string(keys), "\x00") {
+			index := strings.LastIndex(key, ".")
+			if index < 0 {
+				continue
+			}
+			driver := key[:index]
+			if seen[driver] {
+				continue
+			}
+			seen[driver] = true
+			for _, suffix := range []string{"clean=", "smudge=", "process=", "required=false"} {
+				hardened = append(hardened, "-c", driver+"."+suffix)
+			}
+		}
+		args = append(hardened, args...)
+	}
+	return readGit(ctx, run, binary, dir, args...)
+}

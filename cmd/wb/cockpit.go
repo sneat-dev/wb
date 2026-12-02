@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"github.com/sneat-dev/wb/internal/cockpitaction"
 	"net/http"
+	"os"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdcockpit"
 	"github.com/sneat-dev/wb/internal/cockpit"
@@ -14,7 +16,15 @@ import (
 )
 
 func newCockpitCmd(inv *invocation) *cobra.Command {
-	return cmdcockpit.New(newCLIRuntime(inv), newCockpitDependencies())
+	command := cmdcockpit.New(newCLIRuntime(inv), newCockpitDependencies())
+	command.AddCommand(&cobra.Command{Use: "apply-action <public-key> <signed-action>", Hidden: true, Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, args []string) error {
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return cockpitaction.ApplySigned(c.Context(), args[0], args[1], executable, c.OutOrStdout(), c.ErrOrStderr())
+	}})
+	return command
 }
 func newCockpitDependencies() cmdcockpit.Dependencies {
 	return cmdcockpit.Dependencies{

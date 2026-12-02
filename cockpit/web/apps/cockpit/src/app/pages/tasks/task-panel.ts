@@ -1,3 +1,4 @@
+import { ReviewResolve } from '../../review-resolve/review-resolve'
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
 import { FleetModel, FleetStore, PanelCommand, RegistryAction, TaskPanel, TaskView, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
@@ -22,7 +23,7 @@ interface Loaded {
  */
 @Component({
   selector: 'app-task-panel',
-  imports: [RouterLink, PanelContent, PanelState, StateBadge, PrChip, ActionSlot, AgeText, MachineCell, OwnerStateCell],
+  imports: [ReviewResolve, RouterLink, PanelContent, PanelState, StateBadge, PrChip, ActionSlot, AgeText, MachineCell, OwnerStateCell],
   templateUrl: './task-panel.html',
   styleUrl: './task-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
