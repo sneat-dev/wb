@@ -79,7 +79,7 @@ func TestHandlerServesTheHostedOriginAsSameOrigin(t *testing.T) {
 		"dashboard/index.html": {Data: []byte(`<section data-endpoint="` + endpoint + `"></section>`)},
 		"_astro/dashboard.js": {Data: []byte(
 			`const stats="` + hostedDashboardOrigin + `/v0/workbench/stats/repository/acme%2Fwidgets";` +
-				`const marketing="https://sneat.work/bench/dashboard/";`)},
+				`const marketing="https://sneat.dev/workbench/dashboard/";`)},
 		// The rewrite is scoped to HTML and JavaScript: an asset of any other
 		// type is served byte-for-byte, origin and all.
 		"_astro/manifest.json": {Data: []byte(`{"endpoint":"` + endpoint + `"}`)},
@@ -102,7 +102,7 @@ func TestHandlerServesTheHostedOriginAsSameOrigin(t *testing.T) {
 	}
 
 	// The canonical site URL names a different host and is not this hub's API.
-	if got := bodyOf(t, handler, MountPath+"_astro/dashboard.js"); !strings.Contains(got, "https://sneat.work/bench/dashboard/") {
+	if got := bodyOf(t, handler, MountPath+"_astro/dashboard.js"); !strings.Contains(got, "https://sneat.dev/workbench/dashboard/") {
 		t.Fatalf("the canonical site URL was rewritten: %q", got)
 	}
 	if got := bodyOf(t, handler, MountPath+"_astro/manifest.json"); !strings.Contains(got, endpoint) {

@@ -64,7 +64,7 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 			"--listen names the loopback address of the daemon to start (default 127.0.0.1:8766); without it a daemon " +
 			"already running here is used wherever it listens. A running daemon on another address is never replaced: " +
 			"the command refuses and names it. Non-loopback addresses are refused before anything starts. " +
-			"--hosted opens the configured cockpit.hosted_url and starts nothing. " +
+			"--hosted opens the configured cockpit.hosted_url and starts nothing. Use wb cockpit connect to link this machine to the hosted service. " +
 			"JSON output and non-interactive invocations print the URL without launching a browser; " +
 			"JSON output carries a login code and a session key only in `login_url`, and only with --print-url.",
 		Args: cobra.NoArgs,

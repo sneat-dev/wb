@@ -56,7 +56,7 @@ func TestReleaseSignsAndNotarizesMacOSArtifacts(t *testing.T) {
 	if !strings.Contains(string(goreleaserContents), "notarize:") {
 		t.Errorf("%s must enable the notarize: block for macOS artifacts", goreleaserPath)
 	}
-	if !strings.Contains(string(goreleaserContents), "homepage: https://sneat.work/bench") {
+	if !strings.Contains(string(goreleaserContents), "homepage: https://sneat.dev/workbench/") {
 		t.Errorf("%s must publish the canonical Workbench homepage", goreleaserPath)
 	}
 	if strings.Contains(string(goreleaserContents), "com.apple.quarantine") {
@@ -123,7 +123,7 @@ func TestPublicInstallDocumentationMatchesReleaseContract(t *testing.T) {
 	contents := string(readme)
 	for _, command := range []string{
 		wbupdate.HomebrewInstallCommand,
-		"curl -fsSL https://sneat.work/bench/install/get-cli | sh",
+		"curl -fsSL https://sneat.dev/workbench/install/get-cli | sh",
 		"go install github.com/sneat-dev/wb/cmd/wb@latest",
 	} {
 		if !strings.Contains(contents, command) {
@@ -139,7 +139,7 @@ func TestPublicInstallDocumentationMatchesReleaseContract(t *testing.T) {
 		}
 	}
 	if !strings.Contains(contents, "wsl --install") ||
-		!strings.Contains(contents, "wsl sh -lc 'curl -fsSL https://sneat.work/bench/install/get-cli | sh'") ||
+		!strings.Contains(contents, "wsl sh -lc 'curl -fsSL https://sneat.dev/workbench/install/get-cli | sh'") ||
 		!strings.Contains(contents, "WB running in WSL") {
 		t.Error("README.md must document WSL as an alternative Windows installation path")
 	}

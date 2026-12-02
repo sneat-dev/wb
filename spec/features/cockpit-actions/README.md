@@ -17,7 +17,7 @@ how dangerous it is; Cockpit discovers the actions that apply to a selected
 entity and runs them through the daemon. The first actions are commit, push,
 create a pull request, land a pull request, discard a worktree, delete a
 branch and refresh the code index. This is the "select, inspect, act" loop of
-[WB Cockpit](../../ideas/wb-cockpit.md).
+[Sneat Cockpit](../../ideas/wb-cockpit.md).
 
 ## Problem
 

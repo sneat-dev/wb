@@ -1,11 +1,11 @@
 ---
 format: https://specscore.md/decision-specification
-status: Draft
+status: Superseded
 ---
 
 # Decision: Sneat Dev Desk is the hosted fleet overview; Cockpit stays the one-machine view
 
-**Status:** Draft
+**Status:** Superseded
 **Date:** 2026-11-27
 **Owner:** alex
 **Tags:** desk,cockpit,bench,hosted,teams,spaces,privacy,open-source
@@ -13,6 +13,12 @@ status: Draft
 **Amends:** [0002](0002-bench-open-source-and-self-hosting.md) (hosted dashboard and hosted multi-identity provider only; see Decision 4)
 **Supersedes:** —
 **Superseded By:** —
+
+The Sneat product branding decision supersedes this draft's proposed public names
+and its retirement of the hosted Cockpit and its proposed private-only licence. The hosted app and local app are both Sneat Cockpit. Its code is licensed under Apache 2.0 and self-hosting is free. Sneat Workbench and Sneat Cockpit are
+complementary products. See [Cockpit architecture](../../docs/cockpit.md) for
+the implemented deployment and trust model. The Desk protocol and technical
+identifiers remain available to their existing callers.
 
 ## Context
 

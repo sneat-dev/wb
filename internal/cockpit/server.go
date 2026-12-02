@@ -107,8 +107,12 @@ func newServer(options Options, app http.Handler) *Server {
 	if sessions == nil {
 		sessions = newMemorySessions(random)
 	}
+	hosted := ""
+	if !options.Config.DisableHostedMetadata {
+		hosted = originOf(options.Config.HostedURL)
+	}
 	server := &Server{
-		canonical: options.CanonicalHost, config: options.Config, hosted: originOf(options.Config.HostedURL),
+		canonical: options.CanonicalHost, config: options.Config, hosted: hosted,
 		now: now, codes: &loginCodes{random: random}, sessions: sessions,
 		app: app, metadata: map[string]MetadataHandler{}, owner: map[string]ownerRoute{},
 	}

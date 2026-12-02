@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdcockpit"
+	"github.com/sneat-dev/wb/internal/cli/cmddesk"
 	"github.com/sneat-dev/wb/internal/cockpit"
 	"github.com/sneat-dev/wb/internal/cockpitrun"
 	"github.com/sneat-dev/wb/internal/console"
@@ -14,7 +15,10 @@ import (
 )
 
 func newCockpitCmd(inv *invocation) *cobra.Command {
-	return cmdcockpit.New(newCLIRuntime(inv), newCockpitDependencies())
+	runtime := newCLIRuntime(inv)
+	command := cmdcockpit.New(runtime, newCockpitDependencies())
+	cmddesk.AddConnectionCommands(command, runtime, cockpitConnectionOperations())
+	return command
 }
 func newCockpitDependencies() cmdcockpit.Dependencies {
 	return cmdcockpit.Dependencies{

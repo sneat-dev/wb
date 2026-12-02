@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "WB Cockpit: the Angular application embedded in the wb binary and served under /cockpit/.",
+  "description": "Sneat Cockpit: the Angular application embedded in the wb binary and served under /cockpit/.",
   "packageManager": "pnpm@11.20.0",
   "engines": {
     "node": "^22.22.3 || ^24.15.0 || >=26.0.0"

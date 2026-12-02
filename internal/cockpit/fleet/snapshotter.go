@@ -144,7 +144,7 @@ type Options struct {
 	// default, publishes nothing. It is called off the pass, in a goroutine of
 	// its own, and decides for itself whether the time has come.
 	Publisher RemotePublisher
-	// Desk publishes this machine's state to Sneat Dev Desk after a successful
+	// Desk publishes this machine's state to Sneat Cockpit after a successful
 	// pass (desk-connect#req:publish-on-change); nil, the default, makes no
 	// Desk request. It runs beside Publisher, independently of it.
 	Desk DeskPublisher

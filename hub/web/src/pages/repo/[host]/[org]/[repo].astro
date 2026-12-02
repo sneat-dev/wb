@@ -11,6 +11,6 @@ const { host, org, repo } = Astro.params;
 const dashboard = dashboardShell({ kind: 'repo', host: host!, org: org!, repo: repo! });
 ---
 
-<BaseLayout title={`${dashboard.title} — Workbench dashboard`} description="Repository-level Workbench lifecycle, CI, cleanup, dependency and verified landing metrics." path={`/repo/${host}/${org}/${repo}/`}>
+<BaseLayout title={`${dashboard.title} — Workbench activity dashboard`} description="Repository-level Workbench lifecycle, CI, cleanup, dependency and verified landing metrics." path={`/repo/${host}/${org}/${repo}/`}>
   <DashboardView {dashboard} />
 </BaseLayout>

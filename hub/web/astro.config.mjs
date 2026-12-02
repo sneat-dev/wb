@@ -2,7 +2,7 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://sneat.work',
+  site: 'https://sneat.dev',
   base: '/workbench',
   trailingSlash: 'always',
   build: { format: 'directory' },

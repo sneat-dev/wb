@@ -1,6 +1,6 @@
-// Package deskclient is the WB daemon's HTTP client for Sneat Dev Desk
+// Package deskclient is the WB daemon's HTTP client for Sneat Cockpit
 // (spec/features/desk-connect). Every failure is a typed desk.ErrorCode; the
-// text of a Desk response is never kept.
+// text of a Cockpit response is never kept.
 package deskclient
 
 import (
@@ -29,18 +29,18 @@ const (
 	maxCredentialBytes    = desk.MaxCredentialLength
 )
 
-// Error is a typed Desk failure.
+// Error is a typed Cockpit failure.
 type Error struct {
 	Code desk.ErrorCode
-	// RetryAfter is Desk's Retry-After for rate_limited, zero when absent.
+	// RetryAfter is Cockpit's Retry-After for rate_limited, zero when absent.
 	RetryAfter time.Duration
-	// MinimumSchemaVersion is the version Desk requires for schema_unsupported.
+	// MinimumSchemaVersion is the version Cockpit requires for schema_unsupported.
 	MinimumSchemaVersion int
 }
 
 func (err *Error) Error() string { return "desk: " + string(err.Code) }
 
-// CodeOf is the desk.ErrorCode of err, or "" when err is not a Desk failure.
+// CodeOf is the desk.ErrorCode of err, or "" when err is not a Cockpit failure.
 func CodeOf(err error) desk.ErrorCode {
 	var typed *Error
 	if errors.As(err, &typed) {
@@ -49,7 +49,7 @@ func CodeOf(err error) desk.ErrorCode {
 	return ""
 }
 
-// ErrInvalidURL is returned for a Desk address a credential may not be sent to.
+// ErrInvalidURL is returned for a Cockpit address a credential may not be sent to.
 var ErrInvalidURL = errors.New("desk url must be https, or http on a loopback host, with no path")
 
 // ErrCredential is returned when the credential file is missing, not private,
@@ -67,14 +67,14 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-// Client talks to one Desk origin.
+// Client talks to one Cockpit origin.
 type Client struct {
 	origin     string
 	credential string
 	http       *http.Client
 }
 
-// New returns a client for the Desk at rawURL.
+// New returns a client for the Cockpit at rawURL.
 func New(rawURL string, options Options) (*Client, error) {
 	if !hubaddress.Valid(rawURL) {
 		return nil, ErrInvalidURL
@@ -243,7 +243,7 @@ func (client *Client) Token(ctx context.Context, deviceCode string) (desk.Connec
 	return response, err
 }
 
-// Self reads Desk's record of this machine.
+// Self reads Cockpit's record of this machine.
 func (client *Client) Self(ctx context.Context) (desk.MachineSelf, error) {
 	var response desk.MachineSelf
 	_, err := client.do(ctx, call{method: http.MethodGet, path: desk.PathMachineSelf, auth: true,
@@ -251,7 +251,7 @@ func (client *Client) Self(ctx context.Context) (desk.MachineSelf, error) {
 	return response, err
 }
 
-// Revoke deletes this machine's credential at Desk. A 404 means Desk no
+// Revoke deletes this machine's credential at Cockpit. A 404 means Cockpit no
 // longer has the machine, which is what revoking asks for.
 func (client *Client) Revoke(ctx context.Context) error {
 	_, err := client.do(ctx, call{method: http.MethodDelete, path: desk.PathMachineSelf, auth: true,

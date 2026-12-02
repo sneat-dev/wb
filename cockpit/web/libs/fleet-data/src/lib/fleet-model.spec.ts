@@ -619,27 +619,27 @@ describe('machines and Fleet health', () => {
     expect(buildHealth(modelOf({ machines: [m('alpha')] })).publishErrors).toEqual([])
   })
 
-  // desk-connect#req:revocation-is-respected: the Desk error shows in Fleet health with the command that fixes it.
+  // desk-connect#req:revocation-is-respected: the Cockpit error shows in Fleet health with the command that fixes it.
   it('lists this machine\'s desk_error with its fixing guidance and the command to copy, here; nothing when absent', () => {
     const health = buildHealth(modelOf({ machines: [m('alpha', { desk_error: 'revoked' })] }))
     expect(health.ok).toBe(false)
     expect(health.deskErrors).toHaveLength(1)
-    expect(health.deskErrors[0].text).toBe('alpha is no longer connected to Desk: its credential was revoked. Run `wb desk connect`')
-    expect(health.deskErrors[0].command).toEqual({ text: 'wb desk connect', label: 'run here', needsEdit: false })
+    expect(health.deskErrors[0].text).toBe('alpha is no longer connected to Cockpit: its credential was revoked. Run `wb cockpit connect`')
+    expect(health.deskErrors[0].command).toEqual({ text: 'wb cockpit connect', label: 'run here', needsEdit: false })
     expect(health.deskErrors[0].link).toEqual({ path: '/machines', query: { machine: 'mach-alpha' } })
     const codes = ['unreachable', 'timeout', 'revoked', 'rejected_payload', 'schema_unsupported', 'too_large', 'rate_limited'] as const
     const commands = codes.map((code) => buildHealth(modelOf({ machines: [m('alpha', { desk_error: code })] })).deskErrors[0].command)
     expect(commands).toEqual([
-      { text: 'wb desk status', label: 'run here', needsEdit: false },
-      { text: 'wb desk status', label: 'run here', needsEdit: false },
-      { text: 'wb desk connect', label: 'run here', needsEdit: false },
-      { text: 'wb desk push', label: 'run here', needsEdit: false },
+      { text: 'wb cockpit status', label: 'run here', needsEdit: false },
+      { text: 'wb cockpit status', label: 'run here', needsEdit: false },
+      { text: 'wb cockpit connect', label: 'run here', needsEdit: false },
+      { text: 'wb cockpit push', label: 'run here', needsEdit: false },
       { text: 'wb self-update', label: 'run here', needsEdit: false },
-      { reason: "nothing to run here: the snapshot is over Desk's limit" },
+      { reason: "nothing to run here: the snapshot is over Cockpit's limit" },
       { reason: 'nothing to run here: the daemon retries on its own' },
     ])
     expect(buildHealth(modelOf({ machines: [m('alpha')] })).deskErrors).toEqual([])
-    expect(deskFix('new_code')).toEqual({ guidance: 'has an unknown Desk problem', command: { ok: false, reason: expect.stringContaining('unknown error') } })
+    expect(deskFix('new_code')).toEqual({ guidance: 'has an unknown Cockpit problem', command: { ok: false, reason: expect.stringContaining('unknown error') } })
   })
 
   it('says each publish_error with guidance and in a few words, and a code from the future as an unknown problem', () => {

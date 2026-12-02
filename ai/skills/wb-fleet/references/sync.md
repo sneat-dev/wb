@@ -113,7 +113,7 @@ Publication revalidates with InGitDB, refuses a dirty workbench clone, writes
 the collection schema and deterministic record paths, commits only those owned
 paths, and pushes through WB's serialized retry path. Its output includes an
 immutable URL keyed by target repository, commit SHA, and report ID, for example
-`https://sneat.work/bench/app/sync-report?repo=owner%2Fworkbench&ref=<sha>&report=<id>`.
+`https://sneat.dev/workbench/app/sync-report/?repo=owner%2Fworkbench&ref=<sha>&report=<id>`.
 Keep the staging directory until this command succeeds. If publication leaves
 an unpushed commit after two remote rejections, resolve that explicitly before
 retrying; do not regenerate a different report over the same evidence.

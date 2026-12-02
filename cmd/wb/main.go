@@ -89,7 +89,7 @@ func defaultProjectsRoot() string {
 	return filepath.Join(home, "projects")
 }
 
-const rootLongHelp = `Workbench CLI — fleet-wide operations across your GitHub repositories.
+const rootLongHelp = `Sneat Workbench CLI — fleet-wide operations across your GitHub repositories.
 
 The fastest agent workflow is:
 
@@ -136,7 +136,7 @@ even when a terminal is attached.`
 func newRootCmdFor(inv *invocation) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "wb",
-		Short:         "Workbench CLI — fleet-wide operations across your GitHub repositories",
+		Short:         "Sneat Workbench CLI — fleet-wide operations across your GitHub repositories",
 		Long:          rootLongHelp,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -303,6 +303,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"fleet": true, "fleet overview": true, "fleet stats": true, "fleet status": true, "fleet merge-policy": true, "fleet default-branch": true, "remote publish": true,
 		"remote status": true, "remote machines": true, "remote enroll": true,
 		"desk connect": true, "desk disconnect": true, "desk push": true,
+		"cockpit connect": true, "cockpit disconnect": true, "cockpit push": true,
 		"remote claim": true, "remote release": true, "remote claims": true,
 		"peers invite": true, "peers join": true, "peers list": true, "peers get": true,
 		"peers block": true, "peers unblock": true, "peers disconnect": true,

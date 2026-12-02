@@ -576,7 +576,7 @@ existing sneat-go service on Cloud Run; it is a host boundary inside the shared
 deployment, not a separately deployed application service. sneat-go contains
 only the narrow route/configuration adapter and mounts the Workbench-owned
 module that implements the API. Human pages remain under
-`https://sneat.work/bench`.
+`https://sneat.dev/workbench/`.
 
 A machine may optionally publish that API through Cloudflare Tunnel. The WB
 daemon binds only to loopback or a Unix socket; `cloudflared` creates the
@@ -600,7 +600,7 @@ low-frequency reconciliation polling remains the missed-event safety net.
 
 The relay has free and paid service modes without restricting the local WB CLI.
 A public repository qualifies for free relay delivery when its root `README.md`
-contains a discoverable WB section linking to `https://sneat.work/bench`.
+contains a discoverable WB section linking to `https://sneat.dev/workbench/`.
 Private repositories and public repositories without that attribution consume
 a paid entitlement. An account may use a small configurable number of otherwise
 paid repositories for evaluation. Entitlement is resolved from the installation
@@ -619,7 +619,7 @@ cursors so a dashboard can resume without replaying the full log. Read-only
 dashboard credentials cannot enqueue or cancel work; operator actions use a
 separate scope and idempotency key. CLI reports, the MCP adapter, and the web
 dashboard consume these contracts instead of reading daemon database files.
-The dashboard surface is `https://sneat.work/bench/dashboard`, implemented in
+The dashboard surface is `https://sneat.dev/workbench/dashboard/`, implemented in
 `sneat-co/workbench-web`; it remains after the scheduler, telemetry, and event
 contracts in delivery order.
 
@@ -700,8 +700,8 @@ Sneat Go or claim that a read model exists before the host binds one.
    return immediately.
 
 Each repository has a stable page at
-`https://sneat.work/bench/repo/github.com/<org>/<repo>` and each organization at
-`https://sneat.work/bench/org/github.com/<org>`. Anonymous pages include only
+`https://sneat.dev/workbench/repo/github.com/<org>/<repo>` and each organization at
+`https://sneat.dev/workbench/org/github.com/<org>`. Anonymous pages include only
 public repositories that explicitly opt in through the root README WB section.
 Signed-in pages require GitHub App installation access before revealing a
 private repository's identity, count, status, or metrics. Public views expose
@@ -1237,7 +1237,7 @@ a worktree.
 - [ ] Link SpecScore Features and acceptance criteria to CodeGrapher symbols,
   tests, coverage, and dependent repositories, with WB validating changed
   public-contract impact during the landing journey.
-- [ ] Add the read-only dashboard at `https://sneat.work/bench/dashboard` in
+- [ ] Add the read-only dashboard at `https://sneat.dev/workbench/dashboard/` in
   `sneat-co/workbench-web` over the typed daemon API, then the thin MCP adapter
   after CLI/API receipts stabilize.
 - [ ] Add public-opt-in and private-authorized repository and organization pages
@@ -1527,7 +1527,7 @@ error.
 ### AC: github-relay-entitlement-is-explicit
 
 Given an installed public repository has a root `README.md` WB section linking
-to `https://sneat.work/bench`, its eligible webhook wakes interested daemons in
+to `https://sneat.dev/workbench/`, its eligible webhook wakes interested daemons in
 free mode. A private or unattributed repository uses an available evaluation
 allowance or paid entitlement. Without either, the signed delivery is persisted
 and acknowledged once with `not_entitled`, no daemon is woken, and the decision
@@ -1537,7 +1537,7 @@ can be audited by installation and repository identity.
 
 Given an authoritative GitHub App refresh reads a repository root `README.md`,
 when an exact `## WB` or `## Workbench` section contains a Markdown or autolink
-to `https://sneat.work/bench`, including a dashboard or repository subpath,
+to `https://sneat.dev/workbench/`, including a dashboard or repository subpath,
 then WB records public eligibility with the canonical `github.com/<org>/<repo>`
 identity, canonical GitHub root-README URL pinned to an exact 40-hex commit SHA,
 and verification time. Links outside that section, in fenced code, or with a

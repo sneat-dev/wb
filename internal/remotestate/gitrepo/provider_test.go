@@ -98,7 +98,7 @@ func TestPublishClonesWritesCommitsAndPushes(t *testing.T) {
 		}
 	}
 	readmeContents := gitIn(t, origin, "show", "main:README.md")
-	if !strings.Contains(readmeContents, "https://sneat.work/bench") {
+	if !strings.Contains(readmeContents, "https://sneat.dev/workbench/") {
 		t.Fatalf("published README lacks canonical Workbench URL: %s", readmeContents)
 	}
 	if msg := gitIn(t, origin, "log", "-1", "--format=%s", "main"); msg != "wb: publish alice/laptop @ 2026-08-23T12:00:00Z" {

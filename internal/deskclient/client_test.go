@@ -78,13 +78,13 @@ func wantCode(t *testing.T, err error, code desk.ErrorCode) {
 
 func TestNewAcceptsOnlyAddressesACredentialMaySeek(t *testing.T) {
 	t.Parallel()
-	for _, address := range []string{"http://desk.sneat.dev", "https://desk.sneat.dev/v0", "ftp://x", "https://user@desk.sneat.dev"} {
+	for _, address := range []string{"http://desk.sneat.dev", "https://cockpit.sneat.dev/v0", "ftp://x", "https://user@desk.sneat.dev"} {
 		if _, err := New(address, Options{}); !errors.Is(err, ErrInvalidURL) {
 			t.Errorf("New(%q) = %v", address, err)
 		}
 	}
-	client, err := New("https://Desk.Sneat.dev/", Options{})
-	if err != nil || client.origin != "https://desk.sneat.dev" || client.http.Timeout != DefaultTotalTimeout {
+	client, err := New("https://Cockpit.Sneat.dev/", Options{})
+	if err != nil || client.origin != "https://cockpit.sneat.dev" || client.http.Timeout != DefaultTotalTimeout {
 		t.Fatalf("client = %+v, %v", client, err)
 	}
 	custom, _ := New("http://127.0.0.1:9", Options{Total: time.Second, Connect: time.Second})
@@ -98,8 +98,8 @@ func TestNewAcceptsOnlyAddressesACredentialMaySeek(t *testing.T) {
 
 func TestConnectFlowSendsNoBearerAndSeparatesGrantErrors(t *testing.T) {
 	t.Parallel()
-	grant := `{"device_code":"dev_1","user_code":"BCDF-GHJK","verification_uri":"https://desk.sneat.dev/connect",` +
-		`"verification_uri_complete":"https://desk.sneat.dev/connect?c=BCDF-GHJK","expires_in":600,"interval":5}`
+	grant := `{"device_code":"dev_1","user_code":"BCDF-GHJK","verification_uri":"https://cockpit.sneat.dev/connect",` +
+		`"verification_uri_complete":"https://cockpit.sneat.dev/connect?c=BCDF-GHJK","expires_in":600,"interval":5}`
 	issued := `{"credential":"cred_2","machine":{"id":"` + machineID + `","name":"macbook"},"personal_space_id":"p1",` +
 		`"scopes":["desk_snapshot:publish","desk_heartbeat:write","desk_machine:read_self"]}`
 	tokenAnswers := []http.HandlerFunc{answer(400, `{"error":"authorization_pending"}`), answer(200, issued),
@@ -175,7 +175,7 @@ func TestAuthenticatedRoutesCarryThePrivateCredential(t *testing.T) {
 	}
 	gone, _ := fakeDesk(t, map[string]http.HandlerFunc{"DELETE " + desk.PathMachineSelf: answer(404, "")})
 	if err := gone.Revoke(t.Context()); err != nil {
-		t.Fatalf("revoking a machine Desk no longer has is done: %v", err)
+		t.Fatalf("revoking a machine Cockpit no longer has is done: %v", err)
 	}
 	receipt, err := client.Publish(t.Context(), snapshotRequest(`{"schema_version":1}`))
 	if err != nil || receipt.Hash != hash || !strings.Contains(string(published), `"envelope":{"schema_version":1}`) {

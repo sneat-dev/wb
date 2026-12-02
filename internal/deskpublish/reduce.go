@@ -98,7 +98,7 @@ type fullEnvelope struct {
 // which the export itself leaves out
 // (desk-connect#req:detail-level-applied-on-the-machine). At `repositories`
 // key is required: it keys the envelope. At `full` a usable key also builds a
-// `repositories` reduction of the same document so Desk can serve shares
+// `repositories` reduction of the same document so Cockpit can serve shares
 // below `full` without reducing snapshots itself; without a usable key the `full`
 // snapshot is sent alone, without that copy or a task key id.
 func Reduce(envelope fleet.Envelope, throughput *fleet.Throughput, level desk.Level, key TaskKey) (Snapshot, error) {

@@ -11,7 +11,7 @@ import (
 const snapshotHashDomain = "wb-desk-snapshot/v1"
 
 // SnapshotHash is a snapshot request's `hash`, the one definition the daemon
-// and Desk share (desk-connect#req:publish-on-change). A request that sends
+// and Cockpit share (desk-connect#req:publish-on-change). A request that sends
 // one envelope hashes it alone: SHA-256 of envelope. A `full` request that
 // also carries repositoriesEnvelope hashes the domain string, then the
 // envelope, the repositories envelope and the task key id, each preceded by

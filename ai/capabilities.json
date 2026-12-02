@@ -2568,6 +2568,153 @@
       "notes": "Cockpit is opened with a single-use login code the daemon mints for the owner; machine callers receive a code-free URL receipt."
     },
     {
+      "id": "wb.cockpit.connect",
+      "feature_refs": [
+        "spec/features/desk-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb cockpit connect",
+              "flags": [
+                "--desk",
+                "--detail",
+                "--format",
+                "--json",
+                "--machine",
+                "--no-browser",
+                "--no-restart",
+                "--space",
+                "--task-key-stdin"
+              ],
+              "modes": [
+                "Opens a browser-approved device grant, verifies the issued credential before installing it privately, writes only the desk fields of wb.yaml, and restarts a running daemon; with --detail alone on a connected machine, changes the detail level in place."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb cockpit connect --help",
+              "contains": [
+                "--detail",
+                "--space",
+                "--task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/desk.md",
+              "marker": "# Connect this machine to Sneat Cockpit",
+              "examples": [
+                "wb cockpit connect",
+                "wb cockpit connect --detail full",
+                "wb cockpit connect --task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/deskrun/deskrun_test.go",
+              "name": "TestConnectApprovesInstallsAndRestarts",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmddesk/command_test.go",
+              "name": "TestConnectPassesFlagsAndRendersTheResult",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The device code and the credential never appear in argv, output, configuration or telemetry."
+    },
+    {
+      "id": "wb.cockpit.disconnect",
+      "feature_refs": [
+        "spec/features/desk-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb cockpit disconnect",
+              "flags": [
+                "--format",
+                "--json",
+                "--no-restart"
+              ],
+              "modes": [
+                "Revokes the credential at Desk, removes it and the desk fields connect wrote, and restarts a running daemon; exits 1 with revoked false when Desk cannot be reached."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb cockpit disconnect --help",
+              "contains": [
+                "--no-restart",
+                "revoked"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/desk.md",
+              "marker": "# Connect this machine to Sneat Cockpit",
+              "examples": [
+                "wb cockpit disconnect"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/deskrun/deskrun_test.go",
+              "name": "TestDisconnectRevokesThenRemovesLocally",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmddesk/command_test.go",
+              "name": "TestDisconnectExitsOneWhenDeskCouldNotRevoke",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The local credential is removed even when Desk is unreachable."
+    },
+    {
       "id": "wb.cockpit.export",
       "feature_refs": [
         "spec/features/cockpit-views/README.md"
@@ -2644,6 +2791,205 @@
         }
       },
       "notes": "Read-only export of this machine's Cockpit metadata for another machine's daemon to read over SSH; it reads the daemon record and makes anonymous loopback reads and never starts a daemon."
+    },
+    {
+      "id": "wb.cockpit.push",
+      "feature_refs": [
+        "spec/features/desk-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb cockpit push",
+              "flags": [
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Reads this machine's state from the running daemon, reduces it to the machine's detail level as the daemon's publisher does, publishes it to Desk and sends a heartbeat; exits 1 when not connected, the daemon is not running, or Desk refuses."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb cockpit push --help",
+              "contains": [
+                "running WB daemon",
+                "Exits 1"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/desk.md",
+              "marker": "# Connect this machine to Sneat Cockpit",
+              "examples": [
+                "wb cockpit push"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/deskrun/deskrun_test.go",
+              "name": "TestPushPublishesTheDaemonsStateReducedLikeTheDaemon",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmddesk/command_test.go",
+              "name": "TestPushPublishesThroughTheOperationAndRendersIt",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The daemon publishes after every change on its own; push only saves the wait."
+    },
+    {
+      "id": "wb.cockpit.status",
+      "feature_refs": [
+        "spec/features/desk-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb cockpit status",
+              "flags": [
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Reports the desk configuration and Desk's record of this machine (spaces, shares, last snapshot and heartbeat); exits 1 when not connected or Desk reports an error."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb cockpit status --help",
+              "contains": [
+                "Exits 1"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/desk.md",
+              "marker": "# Connect this machine to Sneat Cockpit",
+              "examples": [
+                "wb cockpit status"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/deskrun/deskrun_test.go",
+              "name": "TestStatusReportsConnectionAndDeskErrors",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmddesk/command_test.go",
+              "name": "TestStatusExitsOneOnFindings",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Works without a running daemon: it reads wb.yaml and asks Desk directly."
+    },
+    {
+      "id": "wb.cockpit.task-key.export",
+      "feature_refs": [
+        "spec/features/desk-connect/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb cockpit task-key export",
+              "flags": [],
+              "modes": [
+                "Writes this machine's Desk task key to stdout for the person's next machine, refusing a terminal stdout."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb cockpit task-key export --help",
+              "contains": [
+                "--task-key-stdin"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-fleet/references/desk.md",
+              "marker": "# Connect this machine to Sneat Cockpit",
+              "examples": [
+                "wb cockpit task-key export"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/deskrun/deskrun_test.go",
+              "name": "TestTaskKeyExportOnlyToAPipe",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmddesk/command_test.go",
+              "name": "TestTaskKeyExportTellsTheOperationWhetherStdoutIsATerminal",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The task key never goes to Desk; only its fingerprint does."
     },
     {
       "id": "wb.commands",
@@ -6058,11 +6404,11 @@
           "skills": [
             {
               "path": "ai/skills/wb-fleet/references/desk.md",
-              "marker": "# Connect this machine to Sneat Dev Desk",
+              "marker": "# Connect this machine to Sneat Cockpit",
               "examples": [
-                "wb desk connect",
-                "wb desk connect --detail full",
-                "wb desk connect --task-key-stdin"
+                "wb cockpit connect",
+                "wb cockpit connect --detail full",
+                "wb cockpit connect --task-key-stdin"
               ]
             }
           ],
@@ -6129,9 +6475,9 @@
           "skills": [
             {
               "path": "ai/skills/wb-fleet/references/desk.md",
-              "marker": "# Connect this machine to Sneat Dev Desk",
+              "marker": "# Connect this machine to Sneat Cockpit",
               "examples": [
-                "wb desk disconnect"
+                "wb cockpit disconnect"
               ]
             }
           ],
@@ -6197,9 +6543,9 @@
           "skills": [
             {
               "path": "ai/skills/wb-fleet/references/desk.md",
-              "marker": "# Connect this machine to Sneat Dev Desk",
+              "marker": "# Connect this machine to Sneat Cockpit",
               "examples": [
-                "wb desk push"
+                "wb cockpit push"
               ]
             }
           ],
@@ -6264,9 +6610,9 @@
           "skills": [
             {
               "path": "ai/skills/wb-fleet/references/desk.md",
-              "marker": "# Connect this machine to Sneat Dev Desk",
+              "marker": "# Connect this machine to Sneat Cockpit",
               "examples": [
-                "wb desk status"
+                "wb cockpit status"
               ]
             }
           ],
@@ -6328,9 +6674,9 @@
           "skills": [
             {
               "path": "ai/skills/wb-fleet/references/desk.md",
-              "marker": "# Connect this machine to Sneat Dev Desk",
+              "marker": "# Connect this machine to Sneat Cockpit",
               "examples": [
-                "wb desk task-key export"
+                "wb cockpit task-key export"
               ]
             }
           ],

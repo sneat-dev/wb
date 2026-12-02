@@ -1,7 +1,7 @@
 # Workbench GitHub App control-plane contract
 
 `github.com/sneat-dev/wb/api/githubapp` owns the typed HTTP contract for the
-Workbench dashboard at `https://sneat.work/bench`. The service is mounted by
+Workbench activity dashboard at `https://sneat.dev/workbench/dashboard/`. The service is mounted by
 the existing Sneat Go Cloud Run executable at `https://wb-github-app.sneat.dev`.
 It is not a separate service.
 

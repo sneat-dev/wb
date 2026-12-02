@@ -11,6 +11,8 @@ func TestVerifyPublicEligibilityAcceptsOnlyExplicitRootREADMESections(t *testing
 	verifiedAt := time.Date(2026, time.September, 6, 3, 30, 0, 0, time.FixedZone("IST", 3600))
 	for name, markdown := range map[string]string{
 		"wb section markdown link":              "# Widget\n\n## WB\n\n[Workbench dashboard](https://sneat.work/bench)\n",
+		"canonical activity link":               "## Workbench\n\n[Activity](https://sneat.dev/workbench/dashboard/)\n",
+		"previous apex link":                    "## WB\n\n[Activity](https://sneat.dev/wb/dashboard)\n",
 		"workbench section dashboard link":      "## Workbench\n\n[Dashboard](https://sneat.work/bench/dashboard)\n",
 		"workbench section repository autolink": "## Workbench\n\n<https://sneat.work/bench/repo/github.com/acme/widgets>\n",
 		"nested content stays in section":       "## WB\n\n### Operations\n\n[Open](https://sneat.work/bench/repo/github.com/acme/widgets)\n",

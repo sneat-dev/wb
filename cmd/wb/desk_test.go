@@ -41,3 +41,16 @@ func TestDeskNamesTheMachineAsTheFleetDocumentDoes(t *testing.T) {
 		t.Fatalf("wb desk = %v", command.Commands())
 	}
 }
+
+func TestCockpitAndHistoricalDeskConnectionCommandsResolve(t *testing.T) {
+	t.Parallel()
+	root := newRootCmd()
+	for _, name := range []string{"cockpit", "desk"} {
+		for _, path := range [][]string{{"connect"}, {"disconnect"}, {"status"}, {"push"}, {"task-key", "export"}} {
+			cmd, rest, err := root.Find(append([]string{name}, path...))
+			if err != nil || len(rest) != 0 || cmd.Name() != path[len(path)-1] || !cmd.Runnable() {
+				t.Fatalf("%s %v: command %v, remaining %v, error %v", name, path, cmd, rest, err)
+			}
+		}
+	}
+}

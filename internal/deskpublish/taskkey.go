@@ -1,5 +1,5 @@
 // Package deskpublish turns this machine's Cockpit export into the snapshot
-// it publishes to Sneat Dev Desk (spec/features/desk-connect), applying the
+// it publishes to Sneat Cockpit (spec/features/desk-connect), applying the
 // machine's detail level before anything leaves the machine.
 package deskpublish
 
@@ -26,12 +26,12 @@ const TaskKeyFile = "desk-task-key"
 
 // TaskKey is the per-person secret under which task names and the entry ids
 // derived from them are hashed at `repositories` detail
-// (desk-connect#req:task-keys-correlate-without-names). Desk never holds it.
+// (desk-connect#req:task-keys-correlate-without-names). Cockpit never holds it.
 type TaskKey struct{ secret []byte }
 
 // ErrTaskKeyMismatch is returned when a different task key is already
 // installed: a person's machines must agree on one, so it is never replaced.
-var ErrTaskKeyMismatch = errors.New("this machine already has a different Desk task key")
+var ErrTaskKeyMismatch = errors.New("this machine already has a different Cockpit task key")
 
 // ErrInvalidTaskKey is returned for a key that is not TaskKeyBytes of
 // base64url text.
@@ -58,8 +58,8 @@ func NewTaskKey(random io.Reader) (TaskKey, error) {
 // Text is the key's storage and transfer form.
 func (key TaskKey) Text() string { return base64.RawURLEncoding.EncodeToString(key.secret) }
 
-// ID is the public fingerprint Desk may hold: the first 8 bytes of the key's
-// SHA-256, hex. It lets Desk say that two machines use different keys.
+// ID is the public fingerprint Cockpit may hold: the first 8 bytes of the key's
+// SHA-256, hex. It lets Cockpit say that two machines use different keys.
 func (key TaskKey) ID() string {
 	sum := sha256.Sum256(key.secret)
 	return hex.EncodeToString(sum[:8])
@@ -83,7 +83,7 @@ func (key TaskKey) Of(task string) string {
 }
 
 // entry re-keys an entry id whose unkeyed hash covers a task or branch name,
-// keeping its kind prefix, so Desk cannot confirm a guessed name by hashing it.
+// keeping its kind prefix, so Cockpit cannot confirm a guessed name by hashing it.
 func (key TaskKey) entry(kind, id string) string {
 	return kind + "-k" + hex.EncodeToString(key.mac("entry", id)[:10])
 }

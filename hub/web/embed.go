@@ -35,7 +35,7 @@ const MountPath = "/workbench/"
 // in its JS chunks. A self-hosted hub serves that same API at /v0/workbench/
 // on the very listener that serves this page, and authorizes it with a fixed
 // local viewer, so the browser must call it same-origin and no configuration
-// is needed. The hosted deployment at sneat.work is unaffected because it
+// is needed. The hosted deployment at sneat.dev is unaffected because it
 // does not use this handler.
 const hostedDashboardOrigin = "https://wb-github-app.sneat.dev"
 
@@ -44,7 +44,7 @@ const hostedDashboardOrigin = "https://wb-github-app.sneat.dev"
 // rewrite happens at serve time rather than only in the Astro source because
 // the origin is baked into both the pages and their JS chunks. It replaces
 // only that exact literal, so other hosts the build names — such as the
-// canonical sneat.work URL — are untouched. The origin is never derived from
+// canonical sneat.dev URL — are untouched. The origin is never derived from
 // the request Host header: the local API is same-origin by construction.
 func rewriteHostedOrigin(name string, content []byte) []byte {
 	switch contentType(name) {

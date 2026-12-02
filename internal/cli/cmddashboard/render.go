@@ -9,7 +9,7 @@ import (
 	"github.com/sneat-dev/wb/internal/cockpit"
 )
 
-const hostedDashboardURL = "https://sneat.work/bench/dashboard/"
+const hostedDashboardURL = "https://sneat.dev/workbench/dashboard/"
 
 // dashboardLocalDeprecation is what `wb dashboard --local` says on stderr: the
 // operations pages this flag once opened are retired, and Cockpit replaces

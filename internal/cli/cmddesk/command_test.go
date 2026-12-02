@@ -59,7 +59,7 @@ func TestConnectPassesFlagsAndRendersTheResult(t *testing.T) {
 		Connect: func(_ context.Context, request deskrun.ConnectRequest) (deskrun.ConnectResult, error) {
 			got = request
 			_, _ = io.WriteString(request.Notice, "open the address\n")
-			return deskrun.ConnectResult{Machine: "macbook", DeskURL: "https://desk.sneat.dev", PersonalSpaceID: "p1",
+			return deskrun.ConnectResult{Machine: "macbook", DeskURL: "https://cockpit.sneat.dev", PersonalSpaceID: "p1",
 				Shares: []desk.Share{{SpaceID: "team1", Level: desk.ShareFull, State: desk.SharePending}}, Detail: desk.LevelFull,
 				CredentialFile: "/c/desk.token", TaskKeyID: "abcd", TaskKeyCreated: true, ConfigPath: "/c/wb.yaml", DaemonRestarted: true}, nil
 		}}
@@ -93,7 +93,7 @@ func TestConnectRendersADetailChangeAndPassesErrors(t *testing.T) {
 	detailOnly := Operations{Connect: func(context.Context, deskrun.ConnectRequest) (deskrun.ConnectResult, error) {
 		return deskrun.ConnectResult{DetailOnly: true, Detail: desk.LevelFull, ConfigPath: "/c/wb.yaml"}, nil
 	}}
-	if stdout, _, err := run(t, detailOnly, "connect", "--detail", "full"); err != nil || !strings.Contains(stdout, "Desk detail is now full") || !strings.Contains(stdout, "run wb daemon restart") {
+	if stdout, _, err := run(t, detailOnly, "connect", "--detail", "full"); err != nil || !strings.Contains(stdout, "Cockpit detail is now full") || !strings.Contains(stdout, "run wb daemon restart") {
 		t.Fatalf("detail change = %q, %v", stdout, err)
 	}
 	failing := Operations{Connect: func(context.Context, deskrun.ConnectRequest) (deskrun.ConnectResult, error) {
@@ -116,11 +116,11 @@ func TestStatusExitsOneOnFindings(t *testing.T) {
 		code   int
 		want   []string
 	}{
-		{"not connected", deskrun.StatusResult{Fix: "wb desk connect"}, 1, []string{"Not connected", "wb desk connect"}},
-		{"healthy", deskrun.StatusResult{Connected: true, DeskURL: "https://desk.sneat.dev", Machine: "macbook", MachineID: "m1", Detail: desk.LevelRepositories,
+		{"not connected", deskrun.StatusResult{Fix: "wb cockpit connect"}, 1, []string{"Not connected", "wb cockpit connect"}},
+		{"healthy", deskrun.StatusResult{Connected: true, DeskURL: "https://cockpit.sneat.dev", Machine: "macbook", MachineID: "m1", Detail: desk.LevelRepositories,
 			PersonalSpaceID: "p1", Shares: []desk.Share{{SpaceID: "team1", Level: desk.ShareSummary, State: desk.ShareActive}},
 			LastSnapshotAt: &at}, 0, []string{"machine     macbook (m1)", "team1 (summary, active)", "published   1m30s ago", "heartbeat   never"}},
-		{"revoked", deskrun.StatusResult{Connected: true, MachineID: "m1", DeskError: desk.ErrorRevoked, Fix: "wb desk connect"}, 1, []string{"machine     m1", "desk_error  revoked", "fix         wb desk connect"}},
+		{"revoked", deskrun.StatusResult{Connected: true, MachineID: "m1", DeskError: desk.ErrorRevoked, Fix: "wb cockpit connect"}, 1, []string{"machine     m1", "desk_error  revoked", "fix         wb cockpit connect"}},
 		{"unreachable", deskrun.StatusResult{Connected: true, DeskError: desk.ErrorUnreachable}, 1, []string{"desk_error  unreachable"}},
 		{"paused", deskrun.StatusResult{Connected: true, Machine: "macbook", Paused: true}, 0, []string{"machine     macbook\n", "publishing  paused"}},
 		{"local problem", deskrun.StatusResult{Connected: true, Problem: "the credential file is bad", Fix: "chmod 600 x"}, 1, []string{"problem     the credential file is bad", "fix         chmod 600 x"}},
@@ -162,7 +162,7 @@ func TestDisconnectExitsOneWhenDeskCouldNotRevoke(t *testing.T) {
 			return deskrun.DisconnectResult{Revoked: revoked, CredentialFile: "/c/desk.token", ConfigPath: "/c/wb.yaml"}, nil
 		}}
 		stdout, _, err := run(t, operations, "disconnect", "--no-restart")
-		if (code(err) == 1) == revoked || !noRestart || !strings.Contains(stdout, "Disconnected from Desk") {
+		if (code(err) == 1) == revoked || !noRestart || !strings.Contains(stdout, "Disconnected from Cockpit") {
 			t.Fatalf("revoked=%t: %q, %v", revoked, stdout, err)
 		}
 	}
@@ -221,7 +221,7 @@ func TestPushPublishesThroughTheOperationAndRendersIt(t *testing.T) {
 	var root string
 	operations := Operations{Push: func(_ context.Context, projectsRoot string) (deskrun.PushResult, error) {
 		root = projectsRoot
-		return deskrun.PushResult{DeskURL: "https://desk.sneat.dev", Detail: desk.LevelRepositories, Hash: "sha256:ab", Heartbeat: false}, nil
+		return deskrun.PushResult{DeskURL: "https://cockpit.sneat.dev", Detail: desk.LevelRepositories, Hash: "sha256:ab", Heartbeat: false}, nil
 	}}
 	stdout, _, err := run(t, operations, "push")
 	if err != nil || root != "/projects" || !strings.Contains(stdout, "sha256:ab") || !strings.Contains(stdout, "the daemon will retry") {

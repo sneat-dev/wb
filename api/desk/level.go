@@ -11,7 +11,7 @@ import (
 
 // withheldAtRepositories is the one definition of what the `repositories`
 // detail level withholds from an envelope: the daemon's reduction is tested
-// against it and Desk refuses a snapshot that carries any of it
+// against it and Cockpit refuses a snapshot that carries any of it
 // (desk-connect#req:detail-level-applied-on-the-machine). A path is dotted,
 // and `[]` marks each element of an array.
 var withheldAtRepositories = []string{

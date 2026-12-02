@@ -91,7 +91,7 @@ func TestSyncReportPublishReturnsImmutableViewerURL(t *testing.T) {
 	if got.ReportID != "sync-20260908T145950Z" || got.Repository != "alice/workbench" {
 		t.Fatalf("output = %+v", got)
 	}
-	wantURL := "https://sneat.work/bench/app/sync-report?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&repo=alice%2Fworkbench&report=sync-20260908T145950Z"
+	wantURL := "https://sneat.dev/workbench/app/sync-report/?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&repo=alice%2Fworkbench&report=sync-20260908T145950Z"
 	if got.URL != wantURL {
 		t.Fatalf("URL = %q, want %q", got.URL, wantURL)
 	}

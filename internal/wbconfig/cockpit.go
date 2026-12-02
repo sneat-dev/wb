@@ -11,12 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sneat-dev/wb/api/desk"
 	"gopkg.in/yaml.v3"
 )
 
 // DefaultCockpitHostedURL is the one place the hosted Cockpit address is
 // spelled; every consumer reads it through CockpitConfig.
-const DefaultCockpitHostedURL = "https://sneat.dev/wb/cockpit/"
+const DefaultCockpitHostedURL = desk.DefaultURL + "/"
 
 // DefaultCockpitCodeBrowserURL is the code browser Cockpit links to unless
 // cockpit.code_browser_url says otherwise.
@@ -26,6 +27,8 @@ const DefaultCockpitCodeBrowserURL = "https://codegrapher.dev/"
 type CockpitConfig struct {
 	// HostedURL is the hosted Cockpit origin and path.
 	HostedURL string
+	// DisableHostedMetadata keeps the default cloud app outside the loopback trust boundary.
+	DisableHostedMetadata bool
 	// CodeBrowserURL is where Cockpit's code links point.
 	CodeBrowserURL string
 	// AnonymousMetadata allows a loopback request with no session to read
@@ -95,11 +98,12 @@ type cockpitSection struct {
 // DefaultCockpitConfig is the section's value when wb.yaml sets nothing.
 func DefaultCockpitConfig() CockpitConfig {
 	return CockpitConfig{
-		HostedURL:         DefaultCockpitHostedURL,
-		CodeBrowserURL:    DefaultCockpitCodeBrowserURL,
-		AnonymousMetadata: true,
-		RemoteHTTP:        true,
-		RemoteSSH:         true,
+		HostedURL:             DefaultCockpitHostedURL,
+		DisableHostedMetadata: true,
+		CodeBrowserURL:        DefaultCockpitCodeBrowserURL,
+		AnonymousMetadata:     true,
+		RemoteHTTP:            true,
+		RemoteSSH:             true,
 	}
 }
 
@@ -141,6 +145,7 @@ func parseCockpit(raw []byte) (CockpitConfig, error) {
 		return CockpitConfig{}, fmt.Errorf("parse cockpit section: %w", err)
 	}
 	if section.HostedURL != nil {
+		config.DisableHostedMetadata = false
 		config.HostedURL = strings.TrimSpace(*section.HostedURL)
 	}
 	if section.CodeBrowserURL != nil {
