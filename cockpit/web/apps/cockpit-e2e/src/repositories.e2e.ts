@@ -107,7 +107,7 @@ test('filter, chip, select, panel with lazily read branches, detail page, back',
   await expect(panel.getByText('Copy template')).toBeVisible()
 
   // The detail page is the same content.
-  await page.getByRole('link', { name: 'Open sneat-co/sneat-go', exact: true }).click()
+  await panel.getByRole('link', { name: 'Open repository details', exact: true }).click()
   await expect(page).toHaveURL(/\/cockpit\/repositories\/github\.com\/sneat-co\/sneat-go$/)
   const content = page.locator('app-repository-panel')
   await expect(content.getByRole('heading', { level: 2 })).toHaveText('sneat-co/sneat-go')

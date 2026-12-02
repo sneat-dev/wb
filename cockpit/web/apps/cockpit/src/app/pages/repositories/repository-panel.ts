@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, viewChildren } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
-import { ActivatedRoute } from '@angular/router'
-import { FleetStore, MergedRepository, Worktree, agentDetailLink, agentTitle } from '@sneat/dev-desk-fleet-data'
+import { ActivatedRoute, RouterLink } from '@angular/router'
+import { FleetStore, MergedRepository, Worktree, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink } from '@sneat/dev-desk-fleet-data'
 import { LinkResult, codeBrowserLink, repositoryAgentsLink, repositoryPullRequestsLink, repositoryWorktreesLink } from '@sneat/dev-desk-fleet-data/list'
 import { RepositoryPanel, buildRepositoryPanel } from '@sneat/dev-desk-fleet-data/panel'
 import { PanelContent, PanelFact, PanelRelated } from '@sneat/dev-desk-ui/panel'
@@ -26,7 +26,7 @@ function countFact(label: string, value: number | undefined, link: LinkResult): 
  */
 @Component({
   selector: 'app-repository-panel',
-  imports: [PanelContent, RepositoryMachineSection, ReadmeSection],
+  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection],
   templateUrl: './repository-panel.html',
   styleUrl: './repository-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -49,6 +49,11 @@ export class RepositoryPanelView {
     const byCheckout = new Map<string, Worktree[]>()
     for (const worktree of (this.view() as RepositoryPanel).related.worktrees) byCheckout.set(worktree.repository, [...(byCheckout.get(worktree.repository) ?? []), worktree])
     return byCheckout
+  })
+
+  protected readonly fullPage = computed(() => {
+    const { host, slug, id } = (this.view() as RepositoryPanel).summary
+    return linkTarget(repositoryDetailLink(host, slug, id))
   })
 
   protected readonly machines = computed(() => this.store.model().machines)
@@ -82,7 +87,7 @@ export class RepositoryPanelView {
       ...(code === null ? [] : [{ text: 'Browse code', href: code }]),
     ]
     const groups: PanelRelated[] = [
-      { title: 'Pull requests', items: related.pullRequests.map((pr) => ({ text: `#${pr.number}${pr.state ? ` ${pr.state}` : ''}`, href: pr.url })) },
+      { title: 'Pull requests', items: related.pullRequests.map((pr) => ({ text: `#${pr.number}${pr.title ? ` ${pr.title}` : ''}${pr.state ? ` · ${pr.state}` : ''}`, href: pr.url })) },
       { title: 'Agents', items: related.agents.map((agent) => ({ text: agentTitle(agent), link: agentDetailLink(agent.id) })) },
     ]
     return links.length > 0 ? [{ title: 'Links', items: links }, ...groups] : groups

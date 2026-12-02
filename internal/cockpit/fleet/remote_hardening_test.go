@@ -1070,6 +1070,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 	t.Parallel()
 	now := newClock().Now()
 	notCarried := map[string]string{
+		".pull_request.Title":   "local Cockpit metadata, omitted from fleet exports",
 		".machine.Transport":    "set at publication, from the transport that produced the entries",
 		".machine.RemoteError":  "set at publication, from the last failure",
 		".machine.PublishError": "the diagnostic of this machine's own periodic publish: local only, never read from another machine's document",
@@ -1128,8 +1129,8 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 		}
 	}
 	// The list is pinned: a field added to it is a reviewed change of this number.
-	if len(notCarried) != 4 {
-		t.Errorf("%d fields are listed as not carried by mapLive, want 4", len(notCarried))
+	if len(notCarried) != 5 {
+		t.Errorf("%d fields are listed as not carried by mapLive, want 5", len(notCarried))
 	}
 	if document.Throughput == nil {
 		t.Fatal("the filled document has no throughput: the check below would be vacuous")
@@ -1139,6 +1140,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 	// (relink, locallyLinked): every field of a live machine's entries arrives
 	// unless it is listed here with its reason.
 	notPublished := map[string]string{
+		".pull_request.Title":   "local Cockpit metadata, omitted from fleet exports",
 		".machine.RemoteError":  "empty: the last export succeeded",
 		".machine.PublishError": "local only: the diagnostic of this machine's own publish, never carried for another machine",
 		".machine.DeskError":    "local only: the diagnostic of this machine's own Desk publish, never carried for another machine",
@@ -1197,8 +1199,8 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 			t.Errorf("%s is listed as not published and is published", path)
 		}
 	}
-	if len(notPublished) != 3 {
-		t.Errorf("%d fields are listed as not published, want 3", len(notPublished))
+	if len(notPublished) != 4 {
+		t.Errorf("%d fields are listed as not published, want 4", len(notPublished))
 	}
 
 	// The document's own fields: the collections are mapped, and each other field

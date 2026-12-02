@@ -1005,6 +1005,10 @@ row 7 of REQ:task-state is not used, which the contract task reports.
 
 #### REQ: pull-request-fields
 
+The observing machine's Cockpit displays the pull request title as plain text in the repository's
+pull request list when available. It uses the same GitHub read as the other fields, removes control
+and bidirectional characters, and caps the title at 256 characters. Fleet exports omit titles.
+
 A pull request entry carries, in addition to `number`, `repository`, `worktree`, `branch` and
 `url`, the fields of REQ:field-tables: `state`, `mergeable` (a closed enum, otherwise omitted),
 `checks_total`, `checks_passed`, `checks_failed` (failed and cancelled), `checks_skipped` (counted
