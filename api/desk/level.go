@@ -22,6 +22,7 @@ var withheldAtRepositories = []string{
 	"fleet.pull_requests[].worktree",
 	"fleet.pull_requests[].branch",
 	"fleet.pull_requests[].failed_check",
+	"fleet.pull_requests[].title",
 	"fleet.agents[].task",
 	"fleet.agents[].worktrees",
 	"fleet.throughput.slowest[].task",

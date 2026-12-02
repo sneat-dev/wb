@@ -50,28 +50,7 @@ func (service LocalService) Local(ctx context.Context, request LocalRequest) (Lo
 	deps := service.deps
 	root, listen, mint := request.Root, request.Listen, request.Mint
 	controller := daemonruntime.NewController(deps, root)
-	// `wb cockpit` opens the daemon this machine has; it never moves one. A live
-	// daemon recorded on another address is reused when --listen was not given
-	// (listen is empty) and is a refusal when it was, because Start would
-	// otherwise replace it (rewriting the launchd job on macOS, or overwriting
-	// its record and spawning a second process elsewhere).
-	recorded, found, err := controller.LoadState()
-	if err != nil {
-		return LocalSession{}, fmt.Errorf("read the local daemon record: %w", err)
-	}
-	switch {
-	case found && recorded.Status != daemon.StatusStopped && recorded.PID > 0 && deps.Alive(recorded.PID):
-		if listen == "" {
-			listen = recorded.Listen
-		} else if listen != recorded.Listen {
-			return LocalSession{}, fmt.Errorf(
-				"a local daemon is already running on %s, not the requested %s; use `wb cockpit --listen %s`, or stop it first with `wb daemon stop`",
-				recorded.Listen, listen, recorded.Listen)
-		}
-	case listen == "":
-		listen = daemonruntime.DefaultListen
-	}
-	result, err := controller.Start(ctx, listen)
+	result, err := controller.StartForClient(ctx, listen)
 	if err != nil {
 		return LocalSession{}, fmt.Errorf("start local daemon: %w", err)
 	}

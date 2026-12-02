@@ -86,6 +86,9 @@ func TestCallerSessionLeavesCodexWithoutNativeIDUnattributed(t *testing.T) {
 	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("CODEX_SESSION_ID", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	if caller := CurrentCaller(root); caller != (agents.CallerSession{}) {
+		t.Fatalf("unregistered worker inherited a caller: %+v", caller)
+	}
 	_, err := session.Register(filepath.Join(root, ".wb", session.DirName), session.Record{
 		PID: os.Getpid(), WBSessionID: "wbs-shared", Runtime: "codex", TmuxName: "some-other-chat",
 	})

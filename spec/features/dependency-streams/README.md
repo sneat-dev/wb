@@ -839,6 +839,17 @@ or branch identity, and identity changes during inspection MUST refuse.
 Landing cleanup MUST discover its source tasks through the same scoped query
 and retain the ordinary claim- and receipt-validated cleanup transaction.
 
+For an already merged same-repository PR, `pr land --source-worktree` MAY
+explicitly bind one exact registered producer whose local custody namespace
+predates its current GitHub name. It MUST verify the configured and effective
+fetch/push destinations, numeric repository ID, exact merged PR head/base/merge,
+and a single clean producer in that canonical's Git registry. Local claims,
+paths and canonical identity MUST remain unchanged; the remote route grants no
+independent cleanup authority. Ordinary target containment, open HEAD/base PR,
+lease, in-use, descriptor, seal and recovery guards still apply. An unbound
+retry MUST NOT infer a transfer from origin or silently reuse that remote route.
+This exception does not change pre-PR publication or standalone retire routing.
+
 A missing work-log claim on a detached checkout MUST NOT block an unrelated
 PR only when its physical repository and directory identity, actual Git HEAD,
 and canonical worktree registration agree, its tracked and untracked status

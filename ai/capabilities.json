@@ -10375,6 +10375,7 @@
                 "--requeue",
                 "--review-comment",
                 "--review-comment-file",
+                "--source-worktree",
                 "--subject",
                 "--take-over-lane",
                 "--timeout",

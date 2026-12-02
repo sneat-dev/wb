@@ -1,3 +1,4 @@
+import { ReviewResolve } from '../../review-resolve/review-resolve'
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
 import { Agent, FleetStore, TaskView, isRunning, taskDetailLink } from '@sneat/dev-desk-fleet-data'
 import { taskWorktreesLink } from '@sneat/dev-desk-fleet-data/list'
@@ -12,7 +13,7 @@ export const NAMES_SHOWN = 2
 /** Every task of the fleet, one row each (REQ:tasks-list): the primary object of the Cockpit. */
 @Component({
   selector: 'app-tasks-page',
-  imports: [ListView, ListCell, ListPanelTemplate, IdentityCell, StateBadge, TaskPrCell, MachineCell, CountLink, AgeText, TaskPanelView],
+  imports: [ReviewResolve, ListView, ListCell, ListPanelTemplate, IdentityCell, StateBadge, TaskPrCell, MachineCell, CountLink, AgeText, TaskPanelView],
   templateUrl: './tasks-page.html',
   styleUrl: './tasks-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

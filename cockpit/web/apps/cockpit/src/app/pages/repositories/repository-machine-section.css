@@ -19,6 +19,12 @@ summary {
   cursor: pointer;
 }
 
+summary:hover > *,
+.more:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .machine[open] > summary {
   border-bottom: 1px solid var(--border);
 }

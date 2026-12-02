@@ -75,3 +75,22 @@ func TestCockpitRootHostedUsesActualConfigurationDefaults(t *testing.T) {
 		t.Fatalf("stdout=%q err=%v", stdout.String(), err)
 	}
 }
+
+func TestCockpitApplyActionRequiresExecutableAndSignedInput(t *testing.T) {
+	t.Parallel()
+	unavailable := errors.New("cannot locate this executable")
+	command := newCockpitApplyActionCmd(func() (string, error) { return "", unavailable })
+	command.SilenceUsage, command.SilenceErrors = true, true
+	command.SetArgs([]string{"--", "-leading-dash-public-key", "receipt"})
+	if err := command.Execute(); !errors.Is(err, unavailable) {
+		t.Fatalf("missing executable error = %v", err)
+	}
+	root := newCockpitCmd(testInvocation(t, t.TempDir()))
+	root.SilenceUsage, root.SilenceErrors = true, true
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"apply-action", "invalid-key", "invalid-action"})
+	if err := root.Execute(); err == nil || !strings.Contains(out.String(), `"state":"failed"`) {
+		t.Fatalf("invalid action outcome = %q, %v", out.String(), err)
+	}
+}

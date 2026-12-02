@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/cockpitapproval"
 	"github.com/sneat-dev/wb/internal/discover"
 	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/repofilter"
@@ -570,10 +571,10 @@ func summarizeClean(outcome *CleanOutcome) {
 	outcome.Totals["unmanaged"] = len(outcome.Unmanaged)
 }
 
-// IsQualifiedRetirementBranch reports whether name is a valid Git branch
-// that contains a slash and therefore cannot be a WB task name.
+// IsQualifiedRetirementBranch reports whether a valid Git ref is unambiguously
+// a branch by its spelling or by an explicit Cockpit branch deletion approval.
 func IsQualifiedRetirementBranch(ctx context.Context, name string) bool {
-	return strings.Contains(name, "/") && validBranch(ctx, name)
+	return (strings.Contains(name, "/") || cockpitapproval.SelectsBareBranch(name)) && validBranch(ctx, name)
 }
 
 // ResolveRetireName maps a name that is not a WB task to the task whose

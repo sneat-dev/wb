@@ -304,3 +304,10 @@ and no active claim or lock. Replacements/grafts cannot supply proof; malformed
 exact-path active claims refuse before task filtering. Apply privately preserves and quarantines exactly
 that Git registration; it never deletes checkout files, refs or Work Logs.
 Unknown metadata or unavailable proof refuses repair; other registrations remain.
+
+`pr land --source-worktree <absolute-path>` reconciles one exact registered producer
+only when the explicitly addressed same-repository PR is already merged. It
+verifies current GitHub fetch/push origin, numeric repository ID, exact PR
+head/base/merge, registered Git identity and the ordinary cleanup guards. Local
+Work Log names and paths remain unchanged. This is not a repository relocation
+or an unbound retire/publication alias.

@@ -22,6 +22,7 @@ import (
 	"github.com/sneat-dev/wb/internal/cockpit/machinemetrics"
 	"github.com/sneat-dev/wb/internal/discover"
 	"github.com/sneat-dev/wb/internal/remotestate"
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -214,6 +215,7 @@ type RemotePublisher interface {
 // holding the newest ticket seen so far may store its result, so an older read
 // that finishes late never overwrites a newer one.
 type repoState struct {
+	recorded      []recordedWorktree
 	repo          discover.Repo
 	fingerprint   string
 	gitRead       bool
@@ -239,8 +241,9 @@ type repoState struct {
 // collector, so it never waits for Git (cockpit#req:no-fleet-scan-on-the-
 // request-path).
 type Snapshotter struct {
-	machine string
-	version string
+	reviewGit runner.Runner
+	machine   string
+	version   string
 	// login is this machine's login, "" until it is known; it is guarded by mu
 	// and, once set, never changes. loginSource is Options.LoginSource.
 	login             string
@@ -1172,7 +1175,7 @@ func (s *Snapshotter) scanRepository(parent context.Context, id string, force bo
 		if !state.scanned || !sameBranches(state.entries.branches, entries.branches) {
 			state.branches = nil
 		}
-		state.scanned, state.entries = true, entries
+		state.scanned, state.entries, state.recorded = true, entries, recorded
 		state.indexKey, state.indexed, state.codeIndex = indexKey, indexed, codeIndex
 	}
 	if errCode != "" {

@@ -207,7 +207,7 @@ func TestLandOperationErrorsOptionsAndOutputBranches(t *testing.T) {
 				return sentinel
 			}
 			deps.Land = func(_ context.Context, o orchestrate.PullRequestLandOptions) (orchestrate.PullRequestLandResult, error) {
-				if o.Subject != "subject" || o.Reason != "reason" || !o.NoUpdateBranch || !o.NoAutoMerge || !o.MergeMethodExplicit || !o.Keep || o.ReviewCommentFile != "file" || !reflect.DeepEqual(o.KeepCommits, []string{"one", "two"}) {
+				if o.SourceWorktree != "/exact/source" || o.Subject != "subject" || o.Reason != "reason" || !o.NoUpdateBranch || !o.NoAutoMerge || !o.MergeMethodExplicit || !o.Keep || o.ReviewCommentFile != "file" || !reflect.DeepEqual(o.KeepCommits, []string{"one", "two"}) {
 					t.Fatal(o)
 				}
 				if kind == "operation" {
@@ -222,7 +222,7 @@ func TestLandOperationErrorsOptionsAndOutputBranches(t *testing.T) {
 				}
 				return orchestrate.PullRequestLandResult{Outcome: outcome, Reason: "reason", SanctionedCommand: "fix"}, nil
 			}
-			args := []string{"acme/app#2", "--merge-method", "squash", "--keep-commits", "one,two", "--reason", "reason", "--subject", "subject", "--no-update-branch", "--no-auto-merge", "--keep", "--review-comment-file", "file", "--take-over-lane", "--lane-reason", "why"}
+			args := []string{"acme/app#2", "--source-worktree", "/exact/source", "--merge-method", "squash", "--keep-commits", "one,two", "--reason", "reason", "--subject", "subject", "--no-update-branch", "--no-auto-merge", "--keep", "--review-comment-file", "file", "--take-over-lane", "--lane-reason", "why"}
 			if kind == "json" || kind == "json-write" {
 				args = append(args, "--format", "json")
 			}

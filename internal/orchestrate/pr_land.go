@@ -113,6 +113,8 @@ type PullRequestLandOptions struct {
 	Repository   string
 	PullRequest  string
 	ProjectsRoot string
+	// SourceWorktree is an explicit registered producer for already-merged PR recovery only.
+	SourceWorktree string
 	// Keep retains the task's worktrees and claims. Cleanup is the default
 	// precisely because the opt-in form was never passed.
 	Keep bool
@@ -540,6 +542,9 @@ func pullRequestLandResumeCommand(options PullRequestLandOptions, number, timeou
 	if options.Keep {
 		parts = append(parts, "--keep")
 	}
+	if options.SourceWorktree != "" {
+		parts = append(parts, "--source-worktree", shellSingleQuote(options.SourceWorktree))
+	}
 	if options.NoAutoMerge {
 		parts = append(parts, "--no-auto-merge")
 	}
@@ -683,6 +688,9 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	result.Evidence["head"] = shortMergeRevision(view.Head.SHA)
 	result.Evidence["base"] = view.Base.Ref
 	result.Evidence["mergeable_state"] = view.MergeableState
+	if options.SourceWorktree != "" && (!view.Merged || options.Keep) {
+		return result, fmt.Errorf("--source-worktree requires an already merged pull request and cleanup enabled")
+	}
 
 	// The landing-lane guard runs before any check wait or merge attempt: a
 	// different live session already driving this (repository, target) lane
@@ -1345,8 +1353,31 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 	}
 	reportPullRequestLandProgress(options.OperationProgress, "verify_remote_landing", progress.Completed, shortMergeRevision(landed.MergeCommitSHA), 0, 0)
 
+	var boundProof []worktrees.MergeReceiptCleanupProof
+	if options.SourceWorktree != "" {
+		pullNumber, parseErr := strconv.Atoi(number)
+		if parseErr != nil {
+			return result, parseErr
+		}
+		proof, proofErr := worktrees.BoundPullRequestCleanupProof(ctx, options.ProjectsRoot, options.SourceWorktree, options.Repository, pullNumber, view.Head.Ref, view.Head.SHA, view.Base.Ref, landed.MergeCommitSHA)
+		if proofErr != nil {
+			return landedIncomplete(options, result, number, "cleanup-incomplete", proofErr.Error(), resumeCommand(options, number)), nil
+		}
+		boundProof = append(boundProof, proof)
+		result.Evidence["cleanup_source_worktree"] = proof.SourceWorktree
+		result.Evidence["cleanup_source_canonical"] = proof.CanonicalDir
+		result.Evidence["cleanup_local_repository"] = proof.Repository
+		result.Evidence["cleanup_remote_repository_id"] = strconv.FormatInt(proof.RemoteRepositoryID, 10)
+	}
+
 	reportPullRequestLandProgress(options.OperationProgress, "sync_canonical", progress.Started, view.Base.Ref+"@"+shortMergeRevision(landed.MergeCommitSHA), 0, 0)
-	canonical, canonicalErr := worktrees.CanonicalRepositoryPath(options.ProjectsRoot, options.Repository)
+	var canonical string
+	var canonicalErr error
+	if len(boundProof) == 1 {
+		canonical = boundProof[0].CanonicalDir
+	} else {
+		canonical, canonicalErr = worktrees.CanonicalRepositoryPath(options.ProjectsRoot, options.Repository)
+	}
 	if canonicalErr != nil {
 		return landedIncomplete(options, result, number, LandRefusalCanonicalSync, canonicalErr.Error(), "wb sync --filter "+options.Repository), nil
 	}
@@ -1365,7 +1396,18 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 		return finishLandedPullRequest(ctx, options, result, headRepo, number)
 	}
 	reportPullRequestLandProgress(options.OperationProgress, "delete_remote_branch", progress.Started, view.Head.Ref, 0, 0)
-	if deleted, deleteErr := deleteRemoteBranch(ctx, options.resolveRunner(), canonical, options.Repository, view, landed, remoteHeadSHA); deleteErr != nil {
+	deleteCanonical := canonical
+	if len(boundProof) == 1 {
+		// Use the very canonical whose origin and source registration were
+		// corroborated, rather than a different clone selected by its new name.
+		proof := boundProof[0]
+		refreshed, proofErr := worktrees.BoundPullRequestCleanupProof(ctx, options.ProjectsRoot, options.SourceWorktree, options.Repository, proof.PullRequest, view.Head.Ref, view.Head.SHA, view.Base.Ref, landed.MergeCommitSHA)
+		if proofErr != nil || refreshed != proof {
+			return landedIncomplete(options, result, number, "cleanup-incomplete", fmt.Sprintf("bound source changed before remote retirement: %v", proofErr), resumeCommand(options, number)), nil
+		}
+		deleteCanonical = proof.CanonicalDir
+	}
+	if deleted, deleteErr := deleteRemoteBranch(ctx, options.resolveRunner(), deleteCanonical, options.Repository, view, landed, remoteHeadSHA, boundProof...); deleteErr != nil {
 		// The merge is already on the base branch: report that, not a bare
 		// error that reads as "not landed".
 		return landedIncomplete(options, result, number, LandRefusalBranchRetirement, deleteErr.Error(), resumeCommand(options, number)), nil
@@ -1376,7 +1418,7 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 
 	if !options.Keep && view.Head.Repo != nil && strings.EqualFold(view.Head.Repo.FullName, options.Repository) {
 		reportPullRequestLandProgress(options.OperationProgress, "cleanup", progress.Started, view.Head.Ref, 0, 0)
-		tasks, reports, cleanupErr := cleanupLandedWorktrees(ctx, options.ProjectsRoot, options.Repository, view.Head.Ref, view.Head.SHA, view.Base.Ref, landed.MergeCommitSHA)
+		tasks, reports, cleanupErr := cleanupLandedWorktrees(ctx, options.ProjectsRoot, options.Repository, view.Head.Ref, view.Head.SHA, view.Base.Ref, landed.MergeCommitSHA, boundProof...)
 		result.CleanedTasks = tasks
 		result.CleanupReports = reports
 		if cleanupErr == nil && len(tasks) == 0 {
@@ -1389,7 +1431,11 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 			// The landing itself succeeded and must be reported as such; a
 			// checkout that could not be retired is a finding, with the verb
 			// that finishes it named.
-			return landedIncomplete(options, result, number, "cleanup-incomplete", cleanupErr.Error(), "wb clean --apply"), nil
+			retry := "wb clean --apply"
+			if options.SourceWorktree != "" {
+				retry = resumeCommand(options, number)
+			}
+			return landedIncomplete(options, result, number, "cleanup-incomplete", cleanupErr.Error(), retry), nil
 		}
 		reportPullRequestLandProgress(options.OperationProgress, "cleanup", progress.Completed, "tasks", len(tasks), len(tasks))
 	} else if !options.Keep {
@@ -1715,7 +1761,7 @@ func commitIsOnBranch(ctx context.Context, repository, commit, branch string) (b
 // repository's to delete — and treats an already-absent ref as success,
 // because GitHub's own "automatically delete head branches" setting may have
 // removed it first.
-func deleteRemoteBranch(ctx context.Context, run runner.Runner, canonical, repository string, view, landed githubchecks.PullRequestView, expectedHeadSHA string) (bool, error) {
+func deleteRemoteBranch(ctx context.Context, run runner.Runner, canonical, repository string, view, landed githubchecks.PullRequestView, expectedHeadSHA string, bound ...worktrees.MergeReceiptCleanupProof) (bool, error) {
 	if view.Head.Repo == nil || !strings.EqualFold(view.Head.Repo.FullName, repository) {
 		return false, nil
 	}
@@ -1738,6 +1784,11 @@ func deleteRemoteBranch(ctx context.Context, run runner.Runner, canonical, repos
 		return false, fmt.Errorf("resolve origin before deleting branch %s: %w", ref, remoteErr)
 	}
 	remoteURL := strings.TrimSpace(remoteURLRaw)
+	if len(bound) == 1 {
+		if err := worktrees.ValidateBoundCleanupPush(ctx, bound[0], remoteURL); err != nil {
+			return false, err
+		}
+	}
 	remoteRef := "refs/heads/" + ref
 	_, deleteErr := runGitPushDeleteWithLease(ctx, run, canonical, remoteURL, remoteRef, expected)
 	if deleteErr != nil {
@@ -1769,10 +1820,17 @@ func branchAlreadyGone(stdout, stderr []byte) bool {
 // Work Log seal — and passes the exact PR head, base, and landing commit as a
 // receipt. That proof may supersede an earlier manifest base in memory without
 // rewriting the append-only creation record.
-func cleanupLandedWorktrees(ctx context.Context, projectsRoot, repository, headRef, headSHA, base, landingSHA string) ([]string, []string, error) {
-	listed, err := worktrees.ListSourceWithDiagnostics(ctx, worktrees.SourceListOptions{
-		ProjectsRoot: projectsRoot, Repository: repository, Branch: headRef, HeadSHA: headSHA,
-	})
+func cleanupLandedWorktrees(ctx context.Context, projectsRoot, repository, headRef, headSHA, base, landingSHA string, bound ...worktrees.MergeReceiptCleanupProof) ([]string, []string, error) {
+	var listed worktrees.ListOutcome
+	var err error
+	if len(bound) == 1 {
+		proof := bound[0]
+		listed.Results = []worktrees.ListResult{{Repository: proof.Repository, Task: proof.SourceTask, WorktreeDir: proof.SourceWorktree}}
+	} else {
+		listed, err = worktrees.ListSourceWithDiagnostics(ctx, worktrees.SourceListOptions{
+			ProjectsRoot: projectsRoot, Repository: repository, Branch: headRef, HeadSHA: headSHA,
+		})
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1792,6 +1850,9 @@ func cleanupLandedWorktrees(ctx context.Context, projectsRoot, repository, headR
 			SourceWorktree: entry.WorktreeDir, SourceBranch: headRef, SourceSHA: headSHA,
 			CandidateSHA: headSHA, LandingSHA: landingSHA,
 		})
+		if len(bound) == 1 {
+			proofsByTask[entry.Task] = bound
+		}
 		if !seen[entry.Task] {
 			seen[entry.Task] = true
 			tasks = append(tasks, entry.Task)
@@ -1800,12 +1861,16 @@ func cleanupLandedWorktrees(ctx context.Context, projectsRoot, repository, headR
 	cleaned := make([]string, 0, len(tasks))
 	reports := make([]string, 0, len(tasks))
 	for _, task := range tasks {
+		absorbedBy := landingSHA
+		if len(bound) == 1 {
+			absorbedBy = ""
+		}
 		outcome, cleanupErr := worktrees.Cleanup(ctx, worktrees.CleanupOptions{
 			ProjectsRoot:       projectsRoot,
 			Tasks:              []string{task},
 			ExactRepository:    repositoriesByTask[task],
 			Base:               base,
-			AbsorbedBy:         landingSHA,
+			AbsorbedBy:         absorbedBy,
 			MergeReceiptProofs: proofsByTask[task],
 			Apply:              true,
 			OlderThan:          0,

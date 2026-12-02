@@ -662,7 +662,7 @@ func TestSessionRouteReportsPrincipalAndCapabilities(t *testing.T) {
 	if got, want := f.who(call{}), (Principal{Name: "anonymous-local", Capabilities: metadata}); !reflect.DeepEqual(got, want) {
 		t.Errorf("without a session = %+v, want %+v", got, want)
 	}
-	want := Principal{Name: "owner", Capabilities: append(append([]Capability{}, metadata...), "repo.content.read")}
+	want := Principal{Name: "owner", Capabilities: append(append([]Capability{}, metadata...), "repo.content.read", "review.run", "action.resolve")}
 	if got := f.who(call{cookie: f.login()}); !reflect.DeepEqual(got, want) {
 		t.Errorf("with an owner session = %+v, want %+v", got, want)
 	}

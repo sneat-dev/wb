@@ -175,6 +175,7 @@ export interface PullRequest extends Entry {
   branch?: string
   number: number
   url?: string
+  title?: string
   /** Every field below is omitted until one observation has succeeded: then the state is "not reported". */
   state?: PullRequestState
   /** GitHub's merge state, a closed enum; otherwise omitted. */

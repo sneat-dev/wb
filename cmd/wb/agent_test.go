@@ -45,6 +45,16 @@ func TestAgentCommandFamilyIsPublicAndDiscoverable(t *testing.T) {
 		t.Fatalf("the catalog does not surface wb agent dispatch:\n%s", stdout)
 	}
 }
+
+// Cockpit queues agent run with an explicit projects root so the agent record
+// belongs to the same fleet as its worker operation.
+func TestAgentRunAcceptsTheSelectedProjectsRoot(t *testing.T) {
+	code, _, stderr := runAgentRootCLI(t, "--projects-root", t.TempDir(), "agent", "run", "--dry-run")
+	if code != exitUsage || !strings.Contains(stderr, "one of --task or --task-file is required") {
+		t.Fatalf("agent run did not reach task validation: exit %d: %s", code, stderr)
+	}
+}
+
 func TestAgentDispatchDepsWiresBeforeAndAfterCreateHooks(t *testing.T) {
 	root := t.TempDir()
 	physical, err := filepath.EvalSymlinks(root)

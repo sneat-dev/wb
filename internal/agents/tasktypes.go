@@ -78,12 +78,13 @@ func NewRequestError(message string) error { return requestErrorf("%s", message)
 // `--task-type coding` works without a task_types block.
 func builtinTaskTypes() map[string]TaskType {
 	return map[string]TaskType{
-		"coding":        {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
-		"debugging":     {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
-		"testing":       {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
-		"review":        {Worktree: ModeCurrent, Acceptance: AcceptanceRequired},
-		"research":      {Worktree: ModeCurrent, Acceptance: AcceptanceOptional},
-		"documentation": {Worktree: ModeAuto, Acceptance: AcceptanceOptional},
+		"coding":         {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
+		"debugging":      {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
+		"testing":        {Worktree: ModeAuto, Acceptance: AcceptanceRequired},
+		"cockpit-review": {Worktree: ModeCurrent, Acceptance: AcceptanceOptional},
+		"review":         {Worktree: ModeCurrent, Acceptance: AcceptanceRequired},
+		"research":       {Worktree: ModeCurrent, Acceptance: AcceptanceOptional},
+		"documentation":  {Worktree: ModeAuto, Acceptance: AcceptanceOptional},
 	}
 }
 

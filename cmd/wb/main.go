@@ -321,7 +321,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"umbrella show": true, "umbrella close": true,
 		"worktree set":     true,
 		"session register": true, "session list": true, "session prune": true, "session move": true, "session receive": true, "session receive-park": true, "session park": true, "session resume": true,
-		"agent dispatch": true, "agent status": true, "agent await": true, "agent list": true, "agent logs": true, "agent stop": true,
+		"agent dispatch": true, "agent run": true, "agent status": true, "agent await": true, "agent list": true, "agent logs": true, "agent stop": true,
 		"session send": true, "session recall": true, "session receive-message": true,
 		"task offload": true, "task park": true, "task pickup": true,
 		"branch list": true, "branch count": true, "branch quarantine": true,

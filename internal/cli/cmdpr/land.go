@@ -67,7 +67,7 @@ merges the pull request into its target, or cleans up the worktree.`,
 }
 
 func NewLand(runtime shared.Runtime, deps Dependencies) *cobra.Command {
-	var format, approvedBy, subject, reason, laneReason, mergeMethod, reviewComment, reviewCommentFile, waiveReason, waiveBaseline string
+	var format, approvedBy, subject, reason, laneReason, mergeMethod, reviewComment, reviewCommentFile, waiveReason, waiveBaseline, sourceWorktree string
 	var keepCommits, waiveChecks, waiveAggregates []string
 	var keep, allowUnfenced, nonInteractive, takeOverLane bool
 	var pollInterval, totalTimeout time.Duration
@@ -241,6 +241,7 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 				PullRequest:         number,
 				ProjectsRoot:        runtime.Flags().ProjectsRoot,
 				Keep:                keep,
+				SourceWorktree:      sourceWorktree,
 				ApprovedBy:          approvedBy,
 				ReviewComment:       reviewComment,
 				ReviewCommentFile:   reviewCommentFile,
@@ -300,6 +301,7 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 			}
 		},
 	}
+	command.Flags().StringVar(&sourceWorktree, "source-worktree", "", "exact registered producer to reconcile for an already merged PR; preserves its local custody identity")
 	command.Flags().BoolVar(&keep, "keep", false, "retain the task's worktree and claim instead of retiring them")
 	command.Flags().StringVar(&approvedBy, "approved-by", "", "the recorded review that authorized a non-mechanical change: a review file, a comment URL, \"ci\", or a reviewer identity {model}[@{harness}[@{session}]] (needs --review-comment/--review-comment-file)")
 	command.Flags().StringVar(&reviewComment, "review-comment", "", "the review text; required with a reviewer-identity --approved-by; mutually exclusive with --review-comment-file")
