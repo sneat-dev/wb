@@ -2,7 +2,7 @@
 format: https://specscore.md/idea-specification
 status: Specified
 ---
-# Idea: WB Cockpit — the operational control plane for an AI-assisted development fleet
+# Idea: Sneat Cockpit — the operational control plane for an AI-assisted development fleet
 
 **Status:** Specified
 **Date:** 2026-10-01
@@ -28,7 +28,7 @@ WB has two web surfaces today, and neither is operational:
   at `https://sneat.work/bench/dashboard`. Read-only. The peers pages and
   admin buttons `peer-connectivity` specifies for it are not built.
 
-The founder's engineering prompt for WB Cockpit (2026-10-01) asks for an
+The founder's engineering prompt for Sneat Cockpit (2026-10-01) asks for an
 operational UI: select, inspect, act. It was compared against the specs on
 `origin/main` at d6614365. The comparison was against specs, not against the
 code. It found three contradictions and several overlaps, and the founder
@@ -87,7 +87,7 @@ agent proposed it and the founder did not discuss that point on its own.
 | Hosted reach | The hosted page may read metadata only from a local daemon, from exactly the configured Cockpit origin. File content and actions happen in the daemon-served Cockpit. |
 | Existing UIs | Cockpit replaces both `hub/web` and `internal/dashboard`. |
 | Bench scope | Every existing page and every spec'd view is ported before the old UI is removed. |
-| Hosted home | `https://sneat.dev/wb/cockpit/`, configurable in one place; `sneat.work/bench/*` redirects. The founder leaned this way and the agent agreed. |
+| Hosted home | [Sneat Cockpit](https://cockpit.sneat.dev/) is the application. [Product information](https://sneat.dev/cockpit/) lives on the developer site. |
 | Topology | The peer link and hub snapshots are the primary path for remote state and typed actions. SSH from the local daemon is a fallback adapter for a machine with WB installed and no peer link. Cached snapshots cover offline machines. |
 | Cloud data | No cloud transit by default. Publishing allowlisted snapshots to the hosted hub is an explicit opt-in; the snapshot privacy allowlist is unchanged. |
 | Frontend | Angular 22 with PrimeNG 22 and the CDK, the stack of the CodeGrapher web UI, so components can be shared. Open-source PrimeNG components only. No React. This replaces an earlier answer of Material/CDK, given before CodeGrapher's stack was checked. |

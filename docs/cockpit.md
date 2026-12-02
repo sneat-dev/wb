@@ -38,6 +38,8 @@ protocol (`/v0/desk/*`, JSON property names and protocol versions), `desk:`
 section in `wb.yaml`, persisted credentials, task keys and published
 `@sneat/dev-desk-*` packages keep their established identifiers. Existing
 machines retain their configured server URL, including self-hosted origins.
+An existing machine credential with no explicit `desk.url` keeps its original
+`https://desk.sneat.dev` origin. New connections default to `https://cockpit.sneat.dev`.
 The hosted service must continue accepting machine requests directly at the
 old origin during migration. The daemon refuses to forward credentials
 through redirects. To explicitly change a connected machine's origin, use

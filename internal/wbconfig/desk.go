@@ -144,6 +144,11 @@ func parseDesk(raw []byte) (DeskConfig, error) {
 			return DeskConfig{}, errors.New("desk.credential_file must be an absolute path")
 		}
 	}
+	// Older hand-written configurations could omit the issuing origin. Keep
+	// their credential bound to the server that originally received it.
+	if section.URL == nil && config.Installed() {
+		config.URL = "https://desk.sneat.dev"
+	}
 	if section.Detail != nil {
 		config.Detail = desk.Level(strings.TrimSpace(*section.Detail))
 		if !config.Detail.Valid() {

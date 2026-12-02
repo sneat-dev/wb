@@ -96,6 +96,16 @@ func TestDeskSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 	}
 }
 
+func TestExistingMachineWithoutAnExplicitDeskURLKeepsItsCredentialOrigin(t *testing.T) {
+	t.Parallel()
+	token := filepath.Join(t.TempDir(), "wb.token")
+	path := writeConfig(t, "desk:\n  machine_id: "+deskMachine+"\n  credential_file: "+token+"\n")
+	config, err := LoadDesk(path)
+	if err != nil || !config.Connected() || config.URL != "https://desk.sneat.dev" {
+		t.Fatalf("previously connected machine = %+v, %v", config, err)
+	}
+}
+
 func TestSetDeskOwnsOnlyItsKeysAndClearDeskRemovesThem(t *testing.T) {
 	t.Parallel()
 	path := writeConfig(t, "# my settings\nremote:\n  provider: git\ndesk:\n  enabled: true\n  heartbeat:\n    interval: 10m\n  shared_space_ids: [old]\n")

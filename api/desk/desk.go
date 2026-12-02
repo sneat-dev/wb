@@ -1,4 +1,4 @@
-// Package desk is the public wire contract between a WB daemon and Sneat Dev
+// Package desk is the public wire contract between a Workbench daemon and Sneat
 // Cockpit (spec/features/desk-connect). It holds only request and response types,
 // their validation, and strict decoding; it imports nothing from internal/ so
 // the private Cockpit server can depend on it.
