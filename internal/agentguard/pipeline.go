@@ -134,7 +134,7 @@ var valueFlags = setOf(
 	"--refresh-after", "--regex", "--release-poll", "--remaining", "--repo", "--report-dir",
 	"--require-host", "--residue-depth", "--retry", "--review-comment",
 	"--review-comment-file", "--reviewed-source", "--role", "--route", "--run", "--runtime", "--scope",
-	"--session-freshness", "--sha", "--shard-attempt-timeout", "--stale", "--subject", "--successor",
+	"--session-freshness", "--sha", "--shard-attempt-timeout", "--source-worktree", "--stale", "--subject", "--successor",
 	"--summary", "--superseded-by", "--target", "--task", "--task-file", "--timeout", "--title",
 	"--to", "--ttl", "--umbrella", "--undo", "--use-worktree", "--validation", "--version", "--via",
 	"--waive-aggregate", "--waive-baseline", "--waive-check", "--waive-reason",
