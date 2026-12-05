@@ -20,6 +20,7 @@ import (
 	"github.com/sneat-dev/wb/internal/process"
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/streambranch"
+	"golang.org/x/mod/modfile"
 )
 
 // LintOptions drive `wb hooks lint`, the static-check step the built-in Go
@@ -532,6 +533,10 @@ func (r lintRunner) prePushGo() int {
 	failed := false
 	for _, module := range modules {
 		dir := r.moduleDir(module)
+		if goWork, excluded := r.leftOutOfWorkspace(dir); excluded {
+			r.say("WB hook: %s skipped: not in go.work (%s does not use it, so go vet and golangci-lint cannot load it).", moduleLabel(module), goWork)
+			continue
+		}
 		if r.checkFailed("go vet", moduleLabel(module), func() (int, error) {
 			return r.governed(dir, nil, prePushCheckTimeout, "go", "vet", "./...")
 		}) {
@@ -549,6 +554,53 @@ func (r lintRunner) prePushGo() int {
 		return 1
 	}
 	return 0
+}
+
+// leftOutOfWorkspace reports whether the go.work Go honours in dir leaves
+// dir's module out of its use list, and that go.work's path. Go then refuses
+// to load the module's packages ("directory prefix . does not contain modules
+// listed in go.work"), so neither go vet nor golangci-lint can check it: a
+// repository keeps such a module out of its workspace on purpose (an e2e
+// harness built only in its own container). `go env GOWORK` is asked rather
+// than the disk walked, so GOWORK=off — the hook's isolation for a
+// repository that does not track its go.work — and an explicit GOWORK path
+// both count. No go.work, or one Go cannot read or parse, leaves the module
+// to be checked as before and any workspace error for Go to report.
+func (r lintRunner) leftOutOfWorkspace(dir string) (string, bool) {
+	out, err := r.options.Tools.Capture(dir, nil, "go", "env", "GOWORK")
+	goWork := strings.TrimSpace(out)
+	if err != nil || !filepath.IsAbs(goWork) {
+		return "", false
+	}
+	data, err := os.ReadFile(goWork)
+	if err != nil {
+		return "", false
+	}
+	work, err := modfile.ParseWork(goWork, data, nil)
+	if err != nil {
+		return "", false
+	}
+	module := resolvedDir(dir)
+	for _, use := range work.Use {
+		used := filepath.FromSlash(use.Path)
+		if !filepath.IsAbs(used) {
+			used = filepath.Join(filepath.Dir(goWork), used)
+		}
+		if resolvedDir(used) == module {
+			return goWork, false
+		}
+	}
+	return goWork, true
+}
+
+// resolvedDir is dir with symlinks resolved, so /var and /private/var, or a
+// use entry spelled through a link, compare equal; a directory that does not
+// exist is only cleaned.
+func resolvedDir(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return filepath.Clean(dir)
 }
 
 // golangciIssue is one issue line in golangci-lint's default text format,
