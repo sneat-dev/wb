@@ -104,6 +104,7 @@ type lintHarness struct {
 	exit     func(args []string) (int, error)
 	output   func(args []string) string
 	goEnv    func(dir string) (string, error)
+	goWork   func(dir string) (string, error) // go env GOWORK; nil: no workspace
 	tier     Classification
 	classErr error
 	missing  map[string]bool
@@ -135,6 +136,12 @@ func (h *lintHarness) options(hook, language string) LintOptions {
 			Capture: func(dir string, _ []string, name string, args ...string) (string, error) {
 				switch name {
 				case "go":
+					if len(args) == 2 && args[0] == "env" && args[1] == "GOWORK" {
+						if h.goWork == nil {
+							return "\n", nil
+						}
+						return h.goWork(dir)
+					}
 					return h.goEnv(dir)
 				case "git":
 					return h.git.answer(h.t, h.repo, dir, args)

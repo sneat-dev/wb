@@ -1959,8 +1959,9 @@ func TestBuiltInGoPrePushSkipsPublicationTestsOnlyForPureRefDeletion(t *testing.
 	if err == nil || result.ExitCode != 1 {
 		t.Fatalf("mixed publication bypassed Go checks: result=%#v error=%v", result, err)
 	}
-	// go vet, then `go env GOVERSION` to pick the pinned linter's build.
-	if data, readErr := os.ReadFile(goLog); readErr != nil || string(data) != "called\ncalled\n" {
+	// `go env GOWORK` to see whether a go.work leaves the module out, go vet,
+	// then `go env GOVERSION` to pick the pinned linter's build.
+	if data, readErr := os.ReadFile(goLog); readErr != nil || string(data) != "called\ncalled\ncalled\n" {
 		t.Fatalf("mixed publication did not invoke the Go checks: data=%q err=%v", data, readErr)
 	}
 }
