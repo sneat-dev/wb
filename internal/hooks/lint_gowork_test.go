@@ -45,7 +45,8 @@ func TestGoPrePushSkipsAModuleTheRepositoryGoWorkLeavesOut(t *testing.T) {
 }
 
 // Every way a go.work can name a module counts as listing it: "./dir",
-// "dir", "." for the root module, an absolute path, and a use block.
+// "dir", "." for the root module, an absolute path, and a use block; an
+// entry for a directory that no longer exists matches nothing.
 func TestGoPrePushChecksEveryModuleTheGoWorkLists(t *testing.T) {
 	t.Parallel()
 	h := newLintHarness(t, t.TempDir())
@@ -53,7 +54,7 @@ func TestGoPrePushChecksEveryModuleTheGoWorkLists(t *testing.T) {
 		"go.mod": "module r\n", "a/go.mod": "module a\n", "b/go.mod": "module b\n", "c/go.mod": "module c\n",
 	})
 	h.files(map[string]string{
-		"go.work": "go 1.24\n\nuse (\n\t.\n\t./a\n\tb\n\t" + filepath.ToSlash(filepath.Join(h.repo, "c")) + "\n\t./gone\n)\n",
+		"go.work": "go 1.24\n\nuse (\n\t./gone\n\t.\n\t./a\n\tb\n\t" + filepath.ToSlash(filepath.Join(h.repo, "c")) + "\n)\n",
 	})
 	h.workspaceAt(filepath.Join(h.repo, "go.work"))
 	stdin := h.push(sha('a'), sha('0'), "r.go", "a/a.go", "b/b.go", "c/c.go")
