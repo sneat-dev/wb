@@ -28,7 +28,7 @@ test('the built shell loads under /cockpit/ with no console errors and no CSP vi
   expect(policy).toContain("script-src 'self';")
   expect(policy).not.toContain('unsafe-')
 
-  await expect(page.getByRole('link', { name: 'WB Cockpit' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Sneat Cockpit' })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Home')
   expect(await page.locator('style').count()).toBeGreaterThan(0)
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))

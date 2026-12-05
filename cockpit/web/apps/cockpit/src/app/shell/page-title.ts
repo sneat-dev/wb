@@ -3,7 +3,7 @@ import { Title } from '@angular/platform-browser'
 import { RouterStateSnapshot, TitleStrategy } from '@angular/router'
 
 /** The title of a page that names none. */
-export const DEFAULT_TITLE = 'WB Cockpit'
+export const DEFAULT_TITLE = 'Sneat Cockpit'
 
 /** The name of the page on screen: the document title and the text of the hidden `h1`. */
 @Injectable({ providedIn: 'root' })

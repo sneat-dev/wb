@@ -24,7 +24,7 @@ func startRequest() ConnectStartRequest {
 
 func startResponse() ConnectStartResponse {
 	return ConnectStartResponse{DeviceCode: "dev-code_1", UserCode: "BCDF-GHJK",
-		VerificationURI: "https://desk.sneat.dev/connect", VerificationURIComplete: "https://desk.sneat.dev/connect?code=BCDF-GHJK",
+		VerificationURI: "https://cockpit.sneat.dev/connect", VerificationURIComplete: "https://cockpit.sneat.dev/connect?code=BCDF-GHJK",
 		ExpiresIn: 600, Interval: 5}
 }
 
@@ -96,7 +96,7 @@ func TestLevelsStatesAndCodesAcceptOnlyTheirClosedSets(t *testing.T) {
 			t.Fatalf("%s should be valid", code)
 		}
 	}
-	if ErrorCode("Desk said no").Valid() {
+	if ErrorCode("Cockpit said no").Valid() {
 		t.Fatal("free text accepted as an error code")
 	}
 	if got := Scopes(); len(got) != 3 || got[0] != ScopeSnapshotPublish || got[1] != ScopeHeartbeatWrite || got[2] != ScopeMachineReadSelf {

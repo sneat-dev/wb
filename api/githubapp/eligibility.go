@@ -146,8 +146,23 @@ func workbenchURL(raw string) bool {
 	if err != nil {
 		return false
 	}
-	if link.Scheme != "https" || link.Host != "sneat.work" || link.User != nil || link.RawQuery != "" || link.Fragment != "" {
+	if link.Scheme != "https" || link.User != nil || link.RawQuery != "" || link.Fragment != "" {
 		return false
 	}
-	return link.Path == "/bench" || link.Path == "/bench/" || link.Path == "/bench/dashboard" || strings.HasPrefix(link.Path, "/bench/dashboard/") || link.Path == "/bench/repo" || strings.HasPrefix(link.Path, "/bench/repo/")
+	// Continue recognizing opt-ins written before the product URL moved.
+	mounts := []string{"/workbench", "/wb"}
+	switch link.Host {
+	case "sneat.work":
+		mounts = []string{"/bench"}
+	case "sneat.dev":
+	default:
+		return false
+	}
+	for _, mount := range mounts {
+		path, ok := strings.CutPrefix(link.Path, mount)
+		if ok && (path == "" || path == "/" || path == "/dashboard" || strings.HasPrefix(path, "/dashboard/") || path == "/repo" || strings.HasPrefix(path, "/repo/")) {
+			return true
+		}
+	}
+	return false
 }

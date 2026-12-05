@@ -25,7 +25,7 @@ macOS, Linux, and Windows.
 The public control-plane origin is `https://wb-github-app.sneat.dev`. Cloudflare
 terminates the public connection and forwards the request to the existing
 Sneat Go Cloud Run service. The browser dashboard is
-`https://sneat.work/bench/dashboard/github/`.
+`https://sneat.dev/workbench/dashboard/github/`.
 
 ```mermaid
 flowchart LR
@@ -82,7 +82,7 @@ sequenceDiagram
     A-->>W: provider-origin connect_url + expires_at\n(no cross-site cookie)
     W->>A: Open top-level wb-github-app.sneat.dev page\nwith an inert flow locator
     A->>F: Atomically attach one-time opener challenge digest
-    A-->>W: Set HttpOnly challenge cookie; page postMessages\nchallenge only to https://sneat.work opener
+    A-->>W: Set HttpOnly challenge cookie; page postMessages\nchallenge only to https://sneat.dev opener
     W->>A: POST /github/installations/authorize\nchallenge + Firebase bearer token
     A->>F: Verify exact initiating identity and atomically authorize challenge
     W-->>A: postMessage authorization result\nfrom exact opener origin and window
@@ -108,7 +108,7 @@ The cross-site dashboard response never attempts to set the continuation
 cookie. It returns a random flow locator on the dedicated
 `wb-github-app.sneat.dev` origin. Possession of that URL grants no authority.
 The top-level page creates a one-time challenge and sends it only to an opener
-whose origin is exactly `https://sneat.work`. That opener authorizes the
+whose origin is exactly `https://sneat.dev`. That opener authorizes the
 challenge through the existing Firebase-authenticated CORS endpoint. The
 provider accepts only the initiating Workbench identity, exact unexpired
 challenge, challenged browser cookie, and one durable authorization. A browser
@@ -157,7 +157,7 @@ speaks HTTPS to the GitHub App service.
 | `POST /v0/workbench/github/webhook` | GitHub | Webhook HMAC | Accept supported GitHub deliveries |
 | `POST /v0/workbench/github/installations/connect` | Dashboard | Firebase bearer | Start installation or reconnect OAuth |
 | `GET /v0/workbench/github/installations/continue` | Top-level provider popup | Inert flow locator plus one-time challenged-browser cookie | Issue the opener challenge or, after authorization, establish the continuation cookie and redirect to GitHub |
-| `POST /v0/workbench/github/installations/authorize` | Dashboard opener at `https://sneat.work` | Firebase bearer plus exact one-time challenge | Authorize the challenge only for the initiating Workbench identity |
+| `POST /v0/workbench/github/installations/authorize` | Dashboard opener at `https://sneat.dev` | Firebase bearer plus exact one-time challenge | Authorize the challenge only for the initiating Workbench identity |
 | `GET /v0/workbench/github/installations/setup` | GitHub redirect | Single-use signed state plus browser-continuation cookie | Bind a verified installation to the initiating identity journey |
 | `GET /v0/workbench/github/installations/callback` | GitHub redirect | Single-use signed OAuth state plus browser-continuation cookie | Verify the exact GitHub user can access the explicitly selected installation |
 | `GET /v0/workbench/github/status` | Dashboard | Firebase bearer | Read connection, installation, machine, delivery, queue and error status |

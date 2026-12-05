@@ -1,18 +1,24 @@
 ---
 format: https://specscore.md/decision-specification
-status: Draft
+status: Superseded
 ---
 
 # Decision: Sneat Dev Desk is the hosted fleet overview; Cockpit stays the one-machine view
 
-**Status:** Draft
+**Status:** Superseded
 **Date:** 2026-11-27
 **Owner:** alex
 **Tags:** desk,cockpit,bench,hosted,teams,spaces,privacy,open-source
 **Source Idea:** —
-**Amends:** [0002](0002-bench-open-source-and-self-hosting.md) (hosted dashboard and hosted multi-identity provider only; see Decision 4)
+**Amends:** [0002](../0002-bench-open-source-and-self-hosting.md) (hosted dashboard and hosted multi-identity provider only; see Decision 4)
 **Supersedes:** —
-**Superseded By:** —
+**Superseded By:** 0006-workbench-and-cockpit
+
+The [Sneat product branding decision](../0006-workbench-and-cockpit.md) supersedes this draft's proposed public names
+and its retirement of the hosted Cockpit and its proposed private-only licence. The hosted app and local app are both Sneat Cockpit. Its code is licensed under Apache 2.0 and self-hosting is free. Sneat Workbench and Sneat Cockpit are
+complementary products. See [Cockpit architecture](../../../docs/cockpit.md) for
+the implemented deployment and trust model. The Desk protocol and technical
+identifiers remain available to their existing callers.
 
 ## Context
 
@@ -71,7 +77,7 @@ fleet of repositories across forges and machines, and, in team mode, across an o
    enterprises and Entra ID / Active Directory are mirrored into space membership later. The
    space is the source of truth and is never replaced by the directory.
 6. **The machine decides what leaves it.** The daemon applies the machine's detail level
-   before anything is sent ([desk-connect](../features/desk-connect/README.md)#req:detail-level-applied-on-the-machine).
+   before anything is sent ([desk-connect](../../features/desk-connect/README.md)#req:detail-level-applied-on-the-machine).
    The default level, `repositories`, sends machine facts, repository identities, counts, risk
    codes, and pull request states, but no task, branch, stream, or worktree names. `full` is a
    per-machine opt-in and sends at most Cockpit's anonymous-metadata set. At `repositories`,
@@ -170,11 +176,11 @@ None observed yet.
 
 ## Affected Features
 
-- [Desk Connect](../features/desk-connect/README.md)
-- [Remote State](../features/remote-state/README.md)
-- [Cockpit](../features/cockpit/README.md)
-- [Cockpit Views](../features/cockpit-views/README.md)
-- [Self-hosted bench](../features/self-hosted-bench/README.md)
+- [Desk Connect](../../features/desk-connect/README.md)
+- [Remote State](../../features/remote-state/README.md)
+- [Cockpit](../../features/cockpit/README.md)
+- [Cockpit Views](../../features/cockpit-views/README.md)
+- [Self-hosted bench](../../features/self-hosted-bench/README.md)
 
 ## Open Questions
 

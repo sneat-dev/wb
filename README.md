@@ -1,26 +1,24 @@
-# WB — the Workbench
+# Sneat Workbench
 
-Fleet-wide operations across **your** GitHub repositories, from the
-terminal: keep every local clone in sync with GitHub, and run config-driven
-recipes across every repo that matches — no per-repo scripting.
+Use the `wb` CLI to keep repository clones in sync, create isolated Git worktrees,
+run configured tasks across machines and coordinate AI-assisted development.
 
-Part of [Sneat.work](https://sneat.work/bench). The CLI
-and executable stay intentionally short: `wb`.
+[Explore Workbench](https://sneat.dev/workbench/) · [Read the documentation](https://sneat.dev/workbench/docs/) · [When to use Workbench](docs/why-use-wb.md)
 
-The canonical public Workbench site is [sneat.work/bench](https://sneat.work/bench).
-For the product story, decision guide, and measured evidence, see
-[Why/when to use WB CLI? How it saves you time and money.](docs/why-use-wb.md)
+[Sneat Cockpit](https://sneat.dev/cockpit/) connects tasks, agents, machines and
+worktrees in a web control centre. Run `wb cockpit connect` to connect a machine to the hosted app, or
+`wb cockpit` to open a local owner session.
+Workbench commands can also be used on their own.
 
-## WB in the DataTug development workflow
+## Workbench in the DataTug development workflow
 
-[DataTug](https://datatug.app) is our flagship product. We use WB to coordinate
-its repository worktrees, checks, and delivery across the development fleet.
+[DataTug](https://datatug.app) uses Workbench to coordinate repository worktrees,
+checks and delivery across its development machines.
 Read [how we build DataTug with our tools](https://datatug.app/en/under-the-hood/tools-we-built/).
 
-## WB
+## Workbench
 
-Public Workbench projections are opt-in from this repository's root README:
-[Workbench dashboard](https://sneat.work/bench).
+This repository opts in to the [public repository activity dashboard](https://sneat.dev/workbench/dashboard/).
 
 ## Install
 
@@ -34,7 +32,7 @@ On macOS or Linux, the release installer selects the matching platform and
 architecture:
 
 ```sh
-curl -fsSL https://sneat.work/bench/install/get-cli | sh
+curl -fsSL https://sneat.dev/workbench/install/get-cli | sh
 ```
 
 To build from source with Go instead:
@@ -60,7 +58,7 @@ prompted restart. Then install the supported Linux release through WSL:
 
 ```powershell
 wsl --install
-wsl sh -lc 'curl -fsSL https://sneat.work/bench/install/get-cli | sh'
+wsl sh -lc 'curl -fsSL https://sneat.dev/workbench/install/get-cli | sh'
 ```
 
 This alternative runs the Linux binary, with WB running in WSL.

@@ -112,8 +112,8 @@ homebrew_casks:
   - name: wb
     ids:
       - wb
-    description: "wb — the Sneat workbench CLI: fleet-wide GitHub repo sync and config-driven recipes."
-    homepage: https://sneat.work/bench
+    description: "Sneat Workbench automates Git repository workflows and development tasks."
+    homepage: https://sneat.dev/workbench/
     license: Apache-2.0
     repository:
       owner: sneat-dev

@@ -82,7 +82,7 @@ func coverageValidInstallationService(now time.Time) *InstallationConnectionServ
 		OAuthAuthorizeURL: "https://github.com/login/oauth/authorize",
 		OAuthClientID:     "client",
 		OAuthCallbackURL:  "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback",
-		SuccessURL:        "https://sneat.work/bench/dashboard/github/",
+		SuccessURL:        "https://sneat.dev/workbench/dashboard/github/",
 		StateSecret:       []byte(strings.Repeat("s", 32)),
 		Random:            installationFlowRandom(),
 		Now:               func() time.Time { return now },
@@ -129,12 +129,12 @@ func TestCoverageHTTPHappyPathsAndCORS(t *testing.T) {
 	options := HandlerOptions{
 		ViewerResolver: coverageViewerResolver{viewer: viewer}, MachineBearer: coverageMachineResolver{machine: machine},
 		Enrollment: enrollment, Snapshots: snapshots, Installations: installations, RepositoryEvents: repositoryEvents,
-		Status: status, WebhookSecret: bytes.Repeat([]byte("w"), MinimumWebhookSecretBytes), AllowedOrigin: "https://sneat.work",
+		Status: status, WebhookSecret: bytes.Repeat([]byte("w"), MinimumWebhookSecretBytes), AllowedOrigin: "https://sneat.dev",
 	}
 	handler := NewHandler(options)
 
-	response := coverageRequest(t, handler, http.MethodPost, MachineEnrollmentPath, `{"name":"laptop"}`, map[string]string{"Origin": "https://sneat.work"})
-	if response.Code != http.StatusOK || response.Header().Get("Access-Control-Allow-Origin") != "https://sneat.work" || response.Header().Get("Access-Control-Allow-Credentials") != "true" {
+	response := coverageRequest(t, handler, http.MethodPost, MachineEnrollmentPath, `{"name":"laptop"}`, map[string]string{"Origin": "https://sneat.dev"})
+	if response.Code != http.StatusOK || response.Header().Get("Access-Control-Allow-Origin") != "https://sneat.dev" || response.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("enroll status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
 	}
 
@@ -272,7 +272,7 @@ func TestCoverageHTTPHappyPathsAndCORS(t *testing.T) {
 		}
 	}
 
-	response = coverageRequest(t, handler, http.MethodOptions, StatusPath, "", map[string]string{"Origin": "https://sneat.work"})
+	response = coverageRequest(t, handler, http.MethodOptions, StatusPath, "", map[string]string{"Origin": "https://sneat.dev"})
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("cors preflight status=%d", response.Code)
 	}

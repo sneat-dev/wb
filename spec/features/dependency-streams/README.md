@@ -2545,7 +2545,7 @@ upload manually report artefact?"*
 
 **One data contract.** A versioned **stream report** JSON — events plus derived
 metrics, defined in **Appendix: the stream report data contract** below — is the
-single input to all four modes. The web app at `sneat.work/bench` is a static site
+single input to all four modes. The web app at `sneat.dev/workbench/` is a static site
 deployed like the other landings (Cloudflare) and versioned **with** the data
 contract. Redaction is identical in every mode.
 
@@ -2554,7 +2554,7 @@ Delivery order, cheapest and most private first:
 **(0) Export a file.** `wb report export <stream> [--format json|html]` writes
 **one** file: the redacted stream report, or a self-contained HTML replay of the
 shape of `stream-analytics/stream-timeline.html`. The user opens it directly, or
-drops it onto `sneat.work/bench` ("Open a report": drag-and-drop or file picker),
+drops it onto `sneat.dev/workbench/` ("Open a report": drag-and-drop or file picker),
 where it is parsed **in the browser** with no upload unless the user then chooses
 to publish. Sharing is sending the file. This mode needs no server and no
 account, which is why it ships first.
@@ -2571,11 +2571,11 @@ as an offline fallback. Nothing leaves the machine in this mode.
 
 **(2) Published snapshot.** `wb report publish` runs the redaction pass and
 uploads to **founder-owned private storage first** (bucket plus signed links; a
-wb cloud later), yielding `sneat.work/bench/?snapshot=<id>`. Visibility — private
+wb cloud later), yielding `sneat.dev/workbench/?snapshot=<id>`. Visibility — private
 link, unlisted, or public — is chosen at publish time, never inherited.
 
 **(3) Live relay.** `wb serve --publish` relays events to the cloud as they
-happen so viewers can follow on `sneat.work/bench` — *"think twitch for AI agent
+happen so viewers can follow on `sneat.dev/workbench/` — *"think twitch for AI agent
 sessions"*. It needs the cloud, so it is last.
 
 This supersedes the earlier one-line sharing note: the constraints that matter —

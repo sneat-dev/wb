@@ -1,7 +1,7 @@
-// Package desk is the public wire contract between a WB daemon and Sneat Dev
-// Desk (spec/features/desk-connect). It holds only request and response types,
+// Package desk is the public wire contract between a Workbench daemon and Sneat
+// Cockpit (spec/features/desk-connect). It holds only request and response types,
 // their validation, and strict decoding; it imports nothing from internal/ so
-// the private Desk server can depend on it.
+// the private Cockpit server can depend on it.
 package desk
 
 import (
@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-// SchemaVersion is the Desk payload schema this build sends.
+// SchemaVersion is the Cockpit payload schema this build sends.
 const SchemaVersion = 1
 
-// DefaultURL is the hosted Desk origin.
-const DefaultURL = "https://desk.sneat.dev"
+// DefaultURL is the hosted Cockpit origin.
+const DefaultURL = "https://cockpit.sneat.dev"
 
-// Routes, relative to the Desk origin.
+// Routes, relative to the Cockpit origin.
 const (
 	PathConnectStart = "/v0/desk/connect/start"
 	PathConnectToken = "/v0/desk/connect/token"
@@ -83,7 +83,7 @@ const (
 // Valid reports whether state is a share state a grant can return.
 func (state ShareState) Valid() bool { return state == SharePending || state == ShareActive }
 
-// Scope is a Desk machine credential scope.
+// Scope is a Cockpit machine credential scope.
 type Scope string
 
 const (
@@ -117,7 +117,7 @@ func (code GrantError) Valid() bool {
 }
 
 // ErrorCode is a typed publish or heartbeat failure recorded by the daemon.
-// Desk's response text is never recorded.
+// Cockpit's response text is never recorded.
 type ErrorCode string
 
 const (
@@ -268,7 +268,7 @@ func (request ConnectStartRequest) Validate() error {
 	return nil
 }
 
-// ConnectStartResponse is the grant Desk opened.
+// ConnectStartResponse is the grant Cockpit opened.
 type ConnectStartResponse struct {
 	DeviceCode              string `json:"device_code"`
 	UserCode                string `json:"user_code"`
@@ -353,7 +353,7 @@ func (response ConnectTokenResponse) Validate() error {
 	return nil
 }
 
-// MachineSelf is Desk's record of the calling machine.
+// MachineSelf is Cockpit's record of the calling machine.
 type MachineSelf struct {
 	Machine          MachineRef `json:"machine"`
 	PersonalSpaceID  string     `json:"personal_space_id"`
@@ -395,7 +395,7 @@ type SnapshotRequest struct {
 	Hash          string          `json:"hash"`
 	Envelope      json.RawMessage `json:"envelope"`
 	// RepositoriesEnvelope is the machine's `repositories`-level reduction of
-	// the same snapshot, sent alongside a `full` envelope so Desk can serve
+	// the same snapshot, sent alongside a `full` envelope so Cockpit can serve
 	// shares below `full` without reducing snapshots itself.
 	RepositoriesEnvelope json.RawMessage `json:"repositories_envelope,omitempty"`
 }
@@ -470,8 +470,8 @@ type HeartbeatRequest struct {
 	// IntervalSeconds is the configured heartbeat interval (desk.heartbeat.interval).
 	IntervalSeconds int `json:"interval_seconds,omitempty"`
 	// LastError is the code of the daemon's current publish failure. It is
-	// absent when there is none: after a success, when Desk already holds the
-	// current snapshot, and in every heartbeat `wb desk push` sends after its
+	// absent when there is none: after a success, when Cockpit already holds the
+	// current snapshot, and in every heartbeat `wb cockpit push` sends after its
 	// own accepted publish. Absent means no current error, never "unchanged".
 	LastError ErrorCode `json:"last_error,omitempty"`
 }

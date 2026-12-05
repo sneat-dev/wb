@@ -204,20 +204,20 @@ export function publishFix(code: string): { guidance: string; command: CopyComma
 export function deskFix(code: string): { guidance: string; command: CopyCommand } {
   switch (code) {
     case 'revoked':
-      return { guidance: 'is no longer connected to Desk: its credential was revoked. Run `wb desk connect`', command: deskConnect() }
+      return { guidance: 'is no longer connected to Cockpit: its credential was revoked. Run `wb cockpit connect`', command: deskConnect() }
     case 'schema_unsupported':
-      return { guidance: 'cannot publish to Desk: Desk no longer accepts this wb. Run `wb self-update`', command: selfUpdate() }
+      return { guidance: 'cannot publish to Cockpit: Cockpit no longer accepts this wb. Run `wb self-update`', command: selfUpdate() }
     case 'unreachable':
     case 'timeout':
-      return { guidance: 'cannot reach Desk; the daemon keeps retrying. Check `wb desk status`', command: deskStatus() }
+      return { guidance: 'cannot reach Cockpit; the daemon keeps retrying. Check `wb cockpit status`', command: deskStatus() }
     case 'rejected_payload':
-      return { guidance: 'had its snapshot refused by Desk. Run `wb desk push` and read its error', command: deskPush() }
+      return { guidance: 'had its snapshot refused by Cockpit. Run `wb cockpit push` and read its error', command: deskPush() }
     case 'too_large':
-      return { guidance: 'has a snapshot over Desk\'s size limit, so Desk shows an older one', command: { ok: false, reason: 'nothing to run here: the snapshot is over Desk\'s limit' } }
+      return { guidance: 'has a snapshot over Cockpit\'s size limit, so Cockpit shows an older one', command: { ok: false, reason: 'nothing to run here: the snapshot is over Cockpit\'s limit' } }
     case 'rate_limited':
-      return { guidance: 'is publishing to Desk too often; the daemon waits as long as Desk asks', command: { ok: false, reason: 'nothing to run here: the daemon retries on its own' } }
+      return { guidance: 'is publishing to Cockpit too often; the daemon waits as long as Cockpit asks', command: { ok: false, reason: 'nothing to run here: the daemon retries on its own' } }
   }
-  return { guidance: 'has an unknown Desk problem', command: { ok: false, reason: 'unknown error: there is no command to suggest' } }
+  return { guidance: 'has an unknown Cockpit problem', command: { ok: false, reason: 'unknown error: there is no command to suggest' } }
 }
 
 /** A `remote_error` in words; a code this page does not know is an unknown error. */

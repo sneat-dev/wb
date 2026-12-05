@@ -40,7 +40,7 @@ commit SHA, and report ID.
 The canonical presentation URL is:
 
 ```text
-https://sneat.work/bench/app/sync-report?repo=<owner/repository>&ref=<commit-sha>&report=<report-id>
+https://sneat.dev/workbench/app/sync-report/?repo=<owner/repository>&ref=<commit-sha>&report=<report-id>
 ```
 
 The URL is a data contract for WB web/CLI views. It does not couple the stored

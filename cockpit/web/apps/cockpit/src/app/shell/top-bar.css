@@ -219,11 +219,11 @@ a.badge:hover {
 
 /*
  * Between a wide window and a phone the bar gives up room in a fixed order, so the tabs never run under a
- * control: first the search entry shrinks to its icon (below 83 rem, 1328 px), then "New task" to its icon
- * (below 75 rem), then the brand's name goes (below 71 rem) and, last, the freshness chip and the
+ * control: first the search entry shrinks to its icon (below 86 rem, 1376 px), then "New task" to its icon
+ * (below 77 rem), then the brand's name goes (below 73 rem) and, last, the freshness chip and the
  * session chip keep their icon and say the rest in their `title` and to assistive technology (below 66 rem), with the tabs closer together. Below 48 rem the tabs are the scrolling strip under the bar.
  */
-@media (max-width: 83rem) {
+@media (max-width: 86rem) {
   .palette-trigger {
     flex: none;
     width: 2rem;
@@ -237,7 +237,7 @@ a.badge:hover {
   }
 }
 
-@media (min-width: 48rem) and (max-width: 75rem) {
+@media (min-width: 48rem) and (max-width: 77rem) {
   .new-task {
     width: 2rem;
     justify-content: center;
@@ -249,7 +249,7 @@ a.badge:hover {
   }
 }
 
-@media (min-width: 48rem) and (max-width: 71rem) {
+@media (min-width: 48rem) and (max-width: 73rem) {
   .brand-name {
     display: none;
   }

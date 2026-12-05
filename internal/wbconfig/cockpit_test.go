@@ -10,7 +10,7 @@ import (
 
 func TestCockpitDefaultsApplyWhenNothingIsConfigured(t *testing.T) {
 	t.Parallel()
-	want := CockpitConfig{HostedURL: "https://sneat.dev/wb/cockpit/", CodeBrowserURL: "https://codegrapher.dev/", AnonymousMetadata: true, RemoteHTTP: true, RemoteSSH: true}
+	want := CockpitConfig{HostedURL: "https://cockpit.sneat.dev/", DisableHostedMetadata: true, CodeBrowserURL: "https://codegrapher.dev/", AnonymousMetadata: true, RemoteHTTP: true, RemoteSSH: true}
 	for name, raw := range map[string]string{"empty": "", "other sections only": "hub:\n  engine: x\n", "empty section": "cockpit: {}\n", "null section": "cockpit:\n"} {
 		got, err := parseCockpit([]byte(raw))
 		if err != nil || got != want {
@@ -84,7 +84,7 @@ func TestCockpitSectionRejectsInvalidValues(t *testing.T) {
 func TestCockpitURLsFollowTheHubAddressRule(t *testing.T) {
 	t.Parallel()
 	for value, ok := range map[string]bool{
-		"https://sneat.dev/wb/cockpit/":        true,
+		"https://cockpit.sneat.dev/":           true,
 		"https://hosted.example.test/":         true,
 		"http://localhost:8080/c/":             true,
 		"http://127.0.0.1:9000/":               true,

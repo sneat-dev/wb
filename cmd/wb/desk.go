@@ -49,9 +49,13 @@ func defaultDeskDependencies() deskrun.Dependencies {
 }
 
 func newDeskCmd(inv *invocation) *cobra.Command {
+	return cmddesk.New(newCLIRuntime(inv), cockpitConnectionOperations())
+}
+
+func cockpitConnectionOperations() cmddesk.Operations {
 	service := deskrun.New(defaultDeskDependencies(), newCLIErrorRuntime().ExitError)
-	return cmddesk.New(newCLIRuntime(inv), cmddesk.Operations{
+	return cmddesk.Operations{
 		Connect: service.Connect, Disconnect: service.Disconnect, Status: service.Status, Push: service.Push,
 		ExportTaskKey: service.ExportTaskKey, IsTerminal: console.IsTerminal, Now: time.Now,
-	})
+	}
 }

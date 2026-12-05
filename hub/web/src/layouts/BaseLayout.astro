@@ -19,7 +19,7 @@ const socialImage = new URL(`${base}og.png`, Astro.site ?? Astro.url.origin);
 // its home page) lives in the separate hosted workbench-web repository, not in
 // this build. Those links stay absolute so they resolve even when this dashboard
 // is built and served on its own (e.g. by `wb serve`).
-const marketingHome = 'https://sneat.work/bench';
+const marketingHome = 'https://sneat.dev/workbench';
 ---
 
 <!doctype html>
@@ -30,14 +30,14 @@ const marketingHome = 'https://sneat.work/bench';
     <meta name="theme-color" content="#fbfaf7" />
     <meta name="description" content={description} />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Workbench · Sneat.work" />
+    <meta property="og:site_name" content="Sneat Workbench" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={socialImage} />
-    <meta property="og:image:width" content="1733" />
-    <meta property="og:image:height" content="907" />
-    <meta property="og:image:alt" content="WB — One command. Every repository." />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Sneat Workbench developer workflow automation" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={socialImage} />
     <link rel="canonical" href={canonical} />
@@ -49,14 +49,14 @@ const marketingHome = 'https://sneat.work/bench';
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
       <div class="container nav-shell">
-        <a class="wordmark" href={marketingHome} aria-label="WB — home">
+        <a class="wordmark" href={marketingHome} aria-label="Sneat Workbench home">
           <span class="wordmark-mark">wb</span>
-          <span class="wordmark-domain">sneat.work/bench</span>
+          <span class="wordmark-domain">Sneat Workbench</span>
         </a>
         <nav aria-label="Primary navigation">
           <a href={`${base}dashboard/`}>Dashboard</a>
           <a href={`${base}dashboard/github/`}>GitHub App</a>
-          <a href={`${marketingHome}/why/`}>Why WB</a>
+          <a href={`${marketingHome}/why/`}>Why Workbench</a>
           <a href={`${marketingHome}/#deps-graph`}>Dependency graph</a>
           <a href={`${marketingHome}/deps-policy/`}>Deps policy</a>
           <a href={`${marketingHome}/#commands`}>Commands</a>
@@ -76,7 +76,7 @@ const marketingHome = 'https://sneat.work/bench';
         <div>
           <a class="wordmark footer-wordmark" href={marketingHome}>
             <span class="wordmark-mark">wb</span>
-            <span class="wordmark-domain">sneat.work/bench</span>
+            <span class="wordmark-domain">Sneat Workbench</span>
           </a>
           <p>Fleet-wide repository operations. Open source, local-first, and built to be inspected.</p>
         </div>
@@ -85,7 +85,7 @@ const marketingHome = 'https://sneat.work/bench';
             <b>Workbench</b>
             <a href={`${base}dashboard/`}>Dashboard</a>
             <a href={`${base}dashboard/github/`}>GitHub App</a>
-            <a href={`${marketingHome}/why/`}>Why WB</a>
+            <a href={`${marketingHome}/why/`}>Why Workbench</a>
             <a href={`${marketingHome}/#deps-graph`}>Dependency graph</a>
             <a href={`${marketingHome}/deps-policy/`}>Deps policy</a>
             <a href={`${marketingHome}/#commands`}>Commands</a>
@@ -94,7 +94,7 @@ const marketingHome = 'https://sneat.work/bench';
           </div>
           <div>
             <b>Ecosystem</b>
-            <a href="https://sneat.work">Sneat.work</a>
+            <a href="https://sneat.dev/cockpit/">Sneat Cockpit</a>
             <a href="https://github.com/sneat-dev/wb">Source</a>
             <a href="https://sneat.co">Sneat Co.</a>
           </div>

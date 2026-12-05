@@ -2,7 +2,7 @@
 format: https://specscore.md/plan-specification
 status: Approved
 ---
-# Plan: WB Cockpit master plan
+# Plan: Sneat Cockpit master plan
 
 **Status:** Approved
 **Source:** idea:wb-cockpit
@@ -12,7 +12,7 @@ status: Approved
 
 ## Summary
 
-Deliver the first slice of [WB Cockpit](../../ideas/wb-cockpit.md): an
+Deliver the first slice of [Sneat Cockpit](../../ideas/wb-cockpit.md): an
 operational web UI served by the local daemon that shows this machine's
 repositories, worktrees, branches, pull requests and agents, leads with work
 at risk of being lost, and can commit, push, open and land a pull request,

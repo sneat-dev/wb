@@ -1,5 +1,5 @@
 // Package deskrun implements `wb desk` (spec/features/desk-connect): the
-// browser-approved connection of this machine to Sneat Dev Desk, its status,
+// browser-approved connection of this machine to Sneat Cockpit, its status,
 // disconnection, and the hand-over of the person's task key.
 package deskrun
 
@@ -26,7 +26,7 @@ import (
 	"github.com/sneat-dev/wb/internal/wbconfig"
 )
 
-// Client is the part of the Desk client these commands use.
+// Client is the part of the Cockpit client these commands use.
 type Client interface {
 	Start(context.Context, desk.ConnectStartRequest) (desk.ConnectStartResponse, error)
 	Token(context.Context, string) (desk.ConnectTokenResponse, error)
@@ -102,7 +102,7 @@ func TaskKeyPath(configPath string) string {
 	return filepath.Join(credentialsDir(configPath), deskpublish.TaskKeyFile)
 }
 
-// ConnectRequest is `wb desk connect`.
+// ConnectRequest is `wb cockpit connect`.
 type ConnectRequest struct {
 	ProjectsRoot  string
 	DeskURL       string
@@ -200,7 +200,7 @@ func (s *Service) Connect(ctx context.Context, request ConnectRequest) (ConnectR
 	}
 	grant, err := client.Start(ctx, start)
 	if err != nil {
-		return ConnectResult{}, s.exit(1, "open a Desk connection: "+err.Error())
+		return ConnectResult{}, s.exit(1, "open a Cockpit connection: "+err.Error())
 	}
 	_, _ = fmt.Fprintf(request.Notice, "To connect %s, open %s and enter the code %s (expires in %d minutes).\n",
 		machine, grant.VerificationURI, grant.UserCode, max(1, grant.ExpiresIn/60))
@@ -217,7 +217,7 @@ func (s *Service) Connect(ctx context.Context, request ConnectRequest) (ConnectR
 	if err := s.install(ctx, deskURL, credentialFile, issued.Credential); err != nil {
 		return ConnectResult{}, err
 	}
-	// Only once Desk has accepted the credential does the task key change on
+	// Only once Cockpit has accepted the credential does the task key change on
 	// disk: a denied, expired or failed connect writes nothing.
 	key, keyCreated, err := s.taskKey(configPath, piped)
 	if err != nil {
@@ -266,7 +266,7 @@ func (s *Service) pipedTaskKey(request ConnectRequest) (*deskpublish.TaskKey, er
 	}
 	text, err := credentialfile.ReadToken(request.Input)
 	if err != nil {
-		return nil, s.exit(2, "--task-key-stdin: expected one task key on stdin, as wb desk task-key export writes it")
+		return nil, s.exit(2, "--task-key-stdin: expected one task key on stdin, as wb cockpit task-key export writes it")
 	}
 	key, err := deskpublish.ParseTaskKey(text)
 	if err != nil {
@@ -310,16 +310,16 @@ func (s *Service) poll(ctx context.Context, client Client, grant desk.ConnectSta
 		case desk.GrantAccessDenied:
 			return desk.ConnectTokenResponse{}, s.exit(1, "the connection was denied in the browser; nothing was changed")
 		case desk.GrantExpired:
-			return desk.ConnectTokenResponse{}, s.exit(1, "the code expired before it was approved; run wb desk connect again")
+			return desk.ConnectTokenResponse{}, s.exit(1, "the code expired before it was approved; run wb cockpit connect again")
 		}
 		if !s.deps.Now().Before(deadline) {
-			return desk.ConnectTokenResponse{}, s.exit(1, "the code expired before it was approved; run wb desk connect again")
+			return desk.ConnectTokenResponse{}, s.exit(1, "the code expired before it was approved; run wb cockpit connect again")
 		}
 	}
 }
 
-// install stages the credential, verifies it with Desk, and only then moves
-// it into place, so a credential Desk does not accept is never installed.
+// install stages the credential, verifies it with Cockpit, and only then moves
+// it into place, so a credential Cockpit does not accept is never installed.
 func (s *Service) install(ctx context.Context, deskURL, credentialFile, credential string) error {
 	pending := credentialFile + ".pending"
 	if err := credentialfile.ReplacePrivate(pending, credential); err != nil {
@@ -331,10 +331,10 @@ func (s *Service) install(ctx context.Context, deskURL, credentialFile, credenti
 		return err
 	}
 	if _, err := verifier.Self(ctx); err != nil {
-		return s.exit(1, "verify the Desk credential: "+err.Error())
+		return s.exit(1, "verify the Cockpit credential: "+err.Error())
 	}
 	if err := filewrite.Rename(pending, credentialFile, nil); err != nil {
-		return fmt.Errorf("install the Desk credential: %w", err)
+		return fmt.Errorf("install the Cockpit credential: %w", err)
 	}
 	return nil
 }
@@ -347,8 +347,8 @@ type DisconnectResult struct {
 	DaemonRestarted bool   `json:"daemon_restarted"`
 }
 
-// Disconnect revokes at Desk, then removes the credential and the desk:
-// fields (desk-connect#req:disconnect-revokes). When Desk cannot be reached
+// Disconnect revokes at Cockpit, then removes the credential and the desk:
+// fields (desk-connect#req:disconnect-revokes). When Cockpit cannot be reached
 // it still removes them locally and reports revoked=false.
 func (s *Service) Disconnect(ctx context.Context, projectsRoot string, noRestart bool) (DisconnectResult, error) {
 	configPath := s.deps.ConfigPath()
@@ -357,7 +357,7 @@ func (s *Service) Disconnect(ctx context.Context, projectsRoot string, noRestart
 		return DisconnectResult{}, s.exit(2, err.Error())
 	}
 	if !config.Installed() {
-		return DisconnectResult{}, s.exit(1, "this machine is not connected to Desk")
+		return DisconnectResult{}, s.exit(1, "this machine is not connected to Cockpit")
 	}
 	result := DisconnectResult{CredentialFile: config.CredentialFile, ConfigPath: configPath}
 	client, err := s.deps.NewClient(config.URL, config.CredentialFile)
@@ -366,7 +366,7 @@ func (s *Service) Disconnect(ctx context.Context, projectsRoot string, noRestart
 	}
 	result.Revoked = err == nil || deskclient.CodeOf(err) == desk.ErrorRevoked
 	if err := os.Remove(config.CredentialFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return result, fmt.Errorf("remove the Desk credential: %w", err)
+		return result, fmt.Errorf("remove the Cockpit credential: %w", err)
 	}
 	if err := wbconfig.ClearDesk(configPath); err != nil {
 		return result, err
@@ -377,7 +377,7 @@ func (s *Service) Disconnect(ctx context.Context, projectsRoot string, noRestart
 	return result, nil
 }
 
-// StatusResult is `wb desk status --json`.
+// StatusResult is `wb cockpit status --json`.
 type StatusResult struct {
 	Connected       bool           `json:"connected"`
 	Paused          bool           `json:"paused,omitempty"`
@@ -394,8 +394,8 @@ type StatusResult struct {
 	Fix             string         `json:"fix,omitempty"`
 }
 
-// Status reads the configuration and Desk's record of this machine. Not
-// being connected, or a Desk error, is reported in the result; the command
+// Status reads the configuration and Cockpit's record of this machine. Not
+// being connected, or a Cockpit error, is reported in the result; the command
 // turns either into exit 1.
 func (s *Service) Status(ctx context.Context) (StatusResult, error) {
 	config, err := wbconfig.LoadDesk(s.deps.ConfigPath())
@@ -403,7 +403,7 @@ func (s *Service) Status(ctx context.Context) (StatusResult, error) {
 		return StatusResult{}, s.exit(2, err.Error())
 	}
 	if !config.Installed() {
-		return StatusResult{Fix: "wb desk connect"}, nil
+		return StatusResult{Fix: "wb cockpit connect"}, nil
 	}
 	result := StatusResult{Connected: true, Paused: !config.Enabled, DeskURL: config.URL, Machine: config.Machine, MachineID: config.MachineID,
 		PersonalSpaceID: config.SpaceID, Detail: config.Detail}
@@ -413,9 +413,9 @@ func (s *Service) Status(ctx context.Context) (StatusResult, error) {
 		self, err = client.Self(ctx)
 	}
 	if errors.Is(err, deskclient.ErrCredential) {
-		// The problem is on this machine, not on the way to Desk.
+		// The problem is on this machine, not on the way to Cockpit.
 		result.Problem = "the credential file " + config.CredentialFile + " is missing, readable by other users, or not one token"
-		result.Fix = "chmod 600 " + config.CredentialFile + ", or wb desk connect"
+		result.Fix = "chmod 600 " + config.CredentialFile + ", or wb cockpit connect"
 		return result, nil
 	}
 	if err != nil {
@@ -424,7 +424,7 @@ func (s *Service) Status(ctx context.Context) (StatusResult, error) {
 			result.DeskError = desk.ErrorUnreachable
 		}
 		if result.DeskError == desk.ErrorRevoked {
-			result.Fix = "wb desk connect"
+			result.Fix = "wb cockpit connect"
 		}
 		return result, nil
 	}
@@ -445,11 +445,11 @@ func (s *Service) Status(ctx context.Context) (StatusResult, error) {
 // non-terminal stdout.
 func (s *Service) ExportTaskKey(out io.Writer, stdoutIsTerminal bool) error {
 	if stdoutIsTerminal {
-		return s.exit(2, "refusing to print the task key to a terminal; pipe it, for example: wb desk task-key export | ssh vm1 wb desk connect --task-key-stdin")
+		return s.exit(2, "refusing to print the task key to a terminal; pipe it, for example: wb cockpit task-key export | ssh vm1 wb cockpit connect --task-key-stdin")
 	}
 	path := TaskKeyPath(s.deps.ConfigPath())
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return s.exit(1, "this machine has no Desk task key yet; run wb desk connect first")
+		return s.exit(1, "this machine has no Cockpit task key yet; run wb cockpit connect first")
 	}
 	key, _, err := deskpublish.LoadOrCreateTaskKey(path, nil)
 	if err != nil {
@@ -459,7 +459,7 @@ func (s *Service) ExportTaskKey(out io.Writer, stdoutIsTerminal bool) error {
 	return err
 }
 
-// PushResult is `wb desk push --json`.
+// PushResult is `wb cockpit push --json`.
 type PushResult struct {
 	DeskURL    string     `json:"desk_url"`
 	Detail     desk.Level `json:"detail"`
@@ -481,10 +481,10 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 		return PushResult{}, s.exit(2, err.Error())
 	}
 	if !config.Installed() {
-		return PushResult{}, s.exit(1, "this machine is not connected to Desk; run wb desk connect")
+		return PushResult{}, s.exit(1, "this machine is not connected to Cockpit; run wb cockpit connect")
 	}
 	if !config.Enabled {
-		return PushResult{}, s.exit(1, "publishing to Desk is paused (desk.enabled: false); set it to true to push")
+		return PushResult{}, s.exit(1, "publishing to Cockpit is paused (desk.enabled: false); set it to true to push")
 	}
 	exported := s.deps.Export(ctx, projectsRoot)
 	switch exported.Failure {
@@ -507,7 +507,7 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 		// At `full` the key only builds the repositories copy, so an unusable
 		// key costs the copy, not the publish.
 		key = deskpublish.TaskKey{}
-		warnings = append(warnings, "the Desk task key is unusable, so the full snapshot is sent without its repositories copy: "+err.Error())
+		warnings = append(warnings, "the Cockpit task key is unusable, so the full snapshot is sent without its repositories copy: "+err.Error())
 	}
 	snapshot, err := deskpublish.Reduce(envelope, exported.Throughput, config.Detail, key)
 	if err != nil {
@@ -523,7 +523,7 @@ func (s *Service) Push(ctx context.Context, projectsRoot string) (PushResult, er
 		warnings = append(warnings, deskpublish.FallbackWarning)
 	}
 	if err != nil {
-		return PushResult{}, s.exit(1, "publish to Desk: "+err.Error())
+		return PushResult{}, s.exit(1, "publish to Cockpit: "+err.Error())
 	}
 	beat := client.Heartbeat(ctx, desk.HeartbeatRequest{SchemaVersion: desk.SchemaVersion, ObservedAt: now,
 		WBVersion: s.deps.WBVersion, LastSnapshotHash: receipt.Hash,

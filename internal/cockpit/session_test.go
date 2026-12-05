@@ -645,6 +645,15 @@ func TestHostedOriginIsDerivedFromTheURLNotItsSpelling(t *testing.T) {
 	}
 }
 
+func TestDefaultCloudApplicationCannotReadLoopbackMetadata(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(options *Options) { options.Config = wbconfig.DefaultCockpitConfig() })
+	result := f.do(call{target: fleetPath, headers: []string{"Origin", "https://cockpit.sneat.dev"}})
+	if result.Code != http.StatusForbidden || result.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("default cloud origin received %d, headers %v", result.Code, result.Header())
+	}
+}
+
 // cockpit#ac:session-reports-principal-and-capabilities
 func TestSessionRouteReportsPrincipalAndCapabilities(t *testing.T) {
 	t.Parallel()

@@ -81,7 +81,7 @@ func SnapshotPath(login, machine string) string {
 
 const readme = `# WB remote state
 
-Machine snapshots published by [wb remote publish](https://sneat.work/bench).
+Machine snapshots published by [wb remote publish](https://sneat.dev/workbench/).
 One file per machine under machines/<login>/<machine>/snapshot.yaml.
 Do not edit by hand; run wb remote status to read it.
 `

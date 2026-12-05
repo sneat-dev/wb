@@ -268,7 +268,7 @@ func TestHeartbeatsCarryOnlyThePublishErrorAndClearItOnceDeskIsCurrent(t *testin
 	beat()                                  // 2: still the publish error, never the heartbeat's own.
 	machine.envelope = publishableEnvelope()
 	at.advance(2 * time.Minute)
-	publisher.Publish(t.Context(), machine) // Back to A: Desk is current, nothing is sent.
+	publisher.Publish(t.Context(), machine) // Back to A: Cockpit is current, nothing is sent.
 	if client.sent() != 2 || publisher.Diagnostic() != "" || publisher.backoff != 0 || !publisher.nextTry.IsZero() {
 		t.Fatalf("reverting to the accepted snapshot clears the failure: sent %d, %q, backoff %v", client.sent(), publisher.Diagnostic(), publisher.backoff)
 	}

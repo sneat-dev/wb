@@ -133,7 +133,7 @@ func TestInstallationFlowRequiresExactOAuthUserAccess(t *testing.T) {
 	states := &memoryStates{}
 	bindings := &memoryBindings{known: map[int64]bool{7: true}, states: states}
 	other := VerifiedInstallation{ID: 8, Account: "other", AccountType: "User", RepositorySelection: "selected", Repositories: []VerifiedRepository{{ID: 100, Repository: "github.com/other/private"}}, State: "installed"}
-	service := InstallationConnectionService{States: states, AppVerifier: fakeAppVerifier{installation: installation}, OAuthVerifier: fakeIdentityVerifier{identity: VerifiedGitHubIdentity{UserID: 42, Login: "octocat", Installations: []VerifiedInstallation{other, installation}}}, Bindings: bindings, InstallURL: "https://github.com/apps/workbench/installations/new", OAuthAuthorizeURL: "https://github.com/login/oauth/authorize", OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.work/bench", StateSecret: []byte(strings.Repeat("s", 32)), Random: installationFlowRandom(), Now: func() time.Time { return now }}
+	service := InstallationConnectionService{States: states, AppVerifier: fakeAppVerifier{installation: installation}, OAuthVerifier: fakeIdentityVerifier{identity: VerifiedGitHubIdentity{UserID: 42, Login: "octocat", Installations: []VerifiedInstallation{other, installation}}}, Bindings: bindings, InstallURL: "https://github.com/apps/workbench/installations/new", OAuthAuthorizeURL: "https://github.com/login/oauth/authorize", OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.dev/workbench", StateSecret: []byte(strings.Repeat("s", 32)), Random: installationFlowRandom(), Now: func() time.Time { return now }}
 	connect, err := service.Begin(context.Background(), Viewer{Authenticated: true, IdentityID: "firebase-uid"}, InstallationConnectRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestInstallationOAuthRejectsForwardedInstallWithoutUserAccess(t *testing.T)
 	states := &memoryStates{}
 	bindings := &memoryBindings{states: states}
 	installation := VerifiedInstallation{ID: 7, Account: "acme", AccountType: "Organization", RepositorySelection: "selected", Repositories: []VerifiedRepository{}, State: "installed"}
-	service := InstallationConnectionService{States: states, AppVerifier: fakeAppVerifier{installation: installation}, OAuthVerifier: fakeIdentityVerifier{identity: VerifiedGitHubIdentity{UserID: 42, Login: "different-user", Installations: []VerifiedInstallation{}}}, Bindings: bindings, InstallURL: "https://github.com/apps/workbench/installations/new", OAuthAuthorizeURL: "https://github.com/login/oauth/authorize", OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.work/bench", StateSecret: []byte(strings.Repeat("s", 32)), Random: installationFlowRandom(), Now: func() time.Time { return now }}
+	service := InstallationConnectionService{States: states, AppVerifier: fakeAppVerifier{installation: installation}, OAuthVerifier: fakeIdentityVerifier{identity: VerifiedGitHubIdentity{UserID: 42, Login: "different-user", Installations: []VerifiedInstallation{}}}, Bindings: bindings, InstallURL: "https://github.com/apps/workbench/installations/new", OAuthAuthorizeURL: "https://github.com/login/oauth/authorize", OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.dev/workbench", StateSecret: []byte(strings.Repeat("s", 32)), Random: installationFlowRandom(), Now: func() time.Time { return now }}
 	connect, _ := service.Begin(context.Background(), Viewer{Authenticated: true, IdentityID: "firebase-uid"}, InstallationConnectRequest{})
 	u, _ := url.Parse(connect.ConnectURL)
 	continuation := authorizeAndContinue(t, &service, u.Query().Get("state"), Viewer{Authenticated: true, IdentityID: "firebase-uid"})
@@ -201,7 +201,7 @@ func TestInstallationCallbacksRequireInitiatingBrowserAndPreserveTransientRetrie
 		States: states, AppVerifier: fakeAppVerifier{installation: installation},
 		OAuthVerifier: fakeIdentityVerifier{identity: VerifiedGitHubIdentity{UserID: 42, Login: "octocat", Installations: []VerifiedInstallation{installation}}},
 		Bindings:      bindings, InstallURL: "https://github.com/apps/workbench/installations/new", OAuthAuthorizeURL: "https://github.com/login/oauth/authorize",
-		OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.work/bench",
+		OAuthClientID: "client", OAuthCallbackURL: "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback", SuccessURL: "https://sneat.dev/workbench",
 		StateSecret: []byte(strings.Repeat("s", 32)), Random: installationFlowRandom(), Now: func() time.Time { return now },
 	}
 	connect, err := service.Begin(context.Background(), viewer, InstallationConnectRequest{})

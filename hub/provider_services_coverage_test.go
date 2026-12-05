@@ -138,7 +138,7 @@ func coverageConfiguredConnection(now time.Time) InstallationConnectionService {
 		OAuthAuthorizeURL: "https://github.com/login/oauth/authorize",
 		OAuthClientID:     "client",
 		OAuthCallbackURL:  "https://wb-github-app.sneat.dev/v0/workbench/github/installations/callback",
-		SuccessURL:        "https://sneat.work/bench/dashboard/github/",
+		SuccessURL:        "https://sneat.dev/workbench/dashboard/github/",
 		StateSecret:       []byte(strings.Repeat("s", 32)),
 		Random:            installationFlowRandom(),
 		Now:               func() time.Time { return now },

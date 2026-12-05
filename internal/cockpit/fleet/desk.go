@@ -15,7 +15,7 @@ type DeskSource interface {
 	LocalThroughput() *Throughput
 }
 
-// DeskPublisher publishes this machine's state to Sneat Dev Desk after a
+// DeskPublisher publishes this machine's state to Sneat Cockpit after a
 // successful pass. Its Diagnostic is a desk.ErrorCode or empty; any other text
 // is never shown.
 type DeskPublisher interface {

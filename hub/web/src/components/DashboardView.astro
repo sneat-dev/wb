@@ -45,7 +45,7 @@ const dashboardScopeIDValue = dashboardScopeID(dashboard.scope) ?? '';
   </div>
 </section>
 
-<section class="dashboard-shell container" aria-label="Workbench dashboard">
+<section class="dashboard-shell container" aria-label="Workbench activity dashboard">
   <nav class="range-tabs" aria-label="Dashboard period" data-dashboard-ranges>
     {ranges.map(([id, label]) => <a href={`?range=${id}`} data-dashboard-range={id} aria-current={id === dashboard.range ? 'page' : undefined}>{label}</a>)}
   </nav>
@@ -191,14 +191,12 @@ const dashboardScopeIDValue = dashboardScopeID(dashboard.scope) ?? '';
     hero?.setAttribute('data-dashboard-scope', routeScope.kind);
     hero?.setAttribute('data-dashboard-scope-id', scopeID);
     if (routeScope.kind !== 'user') {
-      const pageTitle = `${scopeID} — Workbench dashboard`;
+      const pageTitle = `${scopeID} — Workbench activity dashboard`;
       document.title = pageTitle;
       document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.setAttribute('content', pageTitle);
     }
-    const canonical = new URL(window.location.href);
-    canonical.search = '';
-    canonical.hash = '';
-    if (!canonical.pathname.endsWith('/')) canonical.pathname += '/';
+    const canonical = new URL(window.location.pathname, 'https://sneat.dev');
+    canonical.pathname = routeScope.kind === 'user' ? '/workbench/dashboard/' : canonical.pathname.replace(/\/+$/, '');
     document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.setAttribute('href', canonical.toString());
     document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute('content', canonical.toString());
   }

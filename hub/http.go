@@ -29,7 +29,7 @@ const (
 	openerChallengeCookie          = "__Secure-wb_github_opener"
 	oauthCredentialCookie          = "__Secure-wb_github_oauth"
 	installationContinuationPath   = APIPrefix + "/github/installations/"
-	installationOpenerOrigin       = "https://sneat.work"
+	installationOpenerOrigin       = "https://sneat.dev"
 	CoveragePath                   = APIPrefix + "/coverage"
 	MetricsPath                    = APIPrefix + "/metrics"
 )
@@ -392,7 +392,7 @@ func writeInstallationOpenerPage(w http.ResponseWriter, state, challenge string,
 		_, _ = io.WriteString(w, "<!doctype html><title>GitHub connection unavailable</title><p>Return to Sneat Work and start the GitHub connection again.</p>")
 		return
 	}
-	_, _ = io.WriteString(w, `<!doctype html><title>Connecting GitHub</title><p>Continue in the Sneat Work window.</p><script nonce="`+nonce+`">(()=>{const state=`+string(stateJSON)+`;const challenge=`+string(challengeJSON)+`;const opener=window.opener;if(!opener)return;opener.postMessage({type:"workbench-github-installation-challenge",state,challenge},"`+installationOpenerOrigin+`");window.addEventListener("message",event=>{if(event.origin!=="`+installationOpenerOrigin+`"||event.source!==opener)return;const data=event.data;if(!data||data.type!=="workbench-github-installation-authorized"||data.challenge!==challenge)return;window.location.reload();});})();</script>`)
+	_, _ = io.WriteString(w, `<!doctype html><title>Connecting GitHub</title><p>Continue in the Workbench window.</p><script nonce="`+nonce+`">(()=>{const state=`+string(stateJSON)+`;const challenge=`+string(challengeJSON)+`;const opener=window.opener;if(!opener)return;opener.postMessage({type:"workbench-github-installation-challenge",state,challenge},"`+installationOpenerOrigin+`");window.addEventListener("message",event=>{if(event.origin!=="`+installationOpenerOrigin+`"||event.source!==opener)return;const data=event.data;if(!data||data.type!=="workbench-github-installation-authorized"||data.challenge!==challenge)return;window.location.reload();});})();</script>`)
 }
 
 func (h apiHandler) completeSetup(w http.ResponseWriter, r *http.Request) {

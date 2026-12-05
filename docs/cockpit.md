@@ -1,6 +1,6 @@
-# Cockpit architecture
+# Sneat Cockpit architecture
 
-Cockpit is the web application the WB daemon serves under `/cockpit/`: an Angular
+Sneat Cockpit is a development control centre. The Workbench daemon serves its owner-capable local edition under `/cockpit/`. It is an Angular
 single-page application in `cockpit/web`, embedded in the `wb` binary (`cockpit/web/embed.go`,
 from the production build in `cockpit/web/dist`). This page is the durable description of
 how it is put together. The behaviour is specified in
@@ -8,6 +8,47 @@ how it is put together. The behaviour is specified in
 [`cockpit-views`](../spec/features/cockpit-views/README.md); the building blocks have their
 own READMEs (`cockpit/web/libs/fleet-data/README.md`, `libs/ui/README.md`,
 `libs/ui/README.control.md`).
+
+## Hosted and local Cockpit
+
+[Sneat Cockpit](https://cockpit.sneat.dev/) is the signed-in, hosted application.
+It shares the Sneat account system. The application and deployment configuration
+live in `sneat-co/desk`. Its marketing site and [connection guide](https://sneat.dev/cockpit/docs/)
+are separate from both the app and the daemon.
+
+To connect a machine, install [Sneat Workbench](https://sneat.dev/workbench/),
+run `wb cockpit connect`, then sign in and approve the displayed code in the browser.
+Run `wb daemon start` if the daemon is stopped. Check the connection with
+`wb cockpit status` and publish a snapshot immediately with `wb cockpit push`.
+The daemon publishes over outbound HTTPS. The default `repositories` level
+keeps task, branch and worktree names private. The CLI's `--detail full` option
+changes which metadata the machine shares. For command details, see the
+[connection reference](../ai/skills/wb-fleet/references/desk.md).
+
+`wb cockpit --hosted` opens the hosted application without starting the
+daemon. `wb cockpit` starts or reuses the local daemon and opens its
+`/cockpit/` UI with a single-use login code and session key. Local owner
+actions and repository-content reads stay in that session. The routes and
+data flow below describe this local application.
+
+### Compatibility
+
+`wb desk` and its five existing command leaves remain available. The wire
+protocol (`/v0/desk/*`, JSON property names and protocol versions), `desk:`
+section in `wb.yaml`, persisted credentials, task keys and published
+`@sneat/dev-desk-*` packages keep their established identifiers. Existing
+machines retain their configured server URL, including self-hosted origins.
+An existing machine credential with no explicit `desk.url` keeps its original
+`https://desk.sneat.dev` origin. New connections default to `https://cockpit.sneat.dev`.
+The hosted service must continue accepting machine requests directly at the
+old origin during migration. The daemon refuses to forward credentials
+through redirects. To explicitly change a connected machine's origin, use
+`wb cockpit connect --desk https://cockpit.sneat.dev` and approve it there.
+
+The canonical cloud application receives data through the machine's outbound
+connection. Opening it does not grant loopback API access. An operator who
+explicitly configures `cockpit.hosted_url` for their own hosted UI retains
+the existing anonymous, metadata-only CORS allowance.
 
 ## Pages and routes
 

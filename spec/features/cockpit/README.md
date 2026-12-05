@@ -15,7 +15,7 @@ status: Approved
 this machine's repositories, worktrees, branches, pull requests, agents and
 known machines, lets the operator drill from any count to the entities behind
 it, and establishes the owner session that file content and actions require.
-It is the first slice of [WB Cockpit](../../ideas/wb-cockpit.md). It ran
+It is the first slice of [Sneat Cockpit](../../ideas/wb-cockpit.md). It ran
 beside the daemon's server-rendered operations pages until 2026-10-02, when
 those pages were retired and Cockpit became the daemon's only web interface
 (cockpit#req:legacy-dashboard-retired).
@@ -79,7 +79,7 @@ would make the cookie alone an owner.
 
 `--hosted` resolves the hosted Cockpit URL instead and starts no daemon. The
 hosted URL is the single configuration value `cockpit.hosted_url`, whose
-default is `https://sneat.dev/wb/cockpit/`; no other code path may spell that
+default is `https://cockpit.sneat.dev/`; no other code path may spell that
 address.
 
 `--format json` and its `--json` shortcut MUST print
@@ -285,6 +285,10 @@ change anything. The same exclusion applies to data read from another
 machine's snapshot, whose source carries several of those fields.
 
 #### REQ: cross-origin-allowance
+
+The default cloud application reads connected machines through their outbound publications.
+Its launch URL alone MUST NOT allow cross-origin access to the loopback daemon. The
+hosted origin below refers to an explicitly configured `cockpit.hosted_url`.
 
 `/api/v1/cockpit/` MUST send `Access-Control-Allow-Origin` for exactly one
 foreign origin, the origin of `cockpit.hosted_url`, only on the metadata

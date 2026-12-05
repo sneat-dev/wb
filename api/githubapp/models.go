@@ -12,7 +12,7 @@ const (
 	// ControlPlaneHost is the host-only form used by the Cloud Run adapter.
 	ControlPlaneHost = "wb-github-app.sneat.dev"
 	// UIOrigin is the browser origin permitted to call the control-plane API.
-	UIOrigin = "https://sneat.work"
+	UIOrigin = "https://sneat.dev"
 	// APIPrefix is mounted by the host application.
 	APIPrefix = "/v0/workbench"
 )

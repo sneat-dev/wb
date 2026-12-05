@@ -39,7 +39,7 @@ func exitCode(err error) int {
 	return -1
 }
 
-// fakeClient scripts Desk: Token answers in order, the rest by field.
+// fakeClient scripts Cockpit: Token answers in order, the rest by field.
 type fakeClient struct {
 	publishErrs []error // returned by successive Publish calls before publishErr
 	startErr    error
@@ -250,10 +250,10 @@ func TestConnectGrantOutcomes(t *testing.T) {
 		"expired":       {func(h *harness) { h.client.tokens = []desk.ConnectTokenResponse{{Error: desk.GrantExpired}} }, 1, "expired"},
 		"never decided": {func(h *harness) { h.client.tokens = []desk.ConnectTokenResponse{{Error: desk.GrantPending}} }, 1, "expired"},
 		"token failure": {func(h *harness) { h.client.tokenErr = &deskclient.Error{Code: desk.ErrorUnreachable} }, 1, "wait for approval"},
-		"start failure": {func(h *harness) { h.client.startErr = &deskclient.Error{Code: desk.ErrorTimeout} }, 1, "open a Desk connection"},
+		"start failure": {func(h *harness) { h.client.startErr = &deskclient.Error{Code: desk.ErrorTimeout} }, 1, "open a Cockpit connection"},
 		"bad desk url":  {func(h *harness) { h.clientErr = []error{deskclient.ErrInvalidURL} }, 2, "desk url"},
 		"bad machine":   {func(h *harness) {}, 2, "pass a valid --machine"},
-		"not verified":  {func(h *harness) { h.client.selfErr = &deskclient.Error{Code: desk.ErrorRevoked} }, 1, "verify the Desk credential"},
+		"not verified":  {func(h *harness) { h.client.selfErr = &deskclient.Error{Code: desk.ErrorRevoked} }, 1, "verify the Cockpit credential"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestConnectRefusesBadInputsBeforeContactingDesk(t *testing.T) {
 	}
 	for _, h := range []*harness{malformed, badDetail, noID} {
 		if h.client.started != nil {
-			t.Fatal("Desk must not be contacted")
+			t.Fatal("Cockpit must not be contacted")
 		}
 	}
 }
@@ -313,7 +313,7 @@ func TestConnectAdoptsAPipedTaskKey(t *testing.T) {
 	}
 	other, _ := deskpublish.NewTaskKey(strings.NewReader(strings.Repeat("o", deskpublish.TaskKeyBytes)))
 	_, err = h.connect(func(r *ConnectRequest) { r.TaskKeyStdin, r.Input = true, strings.NewReader(other.Text()) })
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "different Desk task key") || strings.Contains(err.Error(), "--token-file") {
+	if exitCode(err) != 1 || !strings.Contains(err.Error(), "different Cockpit task key") || strings.Contains(err.Error(), "--token-file") {
 		t.Fatalf("a different key = %v", err)
 	}
 	for name, input := range map[string]string{"empty": "", "garbage": "not-a-key"} {
@@ -346,7 +346,7 @@ func TestConnectLocalWriteFailures(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(occupied.dir, "credentials", "desk-macbook.token", "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := occupied.connect(nil); err == nil || !strings.Contains(err.Error(), "install the Desk credential") {
+	if _, err := occupied.connect(nil); err == nil || !strings.Contains(err.Error(), "install the Cockpit credential") {
 		t.Fatalf("an occupied credential path = %v", err)
 	}
 	unstageable := newHarness(t)
@@ -482,7 +482,7 @@ func TestDisconnectFailures(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(credential, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stuck.service().Disconnect(context.Background(), stuck.dir, true); err == nil || !strings.Contains(err.Error(), "remove the Desk credential") {
+	if _, err := stuck.service().Disconnect(context.Background(), stuck.dir, true); err == nil || !strings.Contains(err.Error(), "remove the Cockpit credential") {
 		t.Fatalf("an unremovable credential = %v", err)
 	}
 	gone := newHarness(t)
@@ -515,7 +515,7 @@ func TestStatusReportsConnectionAndDeskErrors(t *testing.T) {
 	t.Parallel()
 	none := newHarness(t)
 	result, err := none.service().Status(context.Background())
-	if err != nil || result.Connected || result.Fix != "wb desk connect" {
+	if err != nil || result.Connected || result.Fix != "wb cockpit connect" {
 		t.Fatalf("not connected = %+v, %v", result, err)
 	}
 	malformed := newHarness(t)
@@ -537,7 +537,7 @@ func TestStatusReportsConnectionAndDeskErrors(t *testing.T) {
 		t.Fatalf("never published = %+v", result)
 	}
 	h.client.selfErr = &deskclient.Error{Code: desk.ErrorRevoked}
-	if result, _ = h.service().Status(context.Background()); result.Machine != "macbook" || result.DeskError != desk.ErrorRevoked || result.Fix != "wb desk connect" {
+	if result, _ = h.service().Status(context.Background()); result.Machine != "macbook" || result.DeskError != desk.ErrorRevoked || result.Fix != "wb cockpit connect" {
 		t.Fatalf("revoked = %+v", result)
 	}
 	h.client.selfErr = errors.New("credential file is readable by others")

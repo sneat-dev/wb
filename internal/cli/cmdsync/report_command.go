@@ -91,7 +91,7 @@ func newSyncReportPublishCmd(runtime shared.Runtime, deps ReportOperations, anno
 			values := url.Values{"repo": {repository}, "ref": {result.CommitSHA}, "report": {report.ID}}
 			output := syncReportPublishOutput{
 				ReportID: report.ID, Repository: repository, CommitSHA: result.CommitSHA,
-				Records: len(report.Records), URL: "https://sneat.work/bench/app/sync-report?" + values.Encode(), Paths: result.Paths,
+				Records: len(report.Records), URL: "https://sneat.dev/workbench/app/sync-report/?" + values.Encode(), Paths: result.Paths,
 			}
 			if jsonOut {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(output)

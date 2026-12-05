@@ -96,10 +96,20 @@ func TestDeskSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 	}
 }
 
+func TestExistingMachineWithoutAnExplicitDeskURLKeepsItsCredentialOrigin(t *testing.T) {
+	t.Parallel()
+	token := filepath.Join(t.TempDir(), "wb.token")
+	path := writeConfig(t, "desk:\n  machine_id: "+deskMachine+"\n  credential_file: "+token+"\n")
+	config, err := LoadDesk(path)
+	if err != nil || !config.Connected() || config.URL != "https://desk.sneat.dev" {
+		t.Fatalf("previously connected machine = %+v, %v", config, err)
+	}
+}
+
 func TestSetDeskOwnsOnlyItsKeysAndClearDeskRemovesThem(t *testing.T) {
 	t.Parallel()
 	path := writeConfig(t, "# my settings\nremote:\n  provider: git\ndesk:\n  enabled: true\n  heartbeat:\n    interval: 10m\n  shared_space_ids: [old]\n")
-	connection := DeskConnection{URL: "https://desk.sneat.dev", Machine: "macbook", MachineID: deskMachine, SpaceID: "personal1",
+	connection := DeskConnection{URL: "https://cockpit.sneat.dev", Machine: "macbook", MachineID: deskMachine, SpaceID: "personal1",
 		SharedSpaceIDs: []string{"team1", "team2"}, CredentialFile: "/c/desk.token", Detail: desk.LevelRepositories}
 	if err := SetDesk(path, connection); err != nil {
 		t.Fatal(err)
@@ -145,7 +155,7 @@ func TestClearDeskRemovesAnEmptiedSectionAndToleratesAbsence(t *testing.T) {
 	if err := ClearDesk(writeConfig(t, "remote:\n  provider: git\n")); err != nil {
 		t.Fatalf("a missing section is already clear: %v", err)
 	}
-	path := writeConfig(t, "desk:\n  url: https://desk.sneat.dev\n  machine_id: "+deskMachine+"\n")
+	path := writeConfig(t, "desk:\n  url: https://cockpit.sneat.dev\n  machine_id: "+deskMachine+"\n")
 	if err := ClearDesk(path); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +191,7 @@ func TestDeskWritersRefuseAMalformedFile(t *testing.T) {
 }
 
 // A heartbeat interval of exactly a day is accepted, and that bound is the
-// one the Desk contract sets for the interval a heartbeat reports.
+// one the Cockpit contract sets for the interval a heartbeat reports.
 func TestDeskHeartbeatIntervalIsBoundedByTheContract(t *testing.T) {
 	t.Parallel()
 	config, err := LoadDesk(writeConfig(t, "desk:\n  heartbeat:\n    interval: 24h\n"))

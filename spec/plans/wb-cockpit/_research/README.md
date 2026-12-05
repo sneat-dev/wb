@@ -1,7 +1,7 @@
-# WB Cockpit — discovery note
+# Sneat Cockpit — discovery note
 
 What the code on `origin/main` does today, read on 2026-10-01 for the
-[WB Cockpit master plan](../README.md). Paths are relative to the repository
+[Sneat Cockpit master plan](../README.md). Paths are relative to the repository
 root. Line numbers drift; the function and type names are the stable anchor.
 
 ## What exists and can be reused

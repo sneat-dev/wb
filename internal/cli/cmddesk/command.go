@@ -29,25 +29,31 @@ type Operations struct {
 // New returns `wb desk`.
 func New(runtime shared.Runtime, operations Operations) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "desk",
-		Short: "Connect this machine to Sneat Dev Desk",
-		Long: `wb desk connects this machine's WB daemon to Sneat Dev Desk (https://desk.sneat.dev),
+		Use:    "desk",
+		Hidden: true,
+		Short:  "Connect this machine to Sneat Cockpit",
+		Long: `wb desk retains the original commands for connecting to Sneat Cockpit,
 the hosted overview of your machines, repositories and teams. The daemon then
 publishes this machine's state, reduced to its detail level, over outbound HTTPS.
 
-  wb desk connect           approve this machine in the browser and install its credential
-  wb desk status            show the connection and Desk's last publish and heartbeat
-  wb desk push              publish this machine's state now, from the running daemon
-  wb desk disconnect        revoke the credential at Desk and remove it here
-  wb desk task-key export   hand your task key to your next machine
+  wb cockpit connect           approve this machine in the browser and install its credential
+  wb cockpit status            show the connection and Cockpit's last publish and heartbeat
+  wb cockpit push              publish this machine's state now, from the running daemon
+  wb cockpit disconnect        revoke the credential at Cockpit and remove it here
+  wb cockpit task-key export   hand your task key to your next machine
 
 At the default detail level, repositories, no task, branch or worktree name
 leaves the machine: task names travel as keyed hashes under a task key that
-Desk never holds.`,
+Cockpit never holds.`,
 	}
+	AddConnectionCommands(cmd, runtime, operations)
+	return cmd
+}
+
+// AddConnectionCommands exposes the same machine operations on both CLI spellings.
+func AddConnectionCommands(cmd *cobra.Command, runtime shared.Runtime, operations Operations) {
 	cmd.AddCommand(newConnect(runtime, operations), newStatus(runtime, operations), newPush(runtime, operations),
 		newDisconnect(runtime, operations), newTaskKey(runtime, operations))
-	return cmd
 }
 
 func newConnect(runtime shared.Runtime, operations Operations) *cobra.Command {
@@ -55,8 +61,8 @@ func newConnect(runtime shared.Runtime, operations Operations) *cobra.Command {
 	var noBrowser, noRestart, taskKeyStdin, jsonOut bool
 	command := &cobra.Command{
 		Use:   "connect",
-		Short: "Connect this machine to Desk with a browser-approved code",
-		Long: `Prints a short code and opens Desk in the browser. After you approve the
+		Short: "Connect this machine to Cockpit with a browser-approved code",
+		Long: `Prints a short code and opens Cockpit in the browser. After you approve the
 machine there (personal only, or personal plus a team space), the credential is
 verified, stored in a private file, the desk section of wb.yaml is updated
 without touching other settings, and a running daemon is restarted.
@@ -64,9 +70,9 @@ without touching other settings, and a running daemon is restarted.
 On a machine that is already connected, --detail alone changes what the
 machine sends without connecting again:
 
-  wb desk connect
-  wb desk connect --detail full
-  wb desk task-key export | ssh vm1 wb desk connect --task-key-stdin`,
+  wb cockpit connect
+  wb cockpit connect --detail full
+  wb cockpit task-key export | ssh vm1 wb cockpit connect --task-key-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := operations.Connect(command.Context(), deskrun.ConnectRequest{
@@ -81,7 +87,7 @@ machine sends without connecting again:
 			return writeConnect(command.OutOrStdout(), result, jsonOut)
 		},
 	}
-	command.Flags().StringVar(&deskURL, "desk", "", "Desk origin (default: desk.url, else https://desk.sneat.dev)")
+	command.Flags().StringVar(&deskURL, "desk", "", "Cockpit origin (default: desk.url, else "+desk.DefaultURL+")")
 	command.Flags().StringVar(&machine, "machine", "", "name for this machine (default: remote.machine, else desk.machine, else the hostname)")
 	command.Flags().StringVar(&detail, "detail", string(desk.LevelRepositories), "what this machine sends: repositories or full")
 	command.Flags().StringVar(&space, "space", "", "preselect a team or company space on the approval page")
@@ -96,10 +102,10 @@ func newStatus(runtime shared.Runtime, operations Operations) *cobra.Command {
 	var jsonOut bool
 	command := &cobra.Command{
 		Use:   "status",
-		Short: "Show this machine's Desk connection",
-		Long: `Reads the desk section of wb.yaml and Desk's record of this machine: its
-spaces and shares, and when Desk last accepted a snapshot and a heartbeat.
-Exits 1 when the machine is not connected or Desk reports an error.`,
+		Short: "Show this machine's Cockpit connection",
+		Long: `Reads the desk section of wb.yaml and Cockpit's record of this machine: its
+spaces and shares, and when Cockpit last accepted a snapshot and a heartbeat.
+Exits 1 when the machine is not connected or Cockpit reports an error.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := operations.Status(command.Context())
@@ -110,13 +116,13 @@ Exits 1 when the machine is not connected or Desk reports an error.`,
 				return err
 			}
 			if !result.Connected {
-				return runtime.ExitError(shared.ExitFindings, "this machine is not connected to Desk")
+				return runtime.ExitError(shared.ExitFindings, "this machine is not connected to Cockpit")
 			}
 			if result.Problem != "" {
 				return runtime.ExitError(shared.ExitFindings, result.Problem)
 			}
 			if result.DeskError != "" {
-				return runtime.ExitError(shared.ExitFindings, "Desk answered "+string(result.DeskError))
+				return runtime.ExitError(shared.ExitFindings, "Cockpit answered "+string(result.DeskError))
 			}
 			return nil
 		},
@@ -129,12 +135,12 @@ func newPush(runtime shared.Runtime, operations Operations) *cobra.Command {
 	var jsonOut bool
 	command := &cobra.Command{
 		Use:   "push",
-		Short: "Publish this machine's state to Desk now",
+		Short: "Publish this machine's state to Cockpit now",
 		Long: `Reads this machine's state from the running WB daemon, reduces it to the
 machine's detail level exactly as the daemon's own publisher does, publishes it
-to Desk and sends a heartbeat. The daemon publishes on its own after every
+to Cockpit and sends a heartbeat. The daemon publishes on its own after every
 change; push is for not waiting. Exits 1 when the machine is not connected,
-the daemon is not running, or Desk refuses the snapshot.`,
+the daemon is not running, or Cockpit refuses the snapshot.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := operations.Push(command.Context(), runtime.Flags().ProjectsRoot)
@@ -165,11 +171,11 @@ func newDisconnect(runtime shared.Runtime, operations Operations) *cobra.Command
 	var noRestart, jsonOut bool
 	command := &cobra.Command{
 		Use:   "disconnect",
-		Short: "Revoke this machine's Desk credential and remove it",
-		Long: `Revokes the credential at Desk, removes the credential file and the desk
-fields of wb.yaml that connect wrote, and restarts a running daemon. When Desk
+		Short: "Revoke this machine's Cockpit credential and remove it",
+		Long: `Revokes the credential at Cockpit, removes the credential file and the desk
+fields of wb.yaml that connect wrote, and restarts a running daemon. When Cockpit
 cannot be reached the local credential is removed anyway, the result says
-revoked: false, and the command exits 1: remove the machine in Desk too.`,
+revoked: false, and the command exits 1: remove the machine in Cockpit too.`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := operations.Disconnect(command.Context(), runtime.Flags().ProjectsRoot, noRestart)
@@ -180,7 +186,7 @@ revoked: false, and the command exits 1: remove the machine in Desk too.`,
 				return err
 			}
 			if !result.Revoked {
-				return runtime.ExitError(shared.ExitFindings, "Desk could not be reached: remove this machine in Desk as well")
+				return runtime.ExitError(shared.ExitFindings, "Cockpit could not be reached: remove this machine in Cockpit as well")
 			}
 			return nil
 		},
@@ -195,11 +201,11 @@ func newTaskKey(_ shared.Runtime, operations Operations) *cobra.Command {
 	group.AddCommand(&cobra.Command{
 		Use:   "export",
 		Short: "Write your task key to a pipe for your next machine",
-		Long: `Writes this machine's Desk task key to stdout so your next machine can adopt
+		Long: `Writes this machine's Cockpit task key to stdout so your next machine can adopt
 it, and refuses when stdout is a terminal. Machines that share a task key let
-Desk recognise the same task on both without learning its name:
+Cockpit recognise the same task on both without learning its name:
 
-  wb desk task-key export | ssh vm1 wb desk connect --task-key-stdin`,
+  wb cockpit task-key export | ssh vm1 wb cockpit connect --task-key-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return operations.ExportTaskKey(command.OutOrStdout(), operations.IsTerminal(command.OutOrStdout()))
@@ -213,7 +219,7 @@ func writeConnect(out io.Writer, result deskrun.ConnectResult, jsonOut bool) err
 		return json.NewEncoder(out).Encode(result)
 	}
 	if result.DetailOnly {
-		_, err := fmt.Fprintf(out, "Desk detail is now %s\n  config   %s\n  daemon   %s\n", result.Detail, result.ConfigPath, restarted(result.DaemonRestarted))
+		_, err := fmt.Fprintf(out, "Cockpit detail is now %s\n  config   %s\n  daemon   %s\n", result.Detail, result.ConfigPath, restarted(result.DaemonRestarted))
 		return err
 	}
 	spaces := result.PersonalSpaceID + " (personal)"
@@ -245,7 +251,7 @@ func writeStatus(out io.Writer, result deskrun.StatusResult, jsonOut bool, now t
 		return json.NewEncoder(out).Encode(result)
 	}
 	if !result.Connected {
-		_, err := fmt.Fprintf(out, "Not connected to Desk. Run: %s\n", result.Fix)
+		_, err := fmt.Fprintf(out, "Not connected to Cockpit. Run: %s\n", result.Fix)
 		return err
 	}
 	machine := result.MachineID
@@ -282,7 +288,7 @@ func writeDisconnect(out io.Writer, result deskrun.DisconnectResult, jsonOut boo
 	if jsonOut {
 		return json.NewEncoder(out).Encode(result)
 	}
-	_, err := fmt.Fprintf(out, "Disconnected from Desk\n  revoked     %t\n  credential  %s (removed)\n  config      %s\n  daemon      %s\n",
+	_, err := fmt.Fprintf(out, "Disconnected from Cockpit\n  revoked     %t\n  credential  %s (removed)\n  config      %s\n  daemon      %s\n",
 		result.Revoked, result.CredentialFile, result.ConfigPath, restarted(result.DaemonRestarted))
 	return err
 }

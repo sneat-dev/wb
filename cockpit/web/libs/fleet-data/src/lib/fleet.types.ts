@@ -33,7 +33,7 @@ export interface Machine extends Entry {
   export_dropped?: number
   /** The code of this machine's last failed or degraded periodic publish (REQ:home-fleet-health); on the local machine's entry only, absent when healthy or when publishing is off. */
   publish_error?: PublishError
-  /** The code of this machine's last failed Desk publish or heartbeat (desk-connect#req:revocation-is-respected); on the local machine's entry only, absent when healthy or not connected. */
+  /** The code of this machine's last failed Cockpit publish or heartbeat (desk-connect#req:revocation-is-respected); on the local machine's entry only, absent when healthy or not connected. */
   desk_error?: DeskError
   /** That machine's agents were cut; carried by the entry of a live-remote or cached machine, never by the local one (the document's own flag says it). */
   agents_truncated?: boolean

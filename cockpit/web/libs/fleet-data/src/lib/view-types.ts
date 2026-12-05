@@ -222,7 +222,7 @@ export interface FleetHealth {
   exportDropped: HealthItem[]
   /** This machine's last failed or degraded periodic publish (`publish_error`), with the fixing guidance in the text. */
   publishErrors: HealthItem[]
-  /** This machine's last failed Desk publish or heartbeat (`desk_error`), with the fixing guidance in the text. */
+  /** This machine's last failed Cockpit publish or heartbeat (`desk_error`), with the fixing guidance in the text. */
   deskErrors: HealthItem[]
   scanErrors: ScanErrorItem[]
 }

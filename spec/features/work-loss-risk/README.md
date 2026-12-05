@@ -17,7 +17,7 @@ tree to work merged into the default branch — and names the reasons any of it
 could be lost. Cockpit leads its Dashboard with that list, and every
 destructive Cockpit action consults a fresh assessment before it runs. This
 is the "no work gets silently left behind" promise of
-[WB Cockpit](../../ideas/wb-cockpit.md).
+[Sneat Cockpit](../../ideas/wb-cockpit.md).
 
 ## Problem
 

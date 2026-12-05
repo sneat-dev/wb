@@ -15,7 +15,7 @@ import (
 // (desk-connect#req:publishing-never-blocks-local-work).
 const MaxBackoff = 15 * time.Minute
 
-// Client is the part of the Desk client the daemon publisher uses.
+// Client is the part of the Cockpit client the daemon publisher uses.
 type Client interface {
 	Publish(context.Context, desk.SnapshotRequest) (desk.SnapshotReceipt, error)
 	Heartbeat(context.Context, desk.HeartbeatRequest) error
@@ -35,7 +35,7 @@ type PublisherOptions struct {
 	Logf func(format string, args ...any)
 }
 
-// Publisher is the daemon's Desk publisher: it implements fleet.DeskPublisher,
+// Publisher is the daemon's Cockpit publisher: it implements fleet.DeskPublisher,
 // publishing the reduced export when it changed, and, from the first pass on,
 // sends a heartbeat on its own cadence (desk-connect#req:publish-on-change,
 // desk-connect#req:heartbeat).
@@ -44,7 +44,7 @@ type Publisher struct {
 	heartbeat sync.Once
 
 	mu sync.Mutex
-	// lastHash is the hash Desk last accepted; lastReduced is the hash of the
+	// lastHash is the hash Cockpit last accepted; lastReduced is the hash of the
 	// reduction that publish came from, which differs when its repositories
 	// copy was dropped to fit the size bounds.
 	lastHash    string
@@ -98,8 +98,8 @@ func (p *Publisher) lastError() desk.ErrorCode {
 	return p.beatErr
 }
 
-// code is err as a desk.ErrorCode; a failure that is not Desk's (a missing or
-// unprotected credential file) cannot reach Desk, so it is unreachable.
+// code is err as a desk.ErrorCode; a failure that is not Cockpit's (a missing or
+// unprotected credential file) cannot reach Cockpit, so it is unreachable.
 func code(err error) desk.ErrorCode {
 	if typed := deskclient.CodeOf(err); typed != "" {
 		return typed
@@ -145,7 +145,7 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 	p.mu.Unlock()
 	snapshot, err := Reduce(source.Export(false), source.LocalThroughput(), p.options.Detail, p.options.Key)
 	if errors.Is(err, ErrNothingToPublish) {
-		// Desk keeps the last accepted snapshot and nothing newer is waiting
+		// Cockpit keeps the last accepted snapshot and nothing newer is waiting
 		// to be sent, so an earlier failure no longer describes the machine.
 		p.clearPublishFailure()
 		return
@@ -155,7 +155,7 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 		return
 	}
 	if snapshot.Hash == lastReduced {
-		// The fleet is back to what Desk last accepted: Desk is current.
+		// The fleet is back to what Cockpit last accepted: Cockpit is current.
 		p.clearPublishFailure()
 		return
 	}
@@ -164,7 +164,7 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 		p.options.Logf("desk: %s", FallbackWarning)
 	}
 	if err != nil && ctx.Err() != nil {
-		// The daemon is stopping: that is no Desk failure to show or back off from.
+		// The daemon is stopping: that is no Cockpit failure to show or back off from.
 		return
 	}
 	p.mu.Lock()
@@ -179,19 +179,19 @@ func (p *Publisher) Publish(ctx context.Context, source fleet.DeskSource) {
 }
 
 // FallbackWarning says a `full` snapshot was sent without its repositories
-// copy because Desk refused the pair as too large.
+// copy because Cockpit refused the pair as too large.
 const FallbackWarning = "snapshot with its repositories copy is too large; published the full envelope alone"
 
-// Publishing is the part of a Desk client that publishes snapshots.
+// Publishing is the part of a Cockpit client that publishes snapshots.
 type Publishing interface {
 	Publish(context.Context, desk.SnapshotRequest) (desk.SnapshotReceipt, error)
 }
 
-// PublishFalling publishes snapshot observed at now. When Desk refuses a
+// PublishFalling publishes snapshot observed at now. When Cockpit refuses a
 // `full` snapshot with its repositories copy as too large, it publishes the
 // full envelope alone, which a `full` request without the copy may always
 // be (desk-connect#req:bounded-payload). It reports what was sent and
-// whether it fell back. The daemon and `wb desk push` share it.
+// whether it fell back. The daemon and `wb cockpit push` share it.
 func PublishFalling(ctx context.Context, client Publishing, snapshot Snapshot, now time.Time) (Snapshot, desk.SnapshotReceipt, bool, error) {
 	receipt, err := client.Publish(ctx, snapshot.Request(now))
 	if deskclient.CodeOf(err) != desk.ErrorTooLarge || len(snapshot.RepositoriesEnvelope) == 0 {
