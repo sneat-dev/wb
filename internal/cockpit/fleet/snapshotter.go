@@ -196,6 +196,14 @@ type Options struct {
 	TerminalTotalLimit int
 	// Logf reports a refresh that failed, in whole or in part; nil discards.
 	Logf func(format string, args ...any)
+	// DiscoverLocalAgents opts into bounded read-only discovery of independently
+	// launched unregistered agent sessions (Effort 004b). Disabled by default.
+	DiscoverLocalAgents bool
+	// DiscoverHomeDir overrides the home directory read when DiscoverLocalAgents
+	// is true; empty falls back to os.UserHomeDir.
+	DiscoverHomeDir string
+	// DiscoverIsPIDAlive optionally filters stale session metadata files by PID.
+	DiscoverIsPIDAlive func(pid int) bool
 }
 
 // RemotePublisher is the periodic remote publisher the snapshotter hands the
@@ -267,6 +275,9 @@ type Snapshotter struct {
 	pullLimit         int
 	pullBudget        int
 	pullTimeout       time.Duration
+	discoverAgents    bool
+	discoverHomeDir   string
+	discoverPIDAlive  func(pid int) bool
 
 	// refresh serialises full passes. side counts the read of the other
 	// machines, which outlives the pass that started it, and remoteBusy keeps
@@ -391,6 +402,7 @@ func New(options Options) *Snapshotter {
 		repos: map[string]*repoState{}, observed: map[string]pullObservation{}, metricsSources: slices.Clone(options.Metrics),
 		metrics:      metricsCache{entries: map[string]cachedMetrics{}},
 		pullObserver: options.PullRequests, pullLimit: options.PullRequestLimit, pullBudget: options.PullRequestHourlyBudget, attempts: map[string]pullAttempt{}, pullTimeout: options.PullRequestTimeout,
+		discoverAgents: options.DiscoverLocalAgents, discoverHomeDir: options.DiscoverHomeDir, discoverPIDAlive: options.DiscoverIsPIDAlive,
 	}
 	if snapshotter.pullLimit <= 0 {
 		snapshotter.pullLimit = DefaultPullRequestLimit

@@ -12,11 +12,12 @@ import (
 // no path parameter, because Cockpit's owner routes are exact paths: the
 // repository's stable id travels in the "repository" query parameter.
 const (
-	FleetRoute       = "fleet"
-	BranchesRoute    = "branches"
-	ReadmePath       = cockpit.APIPrefix + "readme"
-	SpecsContextPath = cockpit.APIPrefix + "specs-context"
-	readmeQuery      = "repository"
+	FleetRoute           = "fleet"
+	BranchesRoute        = "branches"
+	ReadmePath           = cockpit.APIPrefix + "readme"
+	SpecsContextPath     = cockpit.APIPrefix + "specs-context"
+	DiscoveredAgentsPath = cockpit.APIPrefix + "discovered-agents"
+	readmeQuery          = "repository"
 )
 
 // Register adds the fleet, branches and machine-metrics metadata routes and the owner-only README route to
@@ -32,6 +33,7 @@ func Register(server *cockpit.Server, snapshotter *Snapshotter) {
 	server.SetMachineRoutes(snapshotter.MachineRoutes)
 	server.HandleOwner(http.MethodGet, ReadmePath, cockpit.CapabilityRepoContentRead, snapshotter.serveReadme)
 	server.HandleOwner(http.MethodGet, SpecsContextPath, cockpit.CapabilityRepoContentRead, snapshotter.serveSpecsContext)
+	server.HandleOwner(http.MethodGet, DiscoveredAgentsPath, cockpit.CapabilityRepoContentRead, snapshotter.serveDiscoveredAgents)
 }
 
 // serveFleet answers the fleet read model from the last snapshot's prepared
