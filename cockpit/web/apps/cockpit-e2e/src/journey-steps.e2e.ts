@@ -63,6 +63,8 @@ async function serve(page: Page, metrics: JourneyMetrics & { machine: string }) 
     by_session_repository: [],
   } }))
   await page.route('**/api/v1/cockpit/branches?**', (route) => route.fulfill({ json: { branches: [] } }))
+  await page.route('**/api/v1/cockpit/specs-context?**', (route) => route.fulfill({ json: { present: false } }))
+  await page.route('**/api/v1/cockpit/discovered-agents', (route) => route.fulfill({ json: { enabled: false } }))
   await page.route('**/api/v1/cockpit/machine-metrics?**', (route) => route.fulfill({ json: metrics }))
   return requests
 }
