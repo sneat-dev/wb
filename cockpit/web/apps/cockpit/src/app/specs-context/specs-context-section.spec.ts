@@ -93,6 +93,19 @@ describe('SpecsContextSection', () => {
       decisions: [
         { id: '0001-read-only', title: 'Read-only API projection', status: 'Confirmed', date: '2026-12-06' },
       ],
+      rehearse: {
+        report_path: '.specscore/rehearse-report.json',
+        git_sha: 'deadbeef1234',
+        environment: 'ci',
+        staleness: 'stale',
+        staleness_reason: 'head_advanced',
+        total_scenarios: 4,
+        passed: 1,
+        failed: 1,
+        skipped: 1,
+        inconclusive: 1,
+        verified_criteria: ['effort#ac:acyclic', 'effort#ac:explicit-close'],
+      },
     }
     const { fetcher, pending } = controlledFetch()
     const fixture = mount(fetcher, 'r1', true)
@@ -117,6 +130,42 @@ describe('SpecsContextSection', () => {
     expect(rendered).toContain('0001-read-only')
     expect(rendered).toContain('Read-only API projection')
     expect(rendered).toContain('Confirmed')
+    expect(rendered).toContain('Rehearse evidence')
+    expect(rendered).toContain('stale (head_advanced)')
+    expect(rendered).toContain('1/4 passed')
+    expect(rendered).toContain('1 failed')
+    expect(rendered).toContain('1 skipped')
+    expect(rendered).toContain('1 inconclusive')
+    expect(rendered).toContain('effort#ac:acyclic, effort#ac:explicit-close')
+    expect(rendered).toContain('.specscore/rehearse-report.json')
+    expect(rendered).toContain('deadbee')
+    expect(rendered).toContain('ci')
+  })
+
+  it('renders fresh Rehearse evidence cleanly when optional failure/reason/provenance fields are absent', async () => {
+    const payload: SpecsContext = {
+      present: true,
+      rehearse: {
+        report_path: 'spec/reports/rehearse-report.json',
+        staleness: 'fresh',
+        total_scenarios: 2,
+        passed: 2,
+        failed: 0,
+        skipped: 0,
+        inconclusive: 0,
+      },
+    }
+    const { fetcher, pending } = controlledFetch()
+    const fixture = mount(fetcher, 'r-fresh', true)
+    await fixture.whenStable()
+    await started(pending, 1)
+    pending[0].resolve(new Response(JSON.stringify(payload), { status: 200 }))
+    await settle(fixture, () => fixture.nativeElement.querySelector('.specs-rehearse') !== null)
+    const rendered = text(fixture.nativeElement)
+    expect(rendered).toContain('fresh')
+    expect(rendered).toContain('2/2 passed')
+    expect(rendered).not.toContain('failed')
+    expect(rendered).not.toContain('Verifies:')
   })
 
   it('shows a muted note when the SpecsCore request fails and drops stale reads', async () => {

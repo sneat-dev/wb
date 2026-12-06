@@ -63,3 +63,17 @@
   color: var(--text-2);
   font-size: var(--fs-xs);
 }
+
+.specs-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.specs-staleness[data-staleness='fresh'] {
+  color: var(--ok, #166534);
+  font-weight: var(--fw-semibold);
+}
+
+.specs-staleness[data-staleness='stale'] {
+  color: var(--warn, #9a3412);
+  font-weight: var(--fw-semibold);
+}
