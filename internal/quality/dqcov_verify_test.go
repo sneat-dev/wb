@@ -208,7 +208,7 @@ func TestDqCovSpecLintOrSkipInspectFailures(t *testing.T) {
 		repository := t.TempDir()
 		dqCovChmod(t, repository, 0)
 		entry := specLintOrSkip(context.Background(), RunOptions{}, repository, filepath.Join(repository, "spec"))
-		if entry.Status != StatusFailed || !strings.Contains(entry.Detail, "inspect SpecsCore config") {
+		if entry.Status != StatusFailed || !strings.Contains(entry.Detail, "inspect SpecScore config") {
 			t.Fatalf("entry = %+v, want a config inspection failure", entry)
 		}
 	})
@@ -218,7 +218,7 @@ func TestDqCovSpecLintOrSkipInspectFailures(t *testing.T) {
 		repository := t.TempDir()
 		writeQualityFile(t, filepath.Join(repository, ".gitignore"), externalStoreLifecycleLockRule+"\n")
 		entry := specLintOrSkip(context.Background(), RunOptions{}, repository, filepath.Join(repository, "spec"))
-		if entry.Status != StatusFailed || !strings.Contains(entry.Detail, "inspect SpecsCore Plans layout") {
+		if entry.Status != StatusFailed || !strings.Contains(entry.Detail, "inspect SpecScore Plans layout") {
 			t.Fatalf("entry = %+v, want a layout inspection failure", entry)
 		}
 	})
@@ -328,7 +328,7 @@ func TestDqCovVerifyWithOptionsFailsOnUninspectableSpecRoot(t *testing.T) {
 		t.Fatalf("report = %+v, want one failed spec result", report)
 	}
 	result := report.Results[0]
-	if result.Language != "specscore" || result.Status != StatusFailed || !strings.Contains(result.Detail, "inspect SpecsCore root") {
+	if result.Language != "specscore" || result.Status != StatusFailed || !strings.Contains(result.Detail, "inspect SpecScore root") {
 		t.Fatalf("result = %+v, want an uninspectable-root failure", result)
 	}
 }

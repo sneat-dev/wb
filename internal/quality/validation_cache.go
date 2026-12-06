@@ -31,7 +31,7 @@ type ValidationCacheKey struct {
 	GoToolchain      string   `json:"go_toolchain"`
 	ModuleFiles      []string `json:"module_files"`
 	// ValidatorSHAs binds cached evidence to the executable bytes that produced
-	// it. In particular, SpecsCore's rules can change between installed
+	// it. In particular, SpecScore's rules can change between installed
 	// versions while the repository and WB revision remain identical.
 	ValidatorSHAs       map[string]string `json:"validator_shas,omitempty"`
 	Timeout             time.Duration     `json:"timeout"`

@@ -46,7 +46,7 @@ func TestSpecMetadataNativeConfigFailureAfterMissingRoot(t *testing.T) {
 		}
 		return info, err
 	})
-	if !observed || entry.Status != StatusFailed || entry.Check != CheckSpec || !strings.Contains(entry.Detail, "inspect SpecsCore config") {
+	if !observed || entry.Status != StatusFailed || entry.Check != CheckSpec || !strings.Contains(entry.Detail, "inspect SpecScore config") {
 		t.Fatalf("entry=%+v observed=%v", entry, observed)
 	}
 	if err := os.Chmod(root, 0700); err != nil {

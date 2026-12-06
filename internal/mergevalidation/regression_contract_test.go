@@ -266,7 +266,7 @@ func TestNormalizeWorktreeMergeFailureDetailTruncatedTimingIsFailClosed(t *testi
 	}
 }
 
-func TestWorktreeMergeValidationRegressionMatchesWrappedSpecsCoreMissingConfigPath(t *testing.T) {
+func TestWorktreeMergeValidationRegressionMatchesWrappedSpecScoreMissingConfigPath(t *testing.T) {
 	t.Parallel()
 	specFailure := func(detail string) quality.VerificationReport {
 		return quality.VerificationReport{Status: quality.StatusFailed, Results: []quality.VerificationEntry{{
@@ -304,7 +304,7 @@ $ cd .. && npx nx build yardius-app --base-href=/
 Have you run npm/yarn install?
 
 [ELIFECYCLE] Command failed with exit code 1.`),
-		specFailing(`SpecsCore config "/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/wb-worktree-merge-target-786210721/tree/specscore.yaml" requires root "/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/wb-worktree-merge-target-786210721/tree/spec", but the root is missing`),
+		specFailing(`SpecScore config "/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/wb-worktree-merge-target-786210721/tree/specscore.yaml" requires root "/private/var/folders/c6/pty228l52dx19k5xfxjz1ztr0000gn/T/wb-worktree-merge-target-786210721/tree/spec", but the root is missing`),
 	}}
 	candidate := quality.VerificationReport{Status: quality.StatusFailed, Results: []quality.VerificationEntry{
 		nodeFailing(`$ astro build && pnpm run build:app && node scripts/assemble-app.mjs
@@ -318,7 +318,7 @@ $ cd .. && npx nx build yardius-app --base-href=/
 Have you run npm/yarn install?
 
 [ELIFECYCLE] Command failed with exit code 1.`),
-		specFailing(`SpecsCore config "/Users/alex/.wb/worktrees/merge-sneat-co-yardius-main-b3d61f4f34c9-220bcc8b0858/sneat-co/yardius/specscore.yaml" requires root "/Users/alex/.wb/worktrees/merge-sneat-co-yardius-main-b3d61f4f34c9-220bcc8b0858/sneat-co/yardius/spec", but the root is missing`),
+		specFailing(`SpecScore config "/Users/alex/.wb/worktrees/merge-sneat-co-yardius-main-b3d61f4f34c9-220bcc8b0858/sneat-co/yardius/specscore.yaml" requires root "/Users/alex/.wb/worktrees/merge-sneat-co-yardius-main-b3d61f4f34c9-220bcc8b0858/sneat-co/yardius/spec", but the root is missing`),
 	}}
 	if err := worktreeMergeValidationRegression(baseline, candidate); err != nil {
 		t.Fatalf("receipt-shaped environment failures should be equivalent: %v", err)
