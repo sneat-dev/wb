@@ -4,7 +4,7 @@
 // them (REQ:initial-script-fits-the-budget).
 
 import { FleetFormatError, FleetRequestError, REQUEST_TIMEOUT_MS, ReadmeRequestError } from '@sneat/dev-desk-fleet-data'
-import { BRANCHES_PATH, BranchesResponse, MACHINE_METRICS_PATH, MachineMetrics, README_PATH } from './fleet.types'
+import { BRANCHES_PATH, BranchesResponse, MACHINE_METRICS_PATH, MachineMetrics, README_PATH, SPECS_CONTEXT_PATH, SpecsContext } from './fleet.types'
 
 export const AGENT_SESSION_STATS_PATH = '/api/v1/cockpit/agent-session-stats'
 
@@ -104,4 +104,22 @@ export async function readReadme(fetcher: typeof fetch, repository: string): Pro
     throw new ReadmeRequestError(response.status, typeof code === 'string' ? code : '')
   }
   return response.text()
+}
+
+/**
+ * Reads a repository's optional SpecsCore context (project grouping, efforts, and decisions):
+ * an owner-only route, so callers ask only with an owner session. When the repository carries
+ * no SpecsCore files the daemon returns `{ present: false }`.
+ */
+export async function readSpecsContext(fetcher: typeof fetch, repository: string): Promise<SpecsContext> {
+  const response = await fetcher(`${SPECS_CONTEXT_PATH}?repository=${encodeURIComponent(repository)}`, {
+    headers: { Accept: 'application/json' },
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!response.ok) throw new FleetRequestError(response.status)
+  const body: unknown = await response.json().catch(() => null)
+  const present = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['present'] : undefined
+  if (typeof present !== 'boolean') throw new FleetFormatError()
+  return body as SpecsContext
 }
