@@ -317,6 +317,13 @@ func (h apiHandler) connectInstallation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, response)
 }
 
+func (h apiHandler) openerOrigin() string {
+	if origin := strings.TrimSpace(h.options.AllowedOrigin); origin != "" {
+		return origin
+	}
+	return installationOpenerOrigin
+}
+
 func (h apiHandler) continueInstallation(w http.ResponseWriter, r *http.Request) {
 	if h.options.Installations == nil {
 		writeError(w, http.StatusServiceUnavailable, "installation_connection_unavailable")
@@ -336,7 +343,7 @@ func (h apiHandler) continueInstallation(w http.ResponseWriter, r *http.Request)
 		if result.openerChallenge != "" {
 			setInstallationCookie(w, openerChallengeCookie, result.openerChallenge, result.ExpiresAt)
 		}
-		writeInstallationOpenerPage(w, state, result.openerChallenge, result.inert)
+		writeInstallationOpenerPageForOrigin(w, h.openerOrigin(), state, result.openerChallenge, result.inert)
 		return
 	}
 	setInstallationContinuationCookie(w, result.browserContinuation, result.ExpiresAt)
@@ -354,7 +361,7 @@ func (h apiHandler) authorizeInstallationOpener(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "installation_connection_unavailable")
 		return
 	}
-	if r.Header.Get("Origin") != installationOpenerOrigin {
+	if r.Header.Get("Origin") != h.openerOrigin() {
 		writeError(w, http.StatusForbidden, "installation_authorization_forbidden")
 		return
 	}
@@ -378,6 +385,10 @@ func (h apiHandler) authorizeInstallationOpener(w http.ResponseWriter, r *http.R
 }
 
 func writeInstallationOpenerPage(w http.ResponseWriter, state, challenge string, inert bool) {
+	writeInstallationOpenerPageForOrigin(w, installationOpenerOrigin, state, challenge, inert)
+}
+
+func writeInstallationOpenerPageForOrigin(w http.ResponseWriter, openerOrigin, state, challenge string, inert bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	// The page's one script runs by a nonce minted for this response, so
 	// nothing else inline can run on it.
@@ -392,7 +403,7 @@ func writeInstallationOpenerPage(w http.ResponseWriter, state, challenge string,
 		_, _ = io.WriteString(w, "<!doctype html><title>GitHub connection unavailable</title><p>Return to Sneat Work and start the GitHub connection again.</p>")
 		return
 	}
-	_, _ = io.WriteString(w, `<!doctype html><title>Connecting GitHub</title><p>Continue in the Sneat Work window.</p><script nonce="`+nonce+`">(()=>{const state=`+string(stateJSON)+`;const challenge=`+string(challengeJSON)+`;const opener=window.opener;if(!opener)return;opener.postMessage({type:"workbench-github-installation-challenge",state,challenge},"`+installationOpenerOrigin+`");window.addEventListener("message",event=>{if(event.origin!=="`+installationOpenerOrigin+`"||event.source!==opener)return;const data=event.data;if(!data||data.type!=="workbench-github-installation-authorized"||data.challenge!==challenge)return;window.location.reload();});})();</script>`)
+	_, _ = io.WriteString(w, `<!doctype html><title>Connecting GitHub</title><p>Continue in the Sneat Work window.</p><script nonce="`+nonce+`">(()=>{const state=`+string(stateJSON)+`;const challenge=`+string(challengeJSON)+`;const opener=window.opener;if(!opener)return;opener.postMessage({type:"workbench-github-installation-challenge",state,challenge},"`+openerOrigin+`");window.addEventListener("message",event=>{if(event.origin!=="`+openerOrigin+`"||event.source!==opener)return;const data=event.data;if(!data||data.type!=="workbench-github-installation-authorized"||data.challenge!==challenge)return;window.location.reload();});})();</script>`)
 }
 
 func (h apiHandler) completeSetup(w http.ResponseWriter, r *http.Request) {
@@ -631,7 +642,7 @@ func boundedInt(raw string, fallback, min, max int) (int, error) {
 
 func (h apiHandler) authorizedForCoverage(r *http.Request) bool {
 	if h.options.MachineBearer != nil {
-		if _, ok := h.machine(r); ok {
+		if machine, ok := h.machine(r); ok && !isPeerScopes(machine.Scopes) {
 			return true
 		}
 	}
@@ -640,7 +651,7 @@ func (h apiHandler) authorizedForCoverage(r *http.Request) bool {
 			return true
 		}
 	}
-	return h.options.MachineBearer == nil && h.options.ViewerResolver == nil
+	return h.options.OperatorWrites == nil && h.options.MachineBearer == nil && h.options.ViewerResolver == nil
 }
 
 func (h apiHandler) listCoverage(w http.ResponseWriter, r *http.Request) {
