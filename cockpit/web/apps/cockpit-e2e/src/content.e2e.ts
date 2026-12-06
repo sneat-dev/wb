@@ -67,6 +67,7 @@ async function stub(page: Page, options: { session: typeof OWNER; document?: () 
   )
   await page.route('**/api/v1/cockpit/session', (route) => route.fulfill({ json: options.session }))
   await page.route('**/api/v1/cockpit/branches?*', (route) => route.fulfill({ json: { branches: [] } }))
+  await page.route('**/api/v1/cockpit/specs-context?*', (route) => route.fulfill({ json: { present: false } }))
   await page.route('**/api/v1/cockpit/readme?*', (route) => {
     readmeCalls.push(route.request().url())
     const readme = options.readme ?? { body: '' }
