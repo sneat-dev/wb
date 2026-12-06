@@ -13,9 +13,13 @@
       <section class="specs-block">
         <app-specs-context-section [repository]="data.summary.id" [canRead]="store.canReadContent()" />
       </section>
-      <section class="insights-block">
-        <app-lazy-mount [load]="loadRepoInsights" [inputs]="{ repository: data.summary.id, canRead: store.canReadContent() }" />
-      </section>
+      @if (store.canReadContent()) {
+        <section class="insights-block">
+          @if (insightsComponent(); as component) {
+            <ng-container *ngComponentOutlet="component; inputs: { repository: data.summary.id, canRead: store.canReadContent() }" />
+          }
+        </section>
+      }
     }
     <section class="readme-block">
       @if (data.summary.checkouts[0].route === 'cached') {

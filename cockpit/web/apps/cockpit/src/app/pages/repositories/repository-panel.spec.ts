@@ -66,6 +66,7 @@ const facts = (root: HTMLElement) => Object.fromEntries([...root.querySelectorAl
 describe('RepositoryPanelView', () => {
   it('renders nothing for a repository the document does not list', async () => {
     expect((await render('nope')).root.querySelector('app-panel-content')).toBeNull()
+    expect((await render('nope', { session: OWNER })).root.querySelector('app-panel-content')).toBeNull()
   })
 
   // cockpit-views#ac:repositories-merge-across-machines (the panel half)

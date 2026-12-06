@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, viewChildren } from '@angular/core'
+import { NgComponentOutlet } from '@angular/common'
+import { ChangeDetectionStrategy, Component, Type, computed, effect, inject, input, signal, viewChildren } from '@angular/core'
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, RouterLink } from '@angular/router'
 import { FleetStore, MergedRepository, Worktree, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink } from '@sneat/dev-desk-fleet-data'
@@ -7,7 +8,6 @@ import { RepositoryPanel, buildRepositoryPanel } from '@sneat/dev-desk-fleet-dat
 import { PanelContent, PanelFact, PanelRelated } from '@sneat/dev-desk-ui/panel'
 import { ReadmeSection } from '../../readme/readme-section'
 import { SpecsContextSection } from '../../specs-context/specs-context-section'
-import { LazyMount } from '../home/lazy-mount'
 import { RepositoryMachineSection } from './repository-machine-section'
 
 const NOT_REPORTED = 'No machine reports this'
@@ -28,7 +28,7 @@ function countFact(label: string, value: number | undefined, link: LinkResult): 
  */
 @Component({
   selector: 'app-repository-panel',
-  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection, SpecsContextSection, LazyMount],
+  imports: [RouterLink, NgComponentOutlet, PanelContent, RepositoryMachineSection, ReadmeSection, SpecsContextSection],
   templateUrl: './repository-panel.html',
   styleUrl: './repository-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -59,7 +59,7 @@ export class RepositoryPanelView {
   })
 
   protected readonly machines = computed(() => this.store.model().machines)
-  protected readonly loadRepoInsights = () => import('../../repo-insights/repo-insights-section').then((m) => m.RepoInsightsSection)
+  protected readonly insightsComponent = signal<Type<unknown> | null>(null)
 
   protected readonly facts = computed<PanelFact[]>(() => {
     const summary = (this.view() as RepositoryPanel).summary
@@ -107,6 +107,15 @@ export class RepositoryPanelView {
       if (target === undefined) return
       this.revealed = marker
       target.reveal()
+    })
+    // Load the optional CodeGrapher/DataTug panel lazily only for non-cached checkouts on an owner session.
+    effect(() => {
+      const data = this.view()
+      if (this.store.canReadContent() && data !== undefined && data.summary.checkouts[0].route !== 'cached') {
+        void import('../../repo-insights/repo-insights-section').then((m) => this.insightsComponent.set(m.RepoInsightsSection))
+      } else {
+        this.insightsComponent.set(null)
+      }
     })
   }
 
