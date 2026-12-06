@@ -62,6 +62,7 @@ export async function stub(page: Page, codeBrowserUrl = 'https://codegrapher.dev
   // A repository's page and panel read its branches when they open (the lazy branches route).
   await page.route('**/api/v1/cockpit/branches?**', (route) => route.fulfill({ json: { branches: [] } }))
   await page.route('**/api/v1/cockpit/specs-context?**', (route) => route.fulfill({ json: { present: false } }))
+  await page.route('**/api/v1/cockpit/discovered-agents', (route) => route.fulfill({ json: { enabled: false } }))
   // Home and Machines read the machine metrics every 10 seconds.
   await page.route('**/api/v1/cockpit/machine-metrics?**', (route) => route.fulfill({ json: { machine: 'x', route: 'local', samples: [] } }))
 }
@@ -130,6 +131,7 @@ export async function stubBusy(page: Page, principal: 'anonymous-local' | 'owner
   )
   await page.route('**/api/v1/cockpit/branches?**', (route) => route.fulfill({ json: { branches: [] } }))
   await page.route('**/api/v1/cockpit/specs-context?**', (route) => route.fulfill({ json: { present: false } }))
+  await page.route('**/api/v1/cockpit/discovered-agents', (route) => route.fulfill({ json: { enabled: false } }))
   await page.route('**/api/v1/cockpit/machine-metrics?**', (route) => {
     const id = new URL(route.request().url()).searchParams.get('machine') ?? ''
     const answer = metrics.get(id)

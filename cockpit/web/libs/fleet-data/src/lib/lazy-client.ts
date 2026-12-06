@@ -4,7 +4,7 @@
 // them (REQ:initial-script-fits-the-budget).
 
 import { FleetFormatError, FleetRequestError, REQUEST_TIMEOUT_MS, ReadmeRequestError } from '@sneat/dev-desk-fleet-data'
-import { BRANCHES_PATH, BranchesResponse, MACHINE_METRICS_PATH, MachineMetrics, README_PATH, SPECS_CONTEXT_PATH, SpecsContext } from './fleet.types'
+import { BRANCHES_PATH, BranchesResponse, DISCOVERED_AGENTS_PATH, DiscoveredAgentsResult, MACHINE_METRICS_PATH, MachineMetrics, README_PATH, SPECS_CONTEXT_PATH, SpecsContext } from './fleet.types'
 
 export const AGENT_SESSION_STATS_PATH = '/api/v1/cockpit/agent-session-stats'
 
@@ -122,4 +122,21 @@ export async function readSpecsContext(fetcher: typeof fetch, repository: string
   const present = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['present'] : undefined
   if (typeof present !== 'boolean') throw new FleetFormatError()
   return body as SpecsContext
+}
+
+/**
+ * Reads opt-in locally discovered unregistered agent sessions (Effort 004b).
+ * Owner-only route; returns `{ enabled: false }` when discovery is off.
+ */
+export async function readDiscoveredAgents(fetcher: typeof fetch): Promise<DiscoveredAgentsResult> {
+  const response = await fetcher(DISCOVERED_AGENTS_PATH, {
+    headers: { Accept: 'application/json' },
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!response.ok) throw new FleetRequestError(response.status)
+  const body: unknown = await response.json().catch(() => null)
+  const enabled = typeof body === 'object' && body !== null ? (body as Record<string, unknown>)['enabled'] : undefined
+  if (typeof enabled !== 'boolean') throw new FleetFormatError()
+  return body as DiscoveredAgentsResult
 }

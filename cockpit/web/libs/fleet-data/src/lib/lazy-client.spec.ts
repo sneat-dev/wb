@@ -1,5 +1,5 @@
 import { FleetFormatError, FleetRequestError, ReadmeRequestError } from './fleet-client'
-import { readAgentSessionStats, readBranches, readMachineMetrics, readReadme, readSpecsContext } from './lazy-client'
+import { readAgentSessionStats, readBranches, readDiscoveredAgents, readMachineMetrics, readReadme, readSpecsContext } from './lazy-client'
 
 function respond(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -147,5 +147,26 @@ describe('the lazy reads', () => {
     await expect(readSpecsContext(async () => respond(200, {}), 'x')).rejects.toBeInstanceOf(FleetFormatError)
     await expect(readSpecsContext(async () => respond(200, null), 'x')).rejects.toBeInstanceOf(FleetFormatError)
     await expect(readSpecsContext(async () => new Response('nope', { status: 200 }), 'x')).rejects.toBeInstanceOf(FleetFormatError)
+  })
+
+  it('reads opt-in discovered unregistered local agent sessions from the owner route', async () => {
+    const result = {
+      enabled: true,
+      sessions: [{ runtime: 'claude-code', provenance: 'discovered (inferred)', pid: 410, worktree_id: 'wt-1', repository: 'sneat-dev/wb', task: 'effort-004b' }],
+    }
+    const fetcher = vi.fn(async () => respond(200, result))
+    expect(await readDiscoveredAgents(fetcher)).toEqual(result)
+    expect(fetcher).toHaveBeenCalledWith('/api/v1/cockpit/discovered-agents', {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: expect.any(AbortSignal),
+    })
+  })
+
+  it('fails a discovered-agents read on an error status or a malformed payload', async () => {
+    await expect(readDiscoveredAgents(async () => respond(401, {}))).rejects.toBeInstanceOf(FleetRequestError)
+    await expect(readDiscoveredAgents(async () => respond(200, {}))).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readDiscoveredAgents(async () => respond(200, null))).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readDiscoveredAgents(async () => new Response('nope', { status: 200 }))).rejects.toBeInstanceOf(FleetFormatError)
   })
 })
