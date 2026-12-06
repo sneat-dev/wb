@@ -439,12 +439,32 @@ export interface SpecsDecision {
   owner?: string
 }
 
+/** Read-only summary of a persisted Rehearse report with deterministic staleness (Effort 007 / IG-4). */
+export interface SpecsRehearseEvidence {
+  report_path: string
+  runner_version?: string
+  git_sha?: string
+  git_dirty?: boolean
+  environment?: string
+  build_id?: string
+  started_at?: string
+  staleness: 'fresh' | 'stale' | 'inconclusive' | string
+  staleness_reason?: string
+  total_scenarios: number
+  passed: number
+  failed: number
+  skipped: number
+  inconclusive: number
+  verified_criteria?: string[]
+}
+
 /** `GET /api/v1/cockpit/specs-context?repository=<id>`: optional SpecsCore metadata for a repository. */
 export interface SpecsContext {
   present: boolean
   project?: SpecsProject
   efforts?: SpecsEffort[]
   decisions?: SpecsDecision[]
+  rehearse?: SpecsRehearseEvidence
 }
 
 /** Where the session read is: not answered yet, answered, or failed (and retried on the next poll). */

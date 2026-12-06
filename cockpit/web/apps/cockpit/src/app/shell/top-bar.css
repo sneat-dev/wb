@@ -15,18 +15,37 @@
   background: var(--surface);
 }
 
-.brand {
-  display: inline-flex;
-  gap: var(--space-2);
-  align-items: center;
-  flex: none;
-  color: var(--text);
-  font-weight: var(--fw-semibold);
+.brand,
+.tab,
+a.badge,
+.new-task,
+.brand:hover,
+.tab:hover,
+a.badge:hover,
+.new-task:hover {
   text-decoration: none;
 }
 
-.brand:hover {
-  text-decoration: none;
+.brand,
+.tab,
+.palette-trigger,
+.new-task {
+  display: inline-flex;
+  align-items: center;
+}
+
+.tab,
+.new-task {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.brand {
+  gap: var(--space-2);
+  flex: none;
+  color: var(--text);
+  font-weight: var(--fw-semibold);
 }
 
 .logo {
@@ -54,7 +73,6 @@
 
 .tab-slot {
   --tab-pad: var(--space-3);
-
   position: relative;
   display: inline-flex;
   align-items: stretch;
@@ -62,23 +80,12 @@
 
 .tab {
   position: relative;
-  display: inline-flex;
   gap: var(--space-2);
-  align-items: center;
   padding: 0 var(--tab-pad);
   color: var(--text-2);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  text-decoration: none;
-  white-space: nowrap;
 }
 
-.tab:hover {
-  color: var(--text);
-  text-decoration: none;
-}
-
-/* The current tab: ink and a 2 px accent line on the bar's own border. */
+.tab:hover,
 .tab.active {
   color: var(--text);
 }
@@ -86,9 +93,7 @@
 .tab.active::after {
   content: '';
   position: absolute;
-  right: var(--space-2);
-  bottom: -1px;
-  left: var(--space-2);
+  inset: auto var(--space-2) -1px;
   height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--accent);
@@ -98,7 +103,6 @@
   visibility: hidden;
 }
 
-/* The badge is a link of its own, laid over the room the tab holds for it. */
 a.badge {
   position: absolute;
   top: 50%;
@@ -106,12 +110,10 @@ a.badge {
   z-index: 1;
   min-height: 1.5rem;
   line-height: 1.5rem;
-  text-decoration: none;
   transform: translateY(-50%);
 }
 
 a.badge:hover {
-  text-decoration: none;
   filter: brightness(0.95);
 }
 
@@ -127,7 +129,6 @@ a.badge:hover {
   text-align: center;
 }
 
-/* A badge above zero is a signal: the one accent colour, filled. */
 .badge.hot {
   background: var(--accent);
   color: var(--on-accent);
@@ -142,12 +143,9 @@ a.badge:hover {
   min-width: 0;
 }
 
-/* The search entry is the one part that gives way by the pixel: fonts differ in width from one system to the next, and the tabs must never be the part that is cut. */
 .palette-trigger {
-  display: inline-flex;
   flex: 0 1 12.5rem;
   gap: var(--space-2);
-  align-items: center;
   min-width: 2rem;
   overflow: hidden;
   height: 2rem;
@@ -160,8 +158,12 @@ a.badge:hover {
   cursor: pointer;
 }
 
-.palette-trigger:hover {
+.palette-trigger:hover,
+.session[role='button']:hover {
   background: var(--surface-hover);
+}
+
+.palette-trigger:hover {
   color: var(--text-2);
 }
 
@@ -178,51 +180,32 @@ a.badge:hover {
 }
 
 .new-task {
-  display: inline-flex;
   gap: var(--space-1);
-  align-items: center;
   height: 2rem;
   padding: 0 var(--space-3) 0 var(--space-2);
   border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--on-accent);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  text-decoration: none;
-  white-space: nowrap;
 }
 
 .new-task:hover {
   background: var(--accent-hover);
-  text-decoration: none;
 }
 
 .session {
   flex: none;
 }
 
-/* The anonymous chip is a button that opens the sign-in card. */
 .session[role='button'] {
   cursor: pointer;
 }
 
-.session[role='button']:hover {
-  background: var(--surface-hover);
-}
-
-/* "session" while it is read, then "anonymous" or "owner": the same width, so the bar does not move. */
 @media (min-width: 48rem) {
   .session {
     min-width: 6.5rem;
   }
 }
 
-/*
- * Between a wide window and a phone the bar gives up room in a fixed order, so the tabs never run under a
- * control: first the search entry shrinks to its icon (below 83 rem, 1328 px), then "New task" to its icon
- * (below 75 rem), then the brand's name goes (below 71 rem) and, last, the freshness chip and the
- * session chip keep their icon and say the rest in their `title` and to assistive technology (below 66 rem), with the tabs closer together. Below 48 rem the tabs are the scrolling strip under the bar.
- */
 @media (max-width: 83rem) {
   .palette-trigger {
     flex: none;
@@ -237,7 +220,7 @@ a.badge:hover {
   }
 }
 
-@media (min-width: 48rem) and (max-width: 75rem) {
+@media (max-width: 75rem) {
   .new-task {
     width: 2rem;
     justify-content: center;
@@ -249,7 +232,7 @@ a.badge:hover {
   }
 }
 
-@media (min-width: 48rem) and (max-width: 71rem) {
+@media (max-width: 71rem) {
   .brand-name {
     display: none;
   }
@@ -263,7 +246,9 @@ a.badge:hover {
   .session {
     min-width: 0;
   }
+}
 
+@media (min-width: 48rem) and (max-width: 66rem), (max-width: 30rem) {
   .session-text {
     position: absolute;
     width: 1px;
@@ -275,8 +260,6 @@ a.badge:hover {
   }
 }
 
-/* A phone: the brand keeps its mark, the actions share the first row and the tabs
-   are a scrollable strip below it. */
 @media (max-width: 48rem) {
   .topbar {
     flex-wrap: wrap;
@@ -284,31 +267,20 @@ a.badge:hover {
     padding-inline: var(--space-3);
   }
 
-  .brand {
+  .brand,
+  .actions {
     min-height: var(--topbar-h);
   }
 
-  .brand-name {
-    display: none;
+  .brand {
+    position: relative;
   }
 
   .actions {
     flex: 1;
     justify-content: flex-end;
-    min-height: var(--topbar-h);
   }
 
-  .new-task {
-    width: 2rem;
-    justify-content: center;
-    padding: 0;
-  }
-
-  .new-task-text {
-    display: none;
-  }
-
-  /* A finger needs 44 px: the controls of the bar are that big, the small badge and mark hold a target of their own. */
   .palette-trigger,
   .new-task {
     flex: none;
@@ -320,10 +292,6 @@ a.badge:hover {
     min-height: 2.75rem;
   }
 
-  .brand {
-    position: relative;
-  }
-
   .brand::after {
     content: '';
     position: absolute;
@@ -333,11 +301,7 @@ a.badge:hover {
   a.badge::after {
     content: '';
     position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 2.75rem;
-    height: 2.75rem;
-    transform: translate(-50%, -50%);
+    inset: -0.625rem;
   }
 
   .tabs {
@@ -356,23 +320,11 @@ a.badge:hover {
   }
 }
 
-/* The narrowest phones: the session chip keeps its icon and says the rest in its title and to assistive technology, so the
-   freshness chip and the controls fit one row at 360 px. */
 @media (max-width: 30rem) {
   .session {
     justify-content: center;
     width: 2.75rem;
     padding: 0;
     border-radius: var(--radius-md);
-  }
-
-  .session-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }

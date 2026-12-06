@@ -88,6 +88,40 @@
           </ul>
         </div>
       }
+      @if (current.context.rehearse; as rehearse) {
+        <div class="specs-group specs-rehearse" aria-label="Rehearse verification evidence">
+          <div class="specs-effort-head">
+            <h4 class="specs-subheading">Rehearse evidence</h4>
+            <span class="specs-chip specs-staleness" [attr.data-staleness]="rehearse.staleness">
+              {{ rehearse.staleness }}@if (rehearse.staleness_reason) { ({{ rehearse.staleness_reason }}) }
+            </span>
+          </div>
+          <div class="specs-dimensions specs-nums">
+            <span class="specs-dim">{{ rehearse.passed }}/{{ rehearse.total_scenarios }} passed</span>
+            @if (rehearse.failed > 0) {
+              <span class="specs-dim specs-attention">{{ rehearse.failed }} failed</span>
+            }
+            @if (rehearse.skipped > 0) {
+              <span class="specs-dim">{{ rehearse.skipped }} skipped</span>
+            }
+            @if (rehearse.inconclusive > 0) {
+              <span class="specs-dim">{{ rehearse.inconclusive }} inconclusive</span>
+            }
+          </div>
+          @if (rehearse.verified_criteria?.length) {
+            <p class="specs-muted">Verifies: {{ rehearse.verified_criteria!.join(', ') }}</p>
+          }
+          <p class="specs-muted specs-nums">
+            <code>{{ rehearse.report_path }}</code>
+            @if (rehearse.git_sha) {
+              · <code>{{ rehearse.git_sha.slice(0, 7) }}</code>
+            }
+            @if (rehearse.environment) {
+              · {{ rehearse.environment }}
+            }
+          </p>
+        </div>
+      }
     </section>
   } @else if (current.kind === 'failed') {
     <section class="specs-context" aria-labelledby="specs-context-heading">
