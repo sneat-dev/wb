@@ -13,16 +13,38 @@ import (
 
 // SpecsContext is the read-only projection of a repository's optional
 // SpecsCore metadata (specscore.yaml project grouping per ARG-09/HQ-6,
-// spec/efforts per Effort 003a/E15/E18/E24, and spec/decisions per E19).
+// spec/efforts per Effort 003a/E15/E18/E24, spec/decisions per E19, and
+// optional Rehearse verification evidence per Effort 007/IG-4).
 //
 // When a repository carries no SpecsCore files, DiscoverSpecsContext returns
 // SpecsContext{Present: false} with zero errors so standalone WB and Local
 // Cockpit remain fully functional without SpecsCore (I3).
 type SpecsContext struct {
-	Present   bool            `json:"present"`
-	Project   *SpecsProject   `json:"project,omitempty"`
-	Efforts   []SpecsEffort   `json:"efforts,omitempty"`
-	Decisions []SpecsDecision `json:"decisions,omitempty"`
+	Present   bool                   `json:"present"`
+	Project   *SpecsProject          `json:"project,omitempty"`
+	Efforts   []SpecsEffort          `json:"efforts,omitempty"`
+	Decisions []SpecsDecision        `json:"decisions,omitempty"`
+	Rehearse  *SpecsRehearseEvidence `json:"rehearse,omitempty"`
+}
+
+// SpecsRehearseEvidence is a read-only summary of a persisted Rehearse
+// verification report with deterministic staleness evaluation (Effort 007/IG-4).
+type SpecsRehearseEvidence struct {
+	ReportPath       string   `json:"report_path"`
+	RunnerVersion    string   `json:"runner_version,omitempty"`
+	GitSHA           string   `json:"git_sha,omitempty"`
+	GitDirty         bool     `json:"git_dirty,omitempty"`
+	Environment      string   `json:"environment,omitempty"`
+	BuildID          string   `json:"build_id,omitempty"`
+	StartedAt        string   `json:"started_at,omitempty"`
+	Staleness        string   `json:"staleness"`
+	StalenessReason  string   `json:"staleness_reason,omitempty"`
+	TotalScenarios   int      `json:"total_scenarios"`
+	Passed           int      `json:"passed"`
+	Failed           int      `json:"failed"`
+	Skipped          int      `json:"skipped"`
+	Inconclusive     int      `json:"inconclusive"`
+	VerifiedCriteria []string `json:"verified_criteria,omitempty"`
 }
 
 // SpecsProject mirrors the logical project grouping declared in specscore.yaml.
@@ -113,7 +135,145 @@ func DiscoverSpecsContext(repoRoot string) SpecsContext {
 		ctx.Present = true
 		ctx.Decisions = decisions
 	}
+	if rehearse := readSpecsRehearse(repoRoot); rehearse != nil {
+		ctx.Present = true
+		ctx.Rehearse = rehearse
+	}
 	return ctx
+}
+
+const maxRehearseReportBytes = 512 * 1024
+
+type rawRehearseReport struct {
+	RunnerVersion string `json:"runner_version"`
+	GitSHA        string `json:"git_sha"`
+	GitDirty      bool   `json:"git_dirty"`
+	Environment   string `json:"environment"`
+	BuildID       string `json:"build_id"`
+	StartedAt     string `json:"started_at"`
+	Scenarios     []struct {
+		Status   string   `json:"status"`
+		Verifies []string `json:"verifies"`
+	} `json:"scenarios"`
+}
+
+// EvaluateRehearseStaleness deterministically classifies a persisted Rehearse
+// report as "fresh", "stale", or "inconclusive" against the current repository
+// HEAD SHA and working-tree cleanliness (Effort 007 / IG-4).
+func EvaluateRehearseStaleness(reportSHA string, reportDirty bool, currentSHA string, currentDirty bool) (status, reason string) {
+	rep := strings.TrimSpace(reportSHA)
+	cur := strings.TrimSpace(currentSHA)
+	if rep == "" || cur == "" {
+		return "inconclusive", "missing_git_sha"
+	}
+	if reportDirty {
+		return "stale", "recorded_from_dirty_worktree"
+	}
+	if rep != cur {
+		return "stale", "head_advanced"
+	}
+	if currentDirty {
+		return "stale", "worktree_dirty"
+	}
+	return "fresh", ""
+}
+
+func readSpecsRehearse(repoRoot string) *SpecsRehearseEvidence {
+	candidates := []string{
+		filepath.Join(".specscore", "rehearse-report.json"),
+		filepath.Join("spec", "reports", "rehearse-report.json"),
+	}
+	for _, rel := range candidates {
+		full := filepath.Join(repoRoot, rel)
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() || info.Size() > maxRehearseReportBytes {
+			continue
+		}
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			continue
+		}
+		var rep rawRehearseReport
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			continue
+		}
+		staleness, reason := EvaluateRehearseStaleness(rep.GitSHA, rep.GitDirty, readGitHeadSHA(repoRoot), false)
+		ev := &SpecsRehearseEvidence{
+			ReportPath:      filepath.ToSlash(rel),
+			RunnerVersion:   strings.TrimSpace(rep.RunnerVersion),
+			GitSHA:          strings.TrimSpace(rep.GitSHA),
+			GitDirty:        rep.GitDirty,
+			Environment:     strings.TrimSpace(rep.Environment),
+			BuildID:         strings.TrimSpace(rep.BuildID),
+			StartedAt:       strings.TrimSpace(rep.StartedAt),
+			Staleness:       staleness,
+			StalenessReason: reason,
+			TotalScenarios:  len(rep.Scenarios),
+		}
+		seenCriteria := map[string]struct{}{}
+		for _, sc := range rep.Scenarios {
+			switch strings.ToLower(strings.TrimSpace(sc.Status)) {
+			case "pass":
+				ev.Passed++
+			case "fail":
+				ev.Failed++
+			case "skipped":
+				ev.Skipped++
+			default:
+				ev.Inconclusive++
+			}
+			for _, ac := range sc.Verifies {
+				if trimmed := strings.TrimSpace(ac); trimmed != "" {
+					seenCriteria[trimmed] = struct{}{}
+				}
+			}
+		}
+		for ac := range seenCriteria {
+			ev.VerifiedCriteria = append(ev.VerifiedCriteria, ac)
+		}
+		sort.Strings(ev.VerifiedCriteria)
+		return ev
+	}
+	return nil
+}
+
+func readGitHeadSHA(repoRoot string) string {
+	gitEntry := filepath.Join(repoRoot, ".git")
+	info, err := os.Stat(gitEntry)
+	if err != nil {
+		return ""
+	}
+	gitDir := gitEntry
+	if !info.IsDir() {
+		raw, err := os.ReadFile(gitEntry)
+		if err != nil {
+			return ""
+		}
+		line := strings.TrimSpace(string(raw))
+		const prefix = "gitdir:"
+		if !strings.HasPrefix(line, prefix) {
+			return ""
+		}
+		target := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(repoRoot, target)
+		}
+		gitDir = target
+	}
+	headBytes, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return ""
+	}
+	head := strings.TrimSpace(string(headBytes))
+	const refPrefix = "ref:"
+	if !strings.HasPrefix(head, refPrefix) {
+		return head
+	}
+	ref := strings.TrimSpace(strings.TrimPrefix(head, refPrefix))
+	if refBytes, err := os.ReadFile(filepath.Join(gitDir, filepath.FromSlash(ref))); err == nil {
+		return strings.TrimSpace(string(refBytes))
+	}
+	return ""
 }
 
 func readSpecsProject(path string) (*SpecsProject, bool) {
