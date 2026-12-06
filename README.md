@@ -4,10 +4,10 @@ Fleet-wide operations across **your** GitHub repositories, from the
 terminal: keep every local clone in sync with GitHub, and run config-driven
 recipes across every repo that matches — no per-repo scripting.
 
-Part of [Sneat.work](https://sneat.work/bench). The CLI
+Part of [Sneat Dev](https://sneat.dev/workbench/). The CLI
 and executable stay intentionally short: `wb`.
 
-The canonical public Workbench site is [sneat.work/bench](https://sneat.work/bench).
+The canonical public Workbench site is [sneat.dev/workbench](https://sneat.dev/workbench/).
 For the product story, decision guide, and measured evidence, see
 [Why/when to use WB CLI? How it saves you time and money.](docs/why-use-wb.md)
 
@@ -20,7 +20,7 @@ Read [how we build DataTug with our tools](https://datatug.app/en/under-the-hood
 ## WB
 
 Public Workbench projections are opt-in from this repository's root README:
-[Workbench dashboard](https://sneat.work/bench).
+[Workbench dashboard](https://sneat.dev/workbench/).
 
 ## Install
 

@@ -187,3 +187,155 @@ func TestOwnerSpecsContextEndpoint(t *testing.T) {
 		t.Fatalf("expected Present=false for standalone repo, got %+v", got)
 	}
 }
+
+func TestEvaluateRehearseStaleness(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		reportSHA    string
+		reportDirty  bool
+		currentSHA   string
+		currentDirty bool
+		wantStatus   string
+		wantReason   string
+	}{
+		{"fresh", "abc123", false, "abc123", false, "fresh", ""},
+		{"missing_report_sha", "", false, "abc123", false, "inconclusive", "missing_git_sha"},
+		{"missing_current_sha", "abc123", false, "", false, "inconclusive", "missing_git_sha"},
+		{"recorded_dirty", "abc123", true, "abc123", false, "stale", "recorded_from_dirty_worktree"},
+		{"head_advanced", "abc123", false, "def456", false, "stale", "head_advanced"},
+		{"worktree_dirty", "abc123", false, "abc123", true, "stale", "worktree_dirty"},
+	}
+	for _, tc := range cases {
+		gotStatus, gotReason := EvaluateRehearseStaleness(tc.reportSHA, tc.reportDirty, tc.currentSHA, tc.currentDirty)
+		if gotStatus != tc.wantStatus || gotReason != tc.wantReason {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.name, gotStatus, gotReason, tc.wantStatus, tc.wantReason)
+		}
+	}
+}
+
+func TestDiscoverSpecsContext_RehearseEvidenceAndGitHeadResolution(t *testing.T) {
+	t.Parallel()
+
+	// 1. Fresh report against symbolic .git/HEAD ref.
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".git", "refs", "heads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "refs", "heads", "main"), []byte("deadbeef1234\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".specscore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reportJSON := `{
+  "runner_version": "0.61.0",
+  "git_sha": "deadbeef1234",
+  "git_dirty": false,
+  "environment": "ci",
+  "build_id": "42",
+  "started_at": "2026-12-06T20:00:00Z",
+  "scenarios": [
+    {"status": "pass", "verifies": ["effort#ac:b", "effort#ac:a", " "]},
+    {"status": "fail", "verifies": ["effort#ac:a"]},
+    {"status": "skipped", "verifies": []},
+    {"status": "inconclusive", "verifies": ["effort#ac:c"]}
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(root, ".specscore", "rehearse-report.json"), []byte(reportJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := DiscoverSpecsContext(root)
+	if !ctx.Present || ctx.Rehearse == nil {
+		t.Fatalf("expected Present=true and Rehearse populated, got %+v", ctx)
+	}
+	if ctx.Rehearse.Staleness != "fresh" || ctx.Rehearse.Passed != 1 || ctx.Rehearse.Failed != 1 || ctx.Rehearse.Skipped != 1 || ctx.Rehearse.Inconclusive != 1 || ctx.Rehearse.TotalScenarios != 4 {
+		t.Fatalf("unexpected rehearse counts/staleness: %+v", ctx.Rehearse)
+	}
+	if len(ctx.Rehearse.VerifiedCriteria) != 3 || ctx.Rehearse.VerifiedCriteria[0] != "effort#ac:a" {
+		t.Fatalf("expected sorted deduped criteria, got %+v", ctx.Rehearse.VerifiedCriteria)
+	}
+
+	// 2. Fallback to spec/reports/rehearse-report.json when .specscore report is invalid JSON,
+	//    plus worktree .git gitdir file with detached HEAD.
+	wtRoot := t.TempDir()
+	realGitDir := filepath.Join(wtRoot, "actual-gitdir")
+	if err := os.MkdirAll(realGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".git"), []byte("gitdir: actual-gitdir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realGitDir, "HEAD"), []byte("cafebabe9999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wtRoot, ".specscore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, ".specscore", "rehearse-report.json"), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(wtRoot, "spec", "reports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wtRoot, "spec", "reports", "rehearse-report.json"), []byte(`{"git_sha":"oldsha","scenarios":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtCtx := DiscoverSpecsContext(wtRoot)
+	if wtCtx.Rehearse == nil || wtCtx.Rehearse.ReportPath != "spec/reports/rehearse-report.json" || wtCtx.Rehearse.Staleness != "stale" || wtCtx.Rehearse.StalenessReason != "head_advanced" {
+		t.Fatalf("unexpected worktree rehearse fallback: %+v", wtCtx.Rehearse)
+	}
+
+	// 3. Edge cases for readGitHeadSHA & readSpecsRehearse:
+	//    missing .git, invalid .git file, missing HEAD, missing symbolic ref target, unreadable file.
+	if got := readGitHeadSHA(t.TempDir()); got != "" {
+		t.Fatalf("expected empty SHA without .git, got %q", got)
+	}
+	badGitFile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badGitFile, ".git"), []byte("not-a-gitdir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readGitHeadSHA(badGitFile); got != "" {
+		t.Fatalf("expected empty SHA on bad .git file, got %q", got)
+	}
+	noHead := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(noHead, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := readGitHeadSHA(noHead); got != "" {
+		t.Fatalf("expected empty SHA without HEAD, got %q", got)
+	}
+	danglingRef := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(danglingRef, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(danglingRef, ".git", "HEAD"), []byte("ref: refs/heads/missing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readGitHeadSHA(danglingRef); got != "" {
+		t.Fatalf("expected empty SHA on missing ref target, got %q", got)
+	}
+	unreadable := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(unreadable, ".specscore"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unreadable, ".specscore", "rehearse-report.json"), []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(unreadable, ".specscore", "rehearse-report.json"), 0o644) })
+	if ev := readSpecsRehearse(unreadable); ev != nil {
+		t.Fatalf("expected nil on unreadable report, got %+v", ev)
+	}
+	unreadableGit := t.TempDir()
+	if err := os.WriteFile(filepath.Join(unreadableGit, ".git"), []byte("gitdir: x\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(unreadableGit, ".git"), 0o644) })
+	if got := readGitHeadSHA(unreadableGit); got != "" {
+		t.Fatalf("expected empty SHA on unreadable .git file, got %q", got)
+	}
+}
