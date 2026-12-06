@@ -92,6 +92,19 @@ func Preflight(ctx context.Context, resolved Resolved, deps PreflightDeps) error
 			}
 		}
 	}
+	if resolved.Harness == HarnessClaudeCode {
+		probeCtx, cancel := context.WithTimeout(ctx, preflightTimeout)
+		defer cancel()
+		help, err := deps.Run(probeCtx, executable, "--help")
+		if err != nil {
+			return fmt.Errorf("probe claude-code CLI capabilities: %w", err)
+		}
+		for _, flag := range []string{"--print", "--output-format", "--verbose", "--no-session-persistence", "--permission-mode", "--model", "--effort"} {
+			if !strings.Contains(string(help), flag) {
+				return fmt.Errorf("claude-code CLI is missing required %s capability; update claude", flag)
+			}
+		}
+	}
 	return nil
 }
 

@@ -31,12 +31,13 @@ const (
 	HarnessOpenCode    = "opencode"
 	HarnessDSH         = "dsh"
 	HarnessAntigravity = "antigravity"
+	HarnessClaudeCode  = "claude-code"
 )
 
 // supportedHarnesses is the closed set this build can launch. A new harness is
 // a new adapter, never a configuration value.
 func supportedHarnesses() []string {
-	return []string{HarnessCodex, HarnessOpenCode, HarnessDSH, HarnessAntigravity}
+	return []string{HarnessCodex, HarnessOpenCode, HarnessDSH, HarnessAntigravity, HarnessClaudeCode}
 }
 
 // Wire protocols the Codex harness can speak. The set is closed because it is
@@ -479,6 +480,10 @@ func (config Config) resolveProfile(requested string, profile Profile) (Resolved
 		}
 		if effort != "" && effort != "low" && effort != "medium" && effort != "high" {
 			return Resolved{}, requestErrorf("agent profile %q: antigravity effort must be low, medium, or high", requested)
+		}
+	case HarnessClaudeCode:
+		if named := strings.TrimSpace(profile.Provider); named != "" {
+			return Resolved{}, requestErrorf("agent profile %q: claude-code manages its own provider; omit provider", requested)
 		}
 	case HarnessCodex:
 		providerName := strings.TrimSpace(profile.Provider)

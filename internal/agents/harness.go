@@ -65,7 +65,7 @@ type HarnessCapabilities struct {
 // adapter, so configuration validation and planning share one answer.
 func HarnessCapabilityFor(harness string) string {
 	switch harness {
-	case HarnessCodex, HarnessAntigravity:
+	case HarnessCodex, HarnessAntigravity, HarnessClaudeCode:
 		return EffortConfig
 	case HarnessOpenCode:
 		return EffortVariant
@@ -160,17 +160,23 @@ func HarnessFor(name string) (Harness, error) {
 		return codexHarness{}, nil
 	case HarnessOpenCode:
 		return openCodeHarness{}, nil
+	case HarnessClaudeCode:
+		return claudeCodeHarness{}, nil
 	case HarnessDSH:
 		return dshHarness{}, nil
 	default:
-		return nil, fmt.Errorf("harness %q is not supported by this WB build; supported harnesses: codex, opencode, dsh, antigravity", name)
+		return nil, fmt.Errorf("harness %q is not supported by this WB build; supported harnesses: codex, opencode, dsh, antigravity, claude-code", name)
 	}
 }
 
 // harnessExecutable separates the configured harness identity from its CLI name.
 func harnessExecutable(name string) string {
-	if name == HarnessAntigravity {
+	switch name {
+	case HarnessAntigravity:
 		return "agy"
+	case HarnessClaudeCode:
+		return "claude"
+	default:
+		return name
 	}
-	return name
 }

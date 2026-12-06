@@ -320,17 +320,24 @@ func TestProfilesCatalogReportsCapabilitiesAndUnusableProfiles(t *testing.T) {
 	if len(catalog.Profiles) != 3 {
 		t.Fatalf("profiles = %#v", catalog.Profiles)
 	}
-	if len(catalog.Harnesses) != 4 {
+	if len(catalog.Harnesses) != 5 {
 		t.Fatalf("harnesses = %#v", catalog.Harnesses)
 	}
 	foundAntigravity := false
+	foundClaudeCode := false
 	for _, harness := range catalog.Harnesses {
 		if harness.Harness == agents.HarnessAntigravity {
 			foundAntigravity = true
 		}
+		if harness.Harness == agents.HarnessClaudeCode {
+			foundClaudeCode = true
+		}
 	}
 	if !foundAntigravity {
 		t.Fatal("antigravity harness missing from catalog")
+	}
+	if !foundClaudeCode {
+		t.Fatal("claude-code harness missing from catalog")
 	}
 	var broken *ProfileEntry
 	for index := range catalog.Profiles {
