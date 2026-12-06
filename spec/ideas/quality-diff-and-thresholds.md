@@ -165,7 +165,7 @@ historical trend storage, and CI annotations are follow-up slices.
 | Should-be-true | `--changed` catches regressions with less noise than a whole-repository gate. | Trial it on dependency upgrades and compare reviewer decisions with full-repository coverage reports. |
 | Might-be-true | A YAML baseline is sufficient for teams that do not use a hosted coverage service. | Use it in one release cycle and evaluate review burden, drift, and CI portability. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `fleet-quality/coverage-diff` and a
   versioned baseline artifact contract.

@@ -1115,10 +1115,10 @@ wb verify --fleet --filter sneat-co/ --parallel=2
 # Restrict verification to compilation-oriented checks for one repository.
 wb verify ~/projects/sneat-co/sneat-bots --checks lint,build
 
-# CI profile adds SpecScore lint for repositories that contain spec/. A
+# CI profile adds SpecsCore lint for repositories that contain spec/. A
 # specscore.yaml file makes that canonical root required, so a missing spec/
 # fails closed instead of being treated as non-applicable. spec/ with no
-# specscore.yaml is skipped only when it is an external SpecScore Plans
+# specscore.yaml is skipped only when it is an external SpecsCore Plans
 # store (e.g. sneat-co/workbench); any other unconfigured spec/ still runs
 # lint and fails loudly.
 wb check --fleet --match 'sneat-co/*' --profile ci --parallel=2 \
@@ -1184,7 +1184,7 @@ Other stacks remain explicit, reusable `wb run` recipes.
 
 `wb check` provides stable local CI profiles: `fast` runs lint, `full` (the
 default) runs lint/test/build, and `ci` additionally runs `specscore spec lint`
-for every repository with `spec/`, except an external SpecScore Plans store
+for every repository with `spec/`, except an external SpecsCore Plans store
 (e.g. sneat-co/workbench, per specscore/specscore's Plan repository routing),
 for which the check is reported skipped. wb treats a repository as one only
 when its root has no `specscore.yaml` entry (a symlink counts), its root
@@ -1194,7 +1194,7 @@ index `spec/plans/{host}/{owner}/{repo}/README.md`, or lies beneath a plan
 directory `spec/plans/{host}/{owner}/{repo}/{plan-id}/`, with at least one
 entry inside a namespace. `{host}` must look like a hostname (lowercase, at
 least one dot), and `{owner}` and `{repo}` must not start with a dot.
-SpecScore lint does not apply to that layout: without a `specscore.yaml` it
+SpecsCore lint does not apply to that layout: without a `specscore.yaml` it
 cannot run, and with one, specscore 0.49.0 reports structural violations
 (`readme-exists`, `plan-hierarchy`). wb does not validate these Plans. Any
 other `spec/`, including an empty one or one reached through a symlink, runs
@@ -2500,7 +2500,7 @@ is intentionally opt-in through explicit labels and a future exporter.
 
 The broader direction—named build/test spans, cache and machine diagnostics,
 local/CI/deployment correlation, CI-minute savings, and privacy-safe team
-comparisons—is captured in the SpecScore idea
+comparisons—is captured in the SpecsCore idea
 [`developer-lifecycle-metrics`](spec/ideas/developer-lifecycle-metrics.md).
 
 ### `.worktree.md` — every checkout says what it is

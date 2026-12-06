@@ -70,7 +70,7 @@ Record only: collect graph-attested candidate recommendations next to actual cha
 | Should-be-true | Coalesced refresh costs less than redundant downstream validation. | Compare queue timings and CPU load across 1, 3, 5, and 7 streams. |
 | Might-be-true | Symbol-level evidence improves prioritization beyond changed-file selection. | A/B ranking analysis on recorded recommendations. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** graph-assisted fleet optimization
 - **Existing Features affected:** tool-plugins, agent-sdlc-throughput, fleet-quality, developer-lifecycle-metrics

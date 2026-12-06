@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Dependency Streams
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/dependency-streams?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 **Supersedes:** —
@@ -1147,7 +1147,7 @@ brief.
 
 **Phase:** P1
 
-SpecScore carries a **Rules** entity — `spec/rules/<slug>/README.md`, each rule a
+SpecsCore carries a **Rules** entity — `spec/rules/<slug>/README.md`, each rule a
 statement plus the control that enforces it, with lessons cross-linked as
 Sources. A rule that exists and is not in front of the agent about to break it is
 a rule nobody is following.

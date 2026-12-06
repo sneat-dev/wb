@@ -126,7 +126,7 @@ func TestFailureIdentityOwnerFormatSpecificBaselineContracts(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			if got := matchSpecScoreBaselineFailure(row.baseline, row.candidate); got != row.want {
+			if got := matchSpecsCoreBaselineFailure(row.baseline, row.candidate); got != row.want {
 				t.Fatalf("match=%t want %t", got, row.want)
 			}
 		})
@@ -145,7 +145,7 @@ func TestFailureIdentityOwnerFormatSpecificBaselineContracts(t *testing.T) {
 			case "command":
 				base.Command = "specscore spec verify"
 			}
-			if matchSpecScoreBaselineFailure([]quality.VerificationEntry{base}, spec(sone)) {
+			if matchSpecsCoreBaselineFailure([]quality.VerificationEntry{base}, spec(sone)) {
 				t.Fatal("different metadata accepted")
 			}
 		})
@@ -155,7 +155,7 @@ func TestFailureIdentityOwnerFormatSpecificBaselineContracts(t *testing.T) {
 func TestFailureIdentityOwnerSpecParsingAndConcreteSubset(t *testing.T) {
 	t.Parallel()
 	detail := "noise\nspec/a.md:1 rule-a: detail\nspec/a.md:2-4 rule-a: changed\nspec/b.md:3 rule-b: value\n :3 rule-c: empty path\nspec/c.md:4  : empty rule\n"
-	got := specScoreViolationIdentities(detail)
+	got := specsCoreViolationIdentities(detail)
 	want := map[string]struct{}{"spec/a.md rule-a": {}, "spec/b.md rule-b": {}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("spec identities=%q want %q", got, want)

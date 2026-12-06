@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Hierarchical Migration Campaigns
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/hierarchical-migration-campaigns?op=request-change) |
 
 **Status:** Implementing
 **Source Ideas:** —

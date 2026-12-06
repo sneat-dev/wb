@@ -741,7 +741,7 @@ private member dashboard read; its race run passed. The extracted daemon-host sc
 bindings also covered (753/753 combined). Only final-source hub profiles are
 combined; changed serving files use fresh source-bound profiles, and unchanged
 files require exact source hash equality. Linux and Windows compilation, the
-private current-source WB build, capability declaration checks and SpecScore lint
+private current-source WB build, capability declaration checks and SpecsCore lint
 passed. Publication remains deferred while later reviewed domains are extracted.
 
 The publication/fleet prerequisite now consolidates manual and periodic fleet

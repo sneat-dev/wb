@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Peer connectivity
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/peer-connectivity?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 

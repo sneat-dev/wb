@@ -215,7 +215,7 @@ explicitly deferred past the MVP.
 | Should-be-true | A Git-repo-backed store can give both the MacBook and the Hetzner VM equivalent, legible access and equivalent legible failure when unreachable. | Exercise `wb vault use` against the same named secret from both machines, including with the backing repo made deliberately unreachable. |
 | Might-be-true | The same redaction/matching logic can usefully be shared between `wb vault`'s output scrubbing and the separately-raised deterministic secret scanner. | Once the scanner idea is designed, compare rule/pattern needs and see whether a shared library is a net simplification. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** TBD at design time — likely a
   `wb vault` command feature plus a `wb sync` pre-clone exclusion feature

@@ -188,7 +188,7 @@ hook-management release.
 | Should-be-true | Developers trust the system when collection is local-first, export is explicit, and commit counts are never treated as productivity. | Conduct a field trial with the exact event payload and dashboard labels visible; collect trust/usability feedback before enabling any shared export. |
 | Might-be-true | Local checks measurably reduce GitHub Actions minutes and time to live across the fleet. | After CI correlation exists, compare failure stage, Actions minutes, and commit-to-live duration before and after standardized hooks. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** *Hook policy and template management*;
   *Local lifecycle event store*; *Developer metrics CLI charts*; *Named command

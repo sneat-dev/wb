@@ -5,7 +5,7 @@ status: Draft
 
 # Default branch migration
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/default-branch-migration?op=request-change) |
 **Status:** Draft
 
 ## Outcome

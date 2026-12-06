@@ -266,7 +266,7 @@ remove the cause and make the remaining leak visible. Parts 2 and 4 follow once
 | Should-be-true | A budget-triggered sweep keeps free space above its floor without ever deleting a live task's scratch | Run with the floor set high enough to trigger routinely, and assert no retired scratch belonged to a registered live session |
 | Should-be-true | `wb disk` would have surfaced the growth well before exhaustion | Replay the growth from filesystem timestamps and check where the report would first have crossed a sane floor |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `non-git-space-lifecycle`, covering the
   scratch allocation contract, the `WB_SCRATCH` export, the `wb disk` command

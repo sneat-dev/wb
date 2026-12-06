@@ -232,7 +232,7 @@ first-match-wins group list is silent by construction.
 | Might-be-true | The measured layer order is the intended one, not merely the emergent one | Founder review of the 22 divergent edges; several (`dal → dto`, `botsvc → dbo`) may be legitimate |
 | Might-be-true | Running WB inside a consumer repository's CI is acceptable overhead versus a purpose-built binary | Measure cold-start install and scan time in one repo's workflow |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** a `wb deps policy` Feature in this
   repository; a companion policy-artifact Feature in `sneat-co/cicd` covering

@@ -249,7 +249,7 @@ func verifySpecWithMetadata(ctx context.Context, options RunOptions, path string
 	if _, err := stat(specRoot); err == nil {
 		return specLintOrSkip(ctx, options, path, specRoot)
 	} else if !os.IsNotExist(err) {
-		return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecScore root %q: %v", specRoot, err)}
+		return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecsCore root %q: %v", specRoot, err)}
 	} else {
 		specConfig := filepath.Join(path, "specscore.yaml")
 		if _, configErr := lstat(specConfig); configErr == nil {
@@ -257,10 +257,10 @@ func verifySpecWithMetadata(ctx context.Context, options RunOptions, path string
 				Language: "specscore",
 				Check:    CheckSpec,
 				Status:   StatusFailed,
-				Detail:   fmt.Sprintf("SpecScore config %q requires root %q, but the root is missing", specConfig, specRoot),
+				Detail:   fmt.Sprintf("SpecsCore config %q requires root %q, but the root is missing", specConfig, specRoot),
 			}
 		} else if !os.IsNotExist(configErr) {
-			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecScore config %q: %v", specConfig, configErr)}
+			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecsCore config %q: %v", specConfig, configErr)}
 		} else {
 			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusSkipped, Detail: "spec directory is not present"}
 		}
@@ -290,8 +290,8 @@ func containsCheck(checks []Check, want Check) bool {
 }
 
 // specLintOrSkip decides whether spec/ requires specscore spec lint or is an
-// external SpecScore Plans store, for which SpecScore lint does not apply.
-// sneat-co/workbench is the canonical example: SpecScore's Plan repository
+// external SpecsCore Plans store, for which SpecsCore lint does not apply.
+// sneat-co/workbench is the canonical example: SpecsCore's Plan repository
 // routing stores other projects' Plans there under
 // spec/plans/{host}/{owner}/{repo}/... (specscore/specscore
 // spec/features/repo-config "Plan repository routing" and spec/features/plan
@@ -304,14 +304,14 @@ func specLintOrSkip(ctx context.Context, options RunOptions, path, specRoot stri
 	specConfig := filepath.Join(path, "specscore.yaml")
 	if _, configErr := os.Lstat(specConfig); configErr != nil {
 		if !os.IsNotExist(configErr) {
-			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecScore config %q: %v", specConfig, configErr)}
+			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecsCore config %q: %v", specConfig, configErr)}
 		}
 		external, externalErr := isExternalPlansStore(path, specRoot)
 		if externalErr != nil {
-			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecScore Plans layout %q: %v", specRoot, externalErr)}
+			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusFailed, Detail: fmt.Sprintf("inspect SpecsCore Plans layout %q: %v", specRoot, externalErr)}
 		}
 		if external {
-			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusSkipped, Detail: "external SpecScore Plans store (no specscore.yaml): SpecScore lint does not apply to the spec/plans/{host}/{owner}/{repo}/ layout, and wb does not validate these Plans"}
+			return VerificationEntry{Language: "specscore", Check: CheckSpec, Status: StatusSkipped, Detail: "external SpecsCore Plans store (no specscore.yaml): SpecsCore lint does not apply to the spec/plans/{host}/{owner}/{repo}/ layout, and wb does not validate these Plans"}
 		}
 	}
 	return runVerification(ctx, options, "specscore", ".", CheckSpec, path, "specscore", "spec", "lint")
@@ -323,7 +323,7 @@ func specLintOrSkip(ctx context.Context, options RunOptions, path, specRoot stri
 const externalStoreLifecycleLockRule = "/.specscore-lifecycle.lock"
 
 // isExternalPlansStore reports whether the repository at path is an external
-// SpecScore Plans store. All of these must hold:
+// SpecsCore Plans store. All of these must hold:
 //   - the root .gitignore is a regular file with the exact line
 //     /.specscore-lifecycle.lock;
 //   - every non-directory entry under specRoot is a regular file that fits
@@ -337,7 +337,7 @@ const externalStoreLifecycleLockRule = "/.specscore-lifecycle.lock"
 //     holding only directories, or one holding only spec/plans/README.md
 //     still runs lint.
 //
-// Any other spec/ content -- a SpecScore project's own spec/features or
+// Any other spec/ content -- a SpecsCore project's own spec/features or
 // spec/ideas, or a same-repository spec/plans/{plan-id} tree -- disqualifies
 // the layout, and the caller runs specscore spec lint as usual.
 func isExternalPlansStore(path, specRoot string) (bool, error) {
@@ -411,7 +411,7 @@ func ignoresLifecycleLock(gitignore string) (bool, error) {
 //     directory below the repo segment.
 //
 // {host} must look like a hostname (see plansStoreHost), and {owner} and
-// {repo} must be non-empty without a leading dot. SpecScore Plan slugs cannot
+// {repo} must be non-empty without a leading dot. SpecsCore Plan slugs cannot
 // contain a dot (REQ:plan-slug-format), so the hostname rule separates an
 // external namespace from a same-repository nested plan such as
 // plans/phase-1/core/loop/task/README.md.

@@ -138,7 +138,7 @@ wrong and the caching half should not be built.
 | Should-be-true | The recovery case (killed mid-effort, before commit) is common enough to design for first | Count interrupted efforts and where they stopped |
 | Might-be-true | The same lane record is useful to a human reviewing what an agent did | Show one lane's record to a reviewer and ask whether it answered their questions |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** TBD at design time — likely one Feature for the lane record and verbs, and a separate one for content-hash-keyed repository fact caching, since the second is useful without the first.
 - **Existing Features affected:** work-log (adjacent lifetime, must not be overloaded), worktree-lifecycle (a lane owns worktrees), fleet-quality (the gate commands a briefing would surface).

@@ -537,7 +537,7 @@ func TestAcknowledgeAbsorbedConflictLinesAbsorbedRefusesMissingLine(t *testing.T
 	}
 }
 
-// specIndexReadme renders a spec/**/README.md that satisfies SpecScore's own
+// specIndexReadme renders a spec/**/README.md that satisfies SpecsCore's own
 // `specscore spec lint` structural conventions, so PrepareWorktreeMerge's
 // candidate validation neither introduces nor changes a lint failure when a
 // test fixture touches one -- exactly the generated-index shape this recovery
@@ -546,7 +546,7 @@ func specIndexReadme(title, formatURL, body string) string {
 	return "---\nformat: " + formatURL + "\n---\n\n# " + title + "\n\n" + body + "\n\n## Open Questions\n\nNone.\n\n---\nAdherence: " + formatURL + "\n"
 }
 
-func seedSpecScoreBaseline(t *testing.T, fixture engineFixture) {
+func seedSpecsCoreBaseline(t *testing.T, fixture engineFixture) {
 	t.Helper()
 	writeEngineFile(t, fixture.canonical+"/specscore.yaml", "version: 1\n")
 	writeEngineFile(t, fixture.canonical+"/spec/README.md", "# Spec\n\nIndex.\n\n## Open Questions\n\nNone.\n")
@@ -557,7 +557,7 @@ func seedSpecScoreBaseline(t *testing.T, fixture engineFixture) {
 
 func TestAcknowledgeAbsorbedConflictDerivedPathExcusesGeneratedIndex(t *testing.T) {
 	fixture := newEngineFixture(t)
-	seedSpecScoreBaseline(t, fixture)
+	seedSpecsCoreBaseline(t, fixture)
 	lessonsFormat := "https://specscore.md/lessons-index-specification"
 	source := createMergeSourceOnBase(t, fixture, "task-derived", "feature/derived", "main", "spec/lessons/README.md", specIndexReadme("Lessons", lessonsFormat, "Index v1."))
 	receipt, err := PrepareWorktreeMerge(context.Background(), WorktreeMergePrepareOptions{
@@ -646,7 +646,7 @@ func TestAcknowledgeAbsorbedConflictDerivedPathRefusals(t *testing.T) {
 
 	t.Run("path absent on target refuses", func(t *testing.T) {
 		fixture := newEngineFixture(t)
-		seedSpecScoreBaseline(t, fixture)
+		seedSpecsCoreBaseline(t, fixture)
 		plansFormat := "https://specscore.md/plans-index-specification"
 		source := createMergeSourceOnBase(t, fixture, "task-derived-absent", "feature/derived-absent", "main", "spec/plans/README.md", specIndexReadme("Plans", plansFormat, "Index v1."))
 		receipt, err := PrepareWorktreeMerge(context.Background(), WorktreeMergePrepareOptions{

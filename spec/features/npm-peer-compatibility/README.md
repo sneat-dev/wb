@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: NPM Peer Compatibility
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/npm-peer-compatibility?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

@@ -280,7 +280,7 @@ KNOWN_COMMAND_ALLOWLIST = {
     "rustc", "brew", "codegrapher", "gofmt", "goimports",
 }
 
-# --- SpecScore/CodeGrapher adoption classifiers -----------------------------
+# --- SpecsCore/CodeGrapher adoption classifiers -----------------------------
 # These only ever return a short class label. The pattern/path text that was
 # classified is discarded immediately after use; it is never written out.
 
@@ -1184,7 +1184,7 @@ class ToolCallAgg:
 
 @dataclass
 class AdoptionAgg:
-    """SpecScore/CodeGrapher adoption: direct CLI/skill/MCP use, and the
+    """SpecsCore/CodeGrapher adoption: direct CLI/skill/MCP use, and the
     'missed opportunity' heuristics for generic-tool substitutes. Every
     counter here is keyed by (role, model family) plus a short label --
     never by the raw pattern or path that was classified."""
@@ -2961,7 +2961,7 @@ def build_headline_section(since: datetime, until: datetime, repo: str,
 
 
 def build_adoption_section(adoption_agg: AdoptionAgg, codegrapher_status: dict) -> dict:
-    """SpecScore/CodeGrapher direct use vs. probable generic-tool
+    """SpecsCore/CodeGrapher direct use vs. probable generic-tool
     substitutes, broken down per (role, model family)."""
 
     def by_role_model(counter: Counter, extra_key_name: Optional[str] = None) -> dict:
@@ -3518,7 +3518,7 @@ def render_summary(metrics: dict, since: datetime, until: datetime) -> str:
         lines.append(f"- {' -> '.join(sq['sequence'])}  (x{sq['count']})")
     lines.append("")
 
-    lines.append("## SpecScore / CodeGrapher adoption")
+    lines.append("## SpecsCore / CodeGrapher adoption")
     lines.append("")
     ad = metrics["adoption"]
     direct = ad["direct_use"]

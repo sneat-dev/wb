@@ -1623,11 +1623,11 @@ internal/quality::TestVerifyPreparesEveryIndependentNodeScopeBeforeScripts	calls
 internal/quality::TestVerifyRunsEveryConfiguredGoLintCommand	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestVerifyRunsNodeScriptsWithDetectedPackageManager	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestVerifyRunsNxTargetsWhenRootScriptsAreAbsent	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
-internal/quality::TestVerifySpecScoreConfiguration	kept serial because a nested subtest must stay serial: existing root runs lint
-internal/quality::TestVerifySpecScoreConfiguration/existing root runs lint	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
-internal/quality::TestVerifySpecScoreConfiguration/external plans mixed with another spec subtree runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
-internal/quality::TestVerifySpecScoreConfiguration/flat plan file without config runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
-internal/quality::TestVerifySpecScoreConfiguration/spec tree without config still runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
+internal/quality::TestVerifySpecsCoreConfiguration	kept serial because a nested subtest must stay serial: existing root runs lint
+internal/quality::TestVerifySpecsCoreConfiguration/existing root runs lint	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
+internal/quality::TestVerifySpecsCoreConfiguration/external plans mixed with another spec subtree runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
+internal/quality::TestVerifySpecsCoreConfiguration/flat plan file without config runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
+internal/quality::TestVerifySpecsCoreConfiguration/spec tree without config still runs lint	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/quality::TestVerifyUsesGoWorkspaceModules	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/recipe::TestTailCovEvaluateTemplateSectionFailures	kept serial because a nested subtest must stay serial: default branch cannot be determined
 internal/recipe::TestTailCovEvaluateTemplateSectionFailures/default branch cannot be determined	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)

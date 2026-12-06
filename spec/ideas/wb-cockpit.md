@@ -92,7 +92,7 @@ agent proposed it and the founder did not discuss that point on its own.
 | Cloud data | No cloud transit by default. Publishing allowlisted snapshots to the hosted hub is an explicit opt-in; the snapshot privacy allowlist is unchanged. |
 | Frontend | Angular 22 with PrimeNG 22 and the CDK, the stack of the CodeGrapher web UI, so components can be shared. Open-source PrimeNG components only. No React. This replaces an earlier answer of Material/CDK, given before CodeGrapher's stack was checked. |
 | Permissions | Every action declares a required capability from the first slice, and Cockpit discovers effective permissions. The MVP has three fixed principals: anonymous-local (metadata read), owner session (everything), peer (typed remote operations). Per-user grants and non-loopback binding wait for the OAuth2/OIDC feature in decision 0002. |
-| Unit of work | No new Goal entity and no task storage in WB. A worktree may carry one task reference: a URI that points at a task in an external plan. Its scheme selects the plans provider, for example `specscore://github.com/sneat-dev/wb/spec/plans/cockpit`; a plain `https://` URI is a link-only reference with no provider behind it. A task can be a directory or a document, and a task can itself be a plan: the top-level task is the plan, and its worktree links to the plan. A fragment is optional and names a task embedded in a document. The hierarchy and any not-yet-started tasks live in the plan, not in WB. The reference is recorded in the Work Log creation manifest. WB accepts any valid URI and does not care about its scheme. It groups worktrees by URI. *Proposed:* a reference is an ancestor of another when its path is a path-prefix of it, and a fragment makes a child of its document. A provider adds what the URI alone cannot show, such as titles, status and tasks nobody has started. Without a reference a task is the worktree's name, as today. Plans are read through a plans-provider adapter; SpecScore is the first provider and ships out of the box. Streams stay orthogonal. This replaces an earlier answer in the same discussion that WB would own a native task hierarchy. |
+| Unit of work | No new Goal entity and no task storage in WB. A worktree may carry one task reference: a URI that points at a task in an external plan. Its scheme selects the plans provider, for example `specscore://github.com/sneat-dev/wb/spec/plans/cockpit`; a plain `https://` URI is a link-only reference with no provider behind it. A task can be a directory or a document, and a task can itself be a plan: the top-level task is the plan, and its worktree links to the plan. A fragment is optional and names a task embedded in a document. The hierarchy and any not-yet-started tasks live in the plan, not in WB. The reference is recorded in the Work Log creation manifest. WB accepts any valid URI and does not care about its scheme. It groups worktrees by URI. *Proposed:* a reference is an ancestor of another when its path is a path-prefix of it, and a fragment makes a child of its document. A provider adds what the URI alone cannot show, such as titles, status and tasks nobody has started. Without a reference a task is the worktree's name, as today. Plans are read through a plans-provider adapter; SpecsCore is the first provider and ships out of the box. Streams stay orthogonal. This replaces an earlier answer in the same discussion that WB would own a native task hierarchy. |
 | Dispatch | Every dispatched agent runs in a herdr pane. The detached headless mode is removed from `agent-dispatch`. |
 | Steer | Target: queued by default, with an explicit "send now" that interrupts. MVP: the simplest safe form. *Proposed:* that form is queue only, delivered when herdr reports the agent idle, blocked or done, falling back to record-only through the existing read verb if that status is not reliable enough to gate delivery. |
 | Stop / Cancel / Kill | *Proposed.* Stop queues a wrap-up instruction through the Steer path. Cancel marks the task's assignment cancelled so no successor picks it up, then stops the agent. Kill terminates the pane's process tree after a work-loss check. None of the three touches files; discarding a worktree is a separate action. |
@@ -138,7 +138,7 @@ lost first.
   path beside `peer-connectivity` and makes the laptop the single point for
   fleet views.
 - **A new Goal entity above tasks.** More expressive for multi-task efforts.
-  It lost because SpecScore's task and plan hierarchy already covers the need,
+  It lost because SpecsCore's task and plan hierarchy already covers the need,
   and a second unit of work would have to be stored, synced and explained.
 - **A native parent/child task hierarchy stored by WB.** It would show planned
   work with no planning system present. It lost because a parent task has no
@@ -187,7 +187,7 @@ last slice, not the first.
 | Should-be-true | Durability for a whole fleet can be kept current by a background snapshot in the daemon, so no page load waits on a Git scan. The existing fingerprinted index cannot serve this: it lists repositories only. | Measure a full snapshot on the founder's projects root and choose the refresh trigger from the result. |
 | Might-be-true | Snapshots carry enough to show work at risk on an unreachable machine. Discovery says they do not for worktrees, which therefore read `unknown`. | Decide whether a snapshot may carry per-worktree Git state, and whether that may enter an opt-in cloud snapshot. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** TBD at spec time. Likely: the Cockpit
   shell and command; work-loss risk and durability; the action registry and
@@ -216,7 +216,7 @@ last slice, not the first.
 
 ## Open Questions
 
-- Should Cockpit incorporate the SpecScore Studio and Synchestra ideas and
+- Should Cockpit incorporate the SpecsCore Studio and Synchestra ideas and
   functionality, with Synchestra perhaps becoming only the communication and
   persistence layer of WB? The founder raised this on 2026-10-01 as a
   direction to be decided, including whether either product stands on its own
@@ -230,11 +230,11 @@ last slice, not the first.
 - May the task reference enter an opt-in cloud snapshot? A plan URL names a
   repository and a plan, and the snapshot allowlist currently excludes
   anything of that kind.
-- SpecScore plan tasks are believed to have stable references a fragment can
+- SpecsCore plan tasks are believed to have stable references a fragment can
   name (founder, 2026-10-01); the exact form was not confirmed.
 - Who defines the `specscore://host/org/repo/path` form? It should be
-  SpecScore's own canonical reference that WB consumes, not a format WB
-  invents. Whether SpecScore already has one was not checked.
+  SpecsCore's own canonical reference that WB consumes, not a format WB
+  invents. Whether SpecsCore already has one was not checked.
 - How do Stop, Cancel and Kill map onto herdr's actual pane controls? No
   existing semantics were found in `agent-dispatch` or
   `herdr-session-transport`, by keyword search rather than a full read.

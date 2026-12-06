@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Shared worktree ownership and joined sessions
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/shared-worktree-coordination?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

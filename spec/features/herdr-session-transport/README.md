@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Herdr Session Transport
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/herdr-session-transport?op=request-change) |
 **Status:** Draft
 **Source Ideas:** daemon-as-coordinator
 

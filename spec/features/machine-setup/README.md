@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Machine Setup
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/machine-setup?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 **Depends On:** [Install](../install/README.md), [Trusted Repository Update Hooks](../trusted-repository-update-hooks/README.md), [Code Index Freshness](../code-index-freshness/README.md), [strongo/cli-helpers catalog](https://specscore.studio/app/github.com/strongo/cli-helpers/spec/features/cli-install?op=explore) (new entry fields)

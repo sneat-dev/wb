@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Self-Update
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-update?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

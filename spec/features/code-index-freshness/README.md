@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Code Index Freshness
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/code-index-freshness?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 **Related Ideas:** [graph-assisted-fleet-optimization](../../ideas/graph-assisted-fleet-optimization.md) (Draft; not promoted by this Feature)

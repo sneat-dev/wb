@@ -5,7 +5,7 @@ status: Stable
 
 # Feature: Modern CLI help and command discovery
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/modern-cli-help-discovery?op=request-change) |
 **Status:** Stable
 **Source Ideas:** —
 

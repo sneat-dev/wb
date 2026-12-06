@@ -412,7 +412,7 @@ succeeded in both directions.
 | Should-be-true | Co-locating `wb-handoffs`'s `continuations/` prefix inside the existing `wb-state` repository is genuinely collision-free and doesn't confuse `wb remote status`/`wb remote publish` tooling that already reads that repo. | Configure both keys to the same repo in a test fixture and run the existing `wb remote` test suite plus new continuation-store tests against it together. |
 | Might-be-true | A third machine that has never seen either the source or the original target can resume a parked session purely from `wb-handoffs`, with no SSH reachability to either prior machine. | Build a three-machine integration fixture: park on A, attempt resume from C with A and B both unreachable. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** a new feature under `spec/features/`
   (working title `unified-session-continuation-storage`) once this Idea is

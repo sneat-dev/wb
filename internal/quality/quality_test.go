@@ -422,7 +422,7 @@ func TestNodeCheckCommandBoundsNxWithoutForwardingExecutorSpecificFlags(t *testi
 	}
 }
 
-func TestVerifySpecScoreConfiguration(t *testing.T) {
+func TestVerifySpecsCoreConfiguration(t *testing.T) {
 	t.Run("configured missing root fails closed", func(t *testing.T) {
 		t.Parallel()
 		repository := t.TempDir()
@@ -481,11 +481,11 @@ func TestVerifySpecScoreConfiguration(t *testing.T) {
 		}
 	})
 
-	// The remaining subtests cover the external SpecScore Plans store shape
-	// (sneat-co/workbench is the canonical example): SpecScore routes other
+	// The remaining subtests cover the external SpecsCore Plans store shape
+	// (sneat-co/workbench is the canonical example): SpecsCore routes other
 	// projects' Plans there under spec/plans/{host}/{owner}/{repo}/... (see
 	// specscore/specscore spec/features/repo-config "Plan repository routing"
-	// and spec/features/plan REQ:external-source-namespace). SpecScore lint
+	// and spec/features/plan REQ:external-source-namespace). SpecsCore lint
 	// does not apply to that layout: with no specscore.yaml it cannot run, and
 	// with one it reports structural violations. TestVerifyExternalPlansStore
 	// pins the boundaries of the carve-out.
@@ -503,7 +503,7 @@ func TestVerifySpecScoreConfiguration(t *testing.T) {
 		if result.Status != StatusSkipped {
 			t.Fatalf("result = %+v", result)
 		}
-		for _, want := range []string{"external SpecScore Plans store", "specscore.yaml", "does not apply", "wb does not validate"} {
+		for _, want := range []string{"external SpecsCore Plans store", "specscore.yaml", "does not apply", "wb does not validate"} {
 			if !strings.Contains(result.Detail, want) {
 				t.Fatalf("detail = %q, want it to contain %q", result.Detail, want)
 			}
@@ -840,7 +840,7 @@ func TestExternalPlansStorePath(t *testing.T) {
 	}
 }
 
-// writeExternalPlansStore writes a minimal external SpecScore Plans store at
+// writeExternalPlansStore writes a minimal external SpecsCore Plans store at
 // repository: the lifecycle-lock ignore rule, the aggregate index, a
 // namespace index and a nested plan.
 func writeExternalPlansStore(t *testing.T, repository string) {

@@ -5,7 +5,7 @@ status: In Review
 
 # Feature: Pull Request Recovery Forensics
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/cleanup-orchestration/pr-recovery?op=request-change) |
 **Status:** In Review
 **Source Ideas:** —
 
@@ -247,7 +247,7 @@ bound.
 
 ## Open Questions
 
-- Should `wb recover` be able to write its findings into the owning SpecScore
+- Should `wb recover` be able to write its findings into the owning SpecsCore
   Feature's Open Questions, or into a Lesson, so a `lost` row becomes tracked
   work rather than terminal output?
 - Should the detection window default be tunable per repository? Ten minutes

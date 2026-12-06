@@ -108,7 +108,7 @@ attribution follow in later small PRs.
 | Should-be-true | One batch CI run costs less wall time and runner time than N lane runs plus N fence refreshes. | Record CI minutes and elapsed time for public-demo-batch-1 vs the stalled per-lane attempts. |
 | Should-be-true | A custom ref (`refs/wb/integrations/<branch>`) is a durable cross-machine home for integration policy on GitHub; safety never depends on it because the gate is server-enforced. | Push and fetch one from a fixture repository and a real one before the registry Feature is implemented. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** pr-land-waivers, integration-branch-batches (the integration-branch-registry Feature was withdrawn on 2026-10-23: integration branches carry no ruleset, so there is no gate to register)
 - **Existing Features affected:** mechanical-worktree-merge (new pinned pull-request source kind), worktree-lifecycle (landing target recorded at creation)

@@ -18,7 +18,7 @@ func TestFailureIdentityOwnerNormalizedUnicodeAndInvalidUTF8Captures(t *testing.
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			got := specScoreViolationIdentities(row.input)
+			got := specsCoreViolationIdentities(row.input)
 			if !reflect.DeepEqual(got, row.want) {
 				t.Fatalf("native parser identities=%q want %q", got, row.want)
 			}

@@ -5,7 +5,7 @@ status: Approved
 
 # Feature: Work-loss risk
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-loss-risk?op=request-change) |
 **Status:** Approved
 **Source Ideas:** wb-cockpit
 

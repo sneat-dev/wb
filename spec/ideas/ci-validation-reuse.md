@@ -55,7 +55,7 @@ Go CI only: same-repository pull requests merged into main, one receipt artifact
 | Might-be-true | The measured saving remains material as the Go suite evolves. | Record elapsed `main` runs before and after adoption; retain the full path for all refused cases. |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** none for the MVP; this idea stays
   repository-owned workflow policy.
