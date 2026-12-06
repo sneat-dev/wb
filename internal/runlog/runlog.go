@@ -20,6 +20,7 @@ import (
 	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/provenance"
 	"github.com/sneat-dev/wb/internal/unixcompat"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -32,22 +33,23 @@ const (
 // raw arguments and output; ArgsSHA256 supports correlation without copying
 // prompts, commit messages, paths, tokens, or source into the log.
 type Event struct {
-	SchemaVersion int       `json:"schema_version"`
-	Timestamp     time.Time `json:"timestamp"`
-	OperationID   string    `json:"operation_id"`
-	State         string    `json:"state"`
-	Kind          string    `json:"kind"`
-	ArgsSHA256    string    `json:"args_sha256"`
-	ArgumentCount int       `json:"argument_count"`
-	Repository    string    `json:"repository,omitempty"`
-	EffortID      string    `json:"effort_id,omitempty"`
-	RunID         string    `json:"run_id,omitempty"`
-	DurationMS    int64     `json:"duration_ms,omitempty"`
-	UserCPUMS     int64     `json:"user_cpu_ms,omitempty"`
-	SystemCPUMS   int64     `json:"system_cpu_ms,omitempty"`
-	QueueWaitMS   int64     `json:"queue_wait_ms,omitempty"`
-	CPUUnits      int       `json:"cpu_units,omitempty"`
-	LoadOverride  bool      `json:"load_override,omitempty"`
+	SchemaVersion int                     `json:"schema_version"`
+	Timestamp     time.Time               `json:"timestamp"`
+	OperationID   string                  `json:"operation_id"`
+	State         string                  `json:"state"`
+	Kind          string                  `json:"kind"`
+	ArgsSHA256    string                  `json:"args_sha256"`
+	ArgumentCount int                     `json:"argument_count"`
+	Repository    string                  `json:"repository,omitempty"`
+	EffortID      string                  `json:"effort_id,omitempty"`
+	SpecRef       *worktreeclaims.SpecRef `json:"spec_ref,omitempty"`
+	RunID         string                  `json:"run_id,omitempty"`
+	DurationMS    int64                   `json:"duration_ms,omitempty"`
+	UserCPUMS     int64                   `json:"user_cpu_ms,omitempty"`
+	SystemCPUMS   int64                   `json:"system_cpu_ms,omitempty"`
+	QueueWaitMS   int64                   `json:"queue_wait_ms,omitempty"`
+	CPUUnits      int                     `json:"cpu_units,omitempty"`
+	LoadOverride  bool                    `json:"load_override,omitempty"`
 	// LoadFloorSkipped names why host-load admission was disabled for this
 	// command, when it was: "env" (WB_ADMISSION_LOAD_FLOOR<=0), "ci"
 	// (CI/GITHUB_ACTIONS declared), or "config" (wb.yaml
@@ -93,6 +95,21 @@ func (recorder *Recorder) RecordLoadOverride(overridden bool) {
 // rather than only from the caller's own log.
 func (recorder *Recorder) RecordLoadFloorSkipped(reason string) {
 	recorder.event.LoadFloorSkipped = reason
+}
+
+// RecordSpecRef attaches an optional validated SpecsCore (or ecosystem)
+// structured reference to the runlog event without altering EffortID (ARG-05).
+func (recorder *Recorder) RecordSpecRef(ref *worktreeclaims.SpecRef) error {
+	if ref == nil {
+		recorder.event.SpecRef = nil
+		return nil
+	}
+	if err := worktreeclaims.ValidateSpecRef(*ref); err != nil {
+		return err
+	}
+	copied := *ref
+	recorder.event.SpecRef = &copied
+	return nil
 }
 
 // RecordQueueAdmittedAt records the wall-clock moment this operation's CPU
