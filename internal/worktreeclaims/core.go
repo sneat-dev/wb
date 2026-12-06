@@ -52,6 +52,7 @@ type Manifest struct {
 	RunID              string    `yaml:"run_id,omitempty"`
 	ClaimID            string    `yaml:"claim_id,omitempty"`
 	Umbrella           string    `yaml:"umbrella,omitempty"`
+	SpecRef            *SpecRef  `yaml:"spec_ref,omitempty"`
 	Provenance         string    `yaml:"provenance"`
 
 	// InferredFields and Evidence are populated only for a reconstructed
@@ -139,6 +140,11 @@ func ValidateManifest(manifest Manifest) error {
 	}
 	if strings.TrimSpace(manifest.Branch) == "" || strings.TrimSpace(manifest.Repository) == "" {
 		return fmt.Errorf("manifest must record repository and branch")
+	}
+	if manifest.SpecRef != nil {
+		if err := ValidateSpecRef(*manifest.SpecRef); err != nil {
+			return err
+		}
 	}
 	return nil
 }
