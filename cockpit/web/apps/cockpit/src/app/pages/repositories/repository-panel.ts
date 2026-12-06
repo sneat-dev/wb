@@ -7,6 +7,7 @@ import { RepositoryPanel, buildRepositoryPanel } from '@sneat/dev-desk-fleet-dat
 import { PanelContent, PanelFact, PanelRelated } from '@sneat/dev-desk-ui/panel'
 import { ReadmeSection } from '../../readme/readme-section'
 import { SpecsContextSection } from '../../specs-context/specs-context-section'
+import { LazyMount } from '../home/lazy-mount'
 import { RepositoryMachineSection } from './repository-machine-section'
 
 const NOT_REPORTED = 'No machine reports this'
@@ -27,7 +28,7 @@ function countFact(label: string, value: number | undefined, link: LinkResult): 
  */
 @Component({
   selector: 'app-repository-panel',
-  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection, SpecsContextSection],
+  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection, SpecsContextSection, LazyMount],
   templateUrl: './repository-panel.html',
   styleUrl: './repository-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -58,6 +59,7 @@ export class RepositoryPanelView {
   })
 
   protected readonly machines = computed(() => this.store.model().machines)
+  protected readonly loadRepoInsights = () => import('../../repo-insights/repo-insights-section').then((m) => m.RepoInsightsSection)
 
   protected readonly facts = computed<PanelFact[]>(() => {
     const summary = (this.view() as RepositoryPanel).summary

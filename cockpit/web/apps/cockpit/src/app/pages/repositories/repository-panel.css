@@ -21,12 +21,14 @@ h3 {
 }
 
 .specs-block,
+.insights-block,
 .readme-block {
   min-width: 0;
 }
 
-/* The README and SpecsCore sections are other components: their headings take the panel's heading style. */
+/* The README, SpecsCore, and RepoInsights sections are other components: their headings take the panel's heading style. */
 .specs-block ::ng-deep .section-title,
+.insights-block ::ng-deep .section-title,
 .readme-block ::ng-deep .section-title {
   margin: 0 0 var(--space-1);
   color: var(--text-2);

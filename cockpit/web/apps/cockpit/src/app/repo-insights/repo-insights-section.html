@@ -1,0 +1,114 @@
+@let current = state();
+@if (current.kind === 'failed') {
+  <section class="repo-insights" aria-labelledby="repo-insights-heading">
+    <h3 id="repo-insights-heading" class="section-title">Repository insights</h3>
+    <p class="insights-muted">Repository insights could not be read from this machine.</p>
+  </section>
+} @else if (current.kind === 'ready' && current.insights.present) {
+  <section class="repo-insights" aria-labelledby="repo-insights-heading">
+    <h3 id="repo-insights-heading" class="section-title">Repository insights</h3>
+
+    @if (current.insights.codegrapher; as cg) {
+      <div class="insights-group">
+        <div class="insights-head">
+          <h4 class="insights-subheading">CodeGrapher</h4>
+          <span class="insights-chip insights-nums">{{ cg.total_files }} files</span>
+          <span class="insights-chip insights-nums">{{ cg.total_symbols }} symbols</span>
+          @for (lang of cg.languages ?? []; track lang.language) {
+            <span class="insights-chip insights-nums">{{ lang.language }} · {{ lang.files }}</span>
+          }
+        </div>
+
+        @if (cg.hotspots?.length) {
+          <div class="insights-subgroup">
+            <h5 class="insights-label">Hotspot files</h5>
+            <ul class="insights-list">
+              @for (spot of cg.hotspots; track spot.path) {
+                <li class="insights-row">
+                  <code class="insights-path">{{ spot.path }}</code>
+                  <span class="insights-muted insights-nums">{{ spot.language }} · {{ spot.symbol_count }} symbols</span>
+                </li>
+              }
+            </ul>
+          </div>
+        }
+
+        @if (cg.symbols?.length; as totalSymbols) {
+          @let shown = filteredSymbols();
+          <div class="insights-subgroup">
+            <div class="insights-search-bar">
+              <input
+                type="search"
+                class="insights-search"
+                aria-label="Filter indexed symbols"
+                placeholder="Filter symbols by name or path…"
+                [value]="symbolQuery()"
+                (input)="onSymbolQuery($event)"
+              />
+              <span class="insights-muted insights-nums">showing {{ shown.length }} of {{ totalSymbols }}</span>
+            </div>
+            @if (shown.length === 0) {
+              <p class="insights-muted">No indexed symbols match that filter.</p>
+            } @else {
+              <ul class="insights-list">
+                @for (sym of shown; track sym.qualified_name + ':' + sym.line) {
+                  <li class="insights-row">
+                    <span class="insights-chip">{{ sym.kind }}</span>
+                    <strong class="insights-symbol">{{ sym.name }}</strong>
+                    @if (sym.exported) {
+                      <span class="insights-chip insights-exported">exported</span>
+                    }
+                    <code class="insights-path">{{ sym.file_path }}@if (sym.line > 0) {:{{ sym.line }}}</code>
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+        }
+      </div>
+    }
+
+    @if (current.insights.datatug; as dt) {
+      <div class="insights-group">
+        <div class="insights-head">
+          <h4 class="insights-subheading">DataTug</h4>
+          <span>{{ dt.title || dt.project_id || dt.project_path }}</span>
+          @if (dt.access) {
+            <span class="insights-chip">{{ dt.access }}</span>
+          }
+          @if (dt.masked_field_count > 0) {
+            <span class="insights-chip insights-masked insights-nums">{{ dt.masked_field_count }} protected fields masked</span>
+          }
+        </div>
+
+        @if (dt.environments?.length) {
+          <div class="insights-head">
+            <span class="insights-label">Environments:</span>
+            @for (env of dt.environments; track env) {
+              <span class="insights-chip">{{ env }}</span>
+            }
+          </div>
+        }
+
+        @if (dt.db_models?.length) {
+          <ul class="insights-list">
+            @for (model of dt.db_models; track model.id) {
+              <li class="insights-row">
+                <strong>{{ model.id }}</strong>
+                <span class="insights-muted insights-nums">{{ model.schemas }} schemas · {{ model.tables }} tables · {{ model.views }} views</span>
+              </li>
+            }
+          </ul>
+        }
+
+        @if (dt.databases?.length) {
+          <p class="insights-muted">
+            <span class="insights-label">Databases:</span> {{ dt.databases!.join(', ') }}
+          </p>
+        }
+
+        <p class="insights-boundary">{{ dt.security_boundary_note }}</p>
+      </div>
+    }
+  </section>
+}

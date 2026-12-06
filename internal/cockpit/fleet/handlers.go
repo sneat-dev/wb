@@ -16,6 +16,7 @@ const (
 	BranchesRoute        = "branches"
 	ReadmePath           = cockpit.APIPrefix + "readme"
 	SpecsContextPath     = cockpit.APIPrefix + "specs-context"
+	RepoInsightsPath     = cockpit.APIPrefix + "repo-insights"
 	DiscoveredAgentsPath = cockpit.APIPrefix + "discovered-agents"
 	readmeQuery          = "repository"
 )
@@ -33,6 +34,7 @@ func Register(server *cockpit.Server, snapshotter *Snapshotter) {
 	server.SetMachineRoutes(snapshotter.MachineRoutes)
 	server.HandleOwner(http.MethodGet, ReadmePath, cockpit.CapabilityRepoContentRead, snapshotter.serveReadme)
 	server.HandleOwner(http.MethodGet, SpecsContextPath, cockpit.CapabilityRepoContentRead, snapshotter.serveSpecsContext)
+	server.HandleOwner(http.MethodGet, RepoInsightsPath, cockpit.CapabilityRepoContentRead, snapshotter.serveRepoInsights)
 	server.HandleOwner(http.MethodGet, DiscoveredAgentsPath, cockpit.CapabilityRepoContentRead, snapshotter.serveDiscoveredAgents)
 }
 

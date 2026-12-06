@@ -13,6 +13,9 @@
       <section class="specs-block">
         <app-specs-context-section [repository]="data.summary.id" [canRead]="store.canReadContent()" />
       </section>
+      <section class="insights-block">
+        <app-lazy-mount [load]="loadRepoInsights" [inputs]="{ repository: data.summary.id, canRead: store.canReadContent() }" />
+      </section>
     }
     <section class="readme-block">
       @if (data.summary.checkouts[0].route === 'cached') {

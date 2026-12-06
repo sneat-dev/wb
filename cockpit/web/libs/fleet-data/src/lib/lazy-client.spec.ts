@@ -1,5 +1,5 @@
 import { FleetFormatError, FleetRequestError, ReadmeRequestError } from './fleet-client'
-import { readAgentSessionStats, readBranches, readDiscoveredAgents, readMachineMetrics, readReadme, readSpecsContext } from './lazy-client'
+import { readAgentSessionStats, readBranches, readDiscoveredAgents, readMachineMetrics, readReadme, readRepoInsights, readSpecsContext } from './lazy-client'
 
 function respond(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -168,5 +168,31 @@ describe('the lazy reads', () => {
     await expect(readDiscoveredAgents(async () => respond(200, {}))).rejects.toBeInstanceOf(FleetFormatError)
     await expect(readDiscoveredAgents(async () => respond(200, null))).rejects.toBeInstanceOf(FleetFormatError)
     await expect(readDiscoveredAgents(async () => new Response('nope', { status: 200 }))).rejects.toBeInstanceOf(FleetFormatError)
+  })
+
+  it('reads a repository\'s optional CodeGrapher and DataTug insights from the owner route', async () => {
+    const insights = {
+      present: true,
+      codegrapher: { total_files: 4, total_symbols: 12 },
+      datatug: {
+        project_path: 'datatug-project.json',
+        masked_field_count: 1,
+        security_boundary_note: 'Read-only metadata projection',
+      },
+    }
+    const fetcher = vi.fn(async () => respond(200, insights))
+    expect(await readRepoInsights(fetcher, 'repo/a b')).toEqual(insights)
+    expect(fetcher).toHaveBeenCalledWith('/api/v1/cockpit/repo-insights?repository=repo%2Fa%20b', {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: expect.any(AbortSignal),
+    })
+  })
+
+  it('fails a repo-insights read on an error status or a malformed payload', async () => {
+    await expect(readRepoInsights(async () => respond(404, {}), 'x')).rejects.toBeInstanceOf(FleetRequestError)
+    await expect(readRepoInsights(async () => respond(200, {}), 'x')).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readRepoInsights(async () => respond(200, null), 'x')).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readRepoInsights(async () => new Response('nope', { status: 200 }), 'x')).rejects.toBeInstanceOf(FleetFormatError)
   })
 })
