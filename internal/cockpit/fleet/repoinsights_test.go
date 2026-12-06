@@ -126,8 +126,8 @@ func TestDiscoverRepoInsights_NodesOnlyFallbackAndParseEdgeCases(t *testing.T) {
 	if parseIngrRows("# INGR.io | files: ,\n", 10) != nil {
 		t.Fatal("expected nil on empty column list")
 	}
-	if parseIngrRows("# INGR.io | files: $ID\n{invalid-json\n\"ok\"\n", 1) != nil {
-		// Row limit 1 + bad JSON yields empty slice (non-nil len 0).
+	if rows := parseIngrRows("# INGR.io | files: $ID\n{invalid-json\n\"ok\"\n", 1); len(rows) != 0 {
+		t.Fatalf("expected empty slice on row limit 1 + bad JSON, got %+v", rows)
 	}
 
 	unreadableDir := t.TempDir()
