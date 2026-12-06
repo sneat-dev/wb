@@ -1,0 +1,98 @@
+@if (canRead()) {
+  @let current = state();
+  @if (current.kind === 'ready' && current.context.present) {
+    <section class="specs-context" aria-labelledby="specs-context-heading">
+      <h3 id="specs-context-heading" class="section-title">SpecsCore</h3>
+      @if (current.context.project; as project) {
+        <div class="specs-group">
+          <p class="specs-project">
+            <span class="specs-label">Logical project:</span>
+            <strong>{{ project.name || project.id || 'Declared in specscore.yaml' }}</strong>
+            @if (project.name && project.id) {
+              <span class="specs-muted">({{ project.id }})</span>
+            }
+          </p>
+          @if (project.projects?.length) {
+            <p class="specs-muted">Projects: {{ project.projects!.join(', ') }}</p>
+          }
+          @if (project.repositories?.length) {
+            <ul class="specs-list" aria-label="Project repositories">
+              @for (item of project.repositories!; track item.repo) {
+                <li>
+                  <code>{{ item.repo }}</code>
+                  @if (item.role) {
+                    <span class="specs-muted">· {{ item.role }}</span>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
+      @if (current.context.efforts?.length) {
+        <div class="specs-group">
+          <h4 class="specs-subheading">Efforts</h4>
+          <ul class="specs-efforts" aria-label="SpecsCore efforts">
+            @for (effort of current.context.efforts!; track effort.slug) {
+              <li class="specs-effort">
+                <div class="specs-effort-head">
+                  <strong>{{ effort.title || effort.slug }}</strong>
+                  @if (effort.type) {
+                    <span class="specs-chip">{{ effort.type }}</span>
+                  }
+                </div>
+                <div class="specs-dimensions">
+                  @if (effort.lifecycle) {
+                    <span class="specs-dim">Lifecycle: {{ effort.lifecycle }}</span>
+                  }
+                  @if (effort.execution) {
+                    <span class="specs-dim">Execution: {{ effort.execution }}</span>
+                  }
+                  @if (effort.readiness) {
+                    <span class="specs-dim">Readiness: {{ effort.readiness }}</span>
+                  }
+                  @if (effort.attention) {
+                    <span class="specs-dim specs-attention">Attention: {{ effort.attention }}</span>
+                  }
+                </div>
+                @if (effort.child_total > 0) {
+                  <p class="specs-muted">Sub-efforts: {{ effort.child_completed }}/{{ effort.child_total }} completed</p>
+                }
+                @if (effort.active_blockers?.length) {
+                  <p class="specs-muted">Blocked by: {{ effort.active_blockers!.join(', ') }}</p>
+                }
+                @if (effort.completion_suggested) {
+                  <p class="specs-hint">Ready for completion decision — all child efforts completed; close explicitly.</p>
+                }
+              </li>
+            }
+          </ul>
+        </div>
+      }
+      @if (current.context.decisions?.length) {
+        <div class="specs-group">
+          <h4 class="specs-subheading">Decisions</h4>
+          <ul class="specs-list" aria-label="SpecsCore decisions">
+            @for (decision of current.context.decisions!; track decision.id) {
+              <li>
+                <code>{{ decision.id }}</code>
+                <span>{{ decision.title }}</span>
+                @if (decision.status) {
+                  <span class="specs-chip">{{ decision.status }}</span>
+                }
+                @if (decision.date) {
+                  <span class="specs-muted">· {{ decision.date }}</span>
+                }
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    </section>
+  } @else if (current.kind === 'failed') {
+    <section class="specs-context" aria-labelledby="specs-context-heading">
+      <h3 id="specs-context-heading" class="section-title">SpecsCore</h3>
+      <p class="specs-muted">SpecsCore context could not be read.</p>
+    </section>
+  }
+}

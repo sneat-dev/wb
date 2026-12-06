@@ -176,23 +176,34 @@ describe('RepositoryPanelView', () => {
 
   // cockpit#ac:readme-needs-owner
   it('reads the README on this machine for an owner, and says that another machine\'s is read there', async () => {
-    const readme = vi.fn(async (url: string | URL | Request) => (String(url).includes('readme') ? new Response('# Widgets\n') : new Response(JSON.stringify({ branches: [] }))))
+    const readme = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url)
+      if (target.includes('readme')) return new Response('# Widgets\n')
+      if (target.includes('specs-context')) {
+        return new Response(JSON.stringify({ present: true, project: { id: 'sneat', name: 'Sneat' } }))
+      }
+      return new Response(JSON.stringify({ branches: [] }))
+    })
     const owner = await render('sneat-co/sneat-go', { session: OWNER, fetcher: readme as unknown as typeof fetch })
     await vi.waitFor(async () => {
       await owner.fixture.whenStable()
       if (owner.root.querySelector('app-readme-content h4') === null) throw new Error('not yet')
+      if (owner.root.querySelector('section.specs-context') === null) throw new Error('specs not yet')
     })
     expect(readme.mock.calls.map((call) => String(call[0]))).toContain('/api/v1/cockpit/readme?repository=go-a')
+    expect(readme.mock.calls.map((call) => String(call[0]))).toContain('/api/v1/cockpit/specs-context?repository=go-a')
+    expect(text(owner.root.querySelector('section.specs-context'))).toContain('Sneat')
     const cached = await render('acme/far', { session: OWNER, fetcher: readme as unknown as typeof fetch })
     expect(text(cached.root.querySelector('.readme-block'))).toBe('READMEThe README is read on the machine that holds the repository; this entry is cached from another machine.')
     expect(cached.root.querySelector('app-readme-section')).toBeNull()
+    expect(cached.root.querySelector('app-specs-context-section')).toBeNull()
   })
 
-  it('asks for an owner session without one, and never calls the README route', async () => {
+  it('asks for an owner session without one, and never calls the README or SpecsCore routes', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ branches: [] })))
     const { root } = await render('sneat-co/sneat-go', { fetcher: fetcher as unknown as typeof fetch })
     expect(text(root.querySelector('app-readme-section'))).toContain('An owner session is needed to read the README. Run wb cockpit')
-    expect(fetcher.mock.calls.map((call) => String(call[0])).some((url) => url.includes('readme'))).toBe(false)
+    expect(fetcher.mock.calls.map((call) => String(call[0])).some((url) => url.includes('readme') || url.includes('specs-context'))).toBe(false)
   })
 
   describe('a machine chip of the list', () => {

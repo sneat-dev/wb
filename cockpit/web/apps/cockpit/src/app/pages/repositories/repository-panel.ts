@@ -6,6 +6,7 @@ import { LinkResult, codeBrowserLink, repositoryAgentsLink, repositoryPullReques
 import { RepositoryPanel, buildRepositoryPanel } from '@sneat/dev-desk-fleet-data/panel'
 import { PanelContent, PanelFact, PanelRelated } from '@sneat/dev-desk-ui/panel'
 import { ReadmeSection } from '../../readme/readme-section'
+import { SpecsContextSection } from '../../specs-context/specs-context-section'
 import { RepositoryMachineSection } from './repository-machine-section'
 
 const NOT_REPORTED = 'No machine reports this'
@@ -26,7 +27,7 @@ function countFact(label: string, value: number | undefined, link: LinkResult): 
  */
 @Component({
   selector: 'app-repository-panel',
-  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection],
+  imports: [RouterLink, PanelContent, RepositoryMachineSection, ReadmeSection, SpecsContextSection],
   templateUrl: './repository-panel.html',
   styleUrl: './repository-panel.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

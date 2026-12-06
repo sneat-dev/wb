@@ -370,5 +370,59 @@ export const CAPABILITY_REPO_CONTENT_READ = 'repo.content.read'
 /** The owner-only README route; the repository id travels in the `repository` query parameter. */
 export const README_PATH = '/api/v1/cockpit/readme'
 
+/** The owner-only SpecsCore context route; the repository id travels in the `repository` query parameter. */
+export const SPECS_CONTEXT_PATH = '/api/v1/cockpit/specs-context'
+
+/** One repository role declared under `specscore.yaml` `project.repositories`. */
+export interface SpecsProjectRepo {
+  repo: string
+  role?: string
+}
+
+/** Logical project grouping declared in `specscore.yaml`. */
+export interface SpecsProject {
+  id?: string
+  name?: string
+  projects?: string[]
+  repositories?: SpecsProjectRepo[]
+}
+
+/** Read-only summary of a SpecsCore Effort with separated state dimensions (E18) and explicit completion hint (E15). */
+export interface SpecsEffort {
+  slug: string
+  title: string
+  type?: string
+  lifecycle: string
+  execution?: string
+  readiness?: string
+  attention?: string
+  epic?: string
+  parent?: string
+  depends_on?: string[]
+  projects?: string[]
+  stage?: string
+  child_total: number
+  child_completed: number
+  active_blockers?: string[]
+  completion_suggested: boolean
+}
+
+/** Read-only summary of a SpecsCore Decision (E19). */
+export interface SpecsDecision {
+  id: string
+  title: string
+  status?: string
+  date?: string
+  owner?: string
+}
+
+/** `GET /api/v1/cockpit/specs-context?repository=<id>`: optional SpecsCore metadata for a repository. */
+export interface SpecsContext {
+  present: boolean
+  project?: SpecsProject
+  efforts?: SpecsEffort[]
+  decisions?: SpecsDecision[]
+}
+
 /** Where the session read is: not answered yet, answered, or failed (and retried on the next poll). */
 export type SessionStatus = 'loading' | 'ready' | 'failed'

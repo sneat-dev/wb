@@ -1,0 +1,65 @@
+.specs-context {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.specs-group {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.specs-subheading {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.specs-project,
+.specs-muted,
+.specs-hint {
+  margin: 0;
+}
+
+.specs-label,
+.specs-muted {
+  color: var(--text-3);
+}
+
+.specs-list,
+.specs-efforts {
+  margin: 0;
+  padding-left: 1rem;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.specs-effort {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.specs-effort-head,
+.specs-dimensions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.specs-chip,
+.specs-dim {
+  font-size: var(--fs-xs);
+  padding: 0.05rem 0.4rem;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface-2, rgba(128, 128, 128, 0.12));
+}
+
+.specs-attention {
+  font-weight: var(--fw-semibold);
+}
+
+.specs-hint {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
