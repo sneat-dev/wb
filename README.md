@@ -34,7 +34,7 @@ On macOS or Linux, the release installer selects the matching platform and
 architecture:
 
 ```sh
-curl -fsSL https://sneat.dev/workbench/install/get-cli | sh
+curl -fsSL https://sneat.work/bench/install/get-cli | sh
 ```
 
 To build from source with Go instead:
@@ -60,7 +60,7 @@ prompted restart. Then install the supported Linux release through WSL:
 
 ```powershell
 wsl --install
-wsl sh -lc 'curl -fsSL https://sneat.dev/workbench/install/get-cli | sh'
+wsl sh -lc 'curl -fsSL https://sneat.work/bench/install/get-cli | sh'
 ```
 
 This alternative runs the Linux binary, with WB running in WSL.
