@@ -162,7 +162,7 @@ func TestResolveRejectsUnsupportedHarnessProviderAndUnsafeValues(t *testing.T) {
 		expect string
 	}{
 		"unsupported harness": {
-			body:   "agents:\n  profiles:\n    p:\n      harness: claude-code\n      provider: deepseek\n      model: m\n",
+			body:   "agents:\n  profiles:\n    p:\n      harness: unsupported-harness\n      provider: deepseek\n      model: m\n",
 			expect: "supports codex, opencode, dsh",
 		},
 		"unknown provider": {

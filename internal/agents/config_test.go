@@ -11,7 +11,7 @@ import (
 
 func TestHelpersExposeTheClosedVocabularies(t *testing.T) {
 	t.Parallel()
-	if got := AllHarnesses(); len(got) != 4 || got[0] != HarnessCodex || got[3] != HarnessAntigravity {
+	if got := AllHarnesses(); len(got) != 5 || got[0] != HarnessCodex || got[3] != HarnessAntigravity || got[4] != HarnessClaudeCode {
 		t.Fatalf("harnesses = %#v", got)
 	}
 	if err := NewRequestError("refused"); !IsRequestError(err) || err.Error() != "refused" {
