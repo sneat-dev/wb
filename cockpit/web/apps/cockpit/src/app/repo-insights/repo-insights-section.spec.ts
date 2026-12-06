@@ -43,9 +43,6 @@ describe('RepoInsightsSection', () => {
     await fixture.whenStable()
     expect(fixture.nativeElement.querySelector('section')).toBeNull()
     expect(calls).not.toHaveBeenCalled()
-    expect(
-      (fixture.componentInstance as unknown as { filteredSymbols: () => unknown[] }).filteredSymbols(),
-    ).toEqual([])
   })
 
   it('degrades quietly when a repository carries neither CodeGrapher nor DataTug metadata', async () => {
@@ -170,9 +167,6 @@ describe('RepoInsightsSection', () => {
     expect(idText).toContain('fallback-id')
     expect(idText).not.toContain('Hotspot files')
     expect(idText).not.toContain('protected fields masked')
-    expect(
-      (byIdFixture.componentInstance as unknown as { filteredSymbols: () => unknown[] }).filteredSymbols(),
-    ).toEqual([])
 
     const { fetcher: fetcher2, pending: pending2 } = controlledFetch()
     const byPathFixture = mount(fetcher2, 'r-min-path', true)
@@ -193,9 +187,6 @@ describe('RepoInsightsSection', () => {
     )
     await settle(byPathFixture, () => byPathFixture.nativeElement.querySelector('section.repo-insights') !== null)
     expect(text(byPathFixture.nativeElement)).toContain('sub/datatug-project.json')
-    expect(
-      (byPathFixture.componentInstance as unknown as { filteredSymbols: () => unknown[] }).filteredSymbols(),
-    ).toEqual([])
   })
 
   it('shows a muted note when the request fails and drops stale reads', async () => {

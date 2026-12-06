@@ -33,37 +33,39 @@
           </div>
         }
 
-        @if (cg.symbols?.length; as totalSymbols) {
-          @let shown = filteredSymbols();
-          <div class="insights-subgroup">
-            <div class="insights-search-bar">
-              <input
-                type="search"
-                class="insights-search"
-                aria-label="Filter indexed symbols"
-                placeholder="Filter symbols by name or path…"
-                [value]="symbolQuery()"
-                (input)="onSymbolQuery($event)"
-              />
-              <span class="insights-muted insights-nums">showing {{ shown.length }} of {{ totalSymbols }}</span>
+        @if (cg.symbols; as symbols) {
+          @if (symbols.length) {
+            @let shown = filtered(symbols);
+            <div class="insights-subgroup">
+              <div class="insights-search-bar">
+                <input
+                  type="search"
+                  class="insights-search"
+                  aria-label="Filter indexed symbols"
+                  placeholder="Filter symbols by name or path…"
+                  [value]="symbolQuery()"
+                  (input)="onSymbolQuery($event)"
+                />
+                <span class="insights-muted insights-nums">showing {{ shown.length }} of {{ symbols.length }}</span>
+              </div>
+              @if (shown.length === 0) {
+                <p class="insights-muted">No indexed symbols match that filter.</p>
+              } @else {
+                <ul class="insights-list">
+                  @for (sym of shown; track sym.qualified_name + ':' + sym.line) {
+                    <li class="insights-row">
+                      <span class="insights-chip">{{ sym.kind }}</span>
+                      <strong class="insights-symbol">{{ sym.name }}</strong>
+                      @if (sym.exported) {
+                        <span class="insights-chip insights-exported">exported</span>
+                      }
+                      <code class="insights-path">{{ sym.file_path }}@if (sym.line > 0) {:{{ sym.line }}}</code>
+                    </li>
+                  }
+                </ul>
+              }
             </div>
-            @if (shown.length === 0) {
-              <p class="insights-muted">No indexed symbols match that filter.</p>
-            } @else {
-              <ul class="insights-list">
-                @for (sym of shown; track sym.qualified_name + ':' + sym.line) {
-                  <li class="insights-row">
-                    <span class="insights-chip">{{ sym.kind }}</span>
-                    <strong class="insights-symbol">{{ sym.name }}</strong>
-                    @if (sym.exported) {
-                      <span class="insights-chip insights-exported">exported</span>
-                    }
-                    <code class="insights-path">{{ sym.file_path }}@if (sym.line > 0) {:{{ sym.line }}}</code>
-                  </li>
-                }
-              </ul>
-            }
-          </div>
+          }
         }
       </div>
     }

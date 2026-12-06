@@ -1,11 +1,22 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core'
-import { FETCH, RepoInsights } from '@sneat/dev-desk-fleet-data'
+import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core'
+import { CodeGrapherSymbolRef, FETCH, RepoInsights } from '@sneat/dev-desk-fleet-data'
 
 type RepoInsightsState =
   | { kind: 'idle' }
   | { kind: 'loading' }
   | { kind: 'ready'; insights: RepoInsights }
   | { kind: 'failed' }
+
+/** Filters indexed CodeGrapher symbols case-insensitively across names, paths, and kinds. */
+export function filterCodeGrapherSymbols(
+  symbols: readonly CodeGrapherSymbolRef[],
+  query: string,
+): readonly CodeGrapherSymbolRef[] {
+  const needle = query.trim().toLowerCase()
+  return symbols.filter(
+    (sym) => !needle || `${sym.name} ${sym.qualified_name} ${sym.file_path} ${sym.kind}`.toLowerCase().includes(needle),
+  )
+}
 
 /**
  * Optional read-only CodeGrapher & masked DataTug insights for a repository checkout
@@ -28,39 +39,29 @@ export class RepoInsightsSection {
   protected readonly state = signal<RepoInsightsState>({ kind: 'idle' })
   protected readonly symbolQuery = signal('')
 
-  protected readonly filteredSymbols = computed(() => {
-    const current = this.state()
-    if (current.kind !== 'ready') return []
-    const all = current.insights.codegrapher?.symbols ?? []
-    const needle = this.symbolQuery().trim().toLowerCase()
-    if (!needle) return all
-    return all.filter((sym) =>
-      sym.name.toLowerCase().includes(needle) ||
-      sym.qualified_name.toLowerCase().includes(needle) ||
-      sym.file_path.toLowerCase().includes(needle) ||
-      sym.kind.toLowerCase().includes(needle),
-    )
-  })
-
   constructor() {
     effect((onCleanup) => {
       const repository = this.repository()
-      if (!this.canRead()) {
+      if (this.canRead()) {
+        let stale = false
+        onCleanup(() => (stale = true))
+        this.symbolQuery.set('')
+        this.state.set({ kind: 'loading' })
+        import('@sneat/dev-desk-fleet-data/lazy-client')
+          .then(({ readRepoInsights }) => readRepoInsights(this.fetcher, repository))
+          .then(
+            (insights) => !stale && this.state.set({ kind: 'ready', insights }),
+            () => !stale && this.state.set({ kind: 'failed' }),
+          )
+      } else {
         this.symbolQuery.set('')
         this.state.set({ kind: 'idle' })
-        return
       }
-      let stale = false
-      onCleanup(() => (stale = true))
-      this.symbolQuery.set('')
-      this.state.set({ kind: 'loading' })
-      import('@sneat/dev-desk-fleet-data/lazy-client')
-        .then(({ readRepoInsights }) => readRepoInsights(this.fetcher, repository))
-        .then(
-          (insights) => !stale && this.state.set({ kind: 'ready', insights }),
-          () => !stale && this.state.set({ kind: 'failed' }),
-        )
     })
+  }
+
+  protected filtered(symbols: readonly CodeGrapherSymbolRef[]): readonly CodeGrapherSymbolRef[] {
+    return filterCodeGrapherSymbols(symbols, this.symbolQuery())
   }
 
   protected onSymbolQuery(event: Event): void {
