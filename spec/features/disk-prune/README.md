@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Disk Prune
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/disk-prune?op=request-change) |
 **Status:** Draft
 **Source Ideas:** disk-prune
 **Related Ideas:** [scratch-has-an-owner](../../ideas/scratch-has-an-owner.md), [retire-legacy-wb-home](../../ideas/retire-legacy-wb-home.md) (both Draft; not promoted by this Feature)

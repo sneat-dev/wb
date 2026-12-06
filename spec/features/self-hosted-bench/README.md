@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Self-hosted bench
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/self-hosted-bench?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

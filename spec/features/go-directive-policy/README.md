@@ -5,7 +5,7 @@ status: Approved
 
 # Feature: Go directive fleet policy
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/go-directive-policy?op=request-change) |
 **Status:** Approved
 **Source Ideas:** —
 

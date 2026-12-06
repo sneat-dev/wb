@@ -5,7 +5,7 @@ status: Approved
 
 # Feature: PR Land Waivers
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/pr-land-waivers?op=request-change) |
 **Status:** Approved
 **Source Ideas:** integration-branch-batch-landing
 

@@ -502,7 +502,7 @@ state true and queryable, not to own the operator's attention.
 | Must-be-true | A default poll interval exists that fits a seven-target wait inside the 5,000-calls-per-hour GitHub budget | Measure REST calls per observation and per hour for a realistic wait |
 | Should-be-true | Agents use `wb wait` once it exists instead of hand-rolled loops | Count `gh` polling loops against `wb wait` calls in transcripts before and after |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** a delegated-waiting Feature covering
   `wb wait` targets, slices, resume arguments and wait records.

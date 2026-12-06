@@ -158,7 +158,7 @@ func verifyWorktreeMergeTargetChecksWithDependencies(ctx context.Context, reposi
 	if err := deps.extract(archivePath, snapshot); err != nil {
 		return quality.VerificationReport{}, fmt.Errorf("materialize target %s: %w", targetSHA, err)
 	}
-	// Some repository checks, including SpecScore project-host validation,
+	// Some repository checks, including SpecsCore project-host validation,
 	// intentionally inspect the checkout's origin remote. An archive has no
 	// .git directory, so recreate only that read-only context from the
 	// candidate before comparing failure identities. The snapshot remains an

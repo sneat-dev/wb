@@ -144,7 +144,7 @@ No CLI change, no new flags.
 | Should-be-true | Harness-native subagents plus mandatory isolation avoid the collisions `wb agent dispatch` was going to prevent | Watch for two concurrent agents touching one checkout once the rule is in the routing surface |
 | Might-be-true | A routing-table row phrased as a situation beats `wb-worktrees`' unconditional "before editing or branching" trigger | Replay representative session openings and record which skill loads |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** none — a revision to the WB skill routing surface
 - **Existing Features affected:** the `wb`, `wb-worktrees` and `wb-agents` skills

@@ -452,7 +452,7 @@ templates.
 | Must-be-true | task → claim → session → pane resolution survives compaction, resume, `/move` and `/park`→`/pickup` | Journey test through each transition, asserting the wake reaches the claim's current owner |
 | Should-be-true | A closed, identifier-only vocabulary carries enough for the session to act | Count, over a week, how often a woken session had to run a follow-up read before acting |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** a daemon session-notification Feature
   covering registration, delivery guards, templates and visibility.

@@ -69,9 +69,9 @@ requires a live registered session, while `--mode manual` requires
 
 The machine-readable, checked-in capability × help × AI-skill × tests view is
 [`ai/capabilities.json`](../ai/capabilities.json). It conforms to the exact
-checked-in SpecScore schema at
+checked-in SpecsCore schema at
 [`ai/cli-capability-delivery.schema.json`](../ai/cli-capability-delivery.schema.json).
-That validation input is digest-pinned to the canonical SpecScore commit and
+That validation input is digest-pinned to the canonical SpecsCore commit and
 its provenance/update contract is documented in [`ai/README.md`](../ai/README.md).
 Its validator resolves every runtime command/flag, renders help anchors, parses
 skill examples, resolves executable tests, and enforces sorted `wb.` IDs.

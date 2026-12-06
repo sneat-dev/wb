@@ -5,7 +5,7 @@ status: Approved
 
 # Feature: Work Log Recovery
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/work-log?op=request-change) |
 
 **Status:** Approved
 **Source Ideas:** —
@@ -69,7 +69,7 @@ Synchestra exposes exactly one authoritative active endpoint for operational
 records and may report one or more replica cursors and health states; replica
 purpose (`mirror` or `backup`) is independent of storage type. SQLite, Git,
 DALgo, and inGitDB are Synchestra persistence details, not WB dependencies. A
-Synchestra Task or SpecScore artifact remains authoritative for product status
+Synchestra Task or SpecsCore artifact remains authoritative for product status
 and requirements. The Work Log is a local recovery journal and never completes
 a task, renews a remote lease, or claims a branch merely because its own file
 says so.

@@ -107,7 +107,7 @@ issue #1019. Docker, npm and pnpm are not pruned.
 | Might-be-true | A manual verb plus findings that name it prevent recurrence | Watch incidents; an unattended trigger is a later decision |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** none; it revises [disk-prune](../features/disk-prune/README.md)
 - **Existing Features affected:** disk-reclaim, renamed to [disk-prune](../features/disk-prune/README.md) and rescoped per this Idea; cleanup-orchestration (`progress-off-terminal`)

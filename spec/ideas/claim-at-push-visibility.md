@@ -141,7 +141,7 @@ collision is the whole MVP; deciding what to do about it stays with the operator
 | Should-be-true | Refusing a colliding worktree path is safe — it never blocks a legitimate resume of one's own worktree | Exercise resume, handoff, and park/resume flows against the refusal |
 | Might-be-true | The same evidence would let a merge drain skip a branch a live session is still working on | Prototype the check against a real drain and see whether it has the evidence it needs |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** TBD at design time — likely a change to remote-claims rather than a new Feature, plus a worktree-lifecycle rule for the colliding-path refusal.
 - **Existing Features affected:** remote-claims (claim identity and collision reporting), worktree-lifecycle (deterministic path collision), work-log (session identity source), mechanical-worktree-merge (a drain that could consult the same evidence).

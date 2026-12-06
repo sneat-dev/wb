@@ -47,7 +47,7 @@ Docs fixed and the hub default moved with a migration that is proven by a round-
 | Might-be-true | Agents stop writing hand-made reports to ~/.wb once the docs change | Re-measure ~/.wb a month after |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** TBD at design time
 - **Existing Features affected:** none

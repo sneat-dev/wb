@@ -558,12 +558,12 @@ func TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This digest pins the immutable SpecScore schema copied from commit
+	// This digest pins the immutable SpecsCore schema copied from commit
 	// e06f6ab. Updating it is an explicit upstream-contract migration, never a
 	// local weakening of the WB validator.
 	const schemaSHA256 = "d573758c9bf41c197fce3f69af7082bf02b5926b3160bd05958c1516d95232a2"
 	if got := fmt.Sprintf("%x", sha256.Sum256(schemaContents)); got != schemaSHA256 {
-		t.Fatalf("%s digest = %s, want immutable SpecScore contract %s", schemaPath, got, schemaSHA256)
+		t.Fatalf("%s digest = %s, want immutable SpecsCore contract %s", schemaPath, got, schemaSHA256)
 	}
 	contents, err := os.ReadFile(filepath.Join(repoRoot, "ai", "capabilities.json"))
 	if err != nil {
@@ -584,10 +584,10 @@ func TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne(t *testing.T) {
 	}
 	compiled, err := compiler.Compile(schemaURL)
 	if err != nil {
-		t.Fatalf("compile exact SpecScore capability schema: %v", err)
+		t.Fatalf("compile exact SpecsCore capability schema: %v", err)
 	}
 	if err := compiled.Validate(manifestDocument); err != nil {
-		t.Fatalf("ai/capabilities.json violates exact SpecScore schema: %v", err)
+		t.Fatalf("ai/capabilities.json violates exact SpecsCore schema: %v", err)
 	}
 	var manifest capabilityManifest
 	if err := json.Unmarshal(contents, &manifest); err != nil {

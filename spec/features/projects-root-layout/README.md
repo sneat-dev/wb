@@ -5,7 +5,7 @@ status: Approved
 
 # Feature: Projects Root Layout and Worktree Placement
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/projects-root-layout?op=request-change) |
 **Status:** Approved
 **Source Ideas:** —
 **Supersedes:** —

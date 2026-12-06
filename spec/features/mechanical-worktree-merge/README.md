@@ -5,7 +5,7 @@ status: Stable
 
 # Feature: Mechanical Worktree Merge
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/mechanical-worktree-merge?op=request-change) |
 **Status:** Stable
 **Source Ideas:** mechanical-worktree-merge
 

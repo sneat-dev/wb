@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Expert Tool Routing
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/expert-tool-routing?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 **Related Ideas:** [efficient-agent-pipeline](../../ideas/efficient-agent-pipeline.md) (Draft; not promoted by this Feature)

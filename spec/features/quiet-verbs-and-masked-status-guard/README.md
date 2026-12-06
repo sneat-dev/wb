@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Quiet Verbs and Masked Exit Status Guard
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/quiet-verbs-and-masked-status-guard?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 

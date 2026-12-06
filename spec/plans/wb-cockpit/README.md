@@ -64,7 +64,7 @@ in this plan:
 - Herdr dispatch and the agent actions (dispatch, steer, stop, cancel, kill,
   resume). Dispatch today is Codex-only with a detached owner process and no
   herdr, so this replaces the execution owner rather than adding a mode.
-- The worktree task reference and the plans-provider adapter with SpecScore
+- The worktree task reference and the plans-provider adapter with SpecsCore
   as the first provider.
 - Fleet reach: typed actions on other machines over the peer link, and the
   SSH fallback. The peer WebSocket session answers 501 today, so this waits

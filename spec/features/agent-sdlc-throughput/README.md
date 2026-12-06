@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Agent SDLC Throughput
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-sdlc-throughput?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 
@@ -824,7 +824,7 @@ retries stop when the overall deadline expires.
 
 A completed phase is historical evidence, not the current phase. A heartbeat
 MUST NOT repeat `sync canonical: completed` while cleanup is running, repeat a
-candidate SpecScore result while target-baseline tests run, or leave `wb pr
+candidate SpecsCore result while target-baseline tests run, or leave `wb pr
 land` and `wb ci wait` silent during GitHub polling. The contract applies to
 worktree create/merge/land/cleanup, candidate and target-baseline validation,
 pull-request landing, CI waiting, fleet scans and recipes, dependency waves,
@@ -1022,12 +1022,12 @@ repository, command category, and candidate known lesson. It contains no prompt
 body, source, secrets, or arbitrary output.
 
 A lower-cost asynchronous curator batches and deduplicates observations,
-records or recurs SpecScore lessons, proposes promotion, lints once, and opens
+records or recurs SpecsCore lessons, proposes promotion, lints once, and opens
 at most one Backstage change per batch. Safety-critical, repeated, or blocking
 gaps may force synchronous curation. Effectiveness is recurrence reduction
 after enforcement, not lesson volume.
 
-SpecScore should add compact/count/limit/fields output for preflight and a batch
+SpecsCore should add compact/count/limit/fields output for preflight and a batch
 occurrence input. Shared index updates remain transactional unless that contract
 is deliberately redesigned.
 
@@ -1232,9 +1232,9 @@ a worktree.
 - [ ] Bind the hosted provider to a durable Workbench read model, Firebase
   viewer resolution, delivery ledger, authoritative GitHub refresh, and event
   journal; keep the Sneat Go host limited to narrow composition adapters.
-- [ ] Batch lesson observations through a compact asynchronous SpecScore
+- [ ] Batch lesson observations through a compact asynchronous SpecsCore
   curator without loading the unenforced backlog into worker context.
-- [ ] Link SpecScore Features and acceptance criteria to CodeGrapher symbols,
+- [ ] Link SpecsCore Features and acceptance criteria to CodeGrapher symbols,
   tests, coverage, and dependent repositories, with WB validating changed
   public-contract impact during the landing journey.
 - [ ] Add the read-only dashboard at `https://sneat.work/bench/dashboard` in

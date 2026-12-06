@@ -5,7 +5,7 @@ status: Implementing
 
 # Feature: Trusted Repository Update Hooks
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/trusted-repository-update-hooks?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 

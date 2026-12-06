@@ -91,7 +91,7 @@ the prefix is a 500K multiplier on every one of several thousand turns, prefix
 size *is* the bill. The second half of the rejection — that compaction is lossy
 where judgement lives — is a real cost, but it is smaller here than it looks,
 because the state that must survive is already on disk by construction:
-worktrees, WB manifests and work logs, SpecScore artifacts. Keeping that state
+worktrees, WB manifests and work logs, SpecsCore artifacts. Keeping that state
 durable and re-readable is what the rest of this strategy is for.
 
 It is not free, and the honest failure mode is that an over-tight window makes
@@ -131,12 +131,12 @@ hand-run sequence. The pattern works. What is missing is not another instance of
 it — it is the statement of the pattern, so the remaining instances get built in
 the right order instead of opportunistically.
 
-### The other half already exists, in SpecScore
+### The other half already exists, in SpecsCore
 
-WB has no review concept and should not grow one. SpecScore already owns that
+WB has no review concept and should not grow one. SpecsCore already owns that
 half of the pipeline, deterministically:
 
-| SpecScore surface | What it decides |
+| SpecsCore surface | What it decides |
 |---|---|
 | `specscore rehearse run` | Did the change satisfy its acceptance criteria, with recorded evidence |
 | `specscore consilium verdict` | What an expert panel's votes reduce to, reproducibly, under a named gate config |
@@ -145,7 +145,7 @@ half of the pipeline, deterministically:
 
 Both verdict engines are **deterministic**: same inputs, same verdict. That is
 what makes them safe to put in an automated gate, and it is why the gate belongs
-to SpecScore rather than to a model's opinion at the end of a worker run.
+to SpecsCore rather than to a model's opinion at the end of a worker run.
 
 ## Recommended Direction
 
@@ -180,13 +180,13 @@ full diffs never cross. Verdicts, receipts, counts and paths do. This is the sam
 distinction `rule:lane-reports-are-claims-not-receipts` draws, applied to tooling
 rather than to prose.
 
-### Division of labour: WB runs it, SpecScore judges it
+### Division of labour: WB runs it, SpecsCore judges it
 
 The pipeline needs two different competences, and they must not be merged into
 one tool. WB's own help already draws the line: it "never judges whether the
 resulting diff is correct — that is the caller's decision". Keep that.
 
-| | WB | SpecScore |
+| | WB | SpecsCore |
 |---|---|---|
 | Owns | Mechanism — isolation, worktrees, dispatch, governed commands, hooks, landing, CI waiting, claims, cleanup, **cross-repo dependency topology and propagation order** | Meaning — acceptance criteria, verdicts, findings, rules, spec coherence |
 | Records | What it observed happen | What it decided, and why |
@@ -196,7 +196,7 @@ resulting diff is correct — that is the caller's decision". Keep that.
 semantics-free: a phase is a dispatched agent run or a governed command, and what
 WB records is its exit status, duration and artifact path. WB never interprets
 what the phase meant. That keeps WB a standalone efficiency multiplier: with no
-SpecScore in the project at all, phases are still useful (build, tests, lint), and
+SpecsCore in the project at all, phases are still useful (build, tests, lint), and
 the receipt is still worth reading.
 
 The seam between them is deliberately thin, but it is **not** semantics-free, and
@@ -206,7 +206,7 @@ gate decision**. Severity policy, waivers and flake handling live in whatever
 produces that exit code, not in WB. With that one bit named, the seam is exit
 codes, artifact paths and a required flag.
 A review phase is just `specscore consilium verdict …` or `specscore rehearse
-run …` run as a phase. WB sees a command that exited 0 and wrote a file. SpecScore
+run …` run as a phase. WB sees a command that exited 0 and wrote a file. SpecsCore
 sees its own artifacts. Neither imports the other, and either can be swapped.
 
 ### The target pipeline
@@ -235,7 +235,7 @@ Three constraints make that safe rather than merely cheap:
   the worker's transcript.
 - **No receipt field may be populated from the worker's own claim.** Every field
   comes from something WB observed itself or from a third party (Git, CI,
-  SpecScore's own artifact). One self-reported field degrades the whole artifact
+  SpecsCore's own artifact). One self-reported field degrades the whole artifact
   from a receipt to a claim, and makes a confidently wrong `PASS` available again.
   This is `rule:lane-reports-are-claims-not-receipts` enforced by construction.
 - **WB decides who lands — but not yet from `wb deps`.** An earlier draft
@@ -288,7 +288,7 @@ Three constraints make that safe rather than merely cheap:
   opinions about correctness that its own charter disclaims, and it couples a
   standalone execution tool to a spec system that many projects using WB will not
   have. A semantics-free phase concept gets the same pipeline with neither cost.
-- **Drive the pipeline from SpecScore instead, calling WB.** Rejected in this
+- **Drive the pipeline from SpecsCore instead, calling WB.** Rejected in this
   direction: execution, isolation and admission are WB's, and inverting the
   dependency would make the cheap standalone case (run a worker, get a receipt,
   no spec tree) impossible.
@@ -303,7 +303,7 @@ a yes/no plus an evidence pointer, none of them sourced from the worker.
 
 The first consumer is a review phase running `specscore rehearse run` against the
 feature's acceptance criteria, but WB ships knowing nothing about that: it records
-a command that exited 0 and wrote an evidence file. A project with no SpecScore
+a command that exited 0 and wrote an evidence file. A project with no SpecsCore
 gets the same receipt with `go test` in the phase list.
 
 Extend the existing surface rather than inventing one. `wb verify receipt`
@@ -332,9 +332,9 @@ exists to stop trusting.
 ## Not Doing (and Why)
 
 - Adding a `--follow` live-tail mode to `wb agent dispatch` — dispatch is detached by contract, the worker's `events.jsonl` is already append-only and tailable locally, and if a live mode is ever justified it belongs additively on `wb agent logs`, attachable to any run at any time
-- Judging whether a worker's diff is correct inside WB — WB reports observed process facts; correctness stays SpecScore's or the caller's decision
+- Judging whether a worker's diff is correct inside WB — WB reports observed process facts; correctness stays SpecsCore's or the caller's decision
 - Teaching WB what a review, an acceptance criterion or a verdict is — phases carry exit codes and artifact paths, nothing more, so WB stays useful with no spec tree present
-- Making WB depend on SpecScore, or SpecScore depend on WB — either coupling costs the standalone case on both sides
+- Making WB depend on SpecsCore, or SpecsCore depend on WB — either coupling costs the standalone case on both sides
 - Renaming existing `--format json` fields to unify them — a machine-readable contract; any convergence must be additive, and belongs in its own task rather than bundled here
 
 ## Key Assumptions to Validate
@@ -346,18 +346,18 @@ exists to stop trusting.
 | Must-be-true | A bounded receipt of WB-observed facts is sufficient for an orchestrator to accept or reject a delegated task without reading the diff or transcript | Run delegated tasks to completion on receipt alone, and record every case where the orchestrator had to open raw evidence anyway, and why |
 | Should-be-true | Total fleet cost falls, rather than moving from the orchestrator to workers and reviewers | Compare end-to-end cost per landed PR, counting worker, reviewer and retry runs, before and after — not orchestrator cost alone |
 | Should-be-true | Machine-checkable preconditions, including consumer ordering read from `wb deps`, can decide worker-side landing safely with no unsupervised conflict resolution on a shared target | Count holds versus auto-lands over a sample; confirm no auto-land involved a non-trivial merge, and no provider auto-landed ahead of an unlanded consumer the graph knew about |
-| Should-be-true | A semantics-free phase concept is expressive enough for a SpecScore-backed review gate, with no review knowledge added to WB | Implement the review gate purely as phases running `specscore rehearse run` / `consilium verdict`, and check whether any WB change was needed to interpret them |
+| Should-be-true | A semantics-free phase concept is expressive enough for a SpecsCore-backed review gate, with no review knowledge added to WB | Implement the review gate purely as phases running `specscore rehearse run` / `consilium verdict`, and check whether any WB change was needed to interpret them |
 | Might-be-true | Skill routing changes shift orchestrator behaviour without any CLI change | Re-run the session-log analysis a few weeks after the routing fix and compare the manual-lifecycle versus dispatch call ratio |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** a phase list (with `required`) on `wb agent dispatch`; a conformance receipt extending the existing `wb verify receipt`; fail-closed, precondition-driven landing ownership
 - **Existing Features affected:** `wb agent dispatch`/`await`/`status`/`logs`, `wb pr land`, `wb worktree land`, `wb deps`, the WB skill routing surface
-- **Dependencies:** [mutation-requires-an-isolated-worktree](mutation-requires-an-isolated-worktree.md) for the routing fix; [agent-lane-verbs](agent-lane-verbs.md) shares the Collapse lever. No code dependency on SpecScore — the review gate composes through phase exit codes and artifact paths only
+- **Dependencies:** [mutation-requires-an-isolated-worktree](mutation-requires-an-isolated-worktree.md) for the routing fix; [agent-lane-verbs](agent-lane-verbs.md) shares the Collapse lever. No code dependency on SpecsCore — the review gate composes through phase exit codes and artifact paths only
 
 ## Open Questions
 
-- This strategy spans WB and SpecScore, but lives in WB's spec tree. Should it
+- This strategy spans WB and SpecsCore, but lives in WB's spec tree. Should it
   move to `backstage/spec/ideas` as a cross-product idea, with WB keeping only the
   phase-and-receipt feature?
 - Does a held (not auto-landed) run belong in a queue WB can hand to a landing

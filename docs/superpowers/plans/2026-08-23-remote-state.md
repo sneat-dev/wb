@@ -42,7 +42,7 @@
 | `cmd/wb/remote_status.go` | `wb remote status` |
 | `cmd/wb/remote_machines.go` | `wb remote machines` |
 | `cmd/wb/sync.go` (modify) | `--publish` flag |
-| `spec/features/remote-state/README.md`, `spec/features/README.md` | SpecScore feature |
+| `spec/features/remote-state/README.md`, `spec/features/README.md` | SpecsCore feature |
 | `ai/skills/wb-fleet/references/remote.md`, `ai/skills/wb-fleet/SKILL.md`, `ai/skills/commands.json`, `ai/capabilities.json` | agent-skill surface |
 | `README.md`, `docs/cli-flag-matrix.md` | user docs |
 
@@ -2073,7 +2073,7 @@ status: Implementing
 
 # Feature: Remote State
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/remote-state?op=request-change) |
 
 **Status:** Implementing
 **Source Ideas:** —

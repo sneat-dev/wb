@@ -406,7 +406,7 @@ fixes must be materially shorter.
 | Might-be-true | A `wb:vendored-from` marker will actually be adopted, making check 4 worth building. | Add the marker to `runtime-ts`'s vendored schema and one other known copy; see whether it survives three months and one refactor. |
 | Might-be-true | A weekly scheduled run stays at zero once driven there, rather than drifting back. | Schedule it for a quarter and measure both the finding count and the number of suppressions added. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `fleet-liveness-audit`, covering the
   `wb audit` command group, the finding contract, and the suppression file. A

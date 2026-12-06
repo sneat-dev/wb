@@ -5,7 +5,7 @@ status: Draft
 
 # Feature: Agent Execution — task types, profiles, harnesses, telemetry, experiments
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/agent-execution?op=request-change) |
 **Status:** Draft
 **Source Ideas:** —
 **Depends On:** [Agent Dispatch](../agent-dispatch/README.md) (reuses its dispatch engine, run owner, worktree service, remote protocol and run store), [Worktree Lifecycle](../worktree-lifecycle/README.md)

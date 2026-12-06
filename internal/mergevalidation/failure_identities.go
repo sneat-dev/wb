@@ -142,21 +142,21 @@ func goCoverageTimedOutPlacements(rawOutput string) map[string]struct{} {
 	return placements
 }
 
-// matchSpecScoreBaselineFailure treats the exact violation identity set as the
-// authoritative comparison for SpecScore. A candidate may remove a legacy
+// matchSpecsCoreBaselineFailure treats the exact violation identity set as the
+// authoritative comparison for SpecsCore. A candidate may remove a legacy
 // finding (or report the same finding from a different checkout path) but may
 // never introduce an identity absent from the exact target baseline. Counts
 // and rendered diagnostics are not identities, so a strict subset is a safe
 // improvement while a new rule remains a hard failure.
-func matchSpecScoreBaselineFailure(baseline []quality.VerificationEntry, candidate quality.VerificationEntry) bool {
-	candidateIDs := specScoreViolationIdentities(candidate.Detail)
+func matchSpecsCoreBaselineFailure(baseline []quality.VerificationEntry, candidate quality.VerificationEntry) bool {
+	candidateIDs := specsCoreViolationIdentities(candidate.Detail)
 	for _, baselineFailure := range baseline {
 		if baselineFailure.Language != candidate.Language || baselineFailure.Module != candidate.Module || baselineFailure.Check != candidate.Check || baselineFailure.Command != candidate.Command {
 			continue
 		}
-		baselineIDs := specScoreViolationIdentities(baselineFailure.Detail)
+		baselineIDs := specsCoreViolationIdentities(baselineFailure.Detail)
 		if len(candidateIDs) == 0 || len(baselineIDs) == 0 {
-			// Some SpecScore failures describe an environment/configuration
+			// Some SpecsCore failures describe an environment/configuration
 			// problem rather than a rule violation (for example, a missing
 			// configured spec root). There is no structured identity to compare;
 			// use the same normalized diagnostic comparison as other checks so
@@ -174,13 +174,13 @@ func matchSpecScoreBaselineFailure(baseline []quality.VerificationEntry, candida
 	return false
 }
 
-var specScoreViolationIdentityPattern = regexp.MustCompile(`^(.+?):[0-9]+(?:-[0-9]+)?\s+([^:]+):`)
+var specsCoreViolationIdentityPattern = regexp.MustCompile(`^(.+?):[0-9]+(?:-[0-9]+)?\s+([^:]+):`)
 
-func specScoreViolationIdentities(detail string) map[string]struct{} {
+func specsCoreViolationIdentities(detail string) map[string]struct{} {
 	identities := make(map[string]struct{})
 	for _, rawLine := range strings.Split(detail, "\n") {
 		line := strings.TrimSpace(normalizeWorktreeMergeFailureDetail(rawLine))
-		match := specScoreViolationIdentityPattern.FindStringSubmatch(line)
+		match := specsCoreViolationIdentityPattern.FindStringSubmatch(line)
 		if len(match) != 3 {
 			continue
 		}

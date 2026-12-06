@@ -4,7 +4,7 @@ format: https://specscore.md/specification-index
 
 # Specifications
 
-SpecScore-formatted specifications for WB.
+SpecsCore-formatted specifications for WB.
 
 ## Contents
 

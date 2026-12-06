@@ -56,7 +56,7 @@ One repository and one target per invocation; prepare and land phases; auto, dir
 | Might-be-true | Direct landing is cheaper than a PR for repositories without required remote checks. | Measure command duration and hosted check runs by route after release. |
 
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `mechanical-worktree-merge`
 - **Existing Features affected:** `work-log`, `worktree-lifecycle`,

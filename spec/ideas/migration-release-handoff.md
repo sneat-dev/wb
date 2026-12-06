@@ -175,7 +175,7 @@ follow-up slices.
 | Should-be-true | A durable readiness report lets a different user or agent safely resume a paused campaign. | Pause a campaign after provider verification, then resume from the report in a fresh process. |
 | Might-be-true | Explicit proxy/offline evidence can support private modules without weakening release verification. | Trial with a private proxy and compare evidence to what CI can resolve. |
 
-## SpecScore Integration
+## SpecsCore Integration
 
 - **New Features this would create:** `hierarchical-migration-campaigns/release-handoff` and a campaign release-readiness report contract.
 - **Existing Features affected:** [Hierarchical Migration Campaigns](../features/hierarchical-migration-campaigns/README.md) owns temporary replacements, publishability gates, worktree safety, and PR lifecycle.
