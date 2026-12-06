@@ -7,11 +7,12 @@ import { ALWAYS, ListCell, ListChip, ListColumn, ListPanelTemplate, ListView, Ma
 import { AgentPanelView } from './agent-panel'
 import { AgentSessionStats } from './agent-session-stats'
 import { agentFallback, agentName, timeCell } from './agent-text'
+import { DiscoveredAgentsSection } from './discovered-agents-section'
 
 /** Every registered agent session and dispatched run, one row each (REQ:agents-list). */
 @Component({
   selector: 'app-agents-page',
-  imports: [RouterLink, ListView, ListCell, ListPanelTemplate, StateBadge, MachineCell, AgentPanelView, AgentSessionStats],
+  imports: [RouterLink, ListView, ListCell, ListPanelTemplate, StateBadge, MachineCell, AgentPanelView, AgentSessionStats, DiscoveredAgentsSection],
   templateUrl: './agents-page.html',
   styleUrl: './agents-page.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

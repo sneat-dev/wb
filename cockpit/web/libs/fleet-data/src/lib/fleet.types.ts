@@ -373,6 +373,29 @@ export const README_PATH = '/api/v1/cockpit/readme'
 /** The owner-only SpecsCore context route; the repository id travels in the `repository` query parameter. */
 export const SPECS_CONTEXT_PATH = '/api/v1/cockpit/specs-context'
 
+/** The owner-only opt-in discovered-agents route (Effort 004b). */
+export const DISCOVERED_AGENTS_PATH = '/api/v1/cockpit/discovered-agents'
+
+/** One independently launched unregistered local session correlated to a WB worktree. */
+export interface DiscoveredAgentSession {
+  runtime: string
+  provenance: string
+  session_id?: string
+  pid: number
+  worktree_id: string
+  repository: string
+  task: string
+  model?: string
+  started_at?: string
+}
+
+/** `GET /api/v1/cockpit/discovered-agents`: opt-in local discovery projection. */
+export interface DiscoveredAgentsResult {
+  enabled: boolean
+  sessions?: DiscoveredAgentSession[]
+  truncated?: boolean
+}
+
 /** One repository role declared under `specscore.yaml` `project.repositories`. */
 export interface SpecsProjectRepo {
   repo: string

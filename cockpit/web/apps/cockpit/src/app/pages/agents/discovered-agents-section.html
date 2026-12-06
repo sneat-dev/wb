@@ -1,0 +1,49 @@
+@if (canRead() && ((result()?.enabled && sessions().length > 0) || failed())) {
+  <section class="discovered" aria-labelledby="discovered-agents-heading">
+    <header class="heading">
+      <div>
+        <p class="eyebrow">Opt-in local discovery</p>
+        <h2 id="discovered-agents-heading">Unregistered local sessions</h2>
+        <p class="description">Sessions launched outside WB inside known worktrees, inferred from allowlisted metadata only.</p>
+      </div>
+      <button type="button" class="refresh" [disabled]="loading()" (click)="refresh()">Refresh</button>
+    </header>
+    @if (failed()) {
+      <p class="message error" role="alert">Discovered local sessions could not be read. Refresh to try again.</p>
+    } @else {
+      @if (result()?.truncated) {
+        <p class="note" role="note">Discovery hit its local scan bound; only the first matched sessions are shown.</p>
+      }
+      <div class="table-scroll">
+        <table>
+          <caption class="visually-hidden">Independently launched local agent sessions</caption>
+          <thead>
+            <tr>
+              <th scope="col">Runtime</th>
+              <th scope="col">Repository</th>
+              <th scope="col">Task</th>
+              <th scope="col">Provenance</th>
+              <th scope="col" class="numeric">PID</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of sessions(); track row.runtime + ':' + row.worktree_id + ':' + row.pid) {
+              <tr>
+                <td>
+                  <strong>{{ row.runtime }}</strong>
+                  @if (row.model) {
+                    <small>{{ row.model }}</small>
+                  }
+                </td>
+                <td>{{ row.repository }}</td>
+                <td><code>{{ row.task }}</code></td>
+                <td><span class="provenance">{{ row.provenance }}</span></td>
+                <td class="numeric">{{ row.pid }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+}
