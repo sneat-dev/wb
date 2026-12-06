@@ -1,5 +1,5 @@
 import { FleetFormatError, FleetRequestError, ReadmeRequestError } from './fleet-client'
-import { readAgentSessionStats, readBranches, readMachineMetrics, readReadme } from './lazy-client'
+import { readAgentSessionStats, readBranches, readMachineMetrics, readReadme, readSpecsContext } from './lazy-client'
 
 function respond(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
@@ -124,5 +124,28 @@ describe('the lazy reads', () => {
       const other = await failure(new Response(body, { status: 500 }))
       expect([other.status, other.code]).toEqual([500, ''])
     }
+  })
+
+  it('reads a repository\'s optional SpecsCore context from the owner route', async () => {
+    const context = {
+      present: true,
+      project: { id: 'sneat-dev', name: 'Sneat Dev' },
+      efforts: [{ slug: '003b', title: 'SpecsContext', lifecycle: 'Active', child_total: 0, child_completed: 0, completion_suggested: false }],
+      decisions: [{ id: '0001-arch', title: 'Read-only API', status: 'Confirmed' }],
+    }
+    const fetcher = vi.fn(async () => respond(200, context))
+    expect(await readSpecsContext(fetcher, 'repo/a b')).toEqual(context)
+    expect(fetcher).toHaveBeenCalledWith('/api/v1/cockpit/specs-context?repository=repo%2Fa%20b', {
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: expect.any(AbortSignal),
+    })
+  })
+
+  it('fails a SpecsCore context read on an error status or a malformed payload', async () => {
+    await expect(readSpecsContext(async () => respond(404, {}), 'x')).rejects.toBeInstanceOf(FleetRequestError)
+    await expect(readSpecsContext(async () => respond(200, {}), 'x')).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readSpecsContext(async () => respond(200, null), 'x')).rejects.toBeInstanceOf(FleetFormatError)
+    await expect(readSpecsContext(async () => new Response('nope', { status: 200 }), 'x')).rejects.toBeInstanceOf(FleetFormatError)
   })
 })

@@ -9,6 +9,11 @@
         <app-repository-machine-section [checkout]="checkout" [worktrees]="worktreesOf().get(checkout.repository.id) ?? []" [machine]="machineOf(checkout.machineId)" [open]="first" />
       }
     </section>
+    @if (data.summary.checkouts[0].route !== 'cached') {
+      <section class="specs-block">
+        <app-specs-context-section [repository]="data.summary.id" [canRead]="store.canReadContent()" />
+      </section>
+    }
     <section class="readme-block">
       @if (data.summary.checkouts[0].route === 'cached') {
         <h3 class="section-title">README</h3>
