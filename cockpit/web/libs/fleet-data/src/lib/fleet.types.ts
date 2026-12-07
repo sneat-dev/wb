@@ -373,6 +373,9 @@ export const README_PATH = '/api/v1/cockpit/readme'
 /** The owner-only SpecsCore context route; the repository id travels in the `repository` query parameter. */
 export const SPECS_CONTEXT_PATH = '/api/v1/cockpit/specs-context'
 
+/** The owner-only repository insights route (CodeGrapher + DataTug); the repository id travels in `repository`. */
+export const REPO_INSIGHTS_PATH = '/api/v1/cockpit/repo-insights'
+
 /** The owner-only opt-in discovered-agents route (Effort 004b). */
 export const DISCOVERED_AGENTS_PATH = '/api/v1/cockpit/discovered-agents'
 
@@ -465,6 +468,68 @@ export interface SpecsContext {
   efforts?: SpecsEffort[]
   decisions?: SpecsDecision[]
   rehearse?: SpecsRehearseEvidence
+}
+
+/** Indexed file count for one language in a CodeGrapher insight (Effort 006 / IG-2). */
+export interface CodeGrapherLangStat {
+  language: string
+  files: number
+}
+
+/** High-density file summary by repo-relative path (CodeGrapher INGR projection). */
+export interface CodeGrapherHotspot {
+  path: string
+  language: string
+  symbol_count: number
+}
+
+/** Projected indexed symbol locator inside a repository checkout. */
+export interface CodeGrapherSymbolRef {
+  name: string
+  qualified_name: string
+  kind: string
+  file_path: string
+  line: number
+  exported: boolean
+}
+
+/** Read-only summary parsed from bounded local CodeGrapher INGR artifacts. */
+export interface CodeGrapherInsight {
+  files_path?: string
+  nodes_path?: string
+  total_files: number
+  total_symbols: number
+  languages?: CodeGrapherLangStat[]
+  hotspots?: CodeGrapherHotspot[]
+  symbols?: CodeGrapherSymbolRef[]
+}
+
+/** Schema/table/view counts for one DataTug database model. */
+export interface DataTugModelCount {
+  id: string
+  schemas: number
+  tables: number
+  views: number
+}
+
+/** Read-only DataTug project descriptor with sensitive fields masked and counted (Effort 008 / IG-3). */
+export interface DataTugInsight {
+  project_path: string
+  project_id?: string
+  title?: string
+  access?: string
+  environments?: string[]
+  db_models?: DataTugModelCount[]
+  databases?: string[]
+  masked_field_count: number
+  security_boundary_note: string
+}
+
+/** `GET /api/v1/cockpit/repo-insights?repository=<id>`: optional CodeGrapher & DataTug metadata. */
+export interface RepoInsights {
+  present: boolean
+  codegrapher?: CodeGrapherInsight
+  datatug?: DataTugInsight
 }
 
 /** Where the session read is: not answered yet, answered, or failed (and retried on the next poll). */
