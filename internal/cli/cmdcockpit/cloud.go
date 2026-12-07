@@ -55,7 +55,7 @@ machine sends without connecting again:
 			return writeConnect(command.OutOrStdout(), result, jsonOut)
 		},
 	}
-	command.Flags().StringVar(&cockpitURL, "url", "", "Cockpit origin (default: cockpit.cloud.url, else https://cockpit.sneat.dev)")
+	command.Flags().StringVar(&cockpitURL, "url", "", "Cockpit API origin (default: cockpit.cloud.url, else https://api.sneat.cloud)")
 	command.Flags().StringVar(&machine, "machine", "", "name for this machine (default: remote.machine, else cockpit.cloud.machine, else the hostname)")
 	command.Flags().StringVar(&detail, "detail", string(cockpit.LevelRepositories), "what this machine sends: repositories or full")
 	command.Flags().StringVar(&space, "space", "", "preselect a team or company space on the approval page")

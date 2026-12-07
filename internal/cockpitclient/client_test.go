@@ -78,13 +78,13 @@ func wantCode(t *testing.T, err error, code cockpit.ErrorCode) {
 
 func TestNewAcceptsOnlyAddressesACredentialMaySeek(t *testing.T) {
 	t.Parallel()
-	for _, address := range []string{"http://cockpit.sneat.dev", "https://cockpit.sneat.dev/v0", "ftp://x", "https://user@cockpit.sneat.dev"} {
+	for _, address := range []string{"http://api.sneat.cloud", "https://api.sneat.cloud/v0", "ftp://x", "https://user@api.sneat.cloud"} {
 		if _, err := New(address, Options{}); !errors.Is(err, ErrInvalidURL) {
 			t.Errorf("New(%q) = %v", address, err)
 		}
 	}
-	client, err := New("https://Cockpit.Sneat.dev/", Options{})
-	if err != nil || client.origin != "https://cockpit.sneat.dev" || client.http.Timeout != DefaultTotalTimeout {
+	client, err := New("https://Api.Sneat.Cloud/", Options{})
+	if err != nil || client.origin != "https://api.sneat.cloud" || client.http.Timeout != DefaultTotalTimeout {
 		t.Fatalf("client = %+v, %v", client, err)
 	}
 	custom, _ := New("http://127.0.0.1:9", Options{Total: time.Second, Connect: time.Second})

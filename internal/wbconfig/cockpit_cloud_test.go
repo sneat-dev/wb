@@ -72,7 +72,7 @@ func TestCockpitCloudSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 	for name, body := range map[string]string{
 		"not yaml":            "cockpit: [",
 		"unknown key":         "cockpit:\n  cloud:\n    token: abc\n",
-		"plain http":          "cockpit:\n  cloud:\n    url: http://cockpit.sneat.dev\n",
+		"plain http":          "cockpit:\n  cloud:\n    url: http://api.sneat.cloud\n",
 		"bad machine":         "cockpit:\n  cloud:\n    machine: not a name\n",
 		"empty machine":       "cockpit:\n  cloud:\n    machine: ''\n",
 		"bad machine id":      "cockpit:\n  cloud:\n    machine_id: XYZ\n",
@@ -100,7 +100,7 @@ func TestCockpitCloudSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 func TestSetCockpitCloudOwnsOnlyItsKeysAndClearRemovesThem(t *testing.T) {
 	t.Parallel()
 	path := writeConfig(t, "# my settings\nremote:\n  provider: git\ncockpit:\n  hosted_url: https://cockpit.sneat.dev/\n  cloud:\n    enabled: true\n    heartbeat:\n      interval: 10m\n    shared_space_ids: [old]\n")
-	connection := CockpitCloudConnection{URL: "https://cockpit.sneat.dev", Machine: "macbook", MachineID: cloudMachine, SpaceID: "personal1",
+	connection := CockpitCloudConnection{URL: "https://api.sneat.cloud", Machine: "macbook", MachineID: cloudMachine, SpaceID: "personal1",
 		SharedSpaceIDs: []string{"team1", "team2"}, CredentialFile: "/c/cockpit.token", Detail: cockpit.LevelRepositories}
 	if err := SetCockpitCloud(path, connection); err != nil {
 		t.Fatal(err)
@@ -149,14 +149,14 @@ func TestClearCockpitCloudRemovesAnEmptiedSectionAndToleratesAbsence(t *testing.
 	if err := ClearCockpitCloud(writeConfig(t, "cockpit:\n  hosted_url: https://cockpit.sneat.dev/\n")); err != nil {
 		t.Fatalf("a missing cloud subsection is already clear: %v", err)
 	}
-	path := writeConfig(t, "cockpit:\n  cloud:\n    url: https://cockpit.sneat.dev\n    machine_id: "+cloudMachine+"\n")
+	path := writeConfig(t, "cockpit:\n  cloud:\n    url: https://api.sneat.cloud\n    machine_id: "+cloudMachine+"\n")
 	if err := ClearCockpitCloud(path); err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "cockpit") {
 		t.Fatalf("an emptied section is removed:\n%s", raw)
 	}
-	keepCockpit := writeConfig(t, "cockpit:\n  hosted_url: https://cockpit.sneat.dev/\n  cloud:\n    url: https://cockpit.sneat.dev\n")
+	keepCockpit := writeConfig(t, "cockpit:\n  hosted_url: https://cockpit.sneat.dev/\n  cloud:\n    url: https://api.sneat.cloud\n")
 	if err := ClearCockpitCloud(keepCockpit); err != nil {
 		t.Fatal(err)
 	}

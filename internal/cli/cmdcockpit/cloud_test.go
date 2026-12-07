@@ -43,7 +43,7 @@ func TestConnectPassesFlagsAndRendersTheResult(t *testing.T) {
 		Connect: func(_ context.Context, request cockpitcloud.ConnectRequest) (cockpitcloud.ConnectResult, error) {
 			got = request
 			_, _ = io.WriteString(request.Notice, "open the address\n")
-			return cockpitcloud.ConnectResult{Machine: "macbook", CockpitURL: "https://cockpit.sneat.dev", PersonalSpaceID: "p1",
+			return cockpitcloud.ConnectResult{Machine: "macbook", CockpitURL: "https://api.sneat.cloud", PersonalSpaceID: "p1",
 				Shares: []cockpit.Share{{SpaceID: "team1", Level: cockpit.ShareFull, State: cockpit.SharePending}}, Detail: cockpit.LevelFull,
 				CredentialFile: "/c/cockpit.token", TaskKeyID: "abcd", TaskKeyCreated: true, ConfigPath: "/c/wb.yaml", DaemonRestarted: true}, nil
 		},
@@ -102,7 +102,7 @@ func TestStatusExitsOneOnFindings(t *testing.T) {
 		want   []string
 	}{
 		{"not connected", cockpitcloud.StatusResult{Fix: "wb cockpit connect"}, 1, []string{"Not connected", "wb cockpit connect"}},
-		{"healthy", cockpitcloud.StatusResult{Connected: true, CockpitURL: "https://cockpit.sneat.dev", Machine: "macbook", MachineID: "m1", Detail: cockpit.LevelRepositories,
+		{"healthy", cockpitcloud.StatusResult{Connected: true, CockpitURL: "https://api.sneat.cloud", Machine: "macbook", MachineID: "m1", Detail: cockpit.LevelRepositories,
 			PersonalSpaceID: "p1", Shares: []cockpit.Share{{SpaceID: "team1", Level: cockpit.ShareSummary, State: cockpit.ShareActive}},
 			LastSnapshotAt: &at}, 0, []string{"machine     macbook (m1)", "team1 (summary, active)", "published   1m30s ago", "heartbeat   never"}},
 		{"revoked", cockpitcloud.StatusResult{Connected: true, MachineID: "m1", CockpitError: cockpit.ErrorRevoked, Fix: "wb cockpit connect"}, 1, []string{"machine     m1", "cockpit_error  revoked", "fix         wb cockpit connect"}},
@@ -212,7 +212,7 @@ func TestPushPublishesThroughTheOperationAndRendersIt(t *testing.T) {
 	var root string
 	deps := Dependencies{Cloud: CloudOperations{Push: func(_ context.Context, projectsRoot string) (cockpitcloud.PushResult, error) {
 		root = projectsRoot
-		return cockpitcloud.PushResult{CockpitURL: "https://cockpit.sneat.dev", Detail: cockpit.LevelRepositories, Hash: "sha256:ab", Heartbeat: false}, nil
+		return cockpitcloud.PushResult{CockpitURL: "https://api.sneat.cloud", Detail: cockpit.LevelRepositories, Hash: "sha256:ab", Heartbeat: false}, nil
 	}}}
 	stdout, _, err := runCloud(t, deps, "push")
 	if err != nil || root != "/projects" || !strings.Contains(stdout, "sha256:ab") || !strings.Contains(stdout, "the daemon will retry") {

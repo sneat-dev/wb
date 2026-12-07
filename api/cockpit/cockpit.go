@@ -17,8 +17,8 @@ import (
 // SchemaVersion is the Cockpit payload schema this build sends.
 const SchemaVersion = 1
 
-// DefaultURL is the hosted Cockpit origin.
-const DefaultURL = "https://cockpit.sneat.dev"
+// DefaultURL is the Cockpit Cloud API origin.
+const DefaultURL = "https://api.sneat.cloud"
 
 // Routes, relative to the Cockpit origin.
 const (

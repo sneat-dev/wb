@@ -71,6 +71,9 @@ func runValidation(t *testing.T, cases []validationCase) {
 
 func TestLevelsStatesAndCodesAcceptOnlyTheirClosedSets(t *testing.T) {
 	t.Parallel()
+	if DefaultURL != "https://api.sneat.cloud" {
+		t.Fatalf("DefaultURL = %q, want https://api.sneat.cloud", DefaultURL)
+	}
 	if !LevelRepositories.Valid() || !LevelFull.Valid() || Level("summary").Valid() {
 		t.Fatal("machine detail levels are repositories and full only")
 	}
