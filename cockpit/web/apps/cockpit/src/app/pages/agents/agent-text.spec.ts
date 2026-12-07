@@ -1,4 +1,4 @@
-import { agent, run } from '@sneat/dev-desk-fleet-data/testing'
+import { agent, run } from '@sneat/cockpit-fleet-data/testing'
 import { NOW } from '../test-harness'
 import { agentFallback, agentHeadline, referenceOf, agentName, formatSpan, timeCell, timeOf } from './agent-text'
 

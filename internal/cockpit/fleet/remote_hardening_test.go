@@ -1074,7 +1074,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 		".machine.Transport":    "set at publication, from the transport that produced the entries",
 		".machine.RemoteError":  "set at publication, from the last failure",
 		".machine.PublishError": "the diagnostic of this machine's own periodic publish: local only, never read from another machine's document",
-		".machine.DeskError":    "the diagnostic of this machine's own Desk publish: local only, never read from another machine's document",
+		".machine.CockpitError": "the diagnostic of this machine's own Cockpit Cloud publish: local only, never read from another machine's document",
 	}
 	var document Document
 	setAll(reflect.ValueOf(&document).Elem(), now)
@@ -1143,7 +1143,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 		".pull_request.Title":   "local Cockpit metadata, omitted from fleet exports",
 		".machine.RemoteError":  "empty: the last export succeeded",
 		".machine.PublishError": "local only: the diagnostic of this machine's own publish, never carried for another machine",
-		".machine.DeskError":    "local only: the diagnostic of this machine's own Desk publish, never carried for another machine",
+		".machine.CockpitError": "local only: the diagnostic of this machine's own Cockpit Cloud publish, never carried for another machine",
 	}
 	snapshotter, _ := newLive(t, oneRepoSources("/repos/widgets"), &fakeExporter{answer: failing(errBoom)}, nil)
 	refreshAndSettle(t, snapshotter)

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { buildThroughput } from '@sneat/dev-desk-fleet-data/home-details'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
+import { buildThroughput } from '@sneat/cockpit-fleet-data/home-details'
+import { CHART_ENGINE } from '@sneat/cockpit-ui/chart'
 import { fleet, modelOf } from './home-testing'
 import { CAPPED_NOTE, HomeCharts, durationCaption, seriesNames, throughputSpecs } from './home-charts'
 

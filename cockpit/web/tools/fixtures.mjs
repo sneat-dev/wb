@@ -21,7 +21,7 @@ export async function loadFixture({ home = false } = {}) {
     resolve: { alias: workspaceAliases },
   })
   try {
-    const { performanceFixture } = await vite.ssrLoadModule('@sneat/dev-desk-fleet-data/testing')
+    const { performanceFixture } = await vite.ssrLoadModule('@sneat/cockpit-fleet-data/testing')
     if (!home) return performanceFixture()
     const { homeStates } = await vite.ssrLoadModule('/apps/cockpit/src/app/pages/home/home-fixtures.ts')
     return { ...performanceFixture(), home: homeStates() }

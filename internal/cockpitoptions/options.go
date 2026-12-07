@@ -12,13 +12,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sneat-dev/wb/api/desk"
+	"github.com/sneat-dev/wb/api/cockpit"
 	"github.com/sneat-dev/wb/internal/buildinfo"
 	cockpitfleet "github.com/sneat-dev/wb/internal/cockpit/fleet"
 	"github.com/sneat-dev/wb/internal/cockpit/machinemetrics"
-	"github.com/sneat-dev/wb/internal/deskclient"
-	"github.com/sneat-dev/wb/internal/deskpublish"
-	"github.com/sneat-dev/wb/internal/deskrun"
+	"github.com/sneat-dev/wb/internal/cockpitclient"
+	"github.com/sneat-dev/wb/internal/cockpitcloud"
+	"github.com/sneat-dev/wb/internal/cockpitpublish"
 	"github.com/sneat-dev/wb/internal/lifecyclehooks"
 	"github.com/sneat-dev/wb/internal/prsnapshot"
 	"github.com/sneat-dev/wb/internal/prwatch"
@@ -57,7 +57,7 @@ func newLocalSampler(projectsRoot string, logf func(string, ...any), tick func(t
 // worker and every `wb hooks lifecycle` command use (Dispatcher.defaults, as in
 // DefaultDispatcher), so this daemon's own XDG_STATE_HOME and home are honoured
 // exactly as the worker's are. The machine is named after the remote section's
-// machine, else the desk section's machine, else after hostname's answer
+// machine, else the cockpit.cloud section's machine, else after hostname's answer
 // ("local" when it has none). cockpit.refresh_interval, when set, is the refresh interval, and
 // cockpit.code_index_provider, when set, names the provider that reports the
 // statistics of each checkout's index (the snapshotter alone asks it).
@@ -98,8 +98,8 @@ func Options(request Request, deps Dependencies) cockpitfleet.Options {
 			// the clone migrates into .wb mid-run (sneat-dev/wb#901).
 			remote = cockpitfleet.LocalStateCollector{Reader: remotepublish.ActiveStoreReader{ProjectsRoot: projectsRoot, Config: remoteConfig}}
 		}
-	} else if deskConfig, deskErr := wbconfig.LoadDesk(configPath); deskErr == nil && deskConfig.Machine != "" {
-		machine = deskConfig.Machine
+	} else if cloudConfig, cloudErr := wbconfig.LoadCockpitCloud(configPath); cloudErr == nil && cloudConfig.Machine != "" {
+		machine = cloudConfig.Machine
 	}
 	local := cockpitfleet.LocalCollectors{
 		ProjectsRoot: projectsRoot, Home: home, IndexCachePath: filepath.Join(home, "cockpit-fleet-index.json"),
@@ -116,7 +116,7 @@ func Options(request Request, deps Dependencies) cockpitfleet.Options {
 		Remotes: targets, Transports: transports, SSHRoutes: sshRoutes,
 		Terminals:    cockpitfleet.NewLocalTerminals(projectsRoot, home),
 		Publisher:    publisher,
-		Desk:         deskPublisher(configPath, deps.Version(), rand.Reader, logf, newDeskClient),
+		Cloud:        cloudPublisher(configPath, deps.Version(), rand.Reader, logf, newCockpitClient),
 		PullRequests: pullRequestWatcher(), PullRequestLimit: config.PullRequestLimit, PullRequestHourlyBudget: config.PullRequestHourlyBudget,
 		Logf: logf,
 	}
@@ -258,13 +258,13 @@ func DefaultDependencies(configPath string, exitFactory func(int, string) error)
 	return Dependencies{Hostname: os.Hostname, Version: func() string { return buildinfo.Snapshot().Version }, Publish: remotepublish.DefaultDependencies(configPath, exitFactory), SSH: defaultSSH()}
 }
 
-// deskPublisher is the daemon's Desk publisher when the desk section names an
-// installed credential, else nil: a daemon that is not connected makes no
-// Desk request at all (desk-connect#req:desk-configuration).
-func deskPublisher(configPath, version string, random io.Reader, logf func(string, ...any), newClient func(url, credentialFile string) (deskpublish.Client, error)) cockpitfleet.DeskPublisher {
-	config, err := wbconfig.LoadDesk(configPath)
+// cloudPublisher is the daemon's Cockpit Cloud publisher when the cockpit.cloud
+// section names an installed credential, else nil: a daemon that is not
+// connected makes no Cockpit Cloud request at all (cockpit-connect#req:cockpit-configuration).
+func cloudPublisher(configPath, version string, random io.Reader, logf func(string, ...any), newClient func(url, credentialFile string) (cockpitpublish.Client, error)) cockpitfleet.CloudPublisher {
+	config, err := wbconfig.LoadCockpitCloud(configPath)
 	if err != nil {
-		logf("desk: not publishing: %v", err)
+		logf("cockpit cloud: not publishing: %v", err)
 		return nil
 	}
 	if !config.Connected() {
@@ -272,26 +272,26 @@ func deskPublisher(configPath, version string, random io.Reader, logf func(strin
 	}
 	client, err := newClient(config.URL, config.CredentialFile)
 	if err != nil {
-		logf("desk: not publishing: %v", err)
+		logf("cockpit cloud: not publishing: %v", err)
 		return nil
 	}
-	key, _, err := deskpublish.LoadOrCreateTaskKey(deskrun.TaskKeyPath(configPath), random)
+	key, _, err := cockpitpublish.LoadOrCreateTaskKey(cockpitcloud.TaskKeyPath(configPath), random)
 	switch {
 	case err == nil:
-	case config.Detail == desk.LevelFull:
+	case config.Detail == cockpit.LevelFull:
 		// At `full` the key only builds the repositories copy, so an unusable
-		// key costs the copy, not the machine's presence at Desk.
-		logf("desk: warning: publishing full detail without its repositories copy: %v", err)
-		key = deskpublish.TaskKey{}
+		// key costs the copy, not the machine's presence at Cockpit.
+		logf("cockpit cloud: warning: publishing full detail without its repositories copy: %v", err)
+		key = cockpitpublish.TaskKey{}
 	default:
-		logf("desk: not publishing: %v", err)
+		logf("cockpit cloud: not publishing: %v", err)
 		return nil
 	}
-	logf("desk: publishing to %s at %s detail", config.URL, config.Detail)
-	return deskpublish.NewPublisher(deskpublish.PublisherOptions{Client: client, Detail: config.Detail, Key: key,
+	logf("cockpit cloud: publishing to %s at %s detail", config.URL, config.Detail)
+	return cockpitpublish.NewPublisher(cockpitpublish.PublisherOptions{Client: client, Detail: config.Detail, Key: key,
 		MinInterval: config.PublishMinInterval, HeartbeatInterval: config.HeartbeatInterval, WBVersion: version, Logf: logf})
 }
 
-func newDeskClient(url, credentialFile string) (deskpublish.Client, error) {
-	return deskclient.New(url, deskclient.Options{CredentialFile: credentialFile})
+func newCockpitClient(url, credentialFile string) (cockpitpublish.Client, error) {
+	return cockpitclient.New(url, cockpitclient.Options{CredentialFile: credentialFile})
 }

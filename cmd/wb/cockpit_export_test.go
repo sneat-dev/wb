@@ -35,6 +35,7 @@ func TestCockpitExportReachesNoStartPath(t *testing.T) {
 		{"../../internal/daemonruntime/*.go", "daemonruntime."},
 		{"../../internal/daemon/lifecycle.go", "daemon."},
 		{"../../internal/cli/shared/format.go", "shared."},
+		{"../../internal/cli/shared/json_format.go", "shared."},
 	} {
 		files, err := filepath.Glob(source.pattern)
 		if err != nil || len(files) == 0 {

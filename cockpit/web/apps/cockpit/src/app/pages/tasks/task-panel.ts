@@ -1,12 +1,12 @@
 import { ReviewResolve } from '../../review-resolve/review-resolve'
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetModel, FleetStore, PanelCommand, RegistryAction, TaskPanel, TaskView, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink, worktreeDetailLink } from '@sneat/dev-desk-fleet-data'
-import { buildTaskPanel } from '@sneat/dev-desk-fleet-data/panel'
-import { seenElsewhereOnly, taskReason } from '@sneat/dev-desk-fleet-data/task-reason'
-import { ActionSlot, PrChip, StateBadge } from '@sneat/dev-desk-ui/control'
-import { MachineCell, OwnerStateCell, AgeText } from '@sneat/dev-desk-ui/list'
-import { PanelContent, PanelFact, PanelState } from '@sneat/dev-desk-ui/panel'
+import { FleetModel, FleetStore, PanelCommand, RegistryAction, TaskPanel, TaskView, agentDetailLink, agentTitle, linkTarget, repositoryDetailLink, worktreeDetailLink } from '@sneat/cockpit-fleet-data'
+import { buildTaskPanel } from '@sneat/cockpit-fleet-data/panel'
+import { seenElsewhereOnly, taskReason } from '@sneat/cockpit-fleet-data/task-reason'
+import { ActionSlot, PrChip, StateBadge } from '@sneat/cockpit-ui/control'
+import { MachineCell, OwnerStateCell, AgeText } from '@sneat/cockpit-ui/list'
+import { PanelContent, PanelFact, PanelState } from '@sneat/cockpit-ui/panel'
 
 /** The task of a name, with its panel data and the model they were read from. */
 interface Loaded {

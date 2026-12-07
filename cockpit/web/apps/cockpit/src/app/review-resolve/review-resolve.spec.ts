@@ -1,6 +1,6 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { FETCH, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FETCH, FleetStore } from '@sneat/cockpit-fleet-data'
 import { ReviewProgress } from './review-progress'
 import { ReviewResolve } from './review-resolve'
 

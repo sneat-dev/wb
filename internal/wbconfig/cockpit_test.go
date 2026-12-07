@@ -10,7 +10,7 @@ import (
 
 func TestCockpitDefaultsApplyWhenNothingIsConfigured(t *testing.T) {
 	t.Parallel()
-	want := CockpitConfig{HostedURL: "https://sneat.dev/wb/cockpit/", CodeBrowserURL: "https://codegrapher.dev/", AnonymousMetadata: true, RemoteHTTP: true, RemoteSSH: true}
+	want := CockpitConfig{HostedURL: "https://cockpit.sneat.dev/", CodeBrowserURL: "https://codegrapher.dev/", AnonymousMetadata: true, RemoteHTTP: true, RemoteSSH: true}
 	for name, raw := range map[string]string{"empty": "", "other sections only": "hub:\n  engine: x\n", "empty section": "cockpit: {}\n", "null section": "cockpit:\n"} {
 		got, err := parseCockpit([]byte(raw))
 		if err != nil || got != want {
@@ -84,6 +84,7 @@ func TestCockpitSectionRejectsInvalidValues(t *testing.T) {
 func TestCockpitURLsFollowTheHubAddressRule(t *testing.T) {
 	t.Parallel()
 	for value, ok := range map[string]bool{
+		"https://cockpit.sneat.dev/":           true,
 		"https://sneat.dev/wb/cockpit/":        true,
 		"https://hosted.example.test/":         true,
 		"http://localhost:8080/c/":             true,
@@ -113,6 +114,14 @@ func TestCockpitURLsAreStoredTrimmed(t *testing.T) {
 	t.Parallel()
 	got, err := parseCockpit([]byte("cockpit:\n  hosted_url: \"  https://hosted.example.test/c/ \"\n  code_browser_url: \" https://code.example.test/\\t\"\n"))
 	if err != nil || got.HostedURL != "https://hosted.example.test/c/" || got.CodeBrowserURL != "https://code.example.test/" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestCockpitSectionAcceptsNestedCloudSection(t *testing.T) {
+	t.Parallel()
+	got, err := parseCockpit([]byte("cockpit:\n  hosted_url: https://hosted.example.test/c/\n  cloud:\n    url: https://cockpit.sneat.dev\n    detail: repositories\n"))
+	if err != nil || got.HostedURL != "https://hosted.example.test/c/" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }

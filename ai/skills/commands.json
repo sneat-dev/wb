@@ -22,7 +22,8 @@
       "wb-branches"
     ],
     "cockpit": [
-      "wb-daemon"
+      "wb-daemon",
+      "wb-fleet"
     ],
     "commands": [
       "wb-install"
@@ -46,9 +47,6 @@
     "deps": [
       "wb-deps",
       "wb-dependency-campaign"
-    ],
-    "desk": [
-      "wb-fleet"
     ],
     "disk": [
       "wb-fleet"

@@ -1,6 +1,6 @@
 import { ParamMap } from '@angular/router'
-import { FleetDocument, FleetModel, PanelCommand, SshRoute } from '@sneat/dev-desk-fleet-data'
-import { PICKABLE_REPOSITORY, newTaskCommands, valueProblem } from '@sneat/dev-desk-fleet-data/commands'
+import { FleetDocument, FleetModel, PanelCommand, SshRoute } from '@sneat/cockpit-fleet-data'
+import { PICKABLE_REPOSITORY, newTaskCommands, valueProblem } from '@sneat/cockpit-fleet-data/commands'
 
 /** The form's answers that live in the address (the brief does not: it stays in memory). */
 export interface NewTaskState {

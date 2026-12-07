@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common'
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core'
-import { CopyCommand, RegistryAction } from '@sneat/dev-desk-fleet-data'
+import { CopyCommand, RegistryAction } from '@sneat/cockpit-fleet-data'
 import { copyWord } from './copy-label'
 import { Glyph } from './glyph'
 import { GLYPH_MORE } from './glyphs'

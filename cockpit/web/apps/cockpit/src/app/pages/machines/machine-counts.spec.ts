@@ -1,5 +1,5 @@
-import { FleetModels } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, machine, repository, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetModels } from '@sneat/cockpit-fleet-data'
+import { agent, fleetDocument, machine, repository, worktree } from '@sneat/cockpit-fleet-data/testing'
 import { NOW } from '../test-harness'
 import { machineCounts } from './machine-counts'
 import { machinesDocument } from './machines-fixture'

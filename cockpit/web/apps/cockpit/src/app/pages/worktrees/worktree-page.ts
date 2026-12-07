@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, inject } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FleetStore } from '@sneat/cockpit-fleet-data'
 import { WorktreePanelView } from './worktree-panel'
 
 /**

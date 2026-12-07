@@ -1,9 +1,9 @@
-import { LIST_PAGES, FleetStore } from '@sneat/dev-desk-fleet-data'
-import { VOCABULARY, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows } from '@sneat/dev-desk-fleet-data/list'
-import { agent, fleetDocument, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { LIST_PAGES, FleetStore } from '@sneat/cockpit-fleet-data'
+import { VOCABULARY, buildAgentRows, buildMachineRows, buildRepositoryRows, buildTaskRows, buildWorktreeRows } from '@sneat/cockpit-fleet-data/list'
+import { agent, fleetDocument, worktree } from '@sneat/cockpit-fleet-data/testing'
 import { TestBed } from '@angular/core/testing'
 import { PAGE_NOUN, chipsOf, copyOf, detailOf, nameOf, rowsOf } from './page-defaults'
-import { repository } from '@sneat/dev-desk-fleet-data/testing'
+import { repository } from '@sneat/cockpit-fleet-data/testing'
 
 describe('page defaults', () => {
   it('takes the chips of a page from the vocabulary, and names every page', () => {

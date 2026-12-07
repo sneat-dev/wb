@@ -54,7 +54,7 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
   machine. The owner can select the last 7, 30 (default), or 90 days on the
   Agents page; the API applies the window before summarizing. It is not part of
   fleet exports or anonymous metadata, and its response is marked `no-store`.
-- `FleetModel` (in `@sneat/dev-desk-fleet-data`) derives merged repositories, tasks with their state,
+- `FleetModel` (in `@sneat/cockpit-fleet-data`) derives merged repositories, tasks with their state,
   "Needs you", "Ready to land", cleanup counts and fleet health once per document. Pages never
   re-derive them.
 - Inventory views are read-only. **Copy command** puts the command on the
@@ -187,9 +187,9 @@ shaped like the daemon's.
 1. Add the route to `apps/cockpit/src/app/app.routes.ts` as a lazy `page(...)`, and, for a tab,
    to `PAGE_LINKS` in `nav.ts` with its `g` key. The build measures the route's budget from that
    table; nothing else lists routes.
-2. Build the page from `@sneat/dev-desk-ui/list` (`<app-list>` with `columns`, `priority` and `value`),
+2. Build the page from `@sneat/cockpit-ui/list` (`<app-list>` with `columns`, `priority` and `value`),
    `<app-panel-content>` for the panel and the detail route, and the cells and badges of
-   `@sneat/dev-desk-ui/control`. Rows come from `@sneat/dev-desk-fleet-data/list` (`build*Rows`), panels from
+   `@sneat/cockpit-ui/control`. Rows come from `@sneat/cockpit-fleet-data/list` (`build*Rows`), panels from
    `/panel`, copy commands from `/commands`, never hand-built text, links from the link helpers.
 3. Declare the page in `PAGE_RULES` (`fleet-data/src/lib/vocabulary.ts`): its filter fields, chips and sorts.
 4. Write unit specs at 100 percent, a stubbed e2e of the journey (filter, chip, select, panel,

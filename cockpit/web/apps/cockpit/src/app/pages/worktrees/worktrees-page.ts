@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core'
-import { FleetStore, Worktree, taskDetailLink } from '@sneat/dev-desk-fleet-data'
-import { ALWAYS, AgeText, CodeIndexCell, CopyIcon, IdentityCell, ListCell, ListColumn, ListPanelTemplate, ListView, MachineCell, OwnerStateCell, PrCell, RepositoryNames } from '@sneat/dev-desk-ui/list'
+import { FleetStore, Worktree, taskDetailLink } from '@sneat/cockpit-fleet-data'
+import { ALWAYS, AgeText, CodeIndexCell, CopyIcon, IdentityCell, ListCell, ListColumn, ListPanelTemplate, ListView, MachineCell, OwnerStateCell, PrCell, RepositoryNames } from '@sneat/cockpit-ui/list'
 import { WorktreePanelView } from './worktree-panel'
 
 /** Every WB task worktree on every machine (REQ:worktrees-list): the reference list page. */

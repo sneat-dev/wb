@@ -1,7 +1,7 @@
 import { signal } from '@angular/core'
 import { TestBed } from '@angular/core/testing'
-import { PullRequest } from '@sneat/dev-desk-fleet-data'
-import { pullRequest } from '@sneat/dev-desk-fleet-data/testing'
+import { PullRequest } from '@sneat/cockpit-fleet-data'
+import { pullRequest } from '@sneat/cockpit-fleet-data/testing'
 import { PrChip, checksOf } from './pr-chip'
 import { UiClock } from './ui-clock'
 

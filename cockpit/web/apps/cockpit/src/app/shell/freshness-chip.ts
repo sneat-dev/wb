@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core'
-import { ERROR_REPOSITORIES_UNREADABLE, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { ERROR_REPOSITORIES_UNREADABLE, FleetStore } from '@sneat/cockpit-fleet-data'
 import { Icon, IconName } from '../ui/icon'
 
 /** The refresh interval assumed for a document that does not carry one. */

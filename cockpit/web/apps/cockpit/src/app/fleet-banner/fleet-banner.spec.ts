@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
-import { fleetDocument, machine } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetStore } from '@sneat/cockpit-fleet-data'
+import { fleetDocument, machine } from '@sneat/cockpit-fleet-data/testing'
 import { FleetBanner } from './fleet-banner'
 
 async function render(setup: (store: FleetStore) => void): Promise<HTMLElement> {

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, signal, viewChild } from '@angular/core'
-import { MachineOption } from '@sneat/dev-desk-fleet-data'
+import { MachineOption } from '@sneat/cockpit-fleet-data'
 import { Glyph } from '../control/glyph'
 import { GLYPH_CHECK, GLYPH_HELP, GLYPH_X } from '../control/glyphs'
 import { GLYPH_SEARCH } from './list-glyphs'

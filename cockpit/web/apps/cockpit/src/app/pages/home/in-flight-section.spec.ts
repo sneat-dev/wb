@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { FETCH } from '@sneat/dev-desk-fleet-data'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
+import { FETCH } from '@sneat/cockpit-fleet-data'
+import { ClipboardWriter } from '@sneat/cockpit-ui/control'
 import { FIXED_CLOCK, fleet, modelOf } from './home-testing'
 import { InFlightSection, flightRows } from './in-flight-section'
 

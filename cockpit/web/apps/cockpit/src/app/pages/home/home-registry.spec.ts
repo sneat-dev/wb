@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FETCH } from '@sneat/dev-desk-fleet-data'
-import { registryAction } from '@sneat/dev-desk-fleet-data/testing'
+import { FETCH } from '@sneat/cockpit-fleet-data'
+import { registryAction } from '@sneat/cockpit-fleet-data/testing'
 import { HomeRegistry, LAND_ACTION, PUSH_ACTION } from './home-registry'
 
 const answers = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })

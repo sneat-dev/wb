@@ -18,6 +18,7 @@ type Dependencies struct {
 	Local      func(context.Context, cockpitrun.LocalRequest) (cockpitrun.LocalSession, error)
 	HostedURL  func() (string, error)
 	Export     func(context.Context, cockpitrun.ExportRequest) cockpitrun.ExportResult
+	Cloud      CloudOperations
 	Open       func(string) error
 	IsTerminal func(any) bool
 }
@@ -144,6 +145,13 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 	command.Flags().BoolVar(&printURL, "print-url", false, "print the login URL, which is a credential, though stdout is not a terminal (in JSON: as login_url)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&jsonOut, "json", false, "shortcut for --format=json")
-	command.AddCommand(newExportCmd(runtime, deps.Export))
+	command.AddCommand(
+		newExportCmd(runtime, deps.Export),
+		newConnect(runtime, deps),
+		newStatus(runtime, deps.Cloud),
+		newPush(runtime, deps.Cloud),
+		newDisconnect(runtime, deps.Cloud),
+		newTaskKey(deps),
+	)
 	return command
 }

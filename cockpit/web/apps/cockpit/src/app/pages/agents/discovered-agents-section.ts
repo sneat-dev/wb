@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core'
-import { DiscoveredAgentsResult, FETCH, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { DiscoveredAgentsResult, FETCH, FleetStore } from '@sneat/cockpit-fleet-data'
 
 /**
  * Owner-only, opt-in list of independently launched local agent sessions
@@ -45,7 +45,7 @@ export class DiscoveredAgentsSection {
     this.loading.set(true)
     this.failed.set(false)
     try {
-      const { readDiscoveredAgents } = await import('@sneat/dev-desk-fleet-data/lazy-client')
+      const { readDiscoveredAgents } = await import('@sneat/cockpit-fleet-data/lazy-client')
       const next = await readDiscoveredAgents(this.fetcher)
       if (version === this.requestVersion) this.result.set(next)
     } catch {

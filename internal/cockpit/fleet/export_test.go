@@ -186,8 +186,8 @@ func TestExportCarriesTheAgentActivityAndRunLinkFields(t *testing.T) {
 	}
 }
 
-// SentinelExport is the sentinel export for the external desk-reduction test
-// (desk_reduction_test.go), which must import internal/deskpublish and so
+// SentinelExport is the sentinel export for the external cockpit-reduction test
+// (cloud_reduction_test.go), which must import internal/cockpitpublish and so
 // cannot live in this package; Sentinel is the marker it must never find.
 func SentinelExport(t *testing.T) Envelope {
 	t.Helper()

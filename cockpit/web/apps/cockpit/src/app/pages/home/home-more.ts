@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, input } from '@angular/core'
-import { FleetModel } from '@sneat/dev-desk-fleet-data'
-import { buildCleanup, buildHealth } from '@sneat/dev-desk-fleet-data/home-details'
+import { FleetModel } from '@sneat/cockpit-fleet-data'
+import { buildCleanup, buildHealth } from '@sneat/cockpit-fleet-data/home-details'
 import { CleanupSection } from './cleanup-section'
 import { HealthSection } from './health-section'
 import { healthRows } from './health-rows'

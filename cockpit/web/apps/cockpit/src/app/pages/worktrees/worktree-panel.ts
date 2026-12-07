@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { FleetStore, PanelCommand, RegistryAction, TaskView, Worktree, agentDetailLink, agentTitle, isOpenPullRequest, lifecycleText, ownerStateText, repositoryDetailLink, routeLabel, taskDetailLink, webAddress } from '@sneat/dev-desk-fleet-data'
-import { branchCleanup, branchList } from '@sneat/dev-desk-fleet-data/commands'
-import { PullRequestPanel, WorktreePanel, buildPullRequestPanel, buildWorktreePanel } from '@sneat/dev-desk-fleet-data/panel'
-import { ActionSlot } from '@sneat/dev-desk-ui/control'
-import { CodeIndexPanel } from '@sneat/dev-desk-ui/code-index-panel'
-import { PanelContent, PanelFact, PanelRelated } from '@sneat/dev-desk-ui/panel'
+import { FleetStore, PanelCommand, RegistryAction, TaskView, Worktree, agentDetailLink, agentTitle, isOpenPullRequest, lifecycleText, ownerStateText, repositoryDetailLink, routeLabel, taskDetailLink, webAddress } from '@sneat/cockpit-fleet-data'
+import { branchCleanup, branchList } from '@sneat/cockpit-fleet-data/commands'
+import { PullRequestPanel, WorktreePanel, buildPullRequestPanel, buildWorktreePanel } from '@sneat/cockpit-fleet-data/panel'
+import { ActionSlot } from '@sneat/cockpit-ui/control'
+import { CodeIndexPanel } from '@sneat/cockpit-ui/code-index-panel'
+import { PanelContent, PanelFact, PanelRelated } from '@sneat/cockpit-ui/panel'
 
 /**
  * One worktree's content: the side panel of the Worktrees list and the page of

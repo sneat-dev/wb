@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { FETCH, SpecsContext } from '@sneat/dev-desk-fleet-data'
+import { FETCH, SpecsContext } from '@sneat/cockpit-fleet-data'
 import { settle } from '../pages/test-harness'
 import { SpecsContextSection } from './specs-context-section'
 
@@ -35,7 +35,7 @@ const started = (pending: Pending[], count: number) => vi.waitFor(() => expect(p
 const text = (root: HTMLElement) => (root.textContent ?? '').replace(/\s+/g, ' ').trim()
 
 describe('SpecsContextSection', () => {
-  beforeAll(async () => void (await import('@sneat/dev-desk-fleet-data/lazy-client')))
+  beforeAll(async () => void (await import('@sneat/cockpit-fleet-data/lazy-client')))
 
   it('renders nothing and never queries the daemon without an owner session', async () => {
     const { fetcher, calls } = controlledFetch()

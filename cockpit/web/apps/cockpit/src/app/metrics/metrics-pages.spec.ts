@@ -1,17 +1,17 @@
-import { LIST_SHORTCUTS } from '@sneat/dev-desk-ui/list-host'
+import { LIST_SHORTCUTS } from '@sneat/cockpit-ui/list-host'
 import { Shortcuts } from '../shortcuts/shortcuts'
 import { TestBed } from '@angular/core/testing'
 import { provideRouter, withComponentInputBinding } from '@angular/router'
 import { RouterTestingHarness } from '@angular/router/testing'
-import { FETCH, FleetStore, MACHINE_METRICS_PATH } from '@sneat/dev-desk-fleet-data'
-import { fleetDocument } from '@sneat/dev-desk-fleet-data/testing'
+import { FETCH, FleetStore, MACHINE_METRICS_PATH } from '@sneat/cockpit-fleet-data'
+import { fleetDocument } from '@sneat/cockpit-fleet-data/testing'
 import { appRoutes } from '../app.routes'
 import { METRICS_INTERVAL_MS } from './metrics-poller'
 
 // cockpit-views#ac:metrics-poll-only-while-visible: Home, then Repositories, then Machines, 30 seconds each.
 describe('machine metrics polling on the pages', () => {
   // The poller loads the lazy client on its first read: load it now, so the fake clock below is not waiting on a module.
-  beforeAll(async () => void (await import('@sneat/dev-desk-fleet-data/lazy-client')))
+  beforeAll(async () => void (await import('@sneat/cockpit-fleet-data/lazy-client')))
 
   const requests: string[] = []
 

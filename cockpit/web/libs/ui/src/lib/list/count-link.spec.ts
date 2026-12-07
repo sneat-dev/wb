@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { LinkResult, machineWorktreesLink, taskWorktreesLink } from '@sneat/dev-desk-fleet-data/list'
+import { LinkResult, machineWorktreesLink, taskWorktreesLink } from '@sneat/cockpit-fleet-data/list'
 import { CountLink } from './count-link'
 
 async function render(inputs: { value?: number; link?: LinkResult; why?: string }) {

@@ -158,7 +158,7 @@ func ownEntries(document Document, now time.Time) (Document, ExportDrops) {
 	// has it, not exported (the strict decoder refuses it).
 	for index := range own.Machines {
 		own.Machines[index].PublishError = ""
-		own.Machines[index].DeskError = ""
+		own.Machines[index].CockpitError = ""
 	}
 	machineID := ""
 	if len(own.Machines) > 0 {
@@ -272,8 +272,8 @@ const (
 	ScopeOwn     = "own"
 	ScopeMachine = "machine"
 	// ScopeThroughput answers only this machine's throughput block, which the
-	// two scopes above leave out, for wb desk push
-	// (desk-connect#req:push-publishes-now). A daemon that does not know it
+	// two scopes above leave out, for wb cockpit push
+	// (cockpit-connect#req:push-publishes-now). A daemon that does not know it
 	// answers the whole document.
 	ScopeThroughput = "throughput"
 )

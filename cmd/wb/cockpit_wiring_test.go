@@ -94,3 +94,41 @@ func TestCockpitApplyActionRequiresExecutableAndSignedInput(t *testing.T) {
 		t.Fatalf("invalid action outcome = %q, %v", out.String(), err)
 	}
 }
+
+func TestCockpitNamesTheMachineAsTheFleetDocumentDoes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	configured := filepath.Join(dir, "wb.yaml")
+	if err := os.WriteFile(configured, []byte("remote:\n  provider: git\n  repo: acme/wb-state\n  machine: studio-mac\ncockpit:\n  cloud:\n    machine: custom-cloud\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := func() (string, error) { return "host-1", nil }
+	if got := cockpitMachineName(configured, host); got != "studio-mac" {
+		t.Fatalf("remote.machine wins, got %q", got)
+	}
+	cloudOnly := filepath.Join(dir, "cloud.yaml")
+	if err := os.WriteFile(cloudOnly, []byte("cockpit:\n  cloud:\n    machine: custom-cloud\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := cockpitMachineName(cloudOnly, host); got != "custom-cloud" {
+		t.Fatalf("cockpit.cloud.machine wins when no remote exists, got %q", got)
+	}
+	missing := filepath.Join(dir, "none.yaml")
+	if got := cockpitMachineName(missing, host); got != "host-1" {
+		t.Fatalf("then the hostname, got %q", got)
+	}
+	if got := cockpitMachineName(missing, func() (string, error) { return "", errors.New("no name") }); got != "local" {
+		t.Fatalf("then local, got %q", got)
+	}
+	if deps := defaultCockpitCloudDependencies(); deps.MachineName(missing) == "" || deps.WBVersion == "" {
+		t.Fatalf("default dependencies = %+v", deps)
+	} else if id, err := deps.MachineID(t.TempDir()); err != nil || len(id) != 32 {
+		t.Fatalf("machine id = %q, %v", id, err)
+	}
+	command := newCockpitCmd(&invocation{})
+	for _, sub := range []string{"connect", "status", "push", "disconnect", "task-key", "export"} {
+		if found, _, err := command.Find([]string{sub}); err != nil || found == nil || found.Name() != sub {
+			t.Fatalf("wb cockpit missing subcommand %q: %v", sub, err)
+		}
+	}
+}
