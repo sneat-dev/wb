@@ -324,7 +324,7 @@ recover common task names by guessing.
 
 Cockpit Cloud is configured in its own `cockpit.cloud:` section of `wb.yaml`:
 
-- `url` (default `https://cockpit.sneat.dev`)
+- `url` (default `https://api.sneat.cloud`)
 - `machine`
 - `machine_id`
 - `space_id`

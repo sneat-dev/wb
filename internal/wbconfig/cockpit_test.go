@@ -120,7 +120,7 @@ func TestCockpitURLsAreStoredTrimmed(t *testing.T) {
 
 func TestCockpitSectionAcceptsNestedCloudSection(t *testing.T) {
 	t.Parallel()
-	got, err := parseCockpit([]byte("cockpit:\n  hosted_url: https://hosted.example.test/c/\n  cloud:\n    url: https://cockpit.sneat.dev\n    detail: repositories\n"))
+	got, err := parseCockpit([]byte("cockpit:\n  hosted_url: https://hosted.example.test/c/\n  cloud:\n    url: https://api.sneat.cloud\n    detail: repositories\n"))
 	if err != nil || got.HostedURL != "https://hosted.example.test/c/" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
