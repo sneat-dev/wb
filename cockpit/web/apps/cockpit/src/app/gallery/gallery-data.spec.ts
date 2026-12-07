@@ -1,5 +1,5 @@
-import { isTerminal } from '@sneat/dev-desk-fleet-data'
-import { badgeSpec } from '@sneat/dev-desk-ui/control'
+import { isTerminal } from '@sneat/cockpit-fleet-data'
+import { badgeSpec } from '@sneat/cockpit-ui/control'
 import {
   BADGE_ROWS,
   GALLERY_AGE_BUCKETS,

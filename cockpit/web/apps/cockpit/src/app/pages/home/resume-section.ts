@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
-import { FleetModel, TaskView } from '@sneat/dev-desk-fleet-data'
-import { GLYPH_CHECK_CIRCLE, Glyph, RelativeTime, StateBadge } from '@sneat/dev-desk-ui/control'
+import { FleetModel, TaskView } from '@sneat/cockpit-fleet-data'
+import { GLYPH_CHECK_CIRCLE, Glyph, RelativeTime, StateBadge } from '@sneat/cockpit-ui/control'
 import { counted, isoOf } from './home-format'
 import { HomeTaskNavigation } from './task-navigation'
 

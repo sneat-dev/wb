@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FleetStore } from '@sneat/cockpit-fleet-data'
 import { Overlays } from './overlays'
 import { ShellState } from './shell-state'
 

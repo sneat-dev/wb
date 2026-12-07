@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { CopyCommand } from '@sneat/dev-desk-fleet-data'
+import { CopyCommand } from '@sneat/cockpit-fleet-data'
 import { ClipboardWriter } from './clipboard'
 import { COPIED_FEEDBACK_MS } from './copy-button'
 import { LazyCopy } from './lazy-copy'

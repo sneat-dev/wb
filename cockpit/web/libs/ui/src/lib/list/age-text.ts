@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { formatAge } from '@sneat/dev-desk-fleet-data'
+import { formatAge } from '@sneat/cockpit-fleet-data'
 import { UiClock } from '../control/ui-clock'
 
 const DAY_MS = 24 * 60 * 60 * 1000

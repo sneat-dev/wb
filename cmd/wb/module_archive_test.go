@@ -31,9 +31,10 @@ func TestModuleArchiveIncludesCmdWBEmbedInputs(t *testing.T) {
 	requiredFiles := append(publishedEmbedFiles(cmdWBEmbedFiles(t, root)),
 		"internal/secretscan/gitleaks/LICENSE",
 		"internal/secretscan/gitleaks/PROVENANCE.md",
-		// The placeholder is what makes hub/web's go:embed compile from a
-		// clean clone, so it is required even though the rest of dist is not.
+		// The placeholders are what make hub/web and cockpit/web's go:embed compile from a
+		// clean clone, so they are required even though the rest of dist is not.
 		benchDashboardPlaceholder,
+		cockpitDashboardPlaceholder,
 	)
 	sort.Strings(requiredFiles)
 
@@ -98,21 +99,23 @@ func TestModuleArchiveUsesCommittedPublicationSnapshot(t *testing.T) {
 }
 
 const (
-	benchDashboardDist        = "hub/web/dist/"
-	benchDashboardPlaceholder = benchDashboardDist + ".gitkeep"
+	benchDashboardDist          = "hub/web/dist/"
+	benchDashboardPlaceholder   = benchDashboardDist + ".gitkeep"
+	cockpitDashboardDist        = "cockpit/web/dist/"
+	cockpitDashboardPlaceholder = cockpitDashboardDist + ".gitkeep"
 )
 
-// publishedEmbedFiles drops the built bench dashboard from the required set.
-// hub/web/dist is Astro build output: it is git-ignored except for the
-// placeholder, so a `go install github.com/sneat-dev/wb/cmd/wb@<revision>`
-// deliberately gets a binary whose /workbench/ route serves the "not built" page
-// rather than a stale dashboard committed months earlier. Releases build it
+// publishedEmbedFiles drops the built bench and cockpit dashboards from the required set.
+// hub/web/dist and cockpit/web/dist are build outputs: they are git-ignored except for the
+// placeholders, so a `go install github.com/sneat-dev/wb/cmd/wb@<revision>`
+// deliberately gets a binary whose routes serve the "not built" page
+// rather than stale dashboards committed months earlier. Releases build them
 // with Node before goreleaser runs. Everything else a cmd/wb dependency
 // embeds is still committed source and is still required here.
 func publishedEmbedFiles(files []string) []string {
 	published := make([]string, 0, len(files))
 	for _, file := range files {
-		if strings.HasPrefix(file, benchDashboardDist) {
+		if strings.HasPrefix(file, benchDashboardDist) || strings.HasPrefix(file, cockpitDashboardDist) {
 			continue
 		}
 		published = append(published, file)

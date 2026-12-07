@@ -1,5 +1,5 @@
-// The entry point `@sneat/dev-desk-ui/list`: the shared list and what its cells use. The barrel
-// `@sneat/dev-desk-ui` does not export it.
+// The entry point `@sneat/cockpit-ui/list`: the shared list and what its cells use. The barrel
+// `@sneat/cockpit-ui` does not export it.
 export * from './list-state'
 export * from './list-cell'
 export * from './page-defaults'

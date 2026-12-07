@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core'
-import { FETCH, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FETCH, FleetStore } from '@sneat/cockpit-fleet-data'
 
 export interface ReviewJob {
   id: string

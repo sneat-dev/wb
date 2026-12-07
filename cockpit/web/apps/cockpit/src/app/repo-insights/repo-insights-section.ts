@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core'
-import { CodeGrapherSymbolRef, FETCH, RepoInsights } from '@sneat/dev-desk-fleet-data'
+import { CodeGrapherSymbolRef, FETCH, RepoInsights } from '@sneat/cockpit-fleet-data'
 
 type RepoInsightsState =
   | { kind: 'idle' }
@@ -47,7 +47,7 @@ export class RepoInsightsSection {
         onCleanup(() => (stale = true))
         this.symbolQuery.set('')
         this.state.set({ kind: 'loading' })
-        import('@sneat/dev-desk-fleet-data/lazy-client')
+        import('@sneat/cockpit-fleet-data/lazy-client')
           .then(({ readRepoInsights }) => readRepoInsights(this.fetcher, repository))
           .then(
             (insights) => !stale && this.state.set({ kind: 'ready', insights }),

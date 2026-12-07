@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { TASK_STATES } from '@sneat/dev-desk-fleet-data'
+import { TASK_STATES } from '@sneat/cockpit-fleet-data'
 import {
   BadgeKind,
   KIND_NAME,
@@ -131,7 +131,7 @@ describe('the state vocabulary', () => {
     expect(modules.sort()).toEqual(['agent-activity.ts', 'agent-state.ts', 'checks.ts', 'code-index.ts', 'kinds.ts', 'load.ts', 'mergeable.ts', 'operation.ts', 'owner.ts', 'pr-state.ts', 'route.ts', 'shared.ts', 'task.ts'])
     for (const name of modules) {
       const imports = [...readFileSync(join(directory, name), 'utf8').matchAll(/from '([^']+)'/g)].map((match) => match[1])
-      for (const source of imports) expect(['../glyphs', '../glyphs-state', './shared', '@sneat/dev-desk-fleet-data'], `${name} imports ${source}`).toContain(source)
+      for (const source of imports) expect(['../glyphs', '../glyphs-state', './shared', '@sneat/cockpit-fleet-data'], `${name} imports ${source}`).toContain(source)
     }
   })
 })

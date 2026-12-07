@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core'
-import { CopyCommand, PLACEHOLDERS, PanelCommand } from '@sneat/dev-desk-fleet-data'
+import { CopyCommand, PLACEHOLDERS, PanelCommand } from '@sneat/cockpit-fleet-data'
 import { CopyButton } from './copy-button'
 import { copyNameOf, copyWord } from './copy-label'
 import { Glyph } from './glyph'

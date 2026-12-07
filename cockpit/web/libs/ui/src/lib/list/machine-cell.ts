@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core'
-import { FleetStore, formatAge } from '@sneat/dev-desk-fleet-data'
+import { FleetStore, formatAge } from '@sneat/cockpit-fleet-data'
 import { UiClock } from '../control/ui-clock'
 
 /** The age of a snapshot in the least room: `5 m`, `3 h`, `2 d`; empty when the time is unreadable. */

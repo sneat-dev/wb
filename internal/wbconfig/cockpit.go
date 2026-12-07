@@ -16,7 +16,7 @@ import (
 
 // DefaultCockpitHostedURL is the one place the hosted Cockpit address is
 // spelled; every consumer reads it through CockpitConfig.
-const DefaultCockpitHostedURL = "https://sneat.dev/wb/cockpit/"
+const DefaultCockpitHostedURL = "https://cockpit.sneat.dev/"
 
 // DefaultCockpitCodeBrowserURL is the code browser Cockpit links to unless
 // cockpit.code_browser_url says otherwise.
@@ -90,6 +90,7 @@ type cockpitSection struct {
 	CodeIndexIndexer  *string `yaml:"code_index_indexer"`
 	RemoteHTTP        *bool   `yaml:"remote_http"`
 	RemoteSSH         *bool   `yaml:"remote_ssh"`
+	Cloud             any     `yaml:"cloud"`
 }
 
 // DefaultCockpitConfig is the section's value when wb.yaml sets nothing.

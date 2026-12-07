@@ -1,6 +1,6 @@
-import { FleetModels, MachineView, MergedRepository } from '@sneat/dev-desk-fleet-data'
-import { buildRepositories } from '@sneat/dev-desk-fleet-data/list'
-import { fleetDocument, machine, repository } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetModels, MachineView, MergedRepository } from '@sneat/cockpit-fleet-data'
+import { buildRepositories } from '@sneat/cockpit-fleet-data/list'
+import { fleetDocument, machine, repository } from '@sneat/cockpit-fleet-data/testing'
 import { MAX_CHIPS, machineChips } from './repository-machines'
 
 const NOW = Date.parse('2026-10-01T10:05:00Z')

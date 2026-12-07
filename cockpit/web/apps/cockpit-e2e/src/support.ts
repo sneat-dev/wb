@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import type { FleetDocument } from '@sneat/dev-desk-fleet-data'
+import type { FleetDocument } from '@sneat/cockpit-fleet-data'
 // The fixtures of Home's states are the fleets the application is photographed against; the stubbed suite serves them too.
 // eslint-disable-next-line @nx/enforce-module-boundaries
 import { SNAPSHOT, homeStates } from '../../cockpit/src/app/pages/home/home-fixtures'

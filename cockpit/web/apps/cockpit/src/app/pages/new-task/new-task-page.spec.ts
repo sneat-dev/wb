@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { Router, provideRouter } from '@angular/router'
-import { Session } from '@sneat/dev-desk-fleet-data'
+import { Session } from '@sneat/cockpit-fleet-data'
 import { MetricsPoller } from '../../metrics/metrics-poller'
 import { metricsFetch, sample } from '../machines/machines-fixture'
 import { SESSION, openPage } from '../test-harness'

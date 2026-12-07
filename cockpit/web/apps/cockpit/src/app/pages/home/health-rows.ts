@@ -1,5 +1,5 @@
-import { FleetHealth } from '@sneat/dev-desk-fleet-data'
-import type { AppLink } from '@sneat/dev-desk-fleet-data'
+import { FleetHealth } from '@sneat/cockpit-fleet-data'
+import type { AppLink } from '@sneat/cockpit-fleet-data'
 
 /** One problem of "Fleet health" with the command that fixes it. */
 export interface HealthRow {
@@ -31,7 +31,7 @@ export function healthRows(health: FleetHealth, dropped: number): HealthRow[] {
     ...health.remoteErrors.map(machine('remote')),
     ...health.exportDropped.map(machine('export')),
     ...health.publishErrors.map(machine('publish')),
-    ...health.deskErrors.map(machine('desk')),
+    ...health.cockpitErrors.map(machine('cockpit')),
   ]
   for (const error of health.scanErrors) {
     rows.push({

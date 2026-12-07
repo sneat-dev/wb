@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FleetStore } from '@sneat/cockpit-fleet-data'
 import { LazyMount } from './lazy-mount'
 import { NeedsYouSection } from './needs-you-section'
 import { ThroughputSection } from './throughput-section'

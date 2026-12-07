@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { CopyButton, copyName, copyWord } from '@sneat/dev-desk-ui/control'
+import { CopyButton, copyName, copyWord } from '@sneat/cockpit-ui/control'
 import { HealthRow } from './health-rows'
 
 /**

@@ -1,4 +1,4 @@
-import type { MetricsSample } from '@sneat/dev-desk-fleet-data'
+import type { MetricsSample } from '@sneat/cockpit-fleet-data'
 import { TABLE_FULL_LIMIT, TABLE_STEP, StackedBarsSpec, TimeSeriesSpec, chartSummary, cleanSpec, hasData, chartTable, clockTime, formatValue, machineMetricSpecs, withGaps } from './chart-spec'
 
 const NOW = Date.parse('2026-10-01T12:00:00Z')

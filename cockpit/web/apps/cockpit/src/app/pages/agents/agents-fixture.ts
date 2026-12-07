@@ -1,5 +1,5 @@
-import { FleetDocument } from '@sneat/dev-desk-fleet-data'
-import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/dev-desk-fleet-data/testing'
+import { FleetDocument } from '@sneat/cockpit-fleet-data'
+import { agent, fleetDocument, machine, pullRequest, repository, run, worktree } from '@sneat/cockpit-fleet-data/testing'
 import { NOW } from '../test-harness'
 
 const HOUR = 60 * 60 * 1000

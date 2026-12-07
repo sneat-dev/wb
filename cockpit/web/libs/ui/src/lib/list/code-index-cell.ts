@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
-import { CodeIndex } from '@sneat/dev-desk-fleet-data'
-import { codeIndexText } from '@sneat/dev-desk-fleet-data/list'
+import { CodeIndex } from '@sneat/cockpit-fleet-data'
+import { codeIndexText } from '@sneat/cockpit-fleet-data/list'
 import { RelativeTime } from '../control/relative-time'
 import { StateBadge } from '../control/state-badge'
 

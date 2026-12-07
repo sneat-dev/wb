@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
-import { FleetStore } from '@sneat/dev-desk-fleet-data'
-import { ClipboardWriter } from '@sneat/dev-desk-ui/control'
+import { FleetStore } from '@sneat/cockpit-fleet-data'
+import { ClipboardWriter } from '@sneat/cockpit-ui/control'
 import { OwnerPopover } from './owner-popover'
 import { ShellState } from './shell-state'
 

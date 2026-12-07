@@ -79,7 +79,7 @@ would make the cookie alone an owner.
 
 `--hosted` resolves the hosted Cockpit URL instead and starts no daemon. The
 hosted URL is the single configuration value `cockpit.hosted_url`, whose
-default is `https://sneat.dev/wb/cockpit/`; no other code path may spell that
+default is `https://cockpit.sneat.dev/`; no other code path may spell that
 address.
 
 `--format json` and its `--json` shortcut MUST print
@@ -211,10 +211,10 @@ is this closed set of fields:
   the code of its last failed or degraded periodic publish (`publish_error`:
   `collect_failed`, `store_unavailable`, `publish_failed` or
   `optional_fields_dropped`), never an error text, and, on the same entry only,
-  the code of its last failed Desk publish or heartbeat (`desk_error`:
+  the code of its last failed Cockpit Cloud publish or heartbeat (`cockpit_error`:
   `unreachable`, `timeout`, `revoked`, `rejected_payload`, `schema_unsupported`,
   `too_large` or `rate_limited`;
-  [desk-connect](../desk-connect/README.md)#req:revocation-is-respected), never
+  [cockpit-connect](../cockpit-connect/README.md)#req:revocation-is-respected), never
   an error text either;
 - a machine's resource samples, served only by the `machine-metrics` route and
   never in the fleet document, which are numbers and times only: CPU percent,

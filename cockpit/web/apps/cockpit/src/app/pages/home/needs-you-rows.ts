@@ -1,4 +1,4 @@
-import { Agent, AppLink, CommandTarget, FleetModel, NeedsYouItem, TaskStateId, TaskView, Worktree, formatAge } from '@sneat/dev-desk-fleet-data'
+import { Agent, AppLink, CommandTarget, FleetModel, NeedsYouItem, TaskStateId, TaskView, Worktree, formatAge } from '@sneat/cockpit-fleet-data'
 import { isoOf } from './home-format'
 import { MachineWords, machineWords } from './machine-words'
 

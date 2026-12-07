@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing'
 import { provideRouter } from '@angular/router'
-import { fleetDocument } from '@sneat/dev-desk-fleet-data/testing'
+import { fleetDocument } from '@sneat/cockpit-fleet-data/testing'
 import { MachineDetailPage } from './machine-detail-page'
 import { openMachines, machinesDocument } from './machines-fixture'
 

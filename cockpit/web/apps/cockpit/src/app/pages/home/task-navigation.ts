@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core'
 import { RouterLink } from '@angular/router'
-import { AppLink, FleetModel, linkTarget, taskDetailLink } from '@sneat/dev-desk-fleet-data'
+import { AppLink, FleetModel, linkTarget, taskDetailLink } from '@sneat/cockpit-fleet-data'
 
 @Component({
   selector: 'app-home-task-navigation',

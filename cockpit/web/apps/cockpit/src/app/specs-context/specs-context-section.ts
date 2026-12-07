@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core'
-import { FETCH, SpecsContext } from '@sneat/dev-desk-fleet-data'
+import { FETCH, SpecsContext } from '@sneat/cockpit-fleet-data'
 
 type SpecsContextState =
   | { kind: 'idle' }
@@ -38,7 +38,7 @@ export class SpecsContextSection {
       let stale = false
       onCleanup(() => (stale = true))
       this.state.set({ kind: 'loading' })
-      import('@sneat/dev-desk-fleet-data/lazy-client')
+      import('@sneat/cockpit-fleet-data/lazy-client')
         .then(({ readSpecsContext }) => readSpecsContext(this.fetcher, repository))
         .then(
           (context) => !stale && this.state.set({ kind: 'ready', context }),

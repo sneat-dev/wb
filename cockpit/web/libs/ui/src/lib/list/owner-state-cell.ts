@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core'
-import { Worktree } from '@sneat/dev-desk-fleet-data'
+import { Worktree } from '@sneat/cockpit-fleet-data'
 import { StateBadge } from '../control/state-badge'
 import { SyncBadges } from '../control/sync-badges'
 

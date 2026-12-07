@@ -21,7 +21,7 @@ import {
   worktreeCreate,
   worktreeList,
 } from './commands'
-import type { FleetModel } from '@sneat/dev-desk-fleet-data'
+import type { FleetModel } from '@sneat/cockpit-fleet-data'
 import { agentTitle } from './fleet-view'
 import { Agent, Machine, PullRequest, Worktree, isRunning } from './fleet.types'
 import { buildRepositories } from './model-repositories'

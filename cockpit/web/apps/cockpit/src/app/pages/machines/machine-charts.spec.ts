@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { CHART_ENGINE } from '@sneat/dev-desk-ui/chart'
+import { CHART_ENGINE } from '@sneat/cockpit-ui/chart'
 import { NOW } from '../test-harness'
 import { MachineCharts } from './machine-charts'
 import { sample } from './machines-fixture'

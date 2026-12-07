@@ -1,6 +1,6 @@
 // Helpers of the list and detail pages that the shell and the first paint of Home do
 // not use: the machine and repository filters, labels, the code browser link, the
-// code-index text and the README failure sentence. Behind `@sneat/dev-desk-fleet-data/list`.
+// code-index text and the README failure sentence. Behind `@sneat/cockpit-fleet-data/list`.
 
 import { Agent, CodeIndex, Entry, Machine, Repository, Worktree } from './fleet.types'
 import { Filters, OWNER_SESSION_COMMAND, onMachine, repositoryLabel } from './fleet-view'

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, signal } from '@angular/core'
-import { FETCH, FleetStore } from '@sneat/dev-desk-fleet-data'
+import { FETCH, FleetStore } from '@sneat/cockpit-fleet-data'
 import { ReviewProgress } from './review-progress'
 
 interface Target {

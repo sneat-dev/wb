@@ -1,4 +1,4 @@
-import { MachineLoad, MachineView, machineLoad } from '@sneat/dev-desk-fleet-data'
+import { MachineLoad, MachineView, machineLoad } from '@sneat/cockpit-fleet-data'
 import { MetricsEntry } from '../../metrics/metrics-poller'
 import { NOW } from '../test-harness'
 import { ago, sample } from './machines-fixture'
