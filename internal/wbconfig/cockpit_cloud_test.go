@@ -146,6 +146,9 @@ func TestClearCockpitCloudRemovesAnEmptiedSectionAndToleratesAbsence(t *testing.
 	if err := ClearCockpitCloud(writeConfig(t, "remote:\n  provider: git\n")); err != nil {
 		t.Fatalf("a missing section is already clear: %v", err)
 	}
+	if err := ClearCockpitCloud(writeConfig(t, "cockpit:\n  hosted_url: https://cockpit.sneat.dev/\n")); err != nil {
+		t.Fatalf("a missing cloud subsection is already clear: %v", err)
+	}
 	path := writeConfig(t, "cockpit:\n  cloud:\n    url: https://cockpit.sneat.dev\n    machine_id: "+cloudMachine+"\n")
 	if err := ClearCockpitCloud(path); err != nil {
 		t.Fatal(err)
