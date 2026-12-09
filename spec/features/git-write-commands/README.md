@@ -7,6 +7,7 @@ status: Implementing
 
 > [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/git-write-commands?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/git-write-commands?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/git-write-commands?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/git-write-commands?op=request-change) |
 **Status:** Implementing
+**Source Ideas:** —
 **Depends On:** [Worktree Lifecycle](../worktree-lifecycle/README.md), [Mechanical Worktree Merge](../mechanical-worktree-merge/README.md), [Quiet Verbs and Masked Exit Status Guard](../quiet-verbs-and-masked-status-guard/README.md)
 
 ## Summary
