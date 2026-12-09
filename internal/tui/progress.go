@@ -18,6 +18,14 @@ var (
 	dimStyle    = lipgloss.NewStyle().Faint(true)
 )
 
+// DiscoveryStage updates the status line shown while `wb sync` discovers
+// repositories before the sync worker pool begins.
+type DiscoveryStage struct{ Stage string }
+
+// SyncPlan transitions a discovering ProgressModel into the per-org sync
+// progress display once repository discovery finishes.
+type SyncPlan struct{ OrgTotal map[string]int }
+
 // RepoStarted signals a worker began processing org/name.
 type RepoStarted struct{ Org, Name string }
 
@@ -30,7 +38,9 @@ type SyncDone struct{}
 type inFlight struct{ org, name string }
 
 // ProgressModel renders an overall bar, one bar per org, and a bounded live
-// tail of in-flight repos while a sync runs.
+// tail of in-flight repos while a sync runs. When started via
+// NewDiscoveringModel it renders an immediate discovery status view until
+// SyncPlan arrives.
 type ProgressModel struct {
 	overall     progress.Model
 	orgBars     map[string]progress.Model
@@ -42,12 +52,12 @@ type ProgressModel struct {
 	inFlight    []inFlight
 	maxInFlight int
 	Results     []fleetsync.Result
+	discovering bool
+	stage       string
 	quitting    bool
 }
 
-// NewProgressModel builds a ProgressModel for the given per-org repo counts
-// (orgTotal) and the worker count (maxInFlight, the live-tail row limit).
-func NewProgressModel(orgTotal map[string]int, maxInFlight int) ProgressModel {
+func initOrgBars(orgTotal map[string]int) ([]string, map[string]progress.Model, int) {
 	orgs := make([]string, 0, len(orgTotal))
 	total := 0
 	for org, n := range orgTotal {
@@ -59,6 +69,27 @@ func NewProgressModel(orgTotal map[string]int, maxInFlight int) ProgressModel {
 	for _, org := range orgs {
 		bars[org] = progress.New(progress.WithDefaultBlend())
 	}
+	return orgs, bars, total
+}
+
+// NewDiscoveringModel builds a ProgressModel that opens the alternate screen
+// immediately with a live discovery status until SyncPlan arrives.
+func NewDiscoveringModel(stage string, maxInFlight int) ProgressModel {
+	return ProgressModel{
+		overall:     progress.New(progress.WithDefaultBlend()),
+		orgBars:     map[string]progress.Model{},
+		orgTotal:    map[string]int{},
+		orgDone:     map[string]int{},
+		maxInFlight: maxInFlight,
+		discovering: true,
+		stage:       stage,
+	}
+}
+
+// NewProgressModel builds a ProgressModel for the given per-org repo counts
+// (orgTotal) and the worker count (maxInFlight, the live-tail row limit).
+func NewProgressModel(orgTotal map[string]int, maxInFlight int) ProgressModel {
+	orgs, bars, total := initOrgBars(orgTotal)
 	return ProgressModel{
 		overall:     progress.New(progress.WithDefaultBlend()),
 		orgBars:     bars,
@@ -74,6 +105,18 @@ func (m ProgressModel) Init() tea.Cmd { return nil }
 
 func (m ProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case DiscoveryStage:
+		m.stage = msg.Stage
+		return m, nil
+	case SyncPlan:
+		orgs, bars, total := initOrgBars(msg.OrgTotal)
+		m.discovering = false
+		m.orgOrder = orgs
+		m.orgBars = bars
+		m.orgTotal = msg.OrgTotal
+		m.orgDone = map[string]int{}
+		m.total = total
+		return m, nil
 	case RepoStarted:
 		m.inFlight = append(m.inFlight, inFlight{msg.Org, msg.Name})
 		return m, nil
@@ -107,6 +150,17 @@ func (m ProgressModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m ProgressModel) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
+	}
+	if m.discovering {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s\n\n", headerStyle.Render("wb sync"))
+		b.WriteString("Discovering repositories…\n")
+		if m.stage != "" {
+			fmt.Fprintf(&b, "%s\n", dimStyle.Render("  … "+m.stage))
+		}
+		view := tea.NewView(b.String())
+		view.AltScreen = true
+		return view
 	}
 	var b strings.Builder
 	pct := 0.0

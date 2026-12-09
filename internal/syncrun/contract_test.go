@@ -53,11 +53,14 @@ func TestSyncServicePreservesDiscoveryClockStreamsCompletionAndHookOrder(t *test
 				order = append(order, "hooks")
 				return lifecyclehooks.Report{Warnings: []string{"hook warning"}}, errors.New("hook failed")
 			}, Now: func() time.Time { return now }}
-			presentation := Presentation{Interactive: func(c context.Context, r []discover.Repo, totals map[string]int, o Options, w io.Writer) []fleetsync.Result {
-				if c != ctx || w != &errOut || totals["acme"] != 1 || totals["beta"] != 1 || !o.Interactive {
-					t.Fatal("UI inputs")
+			presentation := Presentation{Interactive: func(c context.Context, prepare PrepareSync, o Options, w io.Writer) (PreparedSync, []fleetsync.Result) {
+				order = append(order, "interactive")
+				var stages []string
+				prepared := prepare(c, func(stage string) { stages = append(stages, stage) })
+				if c != ctx || w != &errOut || prepared.OrgTotal["acme"] != 1 || prepared.OrgTotal["beta"] != 1 || !o.Interactive || len(stages) != 3 {
+					t.Fatalf("UI inputs: prepared=%+v stages=%v", prepared, stages)
 				}
-				return []fleetsync.Result{{Repo: repos[0], Status: fleetsync.Cloned, HeadSHA: "new"}}
+				return prepared, []fleetsync.Result{{Repo: repos[0], Status: fleetsync.Cloned, HeadSHA: "new"}}
 			}, Summary: func(w io.Writer, results []fleetsync.Result, prune, styled bool) {
 				if w != io.Writer(&out) && !interactive || w != io.Writer(&errOut) && interactive || !prune || styled != interactive {
 					t.Fatal("summary stream/policy")
@@ -76,10 +79,105 @@ func TestSyncServicePreservesDiscoveryClockStreamsCompletionAndHookOrder(t *test
 				return 1
 			}
 			code := New(deps, complete, presentation).Run(ctx, Options{ProjectsRoot: root, Owners: []string{"acme"}, Workers: 2, PruneArchived: true, Interactive: interactive}, &out, &errOut)
-			if code != 1 || !reflect.DeepEqual(order, []string{"auth", "reconcile", "summary", "complete", "hooks"}) || !strings.Contains(errOut.String(), "hook warning") || !strings.Contains(errOut.String(), "hook failed") {
-				t.Fatalf("code=%d order=%v err=%s", code, order, errOut.String())
+			wantOrder := []string{"auth", "reconcile", "summary", "complete", "hooks"}
+			if interactive {
+				wantOrder = []string{"interactive", "auth", "reconcile", "summary", "complete", "hooks"}
+			}
+			if code != 1 || !reflect.DeepEqual(order, wantOrder) || !strings.Contains(errOut.String(), "hook warning") || !strings.Contains(errOut.String(), "hook failed") {
+				t.Fatalf("code=%d order=%v want=%v err=%s", code, order, wantOrder, errOut.String())
 			}
 		})
+	}
+}
+
+func TestInteractiveSyncBuffersDiscoveryDiagnosticsUntilAfterUIAndReportsMultiOwnerStage(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var out, errOut, diag bytes.Buffer
+	var stages []string
+	deps := Dependencies{
+		Discovery: fleetdiscovery.Resolver{
+			AuthUser:   func() (string, error) { return "user", nil },
+			MemberOrgs: func() ([]string, error) { return []string{"acme"}, nil },
+			ScanLocal:  func(string) ([]discover.Repo, error) { return nil, nil },
+			ListRemote: func(owner string) ([]discover.Repo, error) {
+				return nil, errors.New("owner " + owner + " unreachable")
+			},
+			Reconcile:   func(local, remote []discover.Repo) []discover.Repo { return nil },
+			Diagnostics: &diag,
+		},
+		Reconcile: func(_ context.Context, r []discover.Repo) []discover.Repo { return r },
+		Now:       time.Now,
+	}
+	presentation := Presentation{
+		Interactive: func(ctx context.Context, prepare PrepareSync, _ Options, _ io.Writer) (PreparedSync, []fleetsync.Result) {
+			prepared := prepare(ctx, func(stage string) { stages = append(stages, stage) })
+			if diag.Len() != 0 {
+				t.Fatalf("diagnostics leaked while interactive UI was active: %q", diag.String())
+			}
+			return prepared, nil
+		},
+		Summary: func(io.Writer, []fleetsync.Result, bool, bool) {},
+	}
+	code := New(deps, func(fleetsync.RunMeta, []fleetsync.Result, Options, io.Writer, io.Writer) int { return 0 }, presentation).
+		Run(context.Background(), Options{ProjectsRoot: root, Workers: 1, DryRun: true, Interactive: true}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("code = %d, errOut = %q", code, errOut.String())
+	}
+	if !strings.Contains(diag.String(), "could not list repos for") {
+		t.Fatalf("buffered diagnostics were not flushed after interactive UI exited: %q", diag.String())
+	}
+	if len(stages) != 3 || stages[1] != "Discovering repositories across 2 owners…" {
+		t.Fatalf("stages = %#v", stages)
+	}
+}
+
+func TestResolveSyncOwnersQueriesAuthAndOrgsConcurrently(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan []string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		owners, err := resolveSyncOwners(nil,
+			func() (string, error) {
+				started <- struct{}{}
+				<-release
+				return "octocat", nil
+			},
+			func() ([]string, error) {
+				started <- struct{}{}
+				<-release
+				return []string{"acme"}, nil
+			},
+		)
+		done <- owners
+		errCh <- err
+	}()
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			close(release)
+			t.Fatal("resolveSyncOwners did not query authUser and memberOrgs concurrently")
+		}
+	}
+	close(release)
+	if err := <-errCh; err != nil {
+		t.Fatalf("resolveSyncOwners() err = %v", err)
+	}
+	if got := <-done; !reflect.DeepEqual(got, []string{"octocat", "acme"}) {
+		t.Fatalf("resolveSyncOwners() = %#v", got)
+	}
+}
+
+func TestResolveSyncOwnersExplicitOwnersReturnsAuthError(t *testing.T) {
+	t.Parallel()
+	if _, err := resolveSyncOwners([]string{"acme"},
+		func() (string, error) { return "", errors.New("token expired") },
+		func() ([]string, error) { t.Fatal("memberOrgs must not run for explicit --org"); return nil, nil },
+	); err == nil || !strings.Contains(err.Error(), "GitHub authentication failed") {
+		t.Fatalf("resolveSyncOwners() err = %v", err)
 	}
 }
 

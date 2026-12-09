@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/sneat-dev/wb/internal/discover"
 	"github.com/sneat-dev/wb/internal/fleetsync"
 	"github.com/sneat-dev/wb/internal/syncrun"
 )
@@ -166,7 +165,7 @@ func printArchivedPruning(out io.Writer, results []fleetsync.Result) {
 	}
 }
 func Presentation() syncrun.Presentation {
-	return syncrun.Presentation{Interactive: func(ctx context.Context, repos []discover.Repo, orgTotal map[string]int, options syncrun.Options, errOut io.Writer) []fleetsync.Result {
-		return runSyncTUI(ctx, repos, orgTotal, options.ProjectsRoot, options.Workers, options.DryRun, options.PruneArchived, errOut)
+	return syncrun.Presentation{Interactive: func(ctx context.Context, prepare syncrun.PrepareSync, options syncrun.Options, errOut io.Writer) (syncrun.PreparedSync, []fleetsync.Result) {
+		return runSyncTUI(ctx, prepare, options.ProjectsRoot, options.Workers, options.DryRun, options.PruneArchived, errOut)
 	}, Summary: printSyncSummary}
 }

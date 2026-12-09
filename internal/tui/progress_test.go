@@ -88,3 +88,40 @@ func TestProgressModelCtrlCQuits(t *testing.T) {
 		t.Error("expected a non-nil tea.Cmd (tea.Quit) after ctrl+c")
 	}
 }
+
+func TestDiscoveringModelRendersStageAndTransitionsToSyncPlan(t *testing.T) {
+	t.Parallel()
+	m := NewDiscoveringModel("Starting sync…", 2)
+	view := m.View()
+	if !view.AltScreen {
+		t.Fatal("discovering view must use the alternate screen")
+	}
+	if !strings.Contains(view.Content, "Discovering repositories") || !strings.Contains(view.Content, "Starting sync…") {
+		t.Fatalf("initial discovering view = %q", view.Content)
+	}
+
+	updated, cmd := m.Update(DiscoveryStage{Stage: ""})
+	if cmd != nil {
+		t.Fatalf("DiscoveryStage produced unexpected cmd %v", cmd)
+	}
+	m = updated.(ProgressModel)
+	if strings.Contains(m.View().Content, "Starting sync…") {
+		t.Fatalf("cleared stage still rendered: %q", m.View().Content)
+	}
+
+	updated, _ = m.Update(DiscoveryStage{Stage: "Reconciling 3 repositories…"})
+	m = updated.(ProgressModel)
+	if !strings.Contains(m.View().Content, "Reconciling 3 repositories…") {
+		t.Fatalf("updated stage missing from view: %q", m.View().Content)
+	}
+
+	updated, cmd = m.Update(SyncPlan{OrgTotal: map[string]int{"acme": 2, "beta": 1}})
+	if cmd != nil {
+		t.Fatalf("SyncPlan produced unexpected cmd %v", cmd)
+	}
+	m = updated.(ProgressModel)
+	planView := m.View()
+	if !planView.AltScreen || !strings.Contains(planView.Content, "Overall") || !strings.Contains(planView.Content, "0/3") || !strings.Contains(planView.Content, "acme") || !strings.Contains(planView.Content, "beta") {
+		t.Fatalf("post-plan view = %q (altScreen=%t)", planView.Content, planView.AltScreen)
+	}
+}

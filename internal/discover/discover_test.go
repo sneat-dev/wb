@@ -5,9 +5,67 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/testenv"
 )
+
+func TestReconcileTransfersResolvesLocalOnlyReposConcurrently(t *testing.T) {
+	t.Parallel()
+	repos := Reconcile(
+		[]Repo{
+			{Org: "oldco", Name: "first", Path: "/projects/oldco/first"},
+			{Org: "oldco", Name: "second", Path: "/projects/oldco/second"},
+		},
+		[]Repo{
+			{Org: "newco", Name: "first", CloneURL: "git@github.com:newco/first.git"},
+			{Org: "newco", Name: "second", CloneURL: "git@github.com:newco/second.git"},
+		},
+	)
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan []Repo, 1)
+	go func() {
+		done <- ReconcileTransfers(context.Background(), repos, func(_ context.Context, repo Repo) (CanonicalRepository, error) {
+			started <- struct{}{}
+			<-release
+			return CanonicalRepository{
+				Slug:          "newco/" + repo.Name,
+				CloneURL:      "git@github.com:newco/" + repo.Name + ".git",
+				DefaultBranch: "main",
+			}, nil
+		})
+	}()
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			close(release)
+			t.Fatal("ReconcileTransfers did not resolve local-only repositories concurrently")
+		}
+	}
+	close(release)
+	got := <-done
+	if len(got) != 2 || got[0].Slug() != "newco/first" || got[0].TransferFrom != "oldco/first" ||
+		got[1].Slug() != "newco/second" || got[1].TransferFrom != "oldco/second" {
+		t.Fatalf("concurrently reconciled transfers = %#v", got)
+	}
+}
+
+func TestReconcileTransfersSkipsResolutionWithoutRemoteTargets(t *testing.T) {
+	t.Parallel()
+	repos := Reconcile(
+		[]Repo{{Org: "localco", Name: "only", Path: "/projects/localco/only"}},
+		nil,
+	)
+	got := ReconcileTransfers(context.Background(), repos, func(context.Context, Repo) (CanonicalRepository, error) {
+		t.Fatal("resolve must not be called when no remote targets exist")
+		return CanonicalRepository{}, nil
+	})
+	if len(got) != 1 || got[0].Slug() != "localco/only" {
+		t.Fatalf("reconciled local-only repos = %#v", got)
+	}
+}
 
 func TestReconcileTransfersFoldsOldLocalAndNewRemoteIntoOneOperation(t *testing.T) {
 	t.Parallel()

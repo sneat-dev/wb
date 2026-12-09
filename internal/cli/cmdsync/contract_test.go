@@ -150,17 +150,72 @@ func TestSyncReportAdaptersPreserveAnnotationsFailuresAndOutput(t *testing.T) {
 	}
 }
 
+func staticPrepare(repos []discover.Repo, orgTotal map[string]int) syncrun.PrepareSync {
+	return func(_ context.Context, onStage func(string)) syncrun.PreparedSync {
+		onStage("Discovering test repositories…")
+		return syncrun.PreparedSync{Repos: repos, OrgTotal: orgTotal}
+	}
+}
+
 func TestSyncTUIWithoutWorkersCompletesWithFinalModelResults(t *testing.T) {
 	t.Parallel()
-	for _, workers := range []int{0, -1} {
-		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+	var diagnostics bytes.Buffer
+	prepared, results := runSyncTUI(context.Background(), staticPrepare([]discover.Repo{{Org: "acme", Name: "nonempty"}}, map[string]int{"acme": 1}), t.TempDir(), 0, true, false, &diagnostics, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}))
+	if len(prepared.Repos) != 1 || len(results) != 0 || diagnostics.Len() != 0 {
+		t.Fatalf("prepared=%+v results=%v diagnostics=%q", prepared, results, diagnostics.String())
+	}
+}
+
+func TestSyncTUIExitsEarlyOnDiscoveryErrorOrEmptyFleet(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"auth-error", "discovery-error", "empty"} {
+		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			var diagnostics bytes.Buffer
-			results := runSyncTUI(context.Background(), []discover.Repo{{Org: "acme", Name: "nonempty"}}, map[string]int{"acme": 1}, t.TempDir(), workers, true, false, &diagnostics, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}))
-			if len(results) != 0 || (workers == 0 && diagnostics.Len() != 0) || (workers < 0 && !strings.Contains(diagnostics.String(), "program experienced a panic")) {
-				t.Fatalf("results=%v diagnostics=%q", results, diagnostics.String())
+			sawPlan := false
+			prepare := func(_ context.Context, onStage func(string)) syncrun.PreparedSync {
+				onStage("Checking GitHub authentication…")
+				switch kind {
+				case "auth-error":
+					return syncrun.PreparedSync{AuthErr: errors.New("auth failed")}
+				case "discovery-error":
+					return syncrun.PreparedSync{DiscErr: errors.New("scan failed")}
+				default:
+					return syncrun.PreparedSync{}
+				}
+			}
+			prepared, results := runSyncTUI(context.Background(), prepare, t.TempDir(), 2, true, false, &diagnostics,
+				tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(),
+				tea.WithEnvironment([]string{"TERM=dumb"}),
+				tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+					if _, ok := msg.(tui.SyncPlan); ok {
+						sawPlan = true
+					}
+					return msg
+				}))
+			if sawPlan || len(results) != 0 || diagnostics.Len() != 0 {
+				t.Fatalf("sawPlan=%t results=%v diagnostics=%q", sawPlan, results, diagnostics.String())
+			}
+			if kind == "auth-error" && prepared.AuthErr == nil {
+				t.Fatal("expected AuthErr")
+			}
+			if kind == "discovery-error" && prepared.DiscErr == nil {
+				t.Fatal("expected DiscErr")
 			}
 		})
+	}
+}
+
+func TestSyncTUIReportsCanceledProgramError(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var diagnostics bytes.Buffer
+	_, results := runSyncTUI(ctx, staticPrepare([]discover.Repo{{Org: "acme", Name: "one"}}, map[string]int{"acme": 1}), t.TempDir(), 1, true, false, &diagnostics,
+		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(),
+		tea.WithEnvironment([]string{"TERM=dumb"}), tea.WithContext(ctx))
+	if len(results) != 0 || !strings.Contains(diagnostics.String(), "tui error:") {
+		t.Fatalf("results=%v diagnostics=%q", results, diagnostics.String())
 	}
 }
 
@@ -168,9 +223,16 @@ func TestSyncTUIReturnsPartialFinalModelAfterJoiningTheCanceledBatch(t *testing.
 	t.Parallel()
 	var diagnostics bytes.Buffer
 	started := 0
+	sawStage := false
+	sawPlan := false
 	repos := []discover.Repo{{Org: "acme", Name: "first", TransferError: "first refused"}, {Org: "acme", Name: "second", TransferError: "second refused"}}
-	results := runSyncTUI(context.Background(), repos, map[string]int{"acme": 2}, t.TempDir(), 1, true, false, &diagnostics, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-		if _, ok := msg.(tui.RepoStarted); ok {
+	_, results := runSyncTUI(context.Background(), staticPrepare(repos, map[string]int{"acme": 2}), t.TempDir(), 1, true, false, &diagnostics, tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		switch msg.(type) {
+		case tui.DiscoveryStage:
+			sawStage = true
+		case tui.SyncPlan:
+			sawPlan = true
+		case tui.RepoStarted:
 			started++
 			if started == 2 {
 				return tea.QuitMsg{}
@@ -178,8 +240,8 @@ func TestSyncTUIReturnsPartialFinalModelAfterJoiningTheCanceledBatch(t *testing.
 		}
 		return msg
 	}))
-	if started != 2 || len(results) != 1 || results[0].Repo.Name != "first" || results[0].Err.Error() != "first refused" || diagnostics.Len() != 0 {
-		t.Fatalf("started=%d results=%v diagnostics=%q", started, results, diagnostics.String())
+	if !sawStage || !sawPlan || started != 2 || len(results) != 1 || results[0].Repo.Name != "first" || results[0].Err.Error() != "first refused" || diagnostics.Len() != 0 {
+		t.Fatalf("sawStage=%t sawPlan=%t started=%d results=%v diagnostics=%q", sawStage, sawPlan, started, results, diagnostics.String())
 	}
 }
 
@@ -189,7 +251,9 @@ func TestSyncPresentationUsesTheActualNativeProgramAndSummary(t *testing.T) {
 	// Native default program initialization may refuse an absent controlling terminal;
 	// either refusal or SyncDone still joins the no-worker batch and returns no results.
 	var diagnostics, summary bytes.Buffer
-	results := presentation.Interactive(context.Background(), nil, nil, syncrun.Options{Workers: 0, DryRun: true}, &diagnostics)
+	_, results := presentation.Interactive(context.Background(), func(context.Context, func(string)) syncrun.PreparedSync {
+		return syncrun.PreparedSync{}
+	}, syncrun.Options{Workers: 0, DryRun: true}, &diagnostics)
 	if len(results) != 0 {
 		t.Fatal(results)
 	}

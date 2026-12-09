@@ -1,9 +1,11 @@
 package syncrun
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/discover"
@@ -18,8 +20,22 @@ type Options struct {
 	Workers                                     int
 	DryRun, Publish, PruneArchived, Interactive bool
 }
+
+// PreparedSync holds the outcome of owner resolution, repository discovery,
+// and transfer reconciliation.
+type PreparedSync struct {
+	Repos    []discover.Repo
+	OrgTotal map[string]int
+	AuthErr  error
+	DiscErr  error
+}
+
+// PrepareSync discovers and reconciles repositories while reporting startup
+// progress stages to onStage.
+type PrepareSync func(ctx context.Context, onStage func(string)) PreparedSync
+
 type Presentation struct {
-	Interactive func(context.Context, []discover.Repo, map[string]int, Options, io.Writer) []fleetsync.Result
+	Interactive func(context.Context, PrepareSync, Options, io.Writer) (PreparedSync, []fleetsync.Result)
 	Summary     func(io.Writer, []fleetsync.Result, bool, bool)
 }
 type Completion func(fleetsync.RunMeta, []fleetsync.Result, Options, io.Writer, io.Writer) int
@@ -43,21 +59,45 @@ func resolveSyncOwners(
 	authUser func() (string, error),
 	memberOrgs func() ([]string, error),
 ) ([]string, error) {
-	user, err := authUser()
-	if err != nil {
-		return nil, fmt.Errorf("GitHub authentication failed: %w", err)
-	}
 	if len(only) > 0 {
+		if _, err := authUser(); err != nil {
+			return nil, fmt.Errorf("GitHub authentication failed: %w", err)
+		}
 		return only, nil
+	}
+	var (
+		wg      sync.WaitGroup
+		user    string
+		userErr error
+		orgs    []string
+		orgsErr error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		user, userErr = authUser()
+	}()
+	go func() {
+		defer wg.Done()
+		orgs, orgsErr = memberOrgs()
+	}()
+	wg.Wait()
+	if userErr != nil {
+		return nil, fmt.Errorf("GitHub authentication failed: %w", userErr)
 	}
 	if user == "" {
 		return nil, fmt.Errorf("GitHub authentication failed: authenticated user is empty")
 	}
-	orgs, err := memberOrgs()
-	if err != nil {
-		return nil, fmt.Errorf("could not list GitHub organizations: %w", err)
+	if orgsErr != nil {
+		return nil, fmt.Errorf("could not list GitHub organizations: %w", orgsErr)
 	}
 	return append([]string{user}, orgs...), nil
+}
+func formatOwnerDiscoveryStage(count int) string {
+	if count == 1 {
+		return "Discovering repositories for 1 owner…"
+	}
+	return fmt.Sprintf("Discovering repositories across %d owners…", count)
 }
 func (service Service) Run(ctx context.Context, options Options, out, errOut io.Writer) int {
 	startedAt := service.deps.Now().UTC()
@@ -85,42 +125,69 @@ func (service Service) Run(ctx context.Context, options Options, out, errOut io.
 	interactive := options.Interactive
 	reportOut := syncReportWriter(interactive, out, errOut)
 
-	owners, err := resolveSyncOwners(only, service.deps.Discovery.AuthUser, service.deps.Discovery.MemberOrgs)
-	if err != nil {
-		_, _ = fmt.Fprintf(errOut, "wb: %v\nRe-authenticate with: gh auth login -h github.com\n", err)
-		// Broken authentication leaves every clone unmanaged. That is a
-		// finding worth handing to an agent, not something to leave on stderr.
-		writeSyncIssuesReport(meta(0, err), nil, projectsRoot, reportOut, errOut)
-		return 1
+	discovery := service.deps.Discovery
+	var bufferedDiagnostics bytes.Buffer
+	if interactive && discovery.Diagnostics != nil {
+		discovery.Diagnostics = &bufferedDiagnostics
 	}
-	repos, err := service.deps.Discovery.Discover(projectsRoot, filter, func() []string { return owners })
-	if err != nil {
-		_, _ = fmt.Fprintln(errOut, "discovery error:", err)
-		writeSyncIssuesReport(meta(0, err), nil, projectsRoot, reportOut, errOut)
-		return 1
-	}
-	repos = service.deps.Reconcile(ctx, repos)
-	discovered = len(repos)
 
-	var results []fleetsync.Result
-	if len(repos) == 0 {
-		_, _ = fmt.Fprintln(out, "no repos found")
-	} else {
+	prepare := func(prepareCtx context.Context, onStage func(string)) PreparedSync {
+		onStage("Checking GitHub authentication…")
+		owners, err := resolveSyncOwners(only, discovery.AuthUser, discovery.MemberOrgs)
+		if err != nil {
+			return PreparedSync{AuthErr: err}
+		}
+		onStage(formatOwnerDiscoveryStage(len(owners)))
+		repos, err := discovery.Discover(projectsRoot, filter, func() []string { return owners })
+		if err != nil {
+			return PreparedSync{DiscErr: err}
+		}
+		onStage(fmt.Sprintf("Reconciling %d repositories…", len(repos)))
+		repos = service.deps.Reconcile(prepareCtx, repos)
 		orgTotal := map[string]int{}
 		for _, r := range repos {
 			orgTotal[r.Org]++
 		}
+		return PreparedSync{Repos: repos, OrgTotal: orgTotal}
+	}
 
-		// The live progress UI takes over the full terminal, so it runs only when
-		// there is a human at one. Its final text report goes to stderr after the
-		// alternate screen has been restored; non-interactive output stays on
-		// stdout for scripts.
-		if interactive {
-			results = service.presentation.Interactive(ctx, repos, orgTotal, options, errOut)
-		} else {
-			results = fleetsync.Batch(ctx, repos, fleetsync.BatchOptions{ProjectsRoot: projectsRoot, Workers: workers, DryRun: dryRun, PruneArchived: pruneArchived}, fleetsync.BatchObserver{})
+	var (
+		prepared PreparedSync
+		results  []fleetsync.Result
+	)
+	// The live progress UI takes over the full terminal immediately, so it
+	// opens before discovery begins and runs only when there is a human at a
+	// terminal. Its final text report goes to stderr after the alternate screen
+	// has been restored; non-interactive output stays on stdout for scripts.
+	if interactive {
+		prepared, results = service.presentation.Interactive(ctx, prepare, options, errOut)
+		if bufferedDiagnostics.Len() > 0 {
+			_, _ = io.Copy(service.deps.Discovery.Diagnostics, &bufferedDiagnostics)
 		}
+	} else {
+		prepared = prepare(ctx, func(string) {})
+		if prepared.AuthErr == nil && prepared.DiscErr == nil && len(prepared.Repos) > 0 {
+			results = fleetsync.Batch(ctx, prepared.Repos, fleetsync.BatchOptions{ProjectsRoot: projectsRoot, Workers: workers, DryRun: dryRun, PruneArchived: pruneArchived}, fleetsync.BatchObserver{})
+		}
+	}
 
+	if prepared.AuthErr != nil {
+		_, _ = fmt.Fprintf(errOut, "wb: %v\nRe-authenticate with: gh auth login -h github.com\n", prepared.AuthErr)
+		// Broken authentication leaves every clone unmanaged. That is a
+		// finding worth handing to an agent, not something to leave on stderr.
+		writeSyncIssuesReport(meta(0, prepared.AuthErr), nil, projectsRoot, reportOut, errOut)
+		return 1
+	}
+	if prepared.DiscErr != nil {
+		_, _ = fmt.Fprintln(errOut, "discovery error:", prepared.DiscErr)
+		writeSyncIssuesReport(meta(0, prepared.DiscErr), nil, projectsRoot, reportOut, errOut)
+		return 1
+	}
+
+	discovered = len(prepared.Repos)
+	if len(prepared.Repos) == 0 {
+		_, _ = fmt.Fprintln(out, "no repos found")
+	} else {
 		service.presentation.Summary(reportOut, results, pruneArchived, interactive)
 	}
 
