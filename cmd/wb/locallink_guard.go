@@ -60,4 +60,5 @@ var landingSurface = map[string]string{
 	"wb worktree merge land":    landingGuardByReceipt,
 	"wb worktree merge resume":  landingGuardByReceipt,
 	"wb pr land":                landingGuardByPullRequest,
+	"wb git push":               landingGuardByWorktree,
 }

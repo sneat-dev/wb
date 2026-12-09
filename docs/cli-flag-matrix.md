@@ -117,6 +117,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `fleet merge-policy` | yes | yes | yes | yes |
 | `fleet default-branch` | yes | yes | yes | yes |
 | `fleet prs` | rejected | rejected | yes | yes |
+| `git commit`, `git push` | yes | rejected | rejected | yes |
 | `remote publish`, `remote status`, `remote machines`, `remote enroll` | yes | `remote publish` only | rejected | yes |
 | `remote claim`, `remote release`, `remote claims` | yes | rejected | rejected | yes |
 | `cockpit connect`, `cockpit disconnect`, `cockpit push` | yes | rejected | rejected | yes |

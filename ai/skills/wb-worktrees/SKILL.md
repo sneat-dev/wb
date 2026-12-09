@@ -150,6 +150,10 @@ diagnose it; do not repeat the whole gate.
   to integrate, land, push to a target, deliver through a PR, finish, clean up,
   resume after interruption, or revert after a landed failure. This is the
   normal repeated counterpart to creation, not an exceptional release tool.
+- Use `$wb-git` (`wb git commit` and `wb git push --wait`) during the iterative
+  fix loop after a PR or `wb/integration/...` candidate is already open — never
+  drop down to raw `git commit`/`git push` (keep raw `git` only for read-only
+  `status`/`diff`/`log`/`show`).
 - Read [guard.md](references/guard.md) to validate or recover a checkout.
 - Read [clean.md](references/clean.md) for ANY hygiene request: "clean up
   worktrees", "delete merged branches", "what is safe to delete?", "the disk is

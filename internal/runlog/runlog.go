@@ -74,6 +74,43 @@ type Event struct {
 	AgentID          string `json:"agent_id,omitempty"`
 	ToolUseID        string `json:"tool_use_id,omitempty"`
 	WBVersion        string `json:"wb_version,omitempty"`
+
+	// Governed Git write-boundary correlation fields (git-write-commands#req:telemetry-and-cockpit-stats):
+	// IDs, SHAs, and coarse pass/fail timing only — never commit messages or diffs.
+	CommitSHA           string `json:"commit_sha,omitempty"`
+	Branch              string `json:"branch,omitempty"`
+	PRNumber            int    `json:"pr_number,omitempty"`
+	HookDurationMS      int64  `json:"hook_duration_ms,omitempty"`
+	PreflightDurationMS int64  `json:"preflight_duration_ms,omitempty"`
+	PreflightCaught     bool   `json:"preflight_caught,omitempty"`
+	HookCaught          bool   `json:"hook_caught,omitempty"`
+	CIOutcome           string `json:"ci_outcome,omitempty"`
+}
+
+// GitWorkflowTelemetry carries privacy-safe commit/push/CI correlation fields
+// recorded on `wb git commit` and `wb git push` runlog events.
+type GitWorkflowTelemetry struct {
+	CommitSHA           string
+	Branch              string
+	PRNumber            int
+	HookDurationMS      int64
+	PreflightDurationMS int64
+	PreflightCaught     bool
+	HookCaught          bool
+	CIOutcome           string
+}
+
+// RecordGitWorkflow attaches privacy-safe Git write-boundary correlation fields
+// to the recorder's terminal event.
+func (recorder *Recorder) RecordGitWorkflow(fields GitWorkflowTelemetry) {
+	recorder.event.CommitSHA = fields.CommitSHA
+	recorder.event.Branch = fields.Branch
+	recorder.event.PRNumber = fields.PRNumber
+	recorder.event.HookDurationMS = fields.HookDurationMS
+	recorder.event.PreflightDurationMS = fields.PreflightDurationMS
+	recorder.event.PreflightCaught = fields.PreflightCaught
+	recorder.event.HookCaught = fields.HookCaught
+	recorder.event.CIOutcome = fields.CIOutcome
 }
 
 // RecordAdmission adds scheduler evidence to the terminal event without
@@ -389,6 +426,14 @@ func classify(argv []string) string {
 		"npm":       {"ci": true, "install": true, "run": true, "test": true},
 		"pnpm":      {"exec": true, "install": true, "run": true, "test": true},
 		"specscore": {"feature": true, "lesson": true, "spec": true},
+	}
+	if tool == "wb" {
+		if len(argv) >= 3 && strings.ToLower(argv[1]) == "git" {
+			sub := strings.ToLower(argv[2])
+			if sub == "commit" || sub == "push" {
+				return "wb/git-" + sub
+			}
+		}
 	}
 	verbs, known := allowed[tool]
 	if !known {

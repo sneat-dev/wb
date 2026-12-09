@@ -214,6 +214,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 	configureRootHelp(root)
 	root.AddCommand(
 		groupedRootCommand(newWorktreeCmd(inv), rootGroupAgent),
+		groupedRootCommand(newGitCmd(inv), rootGroupAgent),
 		groupedRootCommand(newCreateCmd(inv), rootGroupAgent),
 		groupedRootCommand(newLandCmd(inv), rootGroupAgent),
 		groupedRootCommand(newCleanCmd(inv), rootGroupAgent),
@@ -310,6 +311,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"worktree active": true, "worktree list": true, "worktree retire": true, "clean": true, "worktree relocate": true, "worktree rename": true,
 		"worktree land": true, "land": true,
 		"pr land": true, "pr create": true, "pr update": true,
+		"git commit": true, "git push": true,
 		"pr batch add": true, "integration merge": true,
 		"worktree merge acknowledge-unpublished-conflict": true,
 		"worktree merge": true, "worktree merge prepare": true, "worktree merge land": true, "worktree merge resume": true, "worktree merge revert": true, "worktree merge acknowledge-landed-failed": true, "worktree merge acknowledge-stranded-landing": true, "worktree merge acknowledge-absorbed-conflict": true, "worktree merge acknowledge-retired-prepare-candidate": true, "worktree merge seal-validation-failed": true, "worktree merge supersede-validation-failed": true, "worktree merge prepare-conflict-replacement": true,
@@ -350,6 +352,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"create": true, "worktree create": true, "land": true, "worktree land": true,
 		"worktree merge": true, "worktree merge prepare": true, "worktree merge land": true, "worktree merge resume": true, "worktree merge revert": true,
 		"pr create": true, "pr land": true, "worktree retire": true,
+		"git commit": true, "git push": true,
 	},
 	// This is a root rendering/input-safety guarantee. Commands without a TUI
 	// still consume it by inheriting the non-blocking contract; rejecting it

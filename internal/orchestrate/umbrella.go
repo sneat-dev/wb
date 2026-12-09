@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
+	"github.com/sneat-dev/wb/internal/gitwrite"
 	"github.com/sneat-dev/wb/internal/umbrella"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -111,6 +113,9 @@ func reportPullRequestLandedUmbrella(ctx context.Context, options PullRequestLan
 	if result == nil {
 		return
 	}
+	if options.ProjectsRoot != "" {
+		_ = gitwrite.RecordLandingTelemetry(options.ProjectsRoot, options.Repository, result.HeadRef, result.MergeSHA, result.URL, result.PullRequest, "", time.Now().UTC())
+	}
 	ref, task, ok := worktrees.UmbrellaForPullRequest(options.ProjectsRoot, options.Repository, result.PullRequest, headRepo, result.HeadRef, result.CleanedTasks)
 	if !ok {
 		return
@@ -133,6 +138,15 @@ func reportPullRequestLandedUmbrella(ctx context.Context, options PullRequestLan
 func reportWorktreeMergeLandedUmbrella(ctx context.Context, projectsRoot string, providers *umbrella.Registry, receipt *WorktreeMergeReceipt) {
 	if receipt == nil || receipt.LandingSHA == "" {
 		return
+	}
+	if projectsRoot != "" {
+		prNum := 0
+		if receipt.PullRequest != "" {
+			if num, err := githubchecks.PullRequestNumber(receipt.PullRequest); err == nil {
+				_, _ = fmt.Sscanf(num, "%d", &prNum)
+			}
+		}
+		_ = gitwrite.RecordLandingTelemetry(projectsRoot, receipt.Repository, receipt.Candidate.Branch, receipt.LandingSHA, receipt.PullRequest, prNum, receipt.ID, time.Now().UTC())
 	}
 	reg := resolveUmbrellaProviders(providers)
 	prLabel := ""

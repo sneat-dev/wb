@@ -1,0 +1,4 @@
+interface:
+  display_name: "WB Git"
+  short_description: "Governed write-boundary Git commit and push"
+  default_prompt: "Use $wb-git to commit and push iterative fixes with canonical guards, identity/trailers, preflight checks, merge-receipt sync, and --wait CI handoff."

@@ -7220,6 +7220,223 @@
       "notes": "Fleet status matches the no-path form of wb status; it does not imply remote freshness."
     },
     {
+      "id": "wb.git",
+      "feature_refs": [
+        "spec/features/git-write-commands/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb git",
+              "flags": [],
+              "modes": [
+                "Displays the narrow write-boundary Git command help (commit and push only) and rejects unknown read-only subcommands (status, diff, log, show) with exit code 2."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb git --help",
+              "contains": [
+                "commit",
+                "push",
+                "Read-only Git commands"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-git/SKILL.md",
+              "marker": "# WB git",
+              "examples": [
+                "wb git commit -m fix-nil-response --format json",
+                "wb git push --wait --format json"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/git_test.go",
+              "name": "TestGitCommandDiscoverableAndNarrowWriteBoundary",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Parent command for governed write-boundary Git verbs; rejects read-only Git subcommands so agents run raw git directly for inspection."
+    },
+    {
+      "id": "wb.git.commit",
+      "feature_refs": [
+        "spec/features/git-write-commands/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb git commit",
+              "flags": [
+                "--all",
+                "--allow-canonical",
+                "--amend",
+                "--format",
+                "--json",
+                "--message",
+                "--no-verify",
+                "--reason"
+              ],
+              "modes": [
+                "Refuses committing in a canonical clone or directly on the default branch unless --allow-canonical is passed together with a recorded --reason.",
+                "Applies configured org/repo commit author identity without mutating .git/config, attaches WB effort/session/umbrella trailers, runs pre-commit hooks through WB CPU admission, refuses --no-verify unless policy allows it with --reason, and records privacy-safe telemetry."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb git commit --help",
+              "contains": [
+                "--allow-canonical",
+                "--no-verify",
+                "--amend"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-git/SKILL.md",
+              "marker": "# WB git",
+              "examples": [
+                "wb git commit -m fix-nil-response --format json",
+                "wb git commit --all -m fix-error-mapping --quiet",
+                "wb git commit --amend --quiet"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/git_test.go",
+              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/gitwrite/commit_test.go",
+              "name": "TestCommitAppliesAuthorIdentityTrailersHooksAndAmend",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Governed write-boundary commit verb for the iterative fix loop; WB deliberately does not wrap read-only git status, diff, log, or show."
+    },
+    {
+      "id": "wb.git.push",
+      "feature_refs": [
+        "spec/features/git-write-commands/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb git push",
+              "flags": [
+                "--force-with-lease",
+                "--format",
+                "--json",
+                "--reason",
+                "--remote",
+                "--skip-preflight",
+                "--wait"
+              ],
+              "modes": [
+                "Refuses protected/default branches, live local links, bare --force, and foreign live lane owners; sets upstream (-u) automatically on first push.",
+                "Runs fast-fail CI-parity preflight checks (such as Go local replace and go.sum readonly checks) and CPU-admitted pre-push hooks, atomically updates matching wb/integration/... merge receipt published_candidate_sha, optionally chains into exact-head wb ci wait via --wait, and records privacy-safe telemetry."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb git push --help",
+              "contains": [
+                "--force-with-lease",
+                "--skip-preflight",
+                "--wait"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-git/SKILL.md",
+              "marker": "# WB git",
+              "examples": [
+                "wb git push --format json",
+                "wb git push --wait --format json",
+                "wb git push --force-with-lease --reason rebased-onto-main --quiet"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/git_test.go",
+              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/gitwrite/push_test.go",
+              "name": "TestPushIntegrationBranchReceiptSyncAndCIWait",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Governed write-boundary push verb closing merge-receipt desync, CI-parity preflight drift, and gh run watch fallback."
+    },
+    {
       "id": "wb.hooks.agent.install",
       "feature_refs": [],
       "since": "existing",

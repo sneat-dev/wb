@@ -54,6 +54,12 @@
     "fleet": [
       "wb-fleet"
     ],
+    "git": [
+      "wb-git",
+      "wb",
+      "wb-worktrees",
+      "wb-merge"
+    ],
     "hooks": [
       "wb-hooks"
     ],
