@@ -109,7 +109,7 @@ func TestE2ERunSyncTUITracksNativeReposAndPreservesCheckouts(t *testing.T) {
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		var errOut bytes.Buffer
-		results := runSyncTUI(ctx, repos, orgTotal, projects, workers, true, false, &errOut,
+		_, results := runSyncTUI(ctx, staticPrepare(repos, orgTotal), projects, workers, true, false, &errOut,
 			tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(),
 			tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}),
 			tea.WithContext(ctx), filter)
@@ -163,7 +163,7 @@ func TestE2ERunSyncTUIReportsProgramCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var errOut bytes.Buffer
-	results := runSyncTUI(ctx, []discover.Repo{{Org: "acme", Name: "one"}}, map[string]int{"acme": 1}, t.TempDir(), 1, true, false, &errOut,
+	_, results := runSyncTUI(ctx, staticPrepare([]discover.Repo{{Org: "acme", Name: "one"}}, map[string]int{"acme": 1}), t.TempDir(), 1, true, false, &errOut,
 		tea.WithInput(nil), tea.WithOutput(io.Discard), tea.WithoutRenderer(),
 		tea.WithoutSignals(), tea.WithEnvironment([]string{"TERM=dumb"}), tea.WithContext(ctx))
 	if !strings.Contains(errOut.String(), "tui error:") || !strings.Contains(errOut.String(), context.Canceled.Error()) {

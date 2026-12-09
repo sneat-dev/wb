@@ -67,7 +67,9 @@ func (resolver Resolver) Discover(projectsRoot, filter string, resolveOwners fun
 				// owner may not be accessible; local data still used, but say
 				// so — otherwise repos that only exist remotely for this
 				// owner (new repos included) silently vanish from the run.
+				mu.Lock()
 				_, _ = fmt.Fprintf(resolver.Diagnostics, "wb: could not list repos for %s, using local data only: %v\n", owner, err)
+				mu.Unlock()
 				return
 			}
 			mu.Lock()
