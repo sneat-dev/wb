@@ -116,13 +116,13 @@ func (s *Service) checkGoModSumReadonly(ctx context.Context, repoRoot string) Pr
 	}
 	origDigest := sha256Hex(origBytes)
 
-	cmdRes, runErr := s.deps.RunCommand(ctx, repoRoot, []string{"GOWORK=off"}, nil, "go", "mod", "download", "all")
+	cmdRes, runErr := s.deps.RunCommand(ctx, repoRoot, []string{"GOWORK=off"}, nil, "go", "mod", "download")
 
 	afterBytes, afterErr := os.ReadFile(goSumPath)
 	existsAfter := !errors.Is(afterErr, os.ErrNotExist)
 	dirty := (existedBefore != existsAfter) || (existedBefore && sha256Hex(afterBytes) != origDigest)
 
-	// Restore go.sum if `go mod download all` modified or created it so preflight never leaves dirty files behind.
+	// Restore go.sum if `go mod download` modified or created it so preflight never leaves dirty files behind.
 	if dirty {
 		if existedBefore {
 			_ = os.WriteFile(goSumPath, origBytes, 0o644)
@@ -132,7 +132,7 @@ func (s *Service) checkGoModSumReadonly(ctx context.Context, repoRoot string) Pr
 		return PreflightCheckResult{
 			Name:    "go-mod-sum",
 			Status:  "failed",
-			Message: "`go mod download all` dirtied go.sum (would fail readonly CI)",
+			Message: "`go mod download` dirtied go.sum (would fail readonly CI)",
 			Remedy:  "run `go mod tidy` and commit the updated go.sum before pushing",
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Service) checkGoModSumReadonly(ctx context.Context, repoRoot string) Pr
 		return PreflightCheckResult{
 			Name:    "go-mod-sum",
 			Status:  "failed",
-			Message: fmt.Sprintf("`go mod download all` failed: %s", detail),
+			Message: fmt.Sprintf("`go mod download` failed: %s", detail),
 			Remedy:  "run `go mod tidy` and verify module dependencies before pushing",
 		}
 	}

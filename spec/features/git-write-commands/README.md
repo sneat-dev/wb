@@ -125,7 +125,7 @@ checks before pushing, configurable per repo/language:
 
 - For Go repositories (`go.mod` present):
   - Detect disallowed local filesystem `replace` directives in `go.mod`.
-  - Verify `go mod download all` does not dirty `go.sum` (restoring `go.sum` if
+  - Verify `go mod download` does not dirty `go.sum` (restoring `go.sum` if
     modified and refusing with actionable guidance to run `go mod tidy`).
 - Run `pre-push` hooks through WB's CPU admission queue with Git's exact
   pre-push stdin payload before pushing.

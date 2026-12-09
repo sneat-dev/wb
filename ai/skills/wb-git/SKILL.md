@@ -75,7 +75,7 @@ wb git push [path] [--wait] [--force-with-lease] [--reason "<why>"] [--skip-pref
     compare-and-swap conflict.
 - **Fast-fail CI-parity preflight & CPU-admitted pre-push hooks:**
   - In Go repositories (`go.mod`), catches disallowed local `replace`
-    directives and `go.sum` readonly drift (`go mod download all`) locally
+    directives and `go.sum` readonly drift (`go mod download`) locally
     before burning a CI run. Use `--skip-preflight` only when justified (it is
     recorded in the receipt).
   - Runs `pre-push` hooks through WB's CPU admission queue.
