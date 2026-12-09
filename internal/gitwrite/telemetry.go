@@ -318,7 +318,7 @@ func SummarizeMetrics(events []TelemetryEvent, since time.Time) WorkflowMetrics 
 			if !ev.Success {
 				out.PushesFailed++
 			}
-			if ev.CommitSHA != "" {
+			if ev.CommitSHA != "" && (ev.Success || ev.CIOutcome != "") {
 				if _, seen := firstPushByCommit[ev.CommitSHA]; !seen {
 					firstPushByCommit[ev.CommitSHA] = ev
 					if ct, ok := commitTimes[ev.CommitSHA]; ok && !ev.Timestamp.Before(ct) {

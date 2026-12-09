@@ -236,7 +236,7 @@ func TestFindAndSyncActiveIntegrationReceiptForBranch(t *testing.T) {
 		t.Fatalf("expected absorbed receipt to be skipped, got m=%v err=%v", m, err)
 	}
 
-	// Read-only reports directory triggers persistWorktreeMergeReceipt error.
+	// Read-only reports directory triggers lock/persist error cleanly.
 	if os.Geteuid() != 0 {
 		roDir := filepath.Join(t.TempDir(), "ro")
 		if err := os.MkdirAll(roDir, 0o700); err != nil {
@@ -252,6 +252,15 @@ func TestFindAndSyncActiveIntegrationReceiptForBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+		if _, err := SyncIntegrationReceiptPublishedSHA(roPath, oldSHA, newSHA, now); err == nil {
+			t.Fatal("expected lock open error in read-only directory")
+		}
+		// Pre-create lock file so OpenFile succeeds while persistWorktreeMergeReceipt fails in read-only directory.
+		_ = os.Chmod(roDir, 0o700)
+		if err := os.WriteFile(roPath+".sync.lock", nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chmod(roDir, 0o500)
 		if _, err := SyncIntegrationReceiptPublishedSHA(roPath, oldSHA, newSHA, now); err == nil {
 			t.Fatal("expected persist error in read-only directory")
 		}

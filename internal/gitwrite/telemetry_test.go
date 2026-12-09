@@ -284,8 +284,8 @@ func TestSummarizeMetricsReworkFirstPushLeadTimesAndCatchRate(t *testing.T) {
 	if m.FirstPushCI.ByModel["gpt-5"].Observed != 1 || m.FirstPushCI.ByModel["gemini-4"].Passed != 1 {
 		t.Fatalf("unexpected by_model: %+v", m.FirstPushCI.ByModel)
 	}
-	// Lead times: commit-to-push count 2 (sha-a1: 1m, sha-b1: 1m), push-to-green count 3, push-to-land count 2.
-	if m.LeadTimes.CommitToPush.Count != 2 || m.LeadTimes.CommitToPush.P50MS != 60_000 {
+	// Lead times: commit-to-push count 2 (sha-a1: 2m to real push, sha-b1: 1m), push-to-green count 3, push-to-land count 2.
+	if m.LeadTimes.CommitToPush.Count != 2 || m.LeadTimes.CommitToPush.P50MS != 60_000 || m.LeadTimes.CommitToPush.P95MS != 120_000 {
 		t.Fatalf("unexpected commit-to-push: %+v", m.LeadTimes.CommitToPush)
 	}
 	if m.LeadTimes.PushToGreen.Count != 3 || m.LeadTimes.PushToLand.Count != 2 {

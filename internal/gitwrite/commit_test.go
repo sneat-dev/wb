@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/checkoutmarker"
@@ -479,5 +480,24 @@ func TestCommitEdgeCasesAndErrorPaths(t *testing.T) {
 	})
 	if _, err := svcBranchErr.inspectCheckout(context.Background(), bareLocal, projectsRoot); err == nil {
 		t.Fatal("expected branch inspect error")
+	}
+
+	// writePrivateTempFileIn error path + hook stdin reader / temp file error paths + prepareTempAllIndex temp file error path.
+	if _, err := writePrivateTempFileIn(filepath.Join(t.TempDir(), "missing"), "p-*", []byte("x")); err == nil {
+		t.Fatal("expected temp file creation error in missing dir")
+	}
+	hookSvc := NewService(Dependencies{ResolveLoadFloor: func(string) (float64, string) { return 0, "ci" }})
+	if _, err := hookSvc.runGovernedHook(context.Background(), repoDir, projectsRoot, "", "pre-push", 1, nil, iotest.ErrReader(errors.New("read fail"))); err == nil || !strings.Contains(err.Error(), "read pre-push hook stdin") {
+		t.Fatalf("expected hook stdin read error, got %v", err)
+	}
+	tmpFailSvc := NewService(Dependencies{
+		ResolveLoadFloor: func(string) (float64, string) { return 0, "ci" },
+		WriteTempFile:    func(string, []byte) (string, error) { return "", errors.New("disk full") },
+	})
+	if _, err := tmpFailSvc.runGovernedHook(context.Background(), repoDir, projectsRoot, "", "pre-push", 1, nil, strings.NewReader("ref\n")); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("expected hook temp file error, got %v", err)
+	}
+	if _, _, err := tmpFailSvc.prepareTempAllIndex(context.Background(), repoDir); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("expected temp index error, got %v", err)
 	}
 }

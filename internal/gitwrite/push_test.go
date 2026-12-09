@@ -301,7 +301,7 @@ func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 	if !res.MergeReceiptUpdated || syncedPrev != publishedV1 || syncedNew != headV2 {
 		t.Fatalf("expected receipt sync %s -> %s, got updated=%v (%s -> %s)", publishedV1, headV2, res.MergeReceiptUpdated, syncedPrev, syncedNew)
 	}
-	if waitedOpts.Head != headV2 || waitedOpts.PullRequest != "https://github.com/acme/app/pull/55" {
+	if waitedOpts.Head != headV2 || waitedOpts.PullRequest != "https://github.com/acme/app/pull/55" || waitedOpts.Target != "main" || waitedOpts.Slice != defaultCIWaitSliceWindow || waitedOpts.CheckPollInterval != githubchecks.DefaultCheckPollInterval {
 		t.Fatalf("unexpected WaitChecks options: %+v", waitedOpts)
 	}
 	if res.CIWait == nil || res.CIWait.Status != "passed" || res.PRNumber != 55 {
@@ -315,6 +315,7 @@ func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 	}
 	runGitTest(t, newBranchDir, "add", "x.txt")
 	runGitTest(t, newBranchDir, "commit", "-m", "feat: new")
+	var directWaitOpts githubchecks.PullRequestWaitOptions
 	pendingSvc := NewService(Dependencies{
 		DescribeCheckout: func(string, checkoutmarker.DescribeOptions) (checkoutmarker.Inspection, error) {
 			return checkoutmarker.Inspection{Descriptor: checkoutmarker.Descriptor{Kind: checkoutmarker.KindWorktree, Repository: "acme/app", BaseBranch: "main"}}, nil
@@ -324,6 +325,7 @@ func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 			return nil, errors.New("no pr")
 		},
 		WaitChecks: func(_ context.Context, opts githubchecks.PullRequestWaitOptions) (githubchecks.PullRequestWaitResult, error) {
+			directWaitOpts = opts
 			return githubchecks.PullRequestWaitResult{
 				Status: githubchecks.PullRequestWaitPending,
 				Reason: "checks still running",
@@ -333,6 +335,9 @@ func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 	pendingRes, err := pendingSvc.Push(context.Background(), PushRequest{WorkDir: newBranchDir, ProjectsRoot: projectsRoot, SkipPreflight: true, Wait: true})
 	if err == nil || pendingRes.Refusal == nil || pendingRes.Refusal.Code != RefusalCIWaitIncomplete {
 		t.Fatalf("expected ci_wait_incomplete refusal, res=%+v err=%v", pendingRes, err)
+	}
+	if directWaitOpts.Target != "feat-new" || directWaitOpts.Slice != defaultCIWaitSliceWindow || directWaitOpts.CheckPollInterval != githubchecks.DefaultCheckPollInterval {
+		t.Fatalf("expected direct-push wait target feat-new and positive slice/interval, got %+v", directWaitOpts)
 	}
 	if !pendingRes.SetUpstream || !pendingRes.PreflightSkipped || pendingRes.CIWait == nil || len(pendingRes.CIWait.ResumeArgs) == 0 {
 		t.Fatalf("expected SetUpstream, PreflightSkipped, and ResumeArgs: %+v", pendingRes)
@@ -579,5 +584,66 @@ func TestPushPreflightHookFailureForceLeaseAndErrors(t *testing.T) {
 	prRes, err := defaultPRSvc.Push(context.Background(), PushRequest{WorkDir: nffDir, ProjectsRoot: projectsRoot, SkipPreflight: true, Wait: true})
 	if err != nil || prRes.PRNumber != 12 {
 		t.Fatalf("expected default LookupOpenPullRequest PR #12, res=%+v err=%v", prRes, err)
+	}
+
+	// Fail-closed error checks: CheckLiveLinks error, wbhome.Root error, ReadLandingLane error.
+	liveLinkErrSvc := NewService(Dependencies{
+		DescribeCheckout: func(string, checkoutmarker.DescribeOptions) (checkoutmarker.Inspection, error) {
+			return checkoutmarker.Inspection{Descriptor: checkoutmarker.Descriptor{Kind: checkoutmarker.KindWorktree, Repository: "acme/app", BaseBranch: "main"}}, nil
+		},
+		CheckLiveLinks: func(string, string) ([]locallink.LiveLink, error) { return nil, errors.New("stream corrupt") },
+	})
+	if _, err := liveLinkErrSvc.Push(context.Background(), PushRequest{WorkDir: nffDir, ProjectsRoot: projectsRoot}); err == nil || !strings.Contains(err.Error(), "check live local links") {
+		t.Fatalf("expected fail-closed CheckLiveLinks error, got %v", err)
+	}
+
+	loopDir := t.TempDir()
+	loopA, loopB := filepath.Join(loopDir, "a"), filepath.Join(loopDir, "b")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Fatal(err)
+	}
+	laneHomeErrSvc := NewService(Dependencies{
+		DescribeCheckout: func(string, checkoutmarker.DescribeOptions) (checkoutmarker.Inspection, error) {
+			return checkoutmarker.Inspection{Descriptor: checkoutmarker.Descriptor{Kind: checkoutmarker.KindWorktree, Repository: "acme/app", BaseBranch: "main"}}, nil
+		},
+		CheckLiveLinks: func(string, string) ([]locallink.LiveLink, error) { return nil, nil },
+	})
+	if _, err := laneHomeErrSvc.Push(context.Background(), PushRequest{WorkDir: nffDir, ProjectsRoot: loopA}); err == nil || !strings.Contains(err.Error(), "resolve WB home") {
+		t.Fatalf("expected fail-closed wbhome.Root error, got %v", err)
+	}
+
+	laneReadErrSvc := NewService(Dependencies{
+		DescribeCheckout: func(string, checkoutmarker.DescribeOptions) (checkoutmarker.Inspection, error) {
+			return checkoutmarker.Inspection{Descriptor: checkoutmarker.Descriptor{Kind: checkoutmarker.KindWorktree, Repository: "acme/app", BaseBranch: "main"}}, nil
+		},
+		ReadLandingLane: func(string, string, string) (landinglane.Record, bool, error) {
+			return landinglane.Record{}, false, errors.New("corrupt lane")
+		},
+	})
+	if _, err := laneReadErrSvc.Push(context.Background(), PushRequest{WorkDir: nffDir, ProjectsRoot: projectsRoot}); err == nil || !strings.Contains(err.Error(), "read landing lane") {
+		t.Fatalf("expected fail-closed ReadLandingLane error, got %v", err)
+	}
+
+	// Deleted remote branch on integration receipt fails with RefusalReceiptOutOfSync.
+	deletedRemoteSvc := NewService(Dependencies{
+		DescribeCheckout: func(string, checkoutmarker.DescribeOptions) (checkoutmarker.Inspection, error) {
+			return checkoutmarker.Inspection{Descriptor: checkoutmarker.Descriptor{Kind: checkoutmarker.KindWorktree, Repository: "acme/app", BaseBranch: "main"}}, nil
+		},
+		FindIntegrationReceipt: func(string, string, string) (*IntegrationReceiptView, error) {
+			return &IntegrationReceiptView{ReceiptID: "rcpt-del", ReceiptPath: "/tmp/rcpt-del.json", Target: "main", Branch: intBranch, PublishedCandidateSHA: publishedV1}, nil
+		},
+		RunCommand: func(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) (CommandResult, error) {
+			if len(args) > 0 && args[0] == "ls-remote" {
+				return CommandResult{Stdout: ""}, nil
+			}
+			return defaultCommandRunner(ctx, dir, env, stdin, name, args...)
+		},
+	})
+	delRes, err := deletedRemoteSvc.Push(context.Background(), PushRequest{WorkDir: nffDir, ProjectsRoot: projectsRoot})
+	if err == nil || delRes.Refusal == nil || delRes.Refusal.Code != RefusalReceiptOutOfSync || !strings.Contains(delRes.Refusal.Reason, "<absent>") {
+		t.Fatalf("expected receipt_out_of_sync on deleted remote ref, res=%+v err=%v", delRes, err)
 	}
 }

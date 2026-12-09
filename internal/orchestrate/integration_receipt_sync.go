@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/landinglane"
+	"github.com/sneat-dev/wb/internal/unixcompat"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
@@ -99,21 +100,29 @@ func FindActiveIntegrationReceiptForBranch(projectsRoot, repository, branch stri
 
 // SyncIntegrationReceiptPublishedSHA atomically updates a merge receipt's
 // Candidate.SHA and PublishedCandidateSHA after `wb git push` advances a
-// WB-managed integration branch. It enforces compare-and-swap on
-// expectedPreviousSHA when non-empty.
+// WB-managed integration branch. It acquires an exclusive lock around the
+// read-modify-write and enforces strict compare-and-swap on expectedPreviousSHA.
 func SyncIntegrationReceiptPublishedSHA(receiptPath, expectedPreviousSHA, newSHA string, now time.Time) (WorktreeMergeReceipt, error) {
 	newSHA = strings.TrimSpace(newSHA)
 	if newSHA == "" {
 		return WorktreeMergeReceipt{}, fmt.Errorf("new candidate SHA is required to sync merge receipt")
 	}
+	lockFile, err := os.OpenFile(receiptPath+".sync.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return WorktreeMergeReceipt{}, fmt.Errorf("open merge receipt lock %s: %w", receiptPath, err)
+	}
+	defer func() { _ = lockFile.Close() }()
+	_ = unix.Flock(int(lockFile.Fd()), unix.LOCK_EX)
+	defer func() { _ = unix.Flock(int(lockFile.Fd()), unix.LOCK_UN) }()
+
 	receipt, err := readWorktreeMergeReceipt(receiptPath)
 	if err != nil {
 		return WorktreeMergeReceipt{}, err
 	}
 	expectedPreviousSHA = strings.TrimSpace(expectedPreviousSHA)
-	if expectedPreviousSHA != "" && receipt.PublishedCandidateSHA != "" && receipt.PublishedCandidateSHA != expectedPreviousSHA {
+	if receipt.PublishedCandidateSHA != expectedPreviousSHA {
 		return WorktreeMergeReceipt{}, fmt.Errorf(
-			"merge receipt %s published_candidate_sha moved concurrently from %s to %s; inspect receipt before retrying",
+			"merge receipt %s published_candidate_sha moved concurrently from %q to %q; inspect receipt before retrying",
 			receipt.ID, expectedPreviousSHA, receipt.PublishedCandidateSHA,
 		)
 	}

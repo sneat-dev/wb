@@ -46,13 +46,13 @@ func TestGitCommandDiscoverableAndNarrowWriteBoundary(t *testing.T) {
 		t.Fatalf("expected wb git push in catalog search output:\n%s", stdout.String())
 	}
 
-	// Read-only git commands must NOT be wrapped.
+	// Read-only git commands must NOT be wrapped (exitUsage = 2).
 	for _, forbidden := range []string{"status", "diff", "log", "show"} {
 		stdout.Reset()
 		stderr.Reset()
 		code = run([]string{"git", forbidden}, &stdout, &stderr)
-		if code == exitOK {
-			t.Fatalf("wb git %s must not exist as a wrapped command", forbidden)
+		if code != exitUsage {
+			t.Fatalf("wb git %s exit code = %d, want %d (must not exist as wrapped command)", forbidden, code, exitUsage)
 		}
 	}
 }

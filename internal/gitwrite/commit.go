@@ -218,7 +218,7 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (CommitResult, 
 
 	// Build final commit message with provenance trailers when enabled.
 	commitMessage := req.Message
-	if commitMessage == "" && req.Amend {
+	if strings.TrimSpace(commitMessage) == "" && req.Amend {
 		msgRes, msgErr := s.deps.RunCommand(ctx, info.RepoRoot, nil, nil, "git", "log", "-1", "--pretty=%B")
 		if msgErr != nil {
 			_ = recorder.Finish(1, 0, 0, s.deps.Now())
@@ -352,8 +352,10 @@ func (s *Service) prepareTempAllIndex(ctx context.Context, repoRoot string) (str
 	if err != nil {
 		return "", noop, nil
 	}
-	tmpPath := filepath.Join(os.TempDir(), fmt.Sprintf("wb-git-commit-index-%d-%d", s.deps.PID(), s.deps.Now().UnixNano()))
-	_ = os.WriteFile(tmpPath, origBytes, 0o600)
+	tmpPath, err := s.deps.WriteTempFile("wb-git-commit-index-*", origBytes)
+	if err != nil {
+		return "", noop, fmt.Errorf("copy temporary index: %w", err)
+	}
 	cleanup := func() { _ = os.Remove(tmpPath) }
 	if _, err := s.deps.RunCommand(ctx, repoRoot, []string{"GIT_INDEX_FILE=" + tmpPath}, nil, "git", "add", "-u"); err != nil {
 		cleanup()

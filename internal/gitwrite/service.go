@@ -135,6 +135,7 @@ type Dependencies struct {
 	WaitChecks             func(ctx context.Context, opts githubchecks.PullRequestWaitOptions) (githubchecks.PullRequestWaitResult, error)
 	BeginRunLog            func(cwd string, argv []string, now time.Time) (runlog.Recorder, error)
 	AppendTelemetry        func(projectsRoot string, event TelemetryEvent) error
+	WriteTempFile          func(pattern string, data []byte) (string, error)
 	PID                    func() int
 }
 
@@ -198,6 +199,9 @@ func NewService(deps Dependencies) *Service {
 	}
 	if deps.AppendTelemetry == nil {
 		deps.AppendTelemetry = defaultAppendTelemetry
+	}
+	if deps.WriteTempFile == nil {
+		deps.WriteTempFile = writePrivateTempFile
 	}
 	if deps.PID == nil {
 		deps.PID = os.Getpid
@@ -462,9 +466,14 @@ func (s *Service) runGovernedHook(
 	started := s.deps.Now()
 	args := []string{"hook", "run", "--ignore-missing"}
 	if stdin != nil {
-		payload, _ := io.ReadAll(stdin)
-		tmpStdinPath := filepath.Join(os.TempDir(), fmt.Sprintf("wb-git-hook-stdin-%d-%d", s.deps.PID(), s.deps.Now().UnixNano()))
-		_ = os.WriteFile(tmpStdinPath, payload, 0o600)
+		payload, err := io.ReadAll(stdin)
+		if err != nil {
+			return hookExecutionOutcome{}, fmt.Errorf("read %s hook stdin: %w", hookName, err)
+		}
+		tmpStdinPath, tmpErr := s.deps.WriteTempFile("wb-git-hook-stdin-*", payload)
+		if tmpErr != nil {
+			return hookExecutionOutcome{}, fmt.Errorf("create %s hook stdin file: %w", hookName, tmpErr)
+		}
 		defer func() { _ = os.Remove(tmpStdinPath) }()
 		args = append(args, "--to-stdin", tmpStdinPath)
 	}
@@ -534,6 +543,21 @@ func (s *Service) resolveActorProvenance(info checkoutInfo) actorProvenance {
 		p.SessionID = p.HarnessSessionID
 	}
 	return p
+}
+
+func writePrivateTempFile(pattern string, data []byte) (string, error) {
+	return writePrivateTempFileIn("", pattern, data)
+}
+
+func writePrivateTempFileIn(dir, pattern string, data []byte) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	_, _ = f.Write(data)
+	_ = f.Close()
+	return name, nil
 }
 
 func firstNonEmpty(values ...string) string {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/landinglane"
@@ -15,7 +16,10 @@ import (
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
-const zeroGitSHA = "0000000000000000000000000000000000000000"
+const (
+	zeroGitSHA               = "0000000000000000000000000000000000000000"
+	defaultCIWaitSliceWindow = 8 * time.Minute
+)
 
 // PushRequest describes one governed `wb git push` invocation.
 type PushRequest struct {
@@ -104,8 +108,12 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 
 	actor := s.resolveActorProvenance(info)
 
-	// Live local link guard (exitUsage=2 to match WB's landing surface contract).
-	if links, linkErr := s.deps.CheckLiveLinks(req.ProjectsRoot, info.RepoRoot); linkErr == nil && len(links) > 0 {
+	// Live local link guard (fail-closed on unreadable state; exitUsage=2 to match WB's landing surface contract).
+	links, linkErr := s.deps.CheckLiveLinks(req.ProjectsRoot, info.RepoRoot)
+	if linkErr != nil {
+		return result, fmt.Errorf("check live local links: %w", linkErr)
+	}
+	if len(links) > 0 {
 		refusal := &RefusalError{
 			Code:   RefusalLiveLocalLink,
 			Reason: locallink.RefusalMessage(info.RepoRoot, links),
@@ -186,9 +194,9 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 	headSHA := strings.TrimSpace(headRes.Stdout)
 	result.CommitSHA = headSHA
 
-	// Check active integration receipt for this candidate branch.
+	// Check active integration receipt for this candidate branch (origin only: non-origin forks must never mutate origin's merge receipt).
 	var integrationReceipt *IntegrationReceiptView
-	if s.deps.FindIntegrationReceipt != nil && info.Repository != "" {
+	if remote == "origin" && s.deps.FindIntegrationReceipt != nil && info.Repository != "" {
 		matched, findErr := s.deps.FindIntegrationReceipt(req.ProjectsRoot, info.Repository, info.Branch)
 		if findErr != nil {
 			return result, fmt.Errorf("inspect merge receipts: %w", findErr)
@@ -214,18 +222,22 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 		}, PreflightReport{}, false, hookExecutionOutcome{})
 	}
 
-	// Lane/lease ownership check: another live session holding the landing lane cannot be clobbered.
+	// Lane/lease ownership check (fail-closed on unreadable/corrupt lane records).
 	if info.Repository != "" && req.ProjectsRoot != "" {
-		if home, homeErr := wbhome.Root(req.ProjectsRoot); homeErr == nil {
-			if laneRec, exists, readErr := s.deps.ReadLandingLane(home, info.Repository, result.TargetBranch); readErr == nil && exists {
-				if isForeignLiveLaneOwner(laneRec, actor.SessionID) {
-					return recordFailure(&RefusalError{
-						Code:   RefusalLaneConflict,
-						Reason: fmt.Sprintf("landing lane %s/%s is currently owned by live session %s (pid %d)", info.Repository, result.TargetBranch, laneRec.Owner.WBSessionID, laneRec.Owner.PID),
-						Remedy: fmt.Sprintf("coordinate with session %s or wait until it releases the lane (`wb lane release %s --target %s`)", laneRec.Owner.WBSessionID, info.Repository, result.TargetBranch),
-					}, PreflightReport{}, false, hookExecutionOutcome{})
-				}
-			}
+		home, homeErr := wbhome.Root(req.ProjectsRoot)
+		if homeErr != nil {
+			return result, fmt.Errorf("resolve WB home for lane ownership check: %w", homeErr)
+		}
+		laneRec, exists, readErr := s.deps.ReadLandingLane(home, info.Repository, result.TargetBranch)
+		if readErr != nil {
+			return result, fmt.Errorf("read landing lane %s/%s: %w", info.Repository, result.TargetBranch, readErr)
+		}
+		if exists && isForeignLiveLaneOwner(laneRec, actor.SessionID) {
+			return recordFailure(&RefusalError{
+				Code:   RefusalLaneConflict,
+				Reason: fmt.Sprintf("landing lane %s/%s is currently owned by live session %s (pid %d)", info.Repository, result.TargetBranch, laneRec.Owner.WBSessionID, laneRec.Owner.PID),
+				Remedy: fmt.Sprintf("coordinate with session %s or wait until it releases the lane (`wb lane release %s --target %s`)", laneRec.Owner.WBSessionID, info.Repository, result.TargetBranch),
+			}, PreflightReport{}, false, hookExecutionOutcome{})
 		}
 	}
 
@@ -256,19 +268,20 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 		result.PreviousRemoteSHA = remoteSHA
 	}
 
-	// Integration receipt consistency check before pushing.
+	// Integration receipt consistency check before pushing (includes deleted remote branch detection).
 	if integrationReceipt != nil && integrationReceipt.PublishedCandidateSHA != "" {
-		if remoteSHA != "" && remoteSHA != integrationReceipt.PublishedCandidateSHA {
+		if remoteSHA != integrationReceipt.PublishedCandidateSHA {
+			observed := firstNonEmpty(remoteSHA, "<absent>")
 			return recordFailure(&RefusalError{
 				Code: RefusalReceiptOutOfSync,
 				Reason: fmt.Sprintf(
 					"integration branch %q remote HEAD (%s) does not match merge receipt %s published_candidate_sha (%s)",
-					info.Branch, remoteSHA, integrationReceipt.ReceiptID, integrationReceipt.PublishedCandidateSHA,
+					info.Branch, observed, integrationReceipt.ReceiptID, integrationReceipt.PublishedCandidateSHA,
 				),
 				Remedy: fmt.Sprintf("fetch %s/%s and reconcile with receipt %s before pushing", remote, info.Branch, integrationReceipt.ReceiptPath),
 			}, PreflightReport{}, false, hookExecutionOutcome{})
 		}
-		if !req.ForceWithLease && remoteSHA != "" {
+		if !req.ForceWithLease {
 			if !s.isAncestor(ctx, info.RepoRoot, integrationReceipt.PublishedCandidateSHA, headSHA) {
 				return recordFailure(&RefusalError{
 					Code: RefusalNonFastForward,
@@ -403,12 +416,20 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 			result.PRURL = integrationReceipt.PullRequest
 		}
 
+		// In PR mode WaitForCommitChecks compares Target against the PR base branch;
+		// in direct-push mode (no open PR) Target MUST be the pushed branch itself.
+		waitTarget := info.Branch
+		if prRef != "" {
+			waitTarget = result.TargetBranch
+		}
 		waitRes, err := s.deps.WaitChecks(ctx, githubchecks.PullRequestWaitOptions{
-			Repository:  info.Repository,
-			PullRequest: prRef,
-			Target:      result.TargetBranch,
-			Head:        headSHA,
-			Progress:    req.Progress,
+			Repository:        info.Repository,
+			PullRequest:       prRef,
+			Target:            waitTarget,
+			Head:              headSHA,
+			Slice:             defaultCIWaitSliceWindow,
+			CheckPollInterval: githubchecks.DefaultCheckPollInterval,
+			Progress:          req.Progress,
 		})
 		ciDurationMS = nonNegMS(s.deps.Now().Sub(ciStart).Milliseconds())
 		if err != nil {
@@ -423,7 +444,7 @@ func (s *Service) Push(ctx context.Context, req PushRequest) (PushResult, error)
 				Result:     &waitRes,
 			}
 			if waitRes.Status != githubchecks.PullRequestWaitPassed {
-				summary.ResumeArgs = buildCIWaitResumeArgs(info.Repository, result.TargetBranch, headSHA, prRef)
+				summary.ResumeArgs = buildCIWaitResumeArgs(info.Repository, waitTarget, headSHA, prRef)
 				waitErr = &RefusalError{
 					Code:   RefusalCIWaitIncomplete,
 					Reason: firstNonEmpty(waitRes.Reason, fmt.Sprintf("CI checks for %s ended with status %s", headSHA, waitRes.Status)),
