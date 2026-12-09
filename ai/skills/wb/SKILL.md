@@ -13,6 +13,8 @@ wb worktree land <worktree>...           # finish it — one call per repository
 wb pr create --add <paths> -m "…" --land --approved-by <review>  # one worktree: commit, push, open, and land
 wb pr create --commit-staged -m "…"      # or --commit-all; open the pull request without landing it yet
 wb pr land <owner/repo#n>                # land an already-open pull request with no local worktree
+wb git commit -m "…"                     # governed commit during iterative PR/candidate fixes
+wb git push --wait                       # governed push + preflight + receipt sync + CI wait
 wb lane release <owner/repository>       # release your idle landing claim; --target defaults to main
 ```
 
@@ -41,6 +43,8 @@ record the confirmation. Never challenge the same instruction twice.
 - Creating, resuming, listing, or renaming isolated worktrees, or
   landing/merging/reverting a batch of compatible work → `wb-worktrees` and
   `wb-merge`
+- Committing or pushing iterative fixes to an open PR or `wb/integration/...`
+  branch (`wb git commit`, `wb git push --wait`) → `wb-git`
 - Cleaning up: "clean up worktrees", "delete merged branches", "what is safe
   to delete?" → `wb clean` (dry run; `--apply` retires), `wb worktree retire
   <task|branch>` for one item; read `wb-worktrees`

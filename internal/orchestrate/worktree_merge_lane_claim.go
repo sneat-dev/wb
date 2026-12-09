@@ -81,23 +81,9 @@ func ActiveMergeLaneClaim(projectsRoot, repository, branch string) (*MergeLaneCl
 		if !worktreeMergeReceiptClaimsBranch(receipt, branch) {
 			continue
 		}
-		released, releaseErr := mergeReceiptReleasedByFailureEvidence(context.Background(), projectsRoot, receipt)
-		if releaseErr != nil {
-			return nil, releaseErr
-		}
-		if released {
-			continue
-		}
-		rebatched, rebatchErr := hasPreparedWorktreeMergeRebatch(receipt)
-		if rebatchErr != nil {
-			return nil, rebatchErr
-		}
-		if rebatched {
-			continue
-		}
-		// A recorded target absorption already proved this receipt's work
-		// is on its target; this read-only scan never proves one itself.
-		if _, _, absorbedErr := readWorktreeMergeTargetAbsorbedAcknowledgement(receipt); absorbedErr == nil {
+		if inactive, inactiveErr := worktreeMergeReceiptInactive(context.Background(), projectsRoot, receipt); inactiveErr != nil {
+			return nil, inactiveErr
+		} else if inactive {
 			continue
 		}
 		lane := receipt.Lane

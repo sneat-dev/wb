@@ -66,6 +66,7 @@ format: https://specscore.md/features-index-specification
 | [Integration Branch Batches](integration-branch-batches/README.md) | Draft | Merge independently reviewed lane commits, pinned at their reviewed SHAs, into a long-lived integration branch locally with merge commits, check the result locally, push it, and promote the integration branch to its target through one fully checked pull request whose reviewer reads only the integration delta. |
 | [PR Land Waivers](pr-land-waivers/README.md) | Approved | Make `wb pr land --waive-check` usable on integration branches: settle pending waived checks before judging them, accept a bounded first-parent baseline when the target tip never ran a check, waive an aggregator whose `needs:` are all waived, and never waive a required check. |
 | [Managed job cache policy](managed-job-cache/README.md) | Stable | Apply size, age and free-space policy to WB-owned immutable Linux dependency archives at real job boundaries. This is the directly authorized 2026-11-02 archive-helper adoption slice; it does not approve or implement the broader Draft [Disk Prune](../disk-prune/README.md) feature. |
+| [Governed Git Write Commands (`wb git commit` and `wb git push`)](git-write-commands/README.md) | Implementing | `wb git commit` and `wb git push` provide narrow, governed write-boundary Git verbs for the iterative fix loop after a pull request or integration candidate is already open. WB deliberately does **not** wrap read-only Git commands such as `git status`, `git diff`, `git log`, or `git show`. |
 
 ## Open Questions
 

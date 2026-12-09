@@ -68,6 +68,7 @@ nothing to remember:
 | Wait for checks, then land the PR | `wb pr land <owner/repo#n>` | — |
 | Open a PR for this worktree | `wb pr create` | — |
 | Commit, push, open and land in one call | `wb pr create --add … -m … --land` | — |
+| Push a follow-up fix on an open PR or `wb/integration/...` branch and wait for CI | `wb git commit -m … && wb git push --wait` | — |
 | Just tell me when a PR moves | `wb wait pr <owner/repo#n>...` | — |
 | Merge evidence for an exact head SHA | `wb wait checks --repo … --head …` | `wb ci wait` |
 | A dispatched agent run finishing | `wb wait agent <agent-id>` | `wb agent await` |

@@ -36,7 +36,10 @@ up conflicts, but replacement is still an explicit decision.
 
 For a non-default projects root, pass the same `--projects-root` to every WB
 command. Let Git invoke hidden `wb hooks run`; it is an internal dispatcher,
-not the normal way to test policy.
+not the normal way to test policy. For iterative commits and pushes on an open
+PR or integration branch, use `wb git commit` and `wb git push` (`$wb-git`),
+which run pre-commit and pre-push hooks through WB's CPU admission queue and
+record privacy-safe timing and catch-rate telemetry.
 
 ## Agent tool-call guard
 

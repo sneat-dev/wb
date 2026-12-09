@@ -22,6 +22,7 @@ var quietVerbs = []string{
 	"land", "worktree land",
 	"worktree merge", "worktree merge prepare", "worktree merge land", "worktree merge resume", "worktree merge revert",
 	"pr create", "pr land",
+	"git commit", "git push",
 	"worktree retire",
 }
 

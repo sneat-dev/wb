@@ -69,6 +69,8 @@ var statefulWBVerbs = []statefulVerb{
 	{Path: []string{"worktree", "retire"}, Quiet: true, NeedsApply: true},
 	{Path: []string{"pr", "create"}, Quiet: true},
 	{Path: []string{"pr", "land"}, Quiet: true},
+	{Path: []string{"git", "commit"}, Quiet: true},
+	{Path: []string{"git", "push"}, Quiet: true},
 	{Path: []string{"pr", "update"}},
 	{Path: []string{"worktree", "end"}},
 	{Path: []string{"worktree", "abort"}, NeedsApply: true},
@@ -155,6 +157,7 @@ type ScopedFlag struct {
 var scopedValueFlags = []ScopedFlag{
 	{Name: "--resume", Path: []string{"session", "move"}},
 	{Name: "--verify", Path: []string{"migrate"}},
+	{Name: "--remote", Path: []string{"git", "push"}},
 }
 
 // scopedReadOnlyFlags are short or verb-specific spellings of a read-only
