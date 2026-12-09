@@ -9,8 +9,8 @@ import (
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/landinglane"
 	"github.com/sneat-dev/wb/internal/locallink"
-	"github.com/sneat-dev/wb/internal/procalive"
 	"github.com/sneat-dev/wb/internal/runlog"
+	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/wbconfig"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
@@ -528,7 +528,7 @@ func isForeignLiveLaneOwner(rec landinglane.Record, currentSessionID string) boo
 	if rec.Owner.PID <= 0 {
 		return false
 	}
-	return procalive.Alive(rec.Owner.PID)
+	return session.ProcessAlive(rec.Owner.PID)
 }
 
 func lookupOpenPullRequestWithRunner(ctx context.Context, run CommandRunner, dir, repository, branch string) (*OpenPullRequestView, error) {

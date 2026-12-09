@@ -66,6 +66,7 @@ func TestCommitCanonicalAndDefaultBranchGuards(t *testing.T) {
 		ResolvePolicy: func(string, string, string) (wbconfig.ResolvedGitPolicy, error) {
 			return wbconfig.ResolvedGitPolicy{Trailers: true}, nil
 		},
+		ResolveLoadFloor: func(string) (float64, string) { return 0, "ci" },
 	})
 
 	// Missing message without --amend is usage error.
@@ -96,6 +97,7 @@ func TestCommitCanonicalAndDefaultBranchGuards(t *testing.T) {
 		ResolvePolicy: func(string, string, string) (wbconfig.ResolvedGitPolicy, error) {
 			return wbconfig.ResolvedGitPolicy{Trailers: true}, nil
 		},
+		ResolveLoadFloor: func(string) (float64, string) { return 0, "ci" },
 	})
 	res, err = svcWorktree.Commit(context.Background(), CommitRequest{WorkDir: repoDir, ProjectsRoot: projectsRoot, Message: "fix"})
 	if err == nil || res.Refusal == nil || res.Refusal.Code != RefusalDefaultBranch {
