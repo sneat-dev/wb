@@ -345,7 +345,7 @@ func TestAuthUserReportsFailures(t *testing.T) {
 
 func TestMemberOrgsReturnsTrimmedLogins(t *testing.T) {
 	lgCovInstallFakeGh(t, lgCovGhCall{
-		args:   "api user/orgs --include",
+		args:   "api user/orgs --include --method GET -f per_page=100",
 		stdout: "HTTP/2 200 OK\n\n" + `[{"login":"acme"},{"login":"  "},{"login":"beta"}]`,
 	})
 	orgs, err := MemberOrgs()
@@ -357,8 +357,29 @@ func TestMemberOrgsReturnsTrimmedLogins(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // fake gh binary overrides process-wide PATH via t.Setenv.
+func TestMemberOrgsFollowsPaginationLinks(t *testing.T) {
+	lgCovInstallFakeGh(t,
+		lgCovGhCall{
+			args:   "api user/orgs --include --method GET -f per_page=100",
+			stdout: "HTTP/2 200 OK\nLink: <https://api.github.com/user/orgs?per_page=100&page=2>; rel=\"next\"\n\n" + `[{"login":"acme"}]`,
+		},
+		lgCovGhCall{
+			args:   "api https://api.github.com/user/orgs?per_page=100&page=2 --include",
+			stdout: "HTTP/2 200 OK\n\n" + `[{"login":"beta"}]`,
+		},
+	)
+	orgs, err := MemberOrgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orgs) != 2 || orgs[0] != "acme" || orgs[1] != "beta" {
+		t.Fatalf("MemberOrgs() = %#v, want [acme beta]", orgs)
+	}
+}
+
 func TestMemberOrgsReturnsNothingForAUserWithoutOrganizations(t *testing.T) {
-	lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include", stdout: "HTTP/2 200 OK\n\n[]"})
+	lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include --method GET -f per_page=100", stdout: "HTTP/2 200 OK\n\n[]"})
 	orgs, err := MemberOrgs()
 	if err != nil {
 		t.Fatal(err)
@@ -370,13 +391,13 @@ func TestMemberOrgsReturnsNothingForAUserWithoutOrganizations(t *testing.T) {
 
 func TestMemberOrgsReportsFailures(t *testing.T) {
 	t.Run("gh error", func(t *testing.T) {
-		lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include", stderr: "gh: not logged into any GitHub hosts", exit: 1})
+		lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include --method GET -f per_page=100", stderr: "gh: not logged into any GitHub hosts", exit: 1})
 		if _, err := MemberOrgs(); err == nil {
 			t.Fatal("MemberOrgs() with a failing gh returned no error")
 		}
 	})
 	t.Run("malformed payload", func(t *testing.T) {
-		lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include", stdout: "HTTP/2 200 OK\n\nnot json"})
+		lgCovInstallFakeGh(t, lgCovGhCall{args: "api user/orgs --include --method GET -f per_page=100", stdout: "HTTP/2 200 OK\n\nnot json"})
 		if _, err := MemberOrgs(); err == nil {
 			t.Fatal("MemberOrgs() with a non-JSON payload returned no error")
 		}

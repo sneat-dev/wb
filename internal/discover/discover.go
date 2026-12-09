@@ -11,12 +11,15 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/gitops"
 	"github.com/sneat-dev/wb/internal/gitremote"
 	"github.com/sneat-dev/wb/internal/repopath"
 )
+
+const transferResolveWorkers = 8
 
 // Repo identifies a single repository and where it lives.
 type Repo struct {
@@ -192,16 +195,43 @@ func ReconcileTransfers(ctx context.Context, repos []Repo, resolve func(context.
 		canonical CanonicalRepository
 	}
 	byTarget := map[string][]candidate{}
+	var localOnly []Repo
 	for _, repo := range repos {
-		if !repo.Local || repo.Remote || repo.Path == "" {
-			continue
+		if repo.Local && !repo.Remote && repo.Path != "" {
+			localOnly = append(localOnly, repo)
 		}
-		canonical, err := resolve(ctx, repo)
-		if err != nil || canonical.Slug == repo.Slug() {
-			continue
+	}
+	if len(remoteTargets) > 0 && len(localOnly) > 0 {
+		resolved := make([]CanonicalRepository, len(localOnly))
+		resolvedOK := make([]bool, len(localOnly))
+		jobs := make(chan int, len(localOnly))
+		for index := range localOnly {
+			jobs <- index
 		}
-		if identity, exists := remoteIdentityBySlug[canonical.Slug]; exists {
-			byTarget[identity] = append(byTarget[identity], candidate{source: repo, canonical: canonical})
+		close(jobs)
+		workers := min(transferResolveWorkers, len(localOnly))
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for index := range jobs {
+					canonical, err := resolve(ctx, localOnly[index])
+					if err == nil {
+						resolved[index] = canonical
+						resolvedOK[index] = true
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		for index, repo := range localOnly {
+			if !resolvedOK[index] || resolved[index].Slug == repo.Slug() {
+				continue
+			}
+			if identity, exists := remoteIdentityBySlug[resolved[index].Slug]; exists {
+				byTarget[identity] = append(byTarget[identity], candidate{source: repo, canonical: resolved[index]})
+			}
 		}
 	}
 	consumed := map[string]bool{}
@@ -363,26 +393,25 @@ func AuthUser() (string, error) {
 // the authoritative source of "owners I control" — local directory names are
 // not, since they include third-party clones.
 func MemberOrgs() ([]string, error) {
-	response, err := githubobserver.Get(context.Background(), githubobserver.GetRequest{Endpoint: "user/orgs"})
+	responses, err := githubobserver.GetPages(context.Background(), githubobserver.GetRequest{
+		Endpoint: "user/orgs",
+		Query:    map[string]string{"per_page": "100"},
+	}, githubobserver.DefaultMaxPages)
 	if err != nil {
 		return nil, err
 	}
-	var values []struct {
-		Login string `json:"login"`
-	}
-	if err := json.Unmarshal(response.Body, &values); err != nil {
-		return nil, err
-	}
-	var output strings.Builder
-	for _, value := range values {
-		output.WriteString(value.Login)
-		output.WriteByte('\n')
-	}
-	out := []byte(output.String())
 	var orgs []string
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			orgs = append(orgs, line)
+	for _, response := range responses {
+		var values []struct {
+			Login string `json:"login"`
+		}
+		if err := json.Unmarshal(response.Body, &values); err != nil {
+			return nil, err
+		}
+		for _, value := range values {
+			if login := strings.TrimSpace(value.Login); login != "" {
+				orgs = append(orgs, login)
+			}
 		}
 	}
 	return orgs, nil
