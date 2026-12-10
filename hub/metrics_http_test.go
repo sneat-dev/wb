@@ -56,8 +56,10 @@ func (f failingMetricsStore) ListMetricTypes(ctx context.Context) ([]MetricTypeD
 func TestMetricsEndpoints(t *testing.T) {
 	t.Parallel()
 
+	viewer := coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}}
+
 	// 1. Metrics unavailable when Metrics is nil
-	handlerWithoutMetrics := NewHandler(HandlerOptions{})
+	handlerWithoutMetrics := NewHandler(HandlerOptions{ViewerResolver: viewer})
 	req := httptest.NewRequest(http.MethodGet, MetricsPath, nil)
 	rec := httptest.NewRecorder()
 	handlerWithoutMetrics.ServeHTTP(rec, req)
@@ -91,7 +93,7 @@ func TestMetricsEndpoints(t *testing.T) {
 	covBackend := newFirestoreMemoryBackend()
 	covStore := NewRepositoryCoverageStore(covBackend)
 	metricsStore := NewRepositoryMetricsStore(backend, covStore)
-	handler := NewHandler(HandlerOptions{Metrics: metricsStore})
+	handler := NewHandler(HandlerOptions{Metrics: metricsStore, ViewerResolver: viewer})
 
 	// GET /types
 	req = httptest.NewRequest(http.MethodGet, MetricsPath+"/types", nil)
@@ -175,7 +177,7 @@ func TestMetricsEndpoints(t *testing.T) {
 	// Test getMetric directly with URL path fallback (when PathValue is empty)
 	recDirect := httptest.NewRecorder()
 	reqDirect := httptest.NewRequest(http.MethodGet, MetricsPath+"/sneat-dev/wb?type="+MetricTypeCommitsPerDay, nil)
-	api := apiHandler{options: HandlerOptions{Metrics: metricsStore}}
+	api := apiHandler{options: HandlerOptions{Metrics: metricsStore, ViewerResolver: viewer}}
 	api.getMetric(recDirect, reqDirect)
 	if recDirect.Code != http.StatusOK {
 		t.Errorf("direct getMetric status = %d, want 200", recDirect.Code)
@@ -231,8 +233,9 @@ func TestMetricsErrorsAndAuthorization(t *testing.T) {
 	}
 
 	// 2. Store failures
+	viewer := coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}}
 	failStore := failingMetricsStore{failTypes: true, failList: true, failGet: true}
-	failHandler := NewHandler(HandlerOptions{Metrics: failStore})
+	failHandler := NewHandler(HandlerOptions{Metrics: failStore, ViewerResolver: viewer})
 
 	req := httptest.NewRequest(http.MethodGet, MetricsPath+"/types", nil)
 	rec := httptest.NewRecorder()
@@ -257,7 +260,7 @@ func TestMetricsErrorsAndAuthorization(t *testing.T) {
 
 	// 3. Nil slices in successful store responses
 	nilStore := failingMetricsStore{emptyReturn: true}
-	nilHandler := NewHandler(HandlerOptions{Metrics: nilStore})
+	nilHandler := NewHandler(HandlerOptions{Metrics: nilStore, ViewerResolver: viewer})
 
 	req = httptest.NewRequest(http.MethodGet, MetricsPath+"/types", nil)
 	rec = httptest.NewRecorder()

@@ -118,7 +118,10 @@ func TestAMetricWithAValueOutsideItsFieldsFormIsRefusedAndNotStored(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	store := NewRepositoryMetricsStore(newFirestoreMemoryBackend(), nil)
-	handler := NewHandler(HandlerOptions{Metrics: store})
+	handler := NewHandler(HandlerOptions{
+		ViewerResolver: coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}},
+		Metrics:        store,
+	})
 	for _, value := range hostileValues {
 		for field, metric := range hostileMetrics(value) {
 			recorder := post(handler, MetricsPath, metric)
@@ -178,7 +181,10 @@ func TestACoverageReportWithAValueOutsideItsFieldsFormIsRefusedAndNotStored(t *t
 	t.Parallel()
 	ctx := context.Background()
 	store := NewRepositoryCoverageStore(newFirestoreMemoryBackend())
-	handler := NewHandler(HandlerOptions{Coverage: store})
+	handler := NewHandler(HandlerOptions{
+		ViewerResolver: coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}},
+		Coverage:       store,
+	})
 	for _, value := range hostileValues {
 		for field, record := range hostileCoverage(value) {
 			recorder := post(handler, CoveragePath, record)

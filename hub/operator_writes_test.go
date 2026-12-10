@@ -227,17 +227,18 @@ func TestHubWriteErrorsAreClosedCodes(t *testing.T) {
 	t.Parallel()
 	working := newFirestoreMemoryBackend()
 	failing := pathLeakingBackend{newFirestoreMemoryBackend()}
+	viewer := coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}}
 	cases := []struct {
 		name, path, body string
 		handler          http.Handler
 		status           int
 		code             string
 	}{
-		{"coverage with no repository", CoveragePath, `{"statements":1}`, NewHandler(HandlerOptions{Coverage: NewRepositoryCoverageStore(working)}), http.StatusBadRequest, "invalid_coverage_record"},
-		{"metric with no repository", MetricsPath, `{"metric_type":"commits_per_day"}`, NewHandler(HandlerOptions{Metrics: NewRepositoryMetricsStore(working, nil)}), http.StatusBadRequest, "invalid_metric_record"},
-		{"metric with no type", MetricsPath, `{"repository":"sneat-dev/wb"}`, NewHandler(HandlerOptions{Metrics: NewRepositoryMetricsStore(working, nil)}), http.StatusBadRequest, "invalid_metric_record"},
-		{"coverage the store cannot write", CoveragePath, operatorCoverageBody, NewHandler(HandlerOptions{Coverage: NewRepositoryCoverageStore(failing)}), http.StatusServiceUnavailable, "coverage_failed"},
-		{"metric the store cannot write", MetricsPath, operatorMetricBody, NewHandler(HandlerOptions{Metrics: NewRepositoryMetricsStore(failing, nil)}), http.StatusServiceUnavailable, "metrics_failed"},
+		{"coverage with no repository", CoveragePath, `{"statements":1}`, NewHandler(HandlerOptions{ViewerResolver: viewer, Coverage: NewRepositoryCoverageStore(working)}), http.StatusBadRequest, "invalid_coverage_record"},
+		{"metric with no repository", MetricsPath, `{"metric_type":"commits_per_day"}`, NewHandler(HandlerOptions{ViewerResolver: viewer, Metrics: NewRepositoryMetricsStore(working, nil)}), http.StatusBadRequest, "invalid_metric_record"},
+		{"metric with no type", MetricsPath, `{"repository":"sneat-dev/wb"}`, NewHandler(HandlerOptions{ViewerResolver: viewer, Metrics: NewRepositoryMetricsStore(working, nil)}), http.StatusBadRequest, "invalid_metric_record"},
+		{"coverage the store cannot write", CoveragePath, operatorCoverageBody, NewHandler(HandlerOptions{ViewerResolver: viewer, Coverage: NewRepositoryCoverageStore(failing)}), http.StatusServiceUnavailable, "coverage_failed"},
+		{"metric the store cannot write", MetricsPath, operatorMetricBody, NewHandler(HandlerOptions{ViewerResolver: viewer, Metrics: NewRepositoryMetricsStore(failing, nil)}), http.StatusServiceUnavailable, "metrics_failed"},
 	}
 	for _, test := range cases {
 		response := coverageRequest(t, test.handler, http.MethodPost, test.path, test.body, nil)

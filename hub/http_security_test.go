@@ -61,3 +61,38 @@ func TestAuthorizedForCoverage_RejectsPeerScopedTokenAndDaemonFailClosed(t *test
 		}
 	})
 }
+
+func TestAuthorizedForCoverage_FailsClosedWhenAuthResolversNil(t *testing.T) {
+	t.Parallel()
+
+	backend := newFirestoreMemoryBackend()
+	coverageStore := NewRepositoryCoverageStore(backend)
+	metricsStore := NewRepositoryMetricsStore(backend, coverageStore)
+	handler := NewHandler(HandlerOptions{
+		Coverage: coverageStore,
+		Metrics:  metricsStore,
+	})
+
+	requests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, CoveragePath, ""},
+		{http.MethodGet, CoveragePath + "/sneat-dev/wb", ""},
+		{http.MethodPost, CoveragePath, `{}`},
+		{http.MethodGet, MetricsPath, ""},
+		{http.MethodGet, MetricsPath + "/types", ""},
+		{http.MethodGet, MetricsPath + "/sneat-dev/wb", ""},
+		{http.MethodPost, MetricsPath, `{}`},
+	}
+
+	for _, tc := range requests {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s with nil auth resolvers: got %d, want 401", tc.method, tc.path, rr.Code)
+		}
+	}
+}
