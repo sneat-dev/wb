@@ -16,8 +16,10 @@ import (
 func TestCoverageEndpoints(t *testing.T) {
 	t.Parallel()
 
+	viewer := coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}}
+
 	// 1. Coverage unavailable when Coverage is nil
-	handlerWithoutCoverage := NewHandler(HandlerOptions{})
+	handlerWithoutCoverage := NewHandler(HandlerOptions{ViewerResolver: viewer})
 	req := httptest.NewRequest(http.MethodGet, CoveragePath, nil)
 	rec := httptest.NewRecorder()
 	handlerWithoutCoverage.ServeHTTP(rec, req)
@@ -28,7 +30,7 @@ func TestCoverageEndpoints(t *testing.T) {
 	// 2. Configure with in-memory store
 	backend := newFirestoreMemoryBackend()
 	coverageStore := NewRepositoryCoverageStore(backend)
-	handler := NewHandler(HandlerOptions{Coverage: coverageStore})
+	handler := NewHandler(HandlerOptions{Coverage: coverageStore, ViewerResolver: viewer})
 
 	// GET empty list
 	req = httptest.NewRequest(http.MethodGet, CoveragePath, nil)
@@ -214,8 +216,10 @@ func (m mockErrCoverageStore) ListCoverage(ctx context.Context) ([]StoredReposit
 func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	t.Parallel()
 
+	viewer := coverageViewerResolver{viewer: Viewer{Authenticated: true, IdentityID: "local"}}
+
 	// 1. List error -> 503
-	hListErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{listErr: errors.New("list failed")}})
+	hListErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{listErr: errors.New("list failed")}, ViewerResolver: viewer})
 	req := httptest.NewRequest(http.MethodGet, CoveragePath, nil)
 	rec := httptest.NewRecorder()
 	hListErr.ServeHTTP(rec, req)
@@ -224,7 +228,7 @@ func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	}
 
 	// 1b. List returns nil records slice
-	hListNil := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{}})
+	hListNil := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{}, ViewerResolver: viewer})
 	req = httptest.NewRequest(http.MethodGet, CoveragePath, nil)
 	rec = httptest.NewRecorder()
 	hListNil.ServeHTTP(rec, req)
@@ -233,7 +237,7 @@ func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	}
 
 	// 2. Get error -> 503
-	hGetErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{getErr: errors.New("get failed")}})
+	hGetErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{getErr: errors.New("get failed")}, ViewerResolver: viewer})
 	req = httptest.NewRequest(http.MethodGet, CoveragePath+"/o/r", nil)
 	rec = httptest.NewRecorder()
 	hGetErr.ServeHTTP(rec, req)
@@ -242,7 +246,7 @@ func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	}
 
 	// 2b. Direct call to apiHandler.getCoverage without path value
-	hDirect := apiHandler{options: HandlerOptions{Coverage: mockErrCoverageStore{}}}
+	hDirect := apiHandler{options: HandlerOptions{Coverage: mockErrCoverageStore{}, ViewerResolver: viewer}}
 	reqDirect := httptest.NewRequest(http.MethodGet, CoveragePath+"/o/r", nil)
 	recDirect := httptest.NewRecorder()
 	hDirect.getCoverage(recDirect, reqDirect)
@@ -251,7 +255,7 @@ func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	}
 
 	// 3. Save error the store did not mark as an invalid record -> 503
-	hSaveErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{saveErr: errors.New("save failed")}})
+	hSaveErr := NewHandler(HandlerOptions{Coverage: mockErrCoverageStore{saveErr: errors.New("save failed")}, ViewerResolver: viewer})
 	validRecord := StoredRepositoryCoverage{Repository: "o/r", Statements: 10, Covered: 10}
 	data, _ := json.Marshal(validRecord)
 	req = httptest.NewRequest(http.MethodPost, CoveragePath, bytes.NewReader(data))
@@ -262,7 +266,7 @@ func TestCoverageEndpoints_StoreErrors(t *testing.T) {
 	}
 
 	// 4. GET and POST without Coverage configured -> 503
-	hNoStore := NewHandler(HandlerOptions{})
+	hNoStore := NewHandler(HandlerOptions{ViewerResolver: viewer})
 	req = httptest.NewRequest(http.MethodGet, CoveragePath+"/o/r", nil)
 	rec = httptest.NewRecorder()
 	hNoStore.ServeHTTP(rec, req)

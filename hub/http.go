@@ -651,7 +651,7 @@ func (h apiHandler) authorizedForCoverage(r *http.Request) bool {
 			return true
 		}
 	}
-	return h.options.OperatorWrites == nil && h.options.MachineBearer == nil && h.options.ViewerResolver == nil
+	return false
 }
 
 func (h apiHandler) listCoverage(w http.ResponseWriter, r *http.Request) {
