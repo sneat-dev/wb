@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +67,36 @@ func TestActualChildSuccessLaunchFailureAndCancellation(t *testing.T) {
 	t.Cleanup(cancel)
 	if _, err := Execute(ctx, ExecuteRequest{Argv: []string{"/bin/sh", "-c", "exit 0"}, Stdout: &out, Stderr: &out}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestActualChildReceivesCCIMetadataWhenProjectsRootIsSet(t *testing.T) {
+	t.Parallel()
+	projectsRoot := t.TempDir()
+	worktree := t.TempDir()
+	ops := defaultExecuteOperations()
+	ops.Getwd = func() (string, error) { return worktree, nil }
+	var out, errOut bytes.Buffer
+	result, err := (Executor{ops: &ops}).Run(context.Background(), ExecuteRequest{
+		ProjectsRoot: projectsRoot,
+		Argv:         []string{"/bin/sh", "-c", "printf '%s|%s|%s' \"$WB_CCI_DIR\" \"$WB_CCI_PRINCIPAL\" \"$WB_WORKTREE\""},
+		Stdout:       &out,
+		Stderr:       &errOut,
+	})
+	if err != nil || result.ChildFailed || result.ExitCode != 0 {
+		t.Fatalf("result=%+v err=%v stderr=%s", result, err, errOut.String())
+	}
+	parts := strings.Split(out.String(), "|")
+	if len(parts) != 3 {
+		t.Fatalf("unexpected output %q", out.String())
+	}
+	if wantDir := filepath.Join(projectsRoot, ".wb", "cci"); parts[0] != wantDir {
+		t.Fatalf("WB_CCI_DIR = %q, want %q", parts[0], wantDir)
+	}
+	if parts[1] == "" || parts[1] == worktree {
+		t.Fatalf("WB_CCI_PRINCIPAL = %q, must be non-empty and independent of worktree %q", parts[1], worktree)
+	}
+	if parts[2] != worktree {
+		t.Fatalf("WB_WORKTREE = %q, want %q", parts[2], worktree)
 	}
 }

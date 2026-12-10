@@ -34,6 +34,7 @@ type executeOperations struct {
 	Interactive func(io.Writer) bool
 	StartChild  func(context.Context, ExecuteRequest, []string, bool) (func() childResult, error)
 	Environment func([]string, string, int) []string
+	Principal   func() string
 	Now         func() time.Time
 	PID         func() int
 	Ticker      func(time.Duration) (<-chan time.Time, func())
@@ -65,7 +66,7 @@ func defaultExecuteOperations() executeOperations {
 				flags = runqueue.EffectiveGOFLAGS()
 			}
 			return runenv.Synchronous(os.Environ(), argv, id, units, flags)
-		}, Now: time.Now, PID: os.Getpid, Ticker: realTicker, Admit: admission.run,
+		}, Principal: func() string { return resolvePrincipalWith(defaultPrincipalOperations()) }, Now: time.Now, PID: os.Getpid, Ticker: realTicker, Admit: admission.run,
 	}
 }
 func startChild(ctx context.Context, request ExecuteRequest, environment []string, interactive bool) (func() childResult, error) {
@@ -142,7 +143,12 @@ func (executor Executor) Run(ctx context.Context, request ExecuteRequest) (Execu
 	defer ops.Release(admission.Lease)
 	request.directory = cwd
 	interactive := ops.Interactive(request.Stderr)
-	wait, startErr := ops.StartChild(ctx, request, ops.Environment(request.Argv, recorder.OperationID, admission.Units), interactive)
+	var principal string
+	if ops.Principal != nil {
+		principal = ops.Principal()
+	}
+	environment := runenv.WithCCI(ops.Environment(request.Argv, recorder.OperationID, admission.Units), request.ProjectsRoot, cwd, principal)
+	wait, startErr := ops.StartChild(ctx, request, environment, interactive)
 	result := childResult{Err: startErr}
 	if startErr != nil {
 		result.ExitCode = 1
