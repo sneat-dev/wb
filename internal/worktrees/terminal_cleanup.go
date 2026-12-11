@@ -70,7 +70,9 @@ const fileSystemTimeSlack = time.Second
 // with the expected repository, target, task, path, and branch is accepted.
 //
 // Two layouts hold such receipts, both written by the one cleanup transaction.
-// `wb worktree retire` writes reports/worktree-cleanup/<at>/cleanup.json.
+// `wb worktree retire` writes reports/worktree-cleanup/<at>/cleanup.json; a
+// historical fleet --all-merged sweep wrote the same file naming no task, and
+// is bound to this identity by its exact result row alone.
 // `wb worktree gc`, and `wb clean` through it, files each retired checkout's
 // receipt at reports/worktree-gc/<sweep>/<task>/<owner-repo>/cleanup.json so
 // that two checkouts retired in one sweep cannot overwrite each other. Both
@@ -303,7 +305,20 @@ func fileSystemTime(lowerBound time.Time, infos ...os.FileInfo) time.Time {
 	return latest
 }
 
+// cleanupReportSelectsTask reports whether a receipt is about this task, so
+// its result rows can prove, or cast doubt on, the task's retirement.
+//
+// A named retirement records the task it selected. A fleet sweep
+// (`wb worktree cleanup --all-merged`, until `wb clean` replaced it on
+// 2026-10-30) selected every task and named none: the writer left task and
+// tasks empty, and such receipts remain the only record of what it retired.
+// For such a sweep only the result rows bind it to an identity, and consider
+// still demands exactly one row for the exact repository, task, worktree,
+// branch, target and canonical path. A task-less receipt that is not a sweep remains unattributable.
 func cleanupReportSelectsTask(report cleanupReport, task string) bool {
+	if report.AllMerged && report.Task == "" && len(report.Tasks) == 0 {
+		return true
+	}
 	selected := 0
 	if report.Task == task {
 		selected++
