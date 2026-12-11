@@ -57,6 +57,7 @@ func TestFindTerminalCleanupProofReadsEveryShapeTheCleanupWriterEmits(t *testing
 			return CleanupOptions{AllMerged: true, Apply: true, Filter: f.repository}
 		}},
 	} {
+		//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 		t.Run(shape.name, func(t *testing.T) {
 			f := newGCProofFixture(t)
 			at := f.retiredAt.Add(time.Hour)
@@ -87,6 +88,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 	}
 	sweep := CleanupOptions{AllMerged: true, Apply: true}
 
+	//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 	t.Run("sweep without this identity proves nothing", func(t *testing.T) {
 		f := newGCProofFixture(t)
 		at := f.retiredAt.Add(time.Hour)
@@ -99,6 +101,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 	t.Run("a sweep alone proves the checkout it retired", func(t *testing.T) {
 		f := newGCProofFixture(t)
 		if err := os.RemoveAll(f.gcRoot); err != nil {
@@ -106,7 +109,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		}
 		at := f.retiredAt.Add(time.Hour)
 		path := f.writeSweepReport(at, sweep, failed(f), f.result)
-		if proof, err := f.lookup(); err == nil || proof != nil {
+		if proof, err := f.lookup(); err == nil || proof != nil || !strings.Contains(err.Error(), "no terminal cleanup receipt") {
 			// failed(f) shares the identity, so the rows contradict.
 			t.Fatalf("contradictory sweep rows became proof: %+v, %v", proof, err)
 		}
@@ -122,14 +125,33 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		}
 	})
 
-	t.Run("a later sweep with duplicate rows for one identity fails closed", func(t *testing.T) {
-		f := newGCProofFixture(t)
-		f.writeSweepReport(f.retiredAt.Add(time.Hour), sweep, f.result, f.result)
-		if proof, err := f.lookup(); err == nil || proof != nil || !strings.Contains(err.Error(), "later cleanup receipt") {
-			t.Fatalf("ambiguous later sweep left the earlier proof standing: %+v, %v", proof, err)
-		}
-	})
+	for _, boundary := range []struct {
+		name   string
+		offset time.Duration
+		blocks bool
+	}{
+		{"a later sweep with duplicate rows for one identity fails closed", time.Hour, true},
+		{"a duplicate-row sweep at the proof's own instant fails closed", 0, true},
+		{"an earlier duplicate-row sweep yields to a later exact proof", -time.Hour, false},
+	} {
+		//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
+		t.Run(boundary.name, func(t *testing.T) {
+			f := newGCProofFixture(t)
+			f.writeSweepReport(f.retiredAt.Add(boundary.offset), sweep, f.result, f.result)
+			proof, err := f.lookup()
+			if boundary.blocks {
+				if err == nil || proof != nil || !strings.Contains(err.Error(), "later cleanup receipt") {
+					t.Fatalf("ambiguous sweep left the proof standing: %+v, %v", proof, err)
+				}
+				return
+			}
+			if err != nil || proof.ReportPath != f.gcReceiptPath {
+				t.Fatalf("earlier ambiguous sweep blocked a later exact proof: %+v, %v", proof, err)
+			}
+		})
+	}
 
+	//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 	t.Run("a later failed sweep row defeats an earlier success", func(t *testing.T) {
 		f := newGCProofFixture(t)
 		f.writeSweepReport(f.retiredAt.Add(time.Hour), sweep, failed(f))
@@ -138,6 +160,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 	t.Run("an earlier failed sweep row yields to a later named retirement", func(t *testing.T) {
 		f := newGCProofFixture(t)
 		f.writeSweepReport(f.sweptAt.Add(-time.Hour), sweep, failed(f))
@@ -168,6 +191,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 			return cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, AllMerged: true, Task: "other-task", Results: []CleanupResult{result}}
 		}},
 	} {
+		//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 		t.Run(malformed.name+" cannot authorize", func(t *testing.T) {
 			f := newGCProofFixture(t)
 			if err := os.RemoveAll(f.gcRoot); err != nil {
@@ -179,6 +203,7 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 				t.Fatalf("malformed receipt authorized retirement: %+v, %v", proof, err)
 			}
 		})
+		//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 		t.Run(malformed.name+" cannot block", func(t *testing.T) {
 			f := newGCProofFixture(t)
 			at := f.retiredAt.Add(time.Hour)
