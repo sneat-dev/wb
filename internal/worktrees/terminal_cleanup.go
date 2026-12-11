@@ -254,7 +254,9 @@ func (s *terminalCleanupScan) scanGCSweepReports(reportsRoot string) error {
 }
 
 // consider records a structurally valid receipt when it selects exactly the
-// expected task and holds exactly one result for the exact identity.
+// expected task and holds exactly one result for the exact identity. A
+// receipt holding several results for that identity is ambiguous and is
+// recorded as unverifiable at its own instant.
 func (s *terminalCleanupScan) consider(path string, report cleanupReport) {
 	if report.Phase != "applied" || !report.Apply || !cleanupReportSelectsTask(report, s.task) {
 		return
@@ -265,7 +267,14 @@ func (s *terminalCleanupScan) consider(path string, report cleanupReport) {
 			matched = append(matched, result)
 		}
 	}
-	if len(matched) != 1 {
+	if len(matched) == 0 {
+		return
+	}
+	if len(matched) > 1 {
+		// Two rows for one exact identity contradict each other, and a sweep
+		// lists every candidate it saw. Neither row can be trusted, so the
+		// receipt casts doubt on any earlier proof instead of being skipped.
+		s.unverifiable(report.GeneratedAt, path)
 		return
 	}
 	result := matched[0]
@@ -316,8 +325,10 @@ func fileSystemTime(lowerBound time.Time, infos ...os.FileInfo) time.Time {
 // still demands exactly one row for the exact repository, task, worktree,
 // branch, target and canonical path. A task-less receipt that is not a sweep remains unattributable.
 func cleanupReportSelectsTask(report cleanupReport, task string) bool {
-	if report.AllMerged && report.Task == "" && len(report.Tasks) == 0 {
-		return true
+	if report.AllMerged {
+		// The writer refused to combine --all-merged with named tasks, so a
+		// sweep that also names one is malformed and selects nothing.
+		return report.Task == "" && len(report.Tasks) == 0
 	}
 	selected := 0
 	if report.Task == task {

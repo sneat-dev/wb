@@ -1,6 +1,7 @@
 package worktrees
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,8 +14,13 @@ import (
 // reads what WB itself wrote rather than a hand-built fixture.
 func (f *gcProofFixture) writeSweepReport(at time.Time, options CleanupOptions, results ...CleanupResult) string {
 	f.t.Helper()
-	options.ReportDir = filepath.Join(f.cleanupRoot, at.Format(cleanupReportTimestampLayout))
-	path, err := writeCleanupReport(options, at, "applied", results, nil, nil, nil)
+	options.ProjectsRoot = f.root
+	normalized, err := normalizeCleanupOptions(options)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	normalized.ReportDir = filepath.Join(f.cleanupRoot, at.Format(cleanupReportTimestampLayout))
+	path, err := writeCleanupReport(normalized, at, "applied", results, nil, nil, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -39,7 +45,7 @@ func TestFindTerminalCleanupProofReadsEveryShapeTheCleanupWriterEmits(t *testing
 		options func(f *gcProofFixture) CleanupOptions
 	}{
 		{"named task", func(f *gcProofFixture) CleanupOptions {
-			return CleanupOptions{Task: f.task, Tasks: []string{f.task}, Apply: true}
+			return CleanupOptions{Task: f.task, Apply: true}
 		}},
 		{"several named tasks", func(f *gcProofFixture) CleanupOptions {
 			return CleanupOptions{Tasks: []string{"other-task", f.task}, Apply: true}
@@ -93,13 +99,34 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		}
 	})
 
-	t.Run("duplicate rows for one identity are ambiguous", func(t *testing.T) {
+	t.Run("a sweep alone proves the checkout it retired", func(t *testing.T) {
 		f := newGCProofFixture(t)
+		if err := os.RemoveAll(f.gcRoot); err != nil {
+			t.Fatal(err)
+		}
 		at := f.retiredAt.Add(time.Hour)
-		f.writeSweepReport(at, sweep, f.result, f.result)
+		path := f.writeSweepReport(at, sweep, failed(f), f.result)
+		if proof, err := f.lookup(); err == nil || proof != nil {
+			// failed(f) shares the identity, so the rows contradict.
+			t.Fatalf("contradictory sweep rows became proof: %+v, %v", proof, err)
+		}
+		if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+			t.Fatal(err)
+		}
+		other := f.result
+		other.Task = "other-task"
+		path = f.writeSweepReport(at, sweep, other, f.result)
 		proof, err := f.lookup()
-		if err != nil || proof.ReportPath != f.gcReceiptPath {
-			t.Fatalf("ambiguous sweep became proof: %+v, %v", proof, err)
+		if err != nil || proof.ReportPath != path || !proof.GeneratedAt.Equal(at) {
+			t.Fatalf("sole sweep receipt is not proof: %+v, %v", proof, err)
+		}
+	})
+
+	t.Run("a later sweep with duplicate rows for one identity fails closed", func(t *testing.T) {
+		f := newGCProofFixture(t)
+		f.writeSweepReport(f.retiredAt.Add(time.Hour), sweep, f.result, f.result)
+		if proof, err := f.lookup(); err == nil || proof != nil || !strings.Contains(err.Error(), "later cleanup receipt") {
+			t.Fatalf("ambiguous later sweep left the earlier proof standing: %+v, %v", proof, err)
 		}
 	})
 
@@ -115,30 +142,51 @@ func TestFindTerminalCleanupProofSweepBindsOnlyByExactResultRow(t *testing.T) {
 		f := newGCProofFixture(t)
 		f.writeSweepReport(f.sweptAt.Add(-time.Hour), sweep, failed(f))
 		at := f.retiredAt.Add(time.Hour)
-		path := f.writeSweepReport(at, CleanupOptions{Task: f.task, Tasks: []string{f.task}, Apply: true}, f.result)
+		path := f.writeSweepReport(at, CleanupOptions{Task: f.task, Apply: true}, f.result)
 		proof, err := f.lookup()
 		if err != nil || proof.ReportPath != path {
 			t.Fatalf("named retirement after a failed sweep is not proof: %+v, %v", proof, err)
 		}
 	})
 
-	t.Run("a task-less receipt that is not a sweep is refused", func(t *testing.T) {
-		f := newGCProofFixture(t)
-		at := f.retiredAt.Add(time.Hour)
-		f.writeCleanup(at, cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, Results: []CleanupResult{failed(f)}})
-		proof, err := f.lookup()
-		if err != nil || proof.ReportPath != f.gcReceiptPath {
-			t.Fatalf("task-less non-sweep receipt was read as evidence: %+v, %v", proof, err)
-		}
-	})
-
-	t.Run("a sweep that also names a task selects only that task", func(t *testing.T) {
-		f := newGCProofFixture(t)
-		at := f.retiredAt.Add(time.Hour)
-		f.writeCleanup(at, cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, AllMerged: true, Task: "other-task", Results: []CleanupResult{failed(f)}})
-		proof, err := f.lookup()
-		if err != nil || proof.ReportPath != f.gcReceiptPath {
-			t.Fatalf("a sweep naming another task was read as evidence: %+v, %v", proof, err)
-		}
-	})
+	// Receipts no writer emits: neither may authorize a retirement on its own,
+	// nor cast doubt on an earlier exact proof.
+	for _, malformed := range []struct {
+		name   string
+		report func(f *gcProofFixture, at time.Time, result CleanupResult) cleanupReport
+	}{
+		{"a task-less receipt that is not a sweep", func(_ *gcProofFixture, at time.Time, result CleanupResult) cleanupReport {
+			return cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, Results: []CleanupResult{result}}
+		}},
+		{"a sweep that also names this task", func(f *gcProofFixture, at time.Time, result CleanupResult) cleanupReport {
+			return cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, AllMerged: true, Task: f.task, Results: []CleanupResult{result}}
+		}},
+		{"a sweep that also lists this task", func(f *gcProofFixture, at time.Time, result CleanupResult) cleanupReport {
+			return cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, AllMerged: true, Tasks: []string{f.task, "other-task"}, Results: []CleanupResult{result}}
+		}},
+		{"a sweep that also names another task", func(_ *gcProofFixture, at time.Time, result CleanupResult) cleanupReport {
+			return cleanupReport{GeneratedAt: at, Phase: "applied", Apply: true, AllMerged: true, Task: "other-task", Results: []CleanupResult{result}}
+		}},
+	} {
+		t.Run(malformed.name+" cannot authorize", func(t *testing.T) {
+			f := newGCProofFixture(t)
+			if err := os.RemoveAll(f.gcRoot); err != nil {
+				t.Fatal(err)
+			}
+			at := f.retiredAt.Add(time.Hour)
+			f.writeCleanup(at, malformed.report(f, at, f.result))
+			if proof, err := f.lookup(); err == nil || proof != nil || !strings.Contains(err.Error(), "no terminal cleanup receipt") {
+				t.Fatalf("malformed receipt authorized retirement: %+v, %v", proof, err)
+			}
+		})
+		t.Run(malformed.name+" cannot block", func(t *testing.T) {
+			f := newGCProofFixture(t)
+			at := f.retiredAt.Add(time.Hour)
+			f.writeCleanup(at, malformed.report(f, at, failed(f)))
+			proof, err := f.lookup()
+			if err != nil || proof.ReportPath != f.gcReceiptPath {
+				t.Fatalf("malformed receipt was read as evidence: %+v, %v", proof, err)
+			}
+		})
+	}
 }

@@ -601,7 +601,12 @@ type CleanupOptions struct {
 	// the canonical repository rather than by this number — Git allows one
 	// writer per clone — so raising it past the largest per-repository group
 	// buys nothing. One makes both phases serial again.
-	Workers   int
+	Workers int
+	// AllMerged selects every task in one fleet sweep and writes a receipt
+	// naming none. No CLI verb sets it since `wb clean` replaced
+	// `wb worktree cleanup --all-merged` (2026-10-30); fleet cleanup files
+	// per-task receipts through worktree gc instead. Readers still accept the
+	// historical sweep receipts (see cleanupReportSelectsTask).
 	AllMerged bool
 	Apply     bool
 	// ResumeInterrupted authorizes recovery of exactly the named task's
