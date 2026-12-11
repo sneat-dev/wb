@@ -20,8 +20,6 @@ type gcProofFixture struct {
 	gcRoot, cleanupRoot, gcReceiptPath string
 }
 
-const gcProofTimestamp = "20060102T150405.000000000Z"
-
 func newGCProofFixture(t *testing.T) *gcProofFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -70,7 +68,7 @@ func (f *gcProofFixture) writeJSON(path string, report cleanupReport) string {
 }
 
 func (f *gcProofFixture) gcDir(sweptAt time.Time, task, repositorySegment string) string {
-	return filepath.Join(f.gcRoot, sweptAt.Format(gcProofTimestamp), task, repositorySegment)
+	return filepath.Join(f.gcRoot, sweptAt.Format(cleanupReportTimestampLayout), task, repositorySegment)
 }
 
 func (f *gcProofFixture) writeGC(sweptAt time.Time, task, repositorySegment string, report cleanupReport) string {
@@ -80,7 +78,7 @@ func (f *gcProofFixture) writeGC(sweptAt time.Time, task, repositorySegment stri
 
 func (f *gcProofFixture) writeCleanup(at time.Time, report cleanupReport) string {
 	f.t.Helper()
-	return f.writeJSON(filepath.Join(f.cleanupRoot, at.Format(gcProofTimestamp), "cleanup.json"), report)
+	return f.writeJSON(filepath.Join(f.cleanupRoot, at.Format(cleanupReportTimestampLayout), "cleanup.json"), report)
 }
 
 func (f *gcProofFixture) lookup() (*TerminalCleanupProof, error) {
@@ -181,7 +179,7 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 		},
 		"a sweep entry that is not a directory refuses lookup": {
 			mutate: func(f *gcProofFixture) {
-				if err := os.WriteFile(filepath.Join(f.gcRoot, f.retiredAt.Add(time.Hour).Format(gcProofTimestamp)), nil, 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(f.gcRoot, f.retiredAt.Add(time.Hour).Format(cleanupReportTimestampLayout)), nil, 0o600); err != nil {
 					f.t.Fatal(err)
 				}
 			},
@@ -192,10 +190,10 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 				laterSweep := f.retiredAt.Add(time.Hour)
 				target := filepath.Join(f.root, "elsewhere")
 				f.writeJSON(filepath.Join(target, "acme-app", "cleanup.json"), f.report(laterSweep.Add(time.Minute)))
-				if err := os.MkdirAll(filepath.Join(f.gcRoot, laterSweep.Format(gcProofTimestamp)), 0o700); err != nil {
+				if err := os.MkdirAll(filepath.Join(f.gcRoot, laterSweep.Format(cleanupReportTimestampLayout)), 0o700); err != nil {
 					f.t.Fatal(err)
 				}
-				if err := os.Symlink(target, filepath.Join(f.gcRoot, laterSweep.Format(gcProofTimestamp), f.task)); err != nil {
+				if err := os.Symlink(target, filepath.Join(f.gcRoot, laterSweep.Format(cleanupReportTimestampLayout), f.task)); err != nil {
 					f.t.Fatal(err)
 				}
 			},
@@ -206,7 +204,7 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 				laterSweep := f.retiredAt.Add(time.Hour)
 				target := filepath.Join(f.root, "elsewhere")
 				f.writeJSON(filepath.Join(target, "cleanup.json"), f.report(laterSweep.Add(time.Minute)))
-				taskDir := filepath.Join(f.gcRoot, laterSweep.Format(gcProofTimestamp), f.task)
+				taskDir := filepath.Join(f.gcRoot, laterSweep.Format(cleanupReportTimestampLayout), f.task)
 				if err := os.MkdirAll(taskDir, 0o700); err != nil {
 					f.t.Fatal(err)
 				}
@@ -290,6 +288,7 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 		},
 	}
 	for name, tc := range cases {
+		//nolint:paralleltest // newGCProofFixture calls t.Setenv, which cannot run in a parallel descendant.
 		t.Run(name, func(t *testing.T) {
 			f := newGCProofFixture(t)
 			tc.mutate(f)
