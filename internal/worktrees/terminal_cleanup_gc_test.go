@@ -88,15 +88,15 @@ func (f *gcProofFixture) lookup() (*TerminalCleanupProof, error) {
 	return FindTerminalCleanupProof(f.root, f.repository, f.target, f.task, f.worktree, f.branch)
 }
 
-// pastMTime dates a path before the receipt it might supersede, so only its
-// position in time, not the moment the test wrote it, can matter.
-func (f *gcProofFixture) pastMTime(paths ...string) {
+// mkdirAt creates a receipt directory and dates it, so the test does not
+// depend on the host clock relative to the fixture's fixed instants.
+func (f *gcProofFixture) mkdirAt(path string, at time.Time) {
 	f.t.Helper()
-	old := f.sweptAt.Add(-time.Hour)
-	for _, path := range paths {
-		if err := os.Chtimes(path, old, old); err != nil {
-			f.t.Fatal(err)
-		}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Chtimes(path, at, at); err != nil {
+		f.t.Fatal(err)
 	}
 }
 
@@ -149,8 +149,8 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 		"a receipt dated before its sweep began is untrustworthy": {
 			mutate: func(f *gcProofFixture) {
 				f.writeJSON(f.gcReceiptPath, f.report(f.sweptAt.Add(-time.Second)))
-				// The same identity, properly retired later, is still blocked
-				// by the untrustworthy receipt written after it.
+				// An earlier sweep's genuine success for the same identity
+				// cannot outrank the untrustworthy receipt that follows it.
 				f.writeGC(f.sweptAt.Add(-time.Minute), f.task, "acme-app", f.report(f.sweptAt.Add(-30*time.Second)))
 			},
 			want: "later cleanup receipt",
@@ -168,22 +168,26 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 		"a gc sweep that never finished writing its receipt blocks an older success": {
 			mutate: func(f *gcProofFixture) {
 				// The sweep directory predates the success, but the
-				// abandoned receipt directory was touched after it.
-				if err := os.MkdirAll(f.gcDir(f.sweptAt.Add(-time.Minute), f.task, "acme-app"), 0o700); err != nil {
-					f.t.Fatal(err)
-				}
+				// abandoned receipt directory was made after it.
+				f.mkdirAt(f.gcDir(f.sweptAt.Add(-time.Minute), f.task, "acme-app"), f.retiredAt.Add(time.Minute))
 			},
 			want: "later cleanup receipt",
 		},
-		"a sweep entry that is not a directory is untrustworthy": {
+		"an abandoned receipt within filesystem time resolution of a success blocks it": {
+			mutate: func(f *gcProofFixture) {
+				f.mkdirAt(f.gcDir(f.sweptAt.Add(-time.Minute), f.task, "acme-app"), f.retiredAt.Add(-fileSystemTimeSlack/2))
+			},
+			want: "later cleanup receipt",
+		},
+		"a sweep entry that is not a directory refuses lookup": {
 			mutate: func(f *gcProofFixture) {
 				if err := os.WriteFile(filepath.Join(f.gcRoot, f.retiredAt.Add(time.Hour).Format(gcProofTimestamp)), nil, 0o600); err != nil {
 					f.t.Fatal(err)
 				}
 			},
-			want: "later cleanup receipt",
+			want: "is not a real directory",
 		},
-		"a symlinked task directory is untrustworthy": {
+		"a symlinked task directory refuses lookup": {
 			mutate: func(f *gcProofFixture) {
 				laterSweep := f.retiredAt.Add(time.Hour)
 				target := filepath.Join(f.root, "elsewhere")
@@ -195,9 +199,9 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			},
-			want: "later cleanup receipt",
+			want: "not an inspectable real directory",
 		},
-		"a symlinked repository directory is untrustworthy": {
+		"a symlinked repository directory refuses lookup": {
 			mutate: func(f *gcProofFixture) {
 				laterSweep := f.retiredAt.Add(time.Hour)
 				target := filepath.Join(f.root, "elsewhere")
@@ -210,7 +214,39 @@ func TestFindTerminalCleanupProofGCReceiptFailsClosed(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			},
-			want: "later cleanup receipt",
+			want: "not an inspectable real directory",
+		},
+		"a gc receipt that is not a regular file refuses lookup": {
+			mutate: func(f *gcProofFixture) {
+				if err := os.Rename(f.gcReceiptPath, f.gcReceiptPath+".real"); err != nil {
+					f.t.Fatal(err)
+				}
+				if err := os.Symlink(f.gcReceiptPath+".real", f.gcReceiptPath); err != nil {
+					f.t.Fatal(err)
+				}
+			},
+			want: "not an inspectable regular file",
+		},
+		"an incomplete receipt sharing the latest instant with a gc success blocks it": {
+			mutate: func(f *gcProofFixture) {
+				report := f.report(f.retiredAt)
+				report.Results[0].Clean = false
+				f.writeCleanup(f.retiredAt, report)
+			},
+			want: "does not prove",
+		},
+		"a later incomplete gc retirement supersedes an earlier cleanup success": {
+			mutate: func(f *gcProofFixture) {
+				if err := os.RemoveAll(f.gcRoot); err != nil {
+					f.t.Fatal(err)
+				}
+				earlier := f.sweptAt.Add(-time.Hour)
+				f.writeCleanup(earlier, f.report(earlier))
+				report := f.report(f.retiredAt)
+				report.Results[0].Applied = false
+				f.writeGC(f.sweptAt, f.task, "acme-app", report)
+			},
+			want: "does not prove",
 		},
 		"a later incomplete cleanup in the other layout supersedes gc success": {
 			mutate: func(f *gcProofFixture) {
@@ -269,11 +305,7 @@ func TestFindTerminalCleanupProofIgnoresGCReceiptAbandonedBeforeSuccess(t *testi
 	f := newGCProofFixture(t)
 	// An earlier sweep that crashed before writing its receipt, dated by its
 	// own filesystem evidence before the success, cannot block it.
-	abandoned := f.gcDir(f.sweptAt.Add(-time.Minute), f.task, "acme-app")
-	if err := os.MkdirAll(abandoned, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f.pastMTime(abandoned)
+	f.mkdirAt(f.gcDir(f.sweptAt.Add(-time.Minute), f.task, "acme-app"), f.sweptAt.Add(-time.Hour))
 	proof, err := f.lookup()
 	if err != nil || proof.ReportPath != f.gcReceiptPath {
 		t.Fatalf("earlier abandoned sweep blocked later success: %+v, %v", proof, err)

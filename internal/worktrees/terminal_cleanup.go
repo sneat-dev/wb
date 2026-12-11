@@ -58,24 +58,30 @@ type TerminalCleanupProof struct {
 // sweep directory.
 const cleanupReportTimestampLayout = "20060102T150405.000000000Z"
 
+// fileSystemTimeSlack pads a modification time used to date an untrustworthy
+// receipt. Filesystem timestamps can be coarser than, or lag, the wall clock
+// that stamps generated_at, so an abandoned receipt written just after a
+// success must not appear to precede it.
+const fileSystemTimeSlack = time.Second
+
 // FindTerminalCleanupProof searches WB's recognized private report layouts for
 // a successful terminal cleanup of one exact managed-worktree identity.
 // Absence is never evidence: only a structurally valid applied cleanup receipt
 // with the expected repository, target, task, path, and branch is accepted.
 //
-// Two layouts hold such receipts. `wb worktree retire` and `wb clean` write
-// reports/worktree-cleanup/<at>/cleanup.json. `wb worktree gc` retires each
-// checkout through the same cleanup transaction, but files that transaction's
+// Two layouts hold such receipts, both written by the one cleanup transaction.
+// `wb worktree retire` writes reports/worktree-cleanup/<at>/cleanup.json.
+// `wb worktree gc`, and `wb clean` through it, files each retired checkout's
 // receipt at reports/worktree-gc/<sweep>/<task>/<owner-repo>/cleanup.json so
-// that two checkouts retired in one sweep cannot overwrite each other. A
-// checkout retired by gc is exactly as retired as one retired by cleanup, so
-// both layouts are proof, and the latest receipt across both decides.
+// that two checkouts retired in one sweep cannot overwrite each other. Both
+// layouts are proof, and the latest receipt across both decides.
 func FindTerminalCleanupProof(projectsRoot, repository, target, task, worktree, branch string) (*TerminalCleanupProof, error) {
 	return findTerminalCleanupProofWithReadDir(projectsRoot, repository, target, task, worktree, branch, os.ReadDir)
 }
 
 // terminalCleanupScan accumulates every exact match and the latest receipt
 // whose content cannot be trusted, across every layout and WB home searched.
+// worktree and canonical are held already cleaned.
 type terminalCleanupScan struct {
 	repository, target, task, worktree, branch, canonical string
 
@@ -102,8 +108,8 @@ func findTerminalCleanupProofWithReadDir(projectsRoot, repository, target, task,
 	}
 
 	scan := &terminalCleanupScan{
-		repository: repository, target: target, task: task, worktree: worktree, branch: branch,
-		canonical: canonical, readDir: readDir,
+		repository: repository, target: target, task: task, worktree: filepath.Clean(worktree), branch: branch,
+		canonical: filepath.Clean(canonical), readDir: readDir,
 	}
 	for _, layout := range resolution.Read {
 		if err := scan.scanCleanupReports(filepath.Join(layout.Home, "reports", "worktree-cleanup")); err != nil {
@@ -116,14 +122,20 @@ func findTerminalCleanupProofWithReadDir(projectsRoot, repository, target, task,
 	if len(scan.matches) == 0 {
 		return nil, fmt.Errorf("no terminal cleanup receipt proves retired replacement %s", worktree)
 	}
-	sort.Slice(scan.matches, func(i, j int) bool { return scan.matches[i].GeneratedAt.Before(scan.matches[j].GeneratedAt) })
+	sort.SliceStable(scan.matches, func(i, j int) bool { return scan.matches[i].GeneratedAt.Before(scan.matches[j].GeneratedAt) })
 	proof := scan.matches[len(scan.matches)-1]
 	if !scan.latestUnverifiable.Before(proof.GeneratedAt) {
 		return nil, fmt.Errorf("later cleanup receipt %s is unverifiable; cannot establish latest terminal cleanup for %s", scan.latestUnverifiablePath, worktree)
 	}
-	if !proof.Result.Eligible || !proof.Result.Applied || !proof.Result.Clean || !proof.Result.IntegratedAtOrigin ||
-		!proof.Result.WorktreeGone || !proof.Result.BranchDeleted || proof.Result.RemoteTargetSHA == "" {
-		return nil, fmt.Errorf("latest cleanup receipt %s does not prove retired replacement %s completed", proof.ReportPath, worktree)
+	// Receipts from different layouts or homes can share one generated_at.
+	// Nothing orders them, so every receipt at the latest instant must prove
+	// the retirement completed.
+	for index := len(scan.matches) - 1; index >= 0 && scan.matches[index].GeneratedAt.Equal(proof.GeneratedAt); index-- {
+		latest := scan.matches[index]
+		if !latest.Result.Eligible || !latest.Result.Applied || !latest.Result.Clean || !latest.Result.IntegratedAtOrigin ||
+			!latest.Result.WorktreeGone || !latest.Result.BranchDeleted || latest.Result.RemoteTargetSHA == "" {
+			return nil, fmt.Errorf("latest cleanup receipt %s does not prove retired replacement %s completed", latest.ReportPath, worktree)
+		}
 	}
 	return &proof, nil
 }
@@ -186,10 +198,15 @@ func (s *terminalCleanupScan) scanCleanupReports(reportsRoot string) error {
 }
 
 // scanGCSweepReports reads reports/worktree-gc/<sweep>/<task>/<owner-repo>/
-// cleanup.json. The sweep directory names when the sweep started, not when
-// this checkout's cleanup ran, so it bounds the receipt's generated_at only
-// from below. The task and repository directories bind the path to the exact
-// identity; the receipt's own task and result must still match it.
+// cleanup.json. The task and repository directories bind the path to the
+// exact identity; the receipt's own task and result must still match it.
+//
+// WB creates every level as a real directory and the receipt as a regular
+// file, so anything else at this identity's path, or a level that cannot be
+// inspected, refuses the lookup outright. The sweep directory names when the
+// sweep started, not when this checkout's cleanup ran, so it only bounds the
+// receipt's generated_at from below. A missing or unreadable receipt is
+// therefore dated by its own filesystem evidence, never by the sweep alone.
 func (s *terminalCleanupScan) scanGCSweepReports(reportsRoot string) error {
 	entries, err := s.readReportRoot(reportsRoot)
 	if err != nil {
@@ -202,31 +219,31 @@ func (s *terminalCleanupScan) scanGCSweepReports(reportsRoot string) error {
 			continue
 		}
 		sweep := filepath.Join(reportsRoot, entry.Name())
-		taskDir := filepath.Join(sweep, s.task)
-		dir := filepath.Join(taskDir, repositorySegment)
-		path := filepath.Join(dir, "cleanup.json")
 		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			s.unverifiable(latestModTime(sweptAt, sweep), path)
-			continue
+			return fmt.Errorf("terminal cleanup gc sweep %s is not a real directory", sweep)
 		}
-		present, trusted := realDirectory(taskDir)
-		if present && trusted {
-			present, trusted = realDirectory(dir)
+		dir := filepath.Join(sweep, s.task, repositorySegment)
+		dirInfo, present, err := inspectGCReportDirectories(filepath.Join(sweep, s.task), dir)
+		if err != nil {
+			return err
 		}
 		if !present {
 			// This sweep never retired this task in this repository.
 			continue
 		}
-		if !trusted {
-			s.unverifiable(latestModTime(sweptAt, taskDir, dir), path)
+		path := filepath.Join(dir, "cleanup.json")
+		fileInfo, statErr := os.Lstat(path)
+		if errors.Is(statErr, os.ErrNotExist) {
+			// The sweep began this checkout's cleanup and never recorded it.
+			s.unverifiable(fileSystemTime(sweptAt, dirInfo), path)
 			continue
+		}
+		if statErr != nil || !fileInfo.Mode().IsRegular() {
+			return fmt.Errorf("terminal cleanup gc receipt %s is not an inspectable regular file", path)
 		}
 		report, readErr := readCleanupReportFile(path)
 		if readErr != nil || report.GeneratedAt.Before(sweptAt) {
-			// The sweep time is only a lower bound for when this checkout's
-			// receipt was written or abandoned, so an untrustworthy receipt
-			// is dated by the latest filesystem evidence of it instead.
-			s.unverifiable(latestModTime(sweptAt, dir, path), path)
+			s.unverifiable(fileSystemTime(sweptAt, dirInfo, fileInfo), path)
 			continue
 		}
 		s.consider(path, report)
@@ -242,7 +259,7 @@ func (s *terminalCleanupScan) consider(path string, report cleanupReport) {
 	}
 	var matched []CleanupResult
 	for _, result := range report.Results {
-		if result.Repository == s.repository && result.Task == s.task && filepath.Clean(result.WorktreeDir) == filepath.Clean(s.worktree) && result.Branch == s.branch {
+		if result.Repository == s.repository && result.Task == s.task && filepath.Clean(result.WorktreeDir) == s.worktree && result.Branch == s.branch {
 			matched = append(matched, result)
 		}
 	}
@@ -250,29 +267,37 @@ func (s *terminalCleanupScan) consider(path string, report cleanupReport) {
 		return
 	}
 	result := matched[0]
-	if result.Base != s.target || result.HeadSHA == "" || filepath.Clean(result.CanonicalDir) != filepath.Clean(s.canonical) {
+	if result.Base != s.target || result.HeadSHA == "" || filepath.Clean(result.CanonicalDir) != s.canonical {
 		return
 	}
 	s.matches = append(s.matches, TerminalCleanupProof{ReportPath: path, ReportSHA256: report.fileSHA256, GeneratedAt: report.GeneratedAt, Result: result})
 }
 
-// realDirectory reports whether path exists and, if so, whether it is a real
-// directory rather than a file, a symlink, or something unreadable.
-func realDirectory(path string) (present, trusted bool) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, false
+// inspectGCReportDirectories walks nested directories outermost first, so no
+// level is ever reached through a symlink. It returns the innermost level's
+// information, or present=false as soon as one level does not exist.
+func inspectGCReportDirectories(levels ...string) (os.FileInfo, bool, error) {
+	var info os.FileInfo
+	for _, level := range levels {
+		var err error
+		info, err = os.Lstat(level)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, false, fmt.Errorf("terminal cleanup gc report directory %s is not an inspectable real directory", level)
+		}
 	}
-	return true, err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+	return info, true, nil
 }
 
-// latestModTime returns the latest of a lower bound and the modification
-// times of the paths that exist.
-func latestModTime(lowerBound time.Time, paths ...string) time.Time {
+// fileSystemTime returns the latest of a lower bound and each modification
+// time padded by fileSystemTimeSlack.
+func fileSystemTime(lowerBound time.Time, infos ...os.FileInfo) time.Time {
 	latest := lowerBound
-	for _, path := range paths {
-		if info, err := os.Lstat(path); err == nil && info.ModTime().After(latest) {
-			latest = info.ModTime()
+	for _, info := range infos {
+		if at := info.ModTime().Add(fileSystemTimeSlack); at.After(latest) {
+			latest = at
 		}
 	}
 	return latest
