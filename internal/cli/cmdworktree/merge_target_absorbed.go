@@ -23,8 +23,16 @@ separate immutable acknowledgement bound to the receipt's exact bytes; it
 never rewrites the receipt, a worktree, or a branch. The lane scan in
 merge prepare and land writes the same acknowledgement on demand, so this
 verb only clears lanes ahead of their next lander. Live candidate branch
-heads must be on the target too; a landed receipt also needs passed
-post-target CI for its exact landing and 15 minutes without updates.
+heads must be on the target too; a landed receipt also needs 15 minutes
+without updates and passed post-target CI for its exact landing. When the
+receipt never recorded a conclusion for that CI, WB re-observes it (up to
+about two minutes per commit, dry runs included): a pass releases, a failure
+refuses, and a landing pending only on required checks that never registered,
+with every check that did register concluded successfully, may rest instead
+on a strictly descending target that passed a non-empty required-check policy
+and every check that ran on the landing. Only merge prepare's pre-lock scan
+and this verb observe; failed checks, checks_failed receipts and direct-route
+CI deferrals never take that route.
 preparing and landed_post_target_ci_failed receipts are never released.
 For one retired two-source unpublished prepare, --candidate-commit-file accepts
 the original raw Git commit body. WB authenticates its object ID and proves its
