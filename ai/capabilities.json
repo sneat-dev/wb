@@ -1570,7 +1570,7 @@
           "limitation": "The executable evidence covers profile construction; not every external-tool and fleet flag combination has an isolated test."
         }
       },
-      "notes": "The ci profile also runs SpecScore lint when a repository has a spec directory."
+      "notes": "The ci profile also runs SpecsCore lint when a repository has a spec directory."
     },
     {
       "id": "wb.ci.audit",
