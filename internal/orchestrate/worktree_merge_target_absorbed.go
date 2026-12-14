@@ -439,18 +439,6 @@ func readWorktreeMergeTargetAbsorbedAcknowledgement(receipt WorktreeMergeReceipt
 	return ack, path, nil
 }
 
-// proveWorktreeMergeTargetAbsorbed fetches the receipt's exact remote target
-// into the canonical clone and proves every recorded commit, and every live
-// head of the candidate branch, is its ancestor. A candidate branch that
-// advanced past its recorded commit (a resolution or follow-up committed on
-// it) therefore keeps the lane until that work lands too.
-func proveWorktreeMergeTargetAbsorbed(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, now time.Time) (string, []string, error) {
-	if err := worktreeMergeTargetAbsorptionGate(receipt, now); err != nil {
-		return "", nil, err
-	}
-	return proveWorktreeMergeTargetAncestry(ctx, run, projectsRoot, receipt)
-}
-
 // proveWorktreeMergeTargetAbsorbedRoute proves ancestry for a receipt the
 // route already admitted and, on the re-observation route, observes the
 // post-target CI the receipt never recorded a conclusion for.
