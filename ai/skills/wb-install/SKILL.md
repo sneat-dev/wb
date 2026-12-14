@@ -139,11 +139,11 @@ install's cask-install command.
 ## Gotchas
 
 - **A new release can 404 for a while after it is tagged.** The WB Homebrew cask
-  in the tap is bumped before the release is promoted from draft, so
-  `wb self-update` or `brew upgrade --cask` in that window fails with a 404 on
+  in the tap is bumped before the release is promoted from draft, so on a
+  Homebrew install `wb self-update` or `brew upgrade --cask wb` in that window fails with a 404 on
   the darwin asset ([sneat-dev/wb#512](https://github.com/sneat-dev/wb/issues/512)).
   While the promotion job is still running, wait until
   `gh release view <tag> -R sneat-dev/wb --json isDraft` reports `false`, then
   update and confirm with `wb version`. If the draft disappears instead,
-  verification failed and the release was rolled back: stay on the current
-  version.
+  read the release workflow's promotion and rollback output before retrying, and
+  stay on the current version meanwhile.
