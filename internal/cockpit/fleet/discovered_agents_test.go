@@ -111,8 +111,8 @@ func TestDiscoveredAgentsCorrelatesWorktreesDeduplicatesRegisteredAndRedactsSecr
 	}
 }
 
+//nolint:paralleltest // calls t.Setenv to exercise the os.UserHomeDir fallback.
 func TestDiscoveredAgentsResolvesDefaultUserHomeDir(t *testing.T) {
-	//nolint:paralleltest // calls t.Setenv to exercise os.UserHomeDir fallback
 	emptyHome := t.TempDir()
 	t.Setenv("HOME", emptyHome)
 	snap := New(Options{

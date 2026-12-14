@@ -35,6 +35,8 @@ func TestExactDeletionAndProviderGuardsAddNoAuthority(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+//nolint:paralleltest // t.Setenv installs the signed WB_COCKPIT_APPROVED_* environment the fence reads.
 func TestWorkerEnvironmentActivatesAdditionalCustodyFence(t *testing.T) {
 	s := Snapshot{Action: "branch.delete", Repository: "org/repo", Path: "/local/repo", Branch: "feature", Head: "local", Remote: "remote", Base: "main@base", Number: 0}
 	for _, entry := range Environment(s) {
@@ -64,6 +66,7 @@ func TestWorkerEnvironmentActivatesAdditionalCustodyFence(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // t.Setenv installs the signed WB_COCKPIT_APPROVED_* environment the fence reads.
 func TestRetirementTargetPreservesTheApprovedKindAndCheckout(t *testing.T) {
 	s := Snapshot{Action: "worktree.retire", Repository: "org/repo", Path: "/local/checkout", Task: "issue"}
 	for _, entry := range Environment(s) {

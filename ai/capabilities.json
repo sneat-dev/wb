@@ -7344,13 +7344,13 @@
           "status": "Full",
           "references": [
             {
-              "path": "cmd/wb/git_test.go",
-              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "path": "cmd/wb/git_e2e_test.go",
+              "name": "TestE2EGitCommitAndPushWithReceiptSyncAndTelemetry",
               "kind": "integration"
             },
             {
-              "path": "internal/gitwrite/commit_test.go",
-              "name": "TestCommitAppliesAuthorIdentityTrailersHooksAndAmend",
+              "path": "internal/gitwrite/commit_e2e_test.go",
+              "name": "TestE2ECommitAppliesAuthorIdentityTrailersHooksAndAmend",
               "kind": "unit"
             }
           ],
@@ -7421,13 +7421,13 @@
           "status": "Full",
           "references": [
             {
-              "path": "cmd/wb/git_test.go",
-              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "path": "cmd/wb/git_e2e_test.go",
+              "name": "TestE2EGitCommitAndPushWithReceiptSyncAndTelemetry",
               "kind": "integration"
             },
             {
-              "path": "internal/gitwrite/push_test.go",
-              "name": "TestPushIntegrationBranchReceiptSyncAndCIWait",
+              "path": "internal/gitwrite/push_e2e_test.go",
+              "name": "TestE2EPushIntegrationBranchReceiptSyncAndCIWait",
               "kind": "unit"
             }
           ],

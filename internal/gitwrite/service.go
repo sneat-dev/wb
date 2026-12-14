@@ -15,10 +15,12 @@ import (
 
 	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/console"
+	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/hostload"
 	"github.com/sneat-dev/wb/internal/landinglane"
 	"github.com/sneat-dev/wb/internal/locallink"
+	"github.com/sneat-dev/wb/internal/process"
 	"github.com/sneat-dev/wb/internal/provenance"
 	"github.com/sneat-dev/wb/internal/runlog"
 	"github.com/sneat-dev/wb/internal/runqueue"
@@ -210,7 +212,10 @@ func NewService(deps Dependencies) *Service {
 }
 
 func defaultCommandRunner(ctx context.Context, dir string, extraEnv []string, stdin io.Reader, name string, args ...string) (CommandResult, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	// Interactive keeps git in the caller's foreground process group, so a
+	// hook, credential helper or signing prompt that reads the terminal still
+	// can; it is the same exec.CommandContext command as before.
+	cmd := process.CommandContextInteractive(ctx, true, name, args...)
 	cmd.Dir = dir
 	cmd.Stdin = stdin
 	env := console.Env()
@@ -549,14 +554,14 @@ func writePrivateTempFile(pattern string, data []byte) (string, error) {
 	return writePrivateTempFileIn("", pattern, data)
 }
 
+// writePrivateTempFileIn reserves a 0600 scratch file holding data. Only the
+// reservation can fail: a write or close failure leaves the name in place and
+// is not reported, exactly as before the move onto filewrite.CreateScratch.
 func writePrivateTempFileIn(dir, pattern string, data []byte) (string, error) {
-	f, err := os.CreateTemp(dir, pattern)
-	if err != nil {
+	name, err := filewrite.CreateScratch(dir, pattern, 0, data, nil)
+	if name == "" {
 		return "", err
 	}
-	name := f.Name()
-	_, _ = f.Write(data)
-	_ = f.Close()
 	return name, nil
 }
 

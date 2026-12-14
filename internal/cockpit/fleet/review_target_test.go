@@ -119,6 +119,7 @@ func TestReviewRequiresVerifiableCommitAndReadableWorktree(t *testing.T) {
 		{"configuration read failed", "pr", head, head, "working content cannot be assessed", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			git := newFakeGit(t).
 				when(func(c gitCall) bool { return c.String() == "version" }, gitReply{Out: "git version 2.47.0"}).
 				when(func(c gitCall) bool { return strings.HasPrefix(c.String(), "rev-parse ") }, gitReply{Out: tc.localHead}).

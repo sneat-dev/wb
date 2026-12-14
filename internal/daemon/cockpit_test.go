@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+//nolint:paralleltest // newTestService points the WB home at the fixture with t.Setenv.
 func TestCockpitQueueSnapshotExposesOnlyItsOperationsAndCompatibleLiveWorkers(t *testing.T) {
 	root := t.TempDir()
 	service, err := newTestService(t, root, "build", "generation", nil)
@@ -39,6 +40,7 @@ func TestCockpitQueueSnapshotExposesOnlyItsOperationsAndCompatibleLiveWorkers(t 
 	}
 }
 
+//nolint:paralleltest // newTestService points the WB home at the fixture with t.Setenv.
 func TestCockpitSnapshotOrdersWorkersByNameAndReviewsByNewest(t *testing.T) {
 	root := t.TempDir()
 	service, err := newTestService(t, root, "build", "generation", nil)
