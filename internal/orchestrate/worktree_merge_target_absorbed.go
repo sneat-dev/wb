@@ -562,16 +562,14 @@ func recordWorktreeMergeAbsorptionAcknowledgement(proved WorktreeMergeReceipt, t
 	return ack, path, nil
 }
 
-// worktreeMergeReceiptReleasedByTargetAbsorption reports whether receipt no
+// worktreeMergeReceiptReleasedByTargetAbsorptionWith reports whether receipt no
 // longer owns its lane because its recorded work already reached the remote
 // target. It releases only with an audited acknowledgement for the receipt's
 // exact bytes: an existing one, or one it proves and records now. Every
 // failure (offline fetch, missing objects, a tampered acknowledgement, a
-// failed write) keeps the receipt blocking exactly as before.
-func worktreeMergeReceiptReleasedByTargetAbsorption(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt) bool {
-	return worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, run, projectsRoot, receipt, githubchecks.WaitForCommitChecks, time.Now)
-}
-
+// failed write) keeps the receipt blocking exactly as before. A nil observe
+// never reads CI, so the re-observation route then honours only a recorded
+// acknowledgement.
 func worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, observe targetDescendantChecksObserver, now func() time.Time) bool {
 	_, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(receipt)
 	if err == nil {

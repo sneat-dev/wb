@@ -643,3 +643,9 @@ func TestE2ESweepTargetAbsorbedReceiptsReleasesOnDescendantTargetCI(t *testing.T
 		t.Fatalf("swept descendant acknowledgement = %+v, %v", ack, err)
 	}
 }
+
+// worktreeMergeReceiptReleasedByTargetAbsorption runs the lane-scan release
+// with live CI observation and the real clock, as the pre-lock scan does.
+func worktreeMergeReceiptReleasedByTargetAbsorption(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt) bool {
+	return worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, run, projectsRoot, receipt, githubchecks.WaitForCommitChecks, time.Now)
+}
