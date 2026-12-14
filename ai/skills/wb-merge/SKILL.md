@@ -1,6 +1,7 @@
 ---
 name: wb-merge
-description: Mechanically land one or many compatible completed WB branches/worktrees into the default or explicit target branch, choosing a verified direct-push or pull-request route, waiting for CI, synchronizing the canonical clone, and optionally cleaning up. Use `wb worktree land` (or its `wb land` alias) as the fast path, `wb pr create` to commit, push, and open a pull request for one worktree in a single call, and `wb pr land` for an already-open pull request. Use whenever work is ready to merge, integrate, land, finish, deliver, drain, batch, push to main, open/merge a PR, resume an interrupted merge, repair failed post-target CI, or prepare a forward revert—especially for repeated conflict-free AI-agent handoffs where no judgment call is needed. Also triggers when an agent is about to commit and push a worktree's own change by hand.
+description: >-
+  Land one or many completed WB worktrees into the default or a named target branch. `wb worktree land` (alias `wb land`) is the fast path, `wb pr create` commits, pushes and opens one worktree's pull request, and `wb pr land` lands an open one. Use whenever work is ready to merge, land, finish, push to main, open or merge a PR, resume an interrupted merge, repair failed post-target CI or prepare a forward revert, and before committing and pushing a worktree's change by hand.
 ---
 
 # WB merge
@@ -469,3 +470,30 @@ is the executable proof, and
 [`TestCleanupAcceptsAbsorbedIntegrationBranchSquashReceipt`](../../../internal/worktrees/lifecycle_integration_test.go)
 is the same proof for a batch absorbed into one squash landing. Keep adapters thin: they select this contract, not
 their own merger workflow.
+
+## Gotchas
+
+- **Never run `wb worktree land` on a task whose pull request already merged.**
+  Retire the task instead: `wb worktree retire <task>`, then `--apply
+  --remote`. Landing it again has published a fresh `wb/integration/<target>/<id>`
+  branch, failed with "No commits between …", and left a `merge-…` task behind
+  that needed its own cleanup.
+- **Landing a stacked pull request closes the one above it.** Landing deletes
+  the head branch, and GitHub closes, rather than retargets, any open pull
+  request whose base is the deleted branch. Before landing the lower pull
+  request, find dependents with `gh pr list --base <branch>` and retarget each
+  to the target (`gh pr edit <n> --base main`). If one was already closed:
+  recreate the base ref at its pre-merge SHA, reopen the pull request, set its
+  base to the target, re-diff it to confirm it does not carry the landed change
+  twice, then delete the temporary ref.
+- **Catching up a stacked branch after a squash landing needs no force push.**
+  When `git rev-parse origin/main^{tree}` equals the tree of the lower pull
+  request's last head (true right after its squash landing, with nothing else
+  merged), run `git merge <lower-head>` and then `git merge -s ours origin/main`
+  on the upper branch and push normally. The second merge only records `main` as
+  a parent, which is sound because the trees match; ask the reviewer to verify
+  the tree equality and the resulting diff.
+- **In a repository that releases on every push to main, wait for the tag.**
+  Do not land the next pull request until the release run has tagged the
+  previous `feat:` or `fix:` landing; otherwise the release is cut from the
+  wrong commit. Re-run a failed release first.

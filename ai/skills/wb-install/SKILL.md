@@ -135,3 +135,12 @@ no-argument report never checks for that and exits `0` unless a lookup
 itself failed). Every message carries an exact `upgrade: ` prefix, and a
 permission failure names upgrade's own Homebrew cask-upgrade command, not
 install's cask-install command.
+
+## Gotchas
+
+- **A new release can 404 for a while after it is tagged.** The Homebrew tap is
+  bumped before the release is promoted from draft, so `wb self-update` or
+  `brew upgrade` in that window fails with a 404 on the darwin asset
+  ([sneat-dev/wb#512](https://github.com/sneat-dev/wb/issues/512)). Wait until
+  `gh release view <tag> -R sneat-dev/wb --json isDraft` reports `false`, then
+  update and confirm with `wb version`.
