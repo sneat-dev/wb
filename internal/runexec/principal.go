@@ -1,13 +1,14 @@
 package runexec
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"os/user"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/process"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -29,7 +30,9 @@ func defaultPrincipalOperations() principalOperations {
 
 func defaultGitUserEmail() string {
 	return gitGlobalUserEmail(func(name string, args ...string) ([]byte, error) {
-		return exec.Command(name, args...).Output()
+		// Interactive leaves the child in wb's process group with no
+		// cancellation: the same command exec.Command builds.
+		return process.CommandContextInteractive(context.Background(), true, name, args...).Output()
 	})
 }
 

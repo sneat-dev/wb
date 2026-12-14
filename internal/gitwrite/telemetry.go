@@ -169,7 +169,7 @@ func AppendTelemetry(path string, event TelemetryEvent) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create git telemetry directory: %w", err)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := filewrite.OpenAppend(path, 0o600, nil)
 	if err != nil {
 		return fmt.Errorf("open git telemetry log: %w", err)
 	}

@@ -1570,7 +1570,7 @@
           "limitation": "The executable evidence covers profile construction; not every external-tool and fleet flag combination has an isolated test."
         }
       },
-      "notes": "The ci profile also runs SpecScore lint when a repository has a spec directory."
+      "notes": "The ci profile also runs SpecsCore lint when a repository has a spec directory."
     },
     {
       "id": "wb.ci.audit",
@@ -7344,13 +7344,13 @@
           "status": "Full",
           "references": [
             {
-              "path": "cmd/wb/git_test.go",
-              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "path": "cmd/wb/git_e2e_test.go",
+              "name": "TestE2EGitCommitAndPushWithReceiptSyncAndTelemetry",
               "kind": "integration"
             },
             {
-              "path": "internal/gitwrite/commit_test.go",
-              "name": "TestCommitAppliesAuthorIdentityTrailersHooksAndAmend",
+              "path": "internal/gitwrite/commit_e2e_test.go",
+              "name": "TestE2ECommitAppliesAuthorIdentityTrailersHooksAndAmend",
               "kind": "unit"
             }
           ],
@@ -7421,13 +7421,13 @@
           "status": "Full",
           "references": [
             {
-              "path": "cmd/wb/git_test.go",
-              "name": "TestGitCommitAndPushEndToEndWithReceiptSyncAndTelemetry",
+              "path": "cmd/wb/git_e2e_test.go",
+              "name": "TestE2EGitCommitAndPushWithReceiptSyncAndTelemetry",
               "kind": "integration"
             },
             {
-              "path": "internal/gitwrite/push_test.go",
-              "name": "TestPushIntegrationBranchReceiptSyncAndCIWait",
+              "path": "internal/gitwrite/push_e2e_test.go",
+              "name": "TestE2EPushIntegrationBranchReceiptSyncAndCIWait",
               "kind": "unit"
             }
           ],

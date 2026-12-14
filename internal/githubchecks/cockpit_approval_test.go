@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+//nolint:paralleltest // InstallGH and the Cockpit approval environment use t.Setenv.
 func TestLandingProviderReadRefusesAHeadOutsideCockpitApproval(t *testing.T) {
 	state := testfixture.InstallGH(t, orchCovVendoredGHScript)
 	t.Setenv("ORCHCOV_GH_STATE", state.Dir)
