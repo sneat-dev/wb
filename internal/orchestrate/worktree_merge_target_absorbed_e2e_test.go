@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/runner"
 )
 
@@ -216,12 +217,12 @@ func TestE2ETargetAbsorptionKeepsBlockingWhenProofOrRecordFails(t *testing.T) {
 	}
 	changed := held
 	changed.Status = WorktreeMergeChecksPending
-	if _, _, err := recordWorktreeMergeTargetAbsorbed(changed, targetSHA, commits, "test", "test", time.Now()); err == nil || !strings.Contains(err.Error(), "changed while") {
+	if _, _, err := recordWorktreeMergeTargetAbsorbed(changed, targetSHA, commits, "test", "test", time.Now(), nil); err == nil || !strings.Contains(err.Error(), "changed while") {
 		t.Fatalf("record against a changed receipt = %v", err)
 	}
 	gone := held
 	gone.ReceiptPath = filepath.Join(t.TempDir(), "gone.json")
-	if _, _, err := recordWorktreeMergeTargetAbsorbed(gone, targetSHA, commits, "test", "test", time.Now()); err == nil {
+	if _, _, err := recordWorktreeMergeTargetAbsorbed(gone, targetSHA, commits, "test", "test", time.Now(), nil); err == nil {
 		t.Fatal("recorded against a missing receipt")
 	}
 	// A missing receipt reads as unacknowledged; its proof can never be
@@ -234,24 +235,24 @@ func TestE2ETargetAbsorptionKeepsBlockingWhenProofOrRecordFails(t *testing.T) {
 	if err := os.WriteFile(unreadable.ReceiptPath, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := recordWorktreeMergeTargetAbsorbed(unreadable, targetSHA, commits, "test", "test", time.Now()); err == nil {
+	if _, _, err := recordWorktreeMergeTargetAbsorbed(unreadable, targetSHA, commits, "test", "test", time.Now(), nil); err == nil {
 		t.Fatal("recorded against an invalid receipt")
 	}
 
 	// A competing writer that published a valid acknowledgement first wins;
 	// one that published garbage keeps the lane blocked.
-	first, firstPath, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "first", "first writer", time.Now())
+	first, firstPath, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "first", "first writer", time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, secondPath, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "second", "second writer", time.Now())
+	second, secondPath, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "second", "second writer", time.Now(), nil)
 	if err != nil || second.ID != first.ID || secondPath != firstPath {
 		t.Fatalf("second record = %+v at %s, %v; want the first writer's acknowledgement", second, secondPath, err)
 	}
 	if err := os.WriteFile(firstPath, []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "third", "third writer", time.Now()); err == nil {
+	if _, _, err := recordWorktreeMergeTargetAbsorbed(held, targetSHA, commits, "third", "third writer", time.Now(), nil); err == nil {
 		t.Fatal("a garbage acknowledgement was accepted")
 	}
 	if worktreeMergeReceiptReleasedByTargetAbsorption(ctx, defaultRunner, fixture.githubDir, held) {
@@ -451,5 +452,164 @@ func TestE2ESweepTargetAbsorbedReceiptsHandlesMissingOrUnreadableReports(t *test
 	unresolvable := errors.New("unresolvable WB home")
 	if _, err := targetAbsorbedSweepReceiptPaths(WorktreeMergeTargetAbsorbedSweepOptions{ProjectsRoot: fixture.githubDir}, func(string) (string, error) { return "", unresolvable }); !errors.Is(err, unresolvable) {
 		t.Fatalf("sweep with an unresolvable WB home = %v", err)
+	}
+}
+
+// descendantCIFixture lands the receipt's candidate outside the receipt and
+// records it the way receipt
+// merge-sneat-co-sneat-sites-main-b183d8315331-3f9be50c02bf stayed on
+// 2026-12-06: landed by PR, post-target checks pending forever, settled past
+// the quiet period. With advance, main then moves one commit past the landing.
+func descendantCIFixture(t *testing.T, advance bool) (engineFixture, WorktreeMergeReceipt, string) {
+	t.Helper()
+	fixture, held := targetAbsorbedFixture(t)
+	landCandidateOutsideReceipt(t, fixture, held)
+	target := held.Candidate.SHA
+	if advance {
+		tree := strings.TrimSpace(runEngineGit(t, fixture.canonical, "rev-parse", target+"^{tree}"))
+		target = strings.TrimSpace(runEngineGit(t, fixture.canonical, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "-p", target, "-m", "later main", tree))
+		runEngineGit(t, fixture.canonical, "push", "origin", target+":refs/heads/main")
+	}
+	held.Status, held.LandingSHA, held.UpdatedAt = WorktreeMergeChecksPending, held.Candidate.SHA, time.Now().Add(-time.Hour)
+	held.Checks = githubchecks.PullRequestWaitResult{Status: githubchecks.PullRequestWaitPending, Head: held.Candidate.SHA, Reason: "required GitHub checks have not registered for the exact head: Landings"}
+	held.ValidationDeferral = &WorktreeMergeValidationDeferral{Route: WorktreeMergeRoutePullRequest, CandidateSHA: held.Candidate.SHA}
+	if err := persistWorktreeMergeReceipt(held); err != nil {
+		t.Fatal(err)
+	}
+	return fixture, held, target
+}
+
+// fakeDescendantChecks answers every observation with status for the
+// observed head and counts the calls.
+func fakeDescendantChecks(status githubchecks.PullRequestWaitStatus, calls *int) targetDescendantChecksObserver {
+	return func(_ context.Context, options githubchecks.PullRequestWaitOptions) (githubchecks.PullRequestWaitResult, error) {
+		*calls++
+		return githubchecks.PullRequestWaitResult{Status: status, Repository: options.Repository, Target: options.Target, Head: options.Head,
+			RequiredChecks: []githubchecks.RequiredRemoteCheck{{Name: "Landings", IntegrationID: 15368}}}, nil
+	}
+}
+
+func TestE2ETargetAbsorptionReleasesLandingWithoutOwnCIWhenDescendantTargetPassed(t *testing.T) {
+	t.Parallel()
+	fixture, held, target := descendantCIFixture(t, true)
+	ctx := context.Background()
+	calls := 0
+	if !worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, defaultRunner, fixture.githubDir, held, fakeDescendantChecks(githubchecks.PullRequestWaitPassed, &calls), time.Now) {
+		t.Fatal("landing absorbed into a descendant target with passed checks was not released")
+	}
+	ack, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(held)
+	if err != nil || ack.TargetSHA != target || ack.DescendantTargetChecks == nil || ack.DescendantTargetChecks.Head != target ||
+		ack.DescendantTargetChecks.Status != githubchecks.PullRequestWaitPassed || !strings.Contains(ack.Reason, "descendant target "+target+" passed required checks") {
+		t.Fatalf("descendant acknowledgement = %+v, %v", ack, err)
+	}
+	if !worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, defaultRunner, fixture.githubDir, held, fakeDescendantChecks(githubchecks.PullRequestWaitPassed, &calls), time.Now) || calls != 1 {
+		t.Fatalf("recorded descendant acknowledgement was not honored without a new observation (calls = %d)", calls)
+	}
+
+	// Tampered evidence fails read validation even with a recomputed ID.
+	path := targetAbsorbedAcknowledgements(t, held)[0]
+	for name, edit := range map[string]func(*TargetDescendantChecksProof){
+		"head is not the target": func(p *TargetDescendantChecksProof) { p.Head = held.LandingSHA },
+		"status not passed":      func(p *TargetDescendantChecksProof) { p.Status = githubchecks.PullRequestWaitPending },
+	} {
+		tampered := ack
+		proof := *ack.DescendantTargetChecks
+		edit(&proof)
+		tampered.DescendantTargetChecks = &proof
+		tampered.ID = worktreeMergeTargetAbsorbedAcknowledgementID(tampered)
+		data, _ := json.Marshal(tampered)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(held); err == nil || errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: tampered evidence read = %v, want refusal", name, err)
+		}
+	}
+	stripped := ack
+	stripped.DescendantTargetChecks = nil
+	stripped.ID = worktreeMergeTargetAbsorbedAcknowledgementID(stripped)
+	data, _ := json.Marshal(stripped)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(held); err == nil {
+		t.Error("an acknowledgement stripped of its descendant evidence still proved a receipt lacking its own landing CI")
+	}
+}
+
+func TestE2ETargetAbsorptionKeepsLandingWithoutOwnCIWhenDescendantProofFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, test := range map[string]struct {
+		advance bool
+		status  githubchecks.PullRequestWaitStatus
+		edit    func(*WorktreeMergeReceipt)
+		calls   int
+	}{
+		"descendant checks pending": {advance: true, status: githubchecks.PullRequestWaitPending, calls: 1},
+		"descendant checks failed":  {advance: true, status: githubchecks.PullRequestWaitFailed, calls: 1},
+		"target is the landing":     {status: githubchecks.PullRequestWaitPassed},
+		"landing checks failed": {advance: true, status: githubchecks.PullRequestWaitPassed, edit: func(r *WorktreeMergeReceipt) {
+			r.Checks.Status = githubchecks.PullRequestWaitFailed
+		}},
+		"checks_failed receipt": {advance: true, status: githubchecks.PullRequestWaitPassed, edit: func(r *WorktreeMergeReceipt) { r.Status = WorktreeMergeChecksFailed }},
+		"direct-route deferral": {advance: true, status: githubchecks.PullRequestWaitPassed, edit: func(r *WorktreeMergeReceipt) {
+			r.ValidationDeferral.Route = WorktreeMergeRouteDirect
+		}},
+		"quiet period": {advance: true, status: githubchecks.PullRequestWaitPassed, edit: func(r *WorktreeMergeReceipt) { r.UpdatedAt = time.Now() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture, held, _ := descendantCIFixture(t, test.advance)
+			if test.edit != nil {
+				test.edit(&held)
+				if err := persistWorktreeMergeReceipt(held); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			if worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, defaultRunner, fixture.githubDir, held, fakeDescendantChecks(test.status, &calls), time.Now) {
+				t.Fatal("receipt was released")
+			}
+			if acks := targetAbsorbedAcknowledgements(t, held); len(acks) != 0 || calls != test.calls {
+				t.Fatalf("acknowledgements = %v, observations = %d; want none and %d", acks, calls, test.calls)
+			}
+		})
+	}
+}
+
+func TestE2ESweepTargetAbsorbedReceiptsReleasesOnDescendantTargetCI(t *testing.T) {
+	t.Parallel()
+	fixture, held, target := descendantCIFixture(t, true)
+	ctx := context.Background()
+	calls := 0
+	sweep := func(apply bool, status githubchecks.PullRequestWaitStatus) WorktreeMergeTargetAbsorbedSweepResult {
+		t.Helper()
+		results, err := sweepTargetAbsorbedWorktreeMergeReceipts(ctx, defaultRunner, WorktreeMergeTargetAbsorbedSweepOptions{
+			ProjectsRoot: fixture.githubDir, Receipts: []string{held.ReceiptPath}, Apply: apply, Actor: "operator", Reason: "unlock lane",
+			observeChecks: fakeDescendantChecks(status, &calls),
+		}, time.Now)
+		if err != nil || len(results) != 1 {
+			t.Fatalf("sweep = %+v, %v", results, err)
+		}
+		return results[0]
+	}
+	if got := sweep(false, githubchecks.PullRequestWaitPending); got.Outcome != WorktreeMergeTargetAbsorbedNotAbsorbed || !strings.Contains(got.Detail, "has not passed required checks") {
+		t.Fatalf("pending descendant sweep = %+v", got)
+	}
+	dry := sweep(false, githubchecks.PullRequestWaitPassed)
+	if dry.Outcome != WorktreeMergeTargetAbsorbedWouldRelease || dry.TargetSHA != target || dry.DescendantTargetChecks == nil || !strings.Contains(dry.Detail, "descendant target "+target) {
+		t.Fatalf("dry-run descendant sweep = %+v", dry)
+	}
+	if acks := targetAbsorbedAcknowledgements(t, held); len(acks) != 0 || calls != 2 {
+		t.Fatalf("dry run wrote %v after %d observations", acks, calls)
+	}
+	applied := sweep(true, githubchecks.PullRequestWaitPassed)
+	if applied.Outcome != WorktreeMergeTargetAbsorbedReleased || applied.AcknowledgementPath == "" {
+		t.Fatalf("applied descendant sweep = %+v", applied)
+	}
+	ack, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(held)
+	if err != nil || ack.Actor != "operator" || !strings.HasPrefix(ack.Reason, "unlock lane: every recorded commit") || ack.DescendantTargetChecks == nil {
+		t.Fatalf("swept descendant acknowledgement = %+v, %v", ack, err)
 	}
 }

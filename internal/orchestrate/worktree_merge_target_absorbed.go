@@ -48,21 +48,45 @@ const WorktreeMergeTargetAbsorbedScanActor = "wb merger-lane scan"
 // target, so the receipt has nothing left to land and no longer owns its lane.
 type WorktreeMergeTargetAbsorbedAcknowledgement struct {
 	RetiredPrepare *RetiredPrepareTreeProof `json:"retired_prepare,omitempty"`
-	SchemaVersion  int                      `json:"schema_version"`
-	ID             string                   `json:"id"`
-	ReceiptPath    string                   `json:"receipt_path"`
-	ReceiptSHA256  string                   `json:"receipt_sha256"`
-	ReceiptID      string                   `json:"receipt_id"`
-	ReceiptStatus  WorktreeMergeStatus      `json:"receipt_status"`
-	Lane           string                   `json:"lane"`
-	Repository     string                   `json:"repository"`
-	Target         string                   `json:"target"`
-	TargetSHA      string                   `json:"target_sha"`
-	ProvedCommits  []string                 `json:"proved_commits"`
-	Actor          string                   `json:"actor"`
-	Reason         string                   `json:"reason"`
-	RecordedAt     time.Time                `json:"recorded_at"`
+	// DescendantTargetChecks is present only when the receipt's landing never
+	// got post-target CI of its own and the release rests on passed required
+	// checks for the strictly descending target it was proved absorbed into.
+	DescendantTargetChecks *TargetDescendantChecksProof `json:"descendant_target_checks,omitempty"`
+	SchemaVersion          int                          `json:"schema_version"`
+	ID                     string                       `json:"id"`
+	ReceiptPath            string                       `json:"receipt_path"`
+	ReceiptSHA256          string                       `json:"receipt_sha256"`
+	ReceiptID              string                       `json:"receipt_id"`
+	ReceiptStatus          WorktreeMergeStatus          `json:"receipt_status"`
+	Lane                   string                       `json:"lane"`
+	Repository             string                       `json:"repository"`
+	Target                 string                       `json:"target"`
+	TargetSHA              string                       `json:"target_sha"`
+	ProvedCommits          []string                     `json:"proved_commits"`
+	Actor                  string                       `json:"actor"`
+	Reason                 string                       `json:"reason"`
+	RecordedAt             time.Time                    `json:"recorded_at"`
 }
+
+// TargetDescendantChecksProof records the post-target CI observed for a
+// target commit that strictly descends from a receipt's landing, under the
+// same exact-commit rule land uses for its own post-target wait.
+type TargetDescendantChecksProof struct {
+	Head                    string                             `json:"head"`
+	Status                  githubchecks.PullRequestWaitStatus `json:"status"`
+	ObservedTargetHead      string                             `json:"observed_target_head,omitempty"`
+	RequiredChecks          []githubchecks.RequiredRemoteCheck `json:"required_checks,omitempty"`
+	RequiredChecksAuthority string                             `json:"required_checks_authority,omitempty"`
+	ObservedAt              time.Time                          `json:"observed_at"`
+}
+
+// targetDescendantChecksObserver observes one exact target commit's checks;
+// production passes githubchecks.WaitForCommitChecks, tests a fake.
+type targetDescendantChecksObserver func(context.Context, githubchecks.PullRequestWaitOptions) (githubchecks.PullRequestWaitResult, error)
+
+// worktreeMergeTargetDescendantChecksSlice bounds the descendant-target CI
+// observation so a lane scan never stalls the prepare that runs it for long.
+const worktreeMergeTargetDescendantChecksSlice = 2 * time.Minute
 
 // worktreeMergeTargetAbsorptionEligible lists the statuses a proved
 // absorption may release. `preparing` is excluded because a live prepare may
@@ -100,14 +124,109 @@ func worktreeMergeTargetAbsorptionGate(receipt WorktreeMergeReceipt, now time.Ti
 	if receipt.LandingSHA == "" {
 		return nil
 	}
-	if receipt.Checks.Status != githubchecks.PullRequestWaitPassed || receipt.Checks.Head != receipt.LandingSHA ||
-		receipt.ValidationDeferral != nil && receipt.ValidationDeferral.Route == WorktreeMergeRouteDirect {
+	if !worktreeMergeLandingCIPassed(receipt) {
 		return fmt.Errorf("landing %s has no passed post-target CI evidence", receipt.LandingSHA)
 	}
+	return worktreeMergeTargetAbsorptionQuiet(receipt, now)
+}
+
+func worktreeMergeTargetAbsorptionQuiet(receipt WorktreeMergeReceipt, now time.Time) error {
 	if now.Sub(receipt.UpdatedAt) < worktreeMergeTargetAbsorptionQuietPeriod {
 		return fmt.Errorf("landed receipt was updated less than %s ago", worktreeMergeTargetAbsorptionQuietPeriod)
 	}
 	return nil
+}
+
+// worktreeMergeLandingCIPassed reports whether the receipt carries passed
+// post-target CI for its own exact landing commit.
+func worktreeMergeLandingCIPassed(receipt WorktreeMergeReceipt) bool {
+	return receipt.Checks.Status == githubchecks.PullRequestWaitPassed && receipt.Checks.Head == receipt.LandingSHA &&
+		(receipt.ValidationDeferral == nil || receipt.ValidationDeferral.Route != WorktreeMergeRouteDirect)
+}
+
+// worktreeMergeTargetAbsorptionDescendantCIEligible reports whether a landed
+// receipt lacking post-target CI of its own may instead rest on passed CI of
+// a strictly descending target.
+//
+// On 2026-12-06 sneat-co/sneat-sites#137 auto-merged as 2e8232a, but its
+// required check "Landings" ran only on pull_request until 2026-12-08, so it
+// never registered on that commit. Receipt
+// merge-sneat-co-sneat-sites-main-b183d8315331-3f9be50c02bf stayed
+// checks_pending and owned its lane forever while later main commits, which
+// descend from the landing, passed every required check. Any path-filtered,
+// event-limited, or later-added required check locks a lane the same way.
+//
+// Only checks that never concluded qualify: failed checks, checks_failed
+// receipts, and direct-route CI deferrals (whose own pinned workflow must
+// pass) keep the lane exactly as before.
+func worktreeMergeTargetAbsorptionDescendantCIEligible(receipt WorktreeMergeReceipt) bool {
+	return worktreeMergeTargetAbsorptionEligible(receipt.Status) && receipt.Status != WorktreeMergeChecksFailed &&
+		receipt.LandingSHA != "" &&
+		(receipt.Checks.Status == "" || receipt.Checks.Status == githubchecks.PullRequestWaitPending) &&
+		(receipt.ValidationDeferral == nil || receipt.ValidationDeferral.Route != WorktreeMergeRouteDirect)
+}
+
+// worktreeMergeTargetAbsorptionRoute applies the gate and reports whether a
+// receipt it refuses only for missing landing CI may still be released on
+// descendant-target CI, after the same quiet period.
+func worktreeMergeTargetAbsorptionRoute(receipt WorktreeMergeReceipt, now time.Time) (bool, error) {
+	err := worktreeMergeTargetAbsorptionGate(receipt, now)
+	if err == nil || !worktreeMergeTargetAbsorptionDescendantCIEligible(receipt) {
+		return false, err
+	}
+	if quietErr := worktreeMergeTargetAbsorptionQuiet(receipt, now); quietErr != nil {
+		return false, quietErr
+	}
+	return true, nil
+}
+
+// observeWorktreeMergeTargetDescendantChecks proves that targetSHA, which the
+// caller already proved contains the landing, strictly descends from it and
+// passed required post-target checks under land's own exact-commit rule.
+func observeWorktreeMergeTargetDescendantChecks(ctx context.Context, receipt WorktreeMergeReceipt, targetSHA string, observe targetDescendantChecksObserver, now func() time.Time) (*TargetDescendantChecksProof, error) {
+	if targetSHA == receipt.LandingSHA {
+		return nil, fmt.Errorf("landing %s has no passed post-target CI evidence and %s has not moved past it", receipt.LandingSHA, receipt.Target)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*worktreeMergeTargetDescendantChecksSlice)
+	defer cancel()
+	result, err := observe(ctx, githubchecks.PullRequestWaitOptions{
+		Repository: receipt.Repository, Target: receipt.Target, Head: targetSHA, AllowTargetDescendant: true,
+		AllowUnfenced: receipt.AllowUnfenced,
+		Slice:         worktreeMergeTargetDescendantChecksSlice, CheckPollInterval: githubchecks.DefaultCheckPollInterval,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("observe CI for descendant target %s: %w", targetSHA, err)
+	}
+	if result.Status != githubchecks.PullRequestWaitPassed || result.Head != targetSHA {
+		return nil, fmt.Errorf("landing %s has no post-target CI of its own and descendant target %s has not passed required checks (%s): %s", receipt.LandingSHA, targetSHA, result.Status, result.Reason)
+	}
+	return &TargetDescendantChecksProof{
+		Head: targetSHA, Status: result.Status, ObservedTargetHead: result.ObservedTargetHead,
+		RequiredChecks: result.RequiredChecks, RequiredChecksAuthority: result.RequiredChecksAuthority,
+		ObservedAt: now().UTC(),
+	}, nil
+}
+
+// worktreeMergeTargetDescendantChecksProve validates an acknowledgement's
+// descendant-target evidence against the receipt, independent of time: a
+// receipt without passed CI for its own landing needs passed evidence for
+// the acknowledged target, which must not be the landing itself.
+func worktreeMergeTargetDescendantChecksProve(receipt WorktreeMergeReceipt, ack WorktreeMergeTargetAbsorbedAcknowledgement) bool {
+	proof := ack.DescendantTargetChecks
+	if proof == nil {
+		return receipt.LandingSHA == "" || worktreeMergeLandingCIPassed(receipt)
+	}
+	return worktreeMergeTargetAbsorptionDescendantCIEligible(receipt) && proof.Status == githubchecks.PullRequestWaitPassed &&
+		proof.Head == ack.TargetSHA && proof.Head != receipt.LandingSHA && !proof.ObservedAt.IsZero()
+}
+
+// worktreeMergeTargetAbsorbedReason says what an acknowledgement proved.
+func worktreeMergeTargetAbsorbedReason(receipt WorktreeMergeReceipt, targetSHA string, proof *TargetDescendantChecksProof) string {
+	reason := fmt.Sprintf("every recorded commit is an ancestor of freshly fetched %s at %s; nothing is left to land", receipt.Target, targetSHA)
+	if proof != nil {
+		reason += fmt.Sprintf("; landing %s has no post-target CI of its own, descendant target %s passed required checks", receipt.LandingSHA, proof.Head)
+	}
+	return reason
 }
 
 // worktreeMergeTargetAbsorptionCommits returns every commit the receipt
@@ -155,6 +274,12 @@ func worktreeMergeTargetAbsorbedAcknowledgementID(ack WorktreeMergeTargetAbsorbe
 		_, _ = hash.Write([]byte("retired-prepare-tree-v1\x00"))
 		_, _ = hash.Write(data)
 	}
+	if ack.DescendantTargetChecks != nil {
+		// Hashed only when present, so earlier acknowledgement IDs are unchanged.
+		data, _ := json.Marshal(ack.DescendantTargetChecks)
+		_, _ = hash.Write([]byte("target-descendant-checks-v1\x00"))
+		_, _ = hash.Write(data)
+	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
@@ -186,7 +311,8 @@ func readWorktreeMergeTargetAbsorbedAcknowledgement(receipt WorktreeMergeReceipt
 		ack.ReceiptSHA256 != receiptSHA256 || ack.ReceiptID != receipt.ID || ack.ReceiptStatus != receipt.Status ||
 		ack.Lane != receipt.Lane || ack.Repository != receipt.Repository || ack.Target != receipt.Target ||
 		ack.TargetSHA == "" || len(commits) == 0 || !slices.Equal(ack.ProvedCommits, commits) ||
-		ack.Actor == "" || ack.Reason == "" || ack.RecordedAt.IsZero() || ack.ID != worktreeMergeTargetAbsorbedAcknowledgementID(ack) {
+		ack.Actor == "" || ack.Reason == "" || ack.RecordedAt.IsZero() || ack.ID != worktreeMergeTargetAbsorbedAcknowledgementID(ack) ||
+		!worktreeMergeTargetDescendantChecksProve(receipt, ack) {
 		return WorktreeMergeTargetAbsorbedAcknowledgement{}, path, fmt.Errorf("target-absorbed acknowledgement %s does not prove receipt %s", path, receipt.ReceiptPath)
 	}
 	return ack, path, nil
@@ -201,6 +327,25 @@ func proveWorktreeMergeTargetAbsorbed(ctx context.Context, run runner.Runner, pr
 	if err := worktreeMergeTargetAbsorptionGate(receipt, now); err != nil {
 		return "", nil, err
 	}
+	return proveWorktreeMergeTargetAncestry(ctx, run, projectsRoot, receipt)
+}
+
+// proveWorktreeMergeTargetAbsorbedRoute proves ancestry for a receipt the
+// route already admitted and, on the descendant-CI route, observes the
+// target's own required checks.
+func proveWorktreeMergeTargetAbsorbedRoute(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, descendant bool, observe targetDescendantChecksObserver, now func() time.Time) (string, []string, *TargetDescendantChecksProof, error) {
+	targetSHA, commits, err := proveWorktreeMergeTargetAncestry(ctx, run, projectsRoot, receipt)
+	if err != nil || !descendant {
+		return targetSHA, commits, nil, err
+	}
+	proof, err := observeWorktreeMergeTargetDescendantChecks(ctx, receipt, targetSHA, observe, now)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return targetSHA, commits, proof, nil
+}
+
+func proveWorktreeMergeTargetAncestry(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt) (string, []string, error) {
 	commits, ok := worktreeMergeTargetAbsorptionCommits(receipt)
 	if !ok {
 		return "", nil, errors.New("receipt does not record every source head")
@@ -248,11 +393,15 @@ func proveWorktreeMergeTargetAbsorbed(ctx context.Context, run runner.Runner, pr
 // receipt rewritten after the proof was read is refused rather than bound to
 // evidence about a different revision; a concurrent writer that published
 // first wins when its acknowledgement proves this exact revision too.
-func recordWorktreeMergeTargetAbsorbed(proved WorktreeMergeReceipt, targetSHA string, commits []string, actor, reason string, now time.Time) (WorktreeMergeTargetAbsorbedAcknowledgement, string, error) {
-	return recordWorktreeMergeAbsorptionEvidence(proved, targetSHA, commits, actor, reason, now, nil)
+func recordWorktreeMergeTargetAbsorbed(proved WorktreeMergeReceipt, targetSHA string, commits []string, actor, reason string, now time.Time, descendant *TargetDescendantChecksProof) (WorktreeMergeTargetAbsorbedAcknowledgement, string, error) {
+	return recordWorktreeMergeAbsorptionAcknowledgement(proved, targetSHA, commits, actor, reason, now, nil, descendant)
 }
 
 func recordWorktreeMergeAbsorptionEvidence(proved WorktreeMergeReceipt, targetSHA string, commits []string, actor, reason string, now time.Time, evidence *RetiredPrepareTreeProof) (WorktreeMergeTargetAbsorbedAcknowledgement, string, error) {
+	return recordWorktreeMergeAbsorptionAcknowledgement(proved, targetSHA, commits, actor, reason, now, evidence, nil)
+}
+
+func recordWorktreeMergeAbsorptionAcknowledgement(proved WorktreeMergeReceipt, targetSHA string, commits []string, actor, reason string, now time.Time, evidence *RetiredPrepareTreeProof, descendant *TargetDescendantChecksProof) (WorktreeMergeTargetAbsorbedAcknowledgement, string, error) {
 	receiptSHA256, err := worktreeMergeReceiptSHA256(proved.ReceiptPath)
 	if err != nil {
 		return WorktreeMergeTargetAbsorbedAcknowledgement{}, "", err
@@ -270,7 +419,7 @@ func recordWorktreeMergeAbsorptionEvidence(proved WorktreeMergeReceipt, targetSH
 		return WorktreeMergeTargetAbsorbedAcknowledgement{}, "", fmt.Errorf("receipt %s changed while its target absorption was proved", proved.ReceiptPath)
 	}
 	ack := WorktreeMergeTargetAbsorbedAcknowledgement{
-		RetiredPrepare: evidence, SchemaVersion: worktreeMergeTargetAbsorbedSchemaVersion,
+		RetiredPrepare: evidence, DescendantTargetChecks: descendant, SchemaVersion: worktreeMergeTargetAbsorbedSchemaVersion,
 		ReceiptPath: current.ReceiptPath, ReceiptSHA256: receiptSHA256, ReceiptID: current.ID, ReceiptStatus: current.Status,
 		Lane: current.Lane, Repository: current.Repository, Target: current.Target,
 		TargetSHA: targetSHA, ProvedCommits: commits,
@@ -299,6 +448,10 @@ func recordWorktreeMergeAbsorptionEvidence(proved WorktreeMergeReceipt, targetSH
 // failure (offline fetch, missing objects, a tampered acknowledgement, a
 // failed write) keeps the receipt blocking exactly as before.
 func worktreeMergeReceiptReleasedByTargetAbsorption(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt) bool {
+	return worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, run, projectsRoot, receipt, githubchecks.WaitForCommitChecks, time.Now)
+}
+
+func worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, observe targetDescendantChecksObserver, now func() time.Time) bool {
 	_, _, err := readWorktreeMergeTargetAbsorbedAcknowledgement(receipt)
 	if err == nil {
 		return true
@@ -306,12 +459,16 @@ func worktreeMergeReceiptReleasedByTargetAbsorption(ctx context.Context, run run
 	if !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	targetSHA, commits, err := proveWorktreeMergeTargetAbsorbed(ctx, run, projectsRoot, receipt, time.Now())
+	descendant, err := worktreeMergeTargetAbsorptionRoute(receipt, now())
 	if err != nil {
 		return false
 	}
-	reason := fmt.Sprintf("every recorded commit is an ancestor of freshly fetched %s at %s; nothing is left to land", receipt.Target, targetSHA)
-	_, _, err = recordWorktreeMergeTargetAbsorbed(receipt, targetSHA, commits, WorktreeMergeTargetAbsorbedScanActor, reason, time.Now())
+	targetSHA, commits, proof, err := proveWorktreeMergeTargetAbsorbedRoute(ctx, run, projectsRoot, receipt, descendant, observe, now)
+	if err != nil {
+		return false
+	}
+	reason := worktreeMergeTargetAbsorbedReason(receipt, targetSHA, proof)
+	_, _, err = recordWorktreeMergeTargetAbsorbed(receipt, targetSHA, commits, WorktreeMergeTargetAbsorbedScanActor, reason, now(), proof)
 	return err == nil
 }
 
@@ -336,18 +493,21 @@ type WorktreeMergeTargetAbsorbedSweepOptions struct {
 	// acknowledgement the sweep writes.
 	Actor  string
 	Reason string
+	// observeChecks replaces githubchecks.WaitForCommitChecks in tests.
+	observeChecks targetDescendantChecksObserver
 }
 
 // WorktreeMergeTargetAbsorbedSweepResult is one receipt's sweep outcome.
 type WorktreeMergeTargetAbsorbedSweepResult struct {
-	RetiredPrepare      *RetiredPrepareTreeProof `json:"retired_prepare,omitempty"`
-	Receipt             string                   `json:"receipt"`
-	Lane                string                   `json:"lane"`
-	Status              string                   `json:"status"`
-	Outcome             string                   `json:"outcome"`
-	TargetSHA           string                   `json:"target_sha,omitempty"`
-	AcknowledgementPath string                   `json:"acknowledgement_path,omitempty"`
-	Detail              string                   `json:"detail,omitempty"`
+	RetiredPrepare         *RetiredPrepareTreeProof     `json:"retired_prepare,omitempty"`
+	DescendantTargetChecks *TargetDescendantChecksProof `json:"descendant_target_checks,omitempty"`
+	Receipt                string                       `json:"receipt"`
+	Lane                   string                       `json:"lane"`
+	Status                 string                       `json:"status"`
+	Outcome                string                       `json:"outcome"`
+	TargetSHA              string                       `json:"target_sha,omitempty"`
+	AcknowledgementPath    string                       `json:"acknowledgement_path,omitempty"`
+	Detail                 string                       `json:"detail,omitempty"`
 }
 
 // WorktreeMergeTargetAbsorbedSweep is one sweep's per-receipt outcomes.
@@ -372,6 +532,9 @@ func sweepTargetAbsorbedWorktreeMergeReceipts(ctx context.Context, run runner.Ru
 		return nil, errors.New("--actor and --reason are required with --apply")
 	}
 	options.ProjectsRoot, _ = filepath.Abs(strings.TrimSpace(options.ProjectsRoot))
+	if options.observeChecks == nil {
+		options.observeChecks = githubchecks.WaitForCommitChecks
+	}
 	if options.CandidateCommitFile != "" {
 		if len(options.Receipts) != 1 {
 			return nil, errors.New("--candidate-commit-file requires one explicit prepare receipt")
@@ -416,25 +579,29 @@ func sweepTargetAbsorbedWorktreeMergeReceipts(ctx context.Context, run runner.Ru
 			results = append(results, result)
 			continue
 		}
-		if gateErr := worktreeMergeTargetAbsorptionGate(receipt, now()); gateErr != nil {
+		descendant, gateErr := worktreeMergeTargetAbsorptionRoute(receipt, now())
+		if gateErr != nil {
 			result.Outcome, result.Detail = WorktreeMergeTargetAbsorbedIneligible, gateErr.Error()
 			results = append(results, result)
 			continue
 		}
-		targetSHA, commits, proveErr := proveWorktreeMergeTargetAbsorbed(ctx, run, options.ProjectsRoot, receipt, now())
+		// A dry run observes descendant-target CI too: would_release must
+		// rest on the same proof --apply records.
+		targetSHA, commits, proof, proveErr := proveWorktreeMergeTargetAbsorbedRoute(ctx, run, options.ProjectsRoot, receipt, descendant, options.observeChecks, now)
 		if proveErr != nil {
 			result.Outcome, result.Detail = WorktreeMergeTargetAbsorbedNotAbsorbed, proveErr.Error()
 			results = append(results, result)
 			continue
 		}
-		result.TargetSHA = targetSHA
+		result.TargetSHA, result.DescendantTargetChecks = targetSHA, proof
+		proved := worktreeMergeTargetAbsorbedReason(receipt, targetSHA, proof)
 		if !options.Apply {
-			result.Outcome = WorktreeMergeTargetAbsorbedWouldRelease
+			result.Outcome, result.Detail = WorktreeMergeTargetAbsorbedWouldRelease, proved
 			results = append(results, result)
 			continue
 		}
-		reason := fmt.Sprintf("%s: every recorded commit is an ancestor of freshly fetched %s at %s; nothing is left to land", strings.TrimSpace(options.Reason), receipt.Target, targetSHA)
-		_, ackPath, recordErr := recordWorktreeMergeTargetAbsorbed(receipt, targetSHA, commits, strings.TrimSpace(options.Actor), reason, now())
+		reason := strings.TrimSpace(options.Reason) + ": " + proved
+		_, ackPath, recordErr := recordWorktreeMergeTargetAbsorbed(receipt, targetSHA, commits, strings.TrimSpace(options.Actor), reason, now(), proof)
 		if recordErr != nil {
 			result.Outcome, result.Detail = WorktreeMergeTargetAbsorbedNotAbsorbed, recordErr.Error()
 			results = append(results, result)

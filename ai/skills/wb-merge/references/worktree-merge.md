@@ -189,7 +189,15 @@ bytes, and moves on without rewriting the receipt. Live heads of the
 candidate branch, local and remote, must be on the target too, so work
 committed on the candidate after prepare keeps the lane. A landed receipt
 qualifies only once post-target CI passed for its exact landing commit and it
-has been untouched for 15 minutes. A failed fetch, a missing object, or an
+has been untouched for 15 minutes. When the landing's own checks never
+concluded (still pending or unrecorded, for example a required check that is
+path-filtered, event-limited, or added after the landing), it may instead
+qualify on the target it was proved absorbed into: that target must strictly
+descend from the landing and pass required checks under land's own
+post-target rule, observed for at most two minutes, even on a dry run. The
+acknowledgement then records that observation as `descendant_target_checks`.
+Failed landing checks, `checks_failed` receipts, and direct-route CI
+deferrals never take this route. A failed fetch, a missing object, or an
 unwritable acknowledgement keeps the lane blocked as before. `preparing` and
 `landed_post_target_ci_failed` receipts are never released this way, and a
 squash- or rebase-merged pull request never proves ancestry, so its receipt
