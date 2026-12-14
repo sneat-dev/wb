@@ -367,11 +367,7 @@ func TestCleanCommandHandlesInterruptSignal(t *testing.T) {
 		return
 	}
 	t.Parallel()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := exec.Command(executable, "-test.run=^TestCleanCommandHandlesInterruptSignal$")
+	command := exec.Command(os.Args[0], "-test.run=^TestCleanCommandHandlesInterruptSignal$")
 	command.Env = append(os.Environ(), "WB_TEST_CLEAN_INTERRUPT=1")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("signal helper: %v: %s", err, output)

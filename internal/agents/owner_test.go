@@ -973,6 +973,7 @@ func (c *ownerFixtureDeadline) Err() error {
 }
 func (c *ownerFixtureDeadline) trigger() { c.once.Do(func() { close(c.done) }) }
 
+//nolint:paralleltest // ownedRun sets WB_PROJECTS_ROOT and DEEPSEEK_API_KEY with t.Setenv.
 func TestOwnerRefusesCockpitReviewWithUnsupportedHarness(t *testing.T) {
 	store, record, _ := ownedRun(t, "review selected work", time.Minute)
 	record.TaskType = "cockpit-review"

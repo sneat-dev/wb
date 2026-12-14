@@ -1,3 +1,5 @@
+//go:build e2e
+
 package gitwrite
 
 import (
@@ -14,6 +16,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/hostload"
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/wbconfig"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -53,7 +56,7 @@ func runGitTest(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestCommitCanonicalAndDefaultBranchGuards(t *testing.T) {
+func TestE2ECommitCanonicalAndDefaultBranchGuards(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 	repoDir, _ := initTestRepoWithOrigin(t, "main")
@@ -125,7 +128,7 @@ func TestCommitCanonicalAndDefaultBranchGuards(t *testing.T) {
 	}
 }
 
-func TestCommitAppliesAuthorIdentityTrailersHooksAndAmend(t *testing.T) {
+func TestE2ECommitAppliesAuthorIdentityTrailersHooksAndAmend(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 	repoDir, _ := initTestRepoWithOrigin(t, "feat-auth")
@@ -133,7 +136,7 @@ func TestCommitAppliesAuthorIdentityTrailersHooksAndAmend(t *testing.T) {
 	// Install a real pre-commit hook that logs invocation.
 	hookMarker := filepath.Join(repoDir, ".hook-ran")
 	hookPath := filepath.Join(repoDir, ".git", "hooks", "pre-commit")
-	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho ran > "+hookMarker+"\n"), 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(hookPath, []byte("#!/bin/sh\necho ran > "+hookMarker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -236,7 +239,7 @@ func TestCommitAppliesAuthorIdentityTrailersHooksAndAmend(t *testing.T) {
 	}
 
 	// Failing pre-commit hook stops commit and records hook catch.
-	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\necho lint error >&2\nexit 1\n"), 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(hookPath, []byte("#!/bin/sh\necho lint error >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repoDir, "app.txt"), []byte("v3\n"), 0o644); err != nil {
@@ -282,7 +285,7 @@ func TestCommitAppliesAuthorIdentityTrailersHooksAndAmend(t *testing.T) {
 	}
 }
 
-func TestCommitEdgeCasesAndErrorPaths(t *testing.T) {
+func TestE2ECommitEdgeCasesAndErrorPaths(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 

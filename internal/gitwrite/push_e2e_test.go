@@ -1,3 +1,5 @@
+//go:build e2e
+
 package gitwrite
 
 import (
@@ -15,10 +17,11 @@ import (
 	"github.com/sneat-dev/wb/internal/landinglane"
 	"github.com/sneat-dev/wb/internal/locallink"
 	"github.com/sneat-dev/wb/internal/runqueue"
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/wbconfig"
 )
 
-func TestPreflightGoLocalReplaceAndGoModSum(t *testing.T) {
+func TestE2EPreflightGoLocalReplaceAndGoModSum(t *testing.T) {
 	t.Parallel()
 	policy := wbconfig.GitPreflightConfig{GoModSumCheck: true, DisallowLocalReplace: true}
 
@@ -133,7 +136,7 @@ func TestPreflightGoLocalReplaceAndGoModSum(t *testing.T) {
 	})
 }
 
-func TestPushSafetyGuardsLaneOwnershipAndReceiptSync(t *testing.T) {
+func TestE2EPushSafetyGuardsLaneOwnershipAndReceiptSync(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 
@@ -203,7 +206,7 @@ func TestPushSafetyGuardsLaneOwnershipAndReceiptSync(t *testing.T) {
 	}
 }
 
-func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
+func TestE2EPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 	intBranch := "wb/integration/main/batch-1"
@@ -344,7 +347,7 @@ func TestPushIntegrationBranchReceiptSyncAndCIWait(t *testing.T) {
 	}
 }
 
-func TestPushPreflightHookFailureForceLeaseAndErrors(t *testing.T) {
+func TestE2EPushPreflightHookFailureForceLeaseAndErrors(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
 
@@ -366,7 +369,7 @@ func TestPushPreflightHookFailureForceLeaseAndErrors(t *testing.T) {
 
 	// 2. Failing pre-push hook stops push and records hook catch.
 	hookDir, _ := initTestRepoWithOrigin(t, "feat-hook")
-	if err := os.WriteFile(filepath.Join(hookDir, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\necho pre-push failed >&2\nexit 1\n"), 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(filepath.Join(hookDir, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\necho pre-push failed >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	res, err = svc.Push(context.Background(), PushRequest{WorkDir: hookDir, ProjectsRoot: projectsRoot})
