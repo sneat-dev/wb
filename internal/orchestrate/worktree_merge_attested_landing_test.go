@@ -299,7 +299,7 @@ func TestAttestedLandingRefusesAnUnreadableReceiptAndAHeldLane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = lock.Release() }()
+	t.Cleanup(func() { _ = lock.Release() })
 	if _, err := acknowledgeAttestedLanding(context.Background(), attestedOptions(root, receipt, false), attestedReadPR("", nil), runnertest.New(t), time.Now); err == nil {
 		t.Fatal("attestation proceeded while another operation held the lane")
 	}
