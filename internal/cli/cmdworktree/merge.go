@@ -107,6 +107,9 @@ acknowledge-stranded-landing only for a non-terminal land receipt whose publishe
 pull request is proved MERGED and still contained in the current remote target
 using only GitHub's own state -- for exactly the case where the candidate
 worktree that acknowledge-landed-failed would otherwise need is already gone.
+Use acknowledge-attested-landing only when GitHub reports that receipt's pull
+request MERGED but WB cannot prove its content landed: it records a named
+person's human attestation, not a proof.
 Use seal-validation-failed to prepare a target-tree-identical ancestry-only
 replacement when an audited squash landing broke the historical graph. Use
 supersede-validation-failed only for a prepare failure that did not land: it
@@ -150,6 +153,9 @@ wb worktree merge acknowledge-landed-failed /path/to/merge-receipt --apply --act
 # Free a stale lane after proving a stranded published PR landed, using only GitHub's remote state
 wb worktree merge acknowledge-stranded-landing /path/to/merge-receipt --apply --actor operator --reason "audited stranded landing"
 
+# Free a stale lane on a named person's attestation that a merged PR delivered the candidate (not a proof)
+wb worktree merge acknowledge-attested-landing /path/to/merge-receipt --apply --actor alex --reason "PR merged; dropped files landed separately"
+
 # Free a stale lane after proving every gone source's content already reached the target
 wb worktree merge acknowledge-absorbed-conflict /path/to/merge-receipt --apply --actor operator --reason "audited absorbed conflict"
 
@@ -178,7 +184,7 @@ wb worktree merge supersede-validation-failed /path/to/merge-receipt /path/to/re
 	bindWorktreeMergeFlags(command, &flags, true, true, false)
 	command.AddCommand(newWorktreeMergePrepareCmd(inv), newWorktreeMergeLandCmd(inv, "land"), newWorktreeMergeLandCmd(inv, "resume"), newWorktreeMergeRevertCmd(inv))
 	command.AddCommand(newWorktreeMergeAcknowledgeUnpublishedConflictCmd(inv))
-	command.AddCommand(newWorktreeMergeAcknowledgeLandedFailedCmd(inv), newWorktreeMergeAcknowledgeStrandedLandingCmd(inv), newWorktreeMergeAcknowledgeAbsorbedConflictCmd(inv), newWorktreeMergeAcknowledgeRetiredPrepareCandidateCmd(inv), newWorktreeMergeAcknowledgeRetiredPublicationCmd(inv), newWorktreeMergeAcknowledgeUnpublishedValidationFailureCmd(inv), newWorktreeMergeAcknowledgeMissingCleanupCmd(inv), newWorktreeMergeAcknowledgeTargetAbsorbedCmd(inv), newWorktreeMergeAcknowledgeReceiptCollisionCmd(inv), newWorktreeMergeAdoptPublishedCandidateCmd(inv), newWorktreeMergeSealValidationFailedCmd(inv), newWorktreeMergeSupersedeValidationFailedCmd(inv), newWorktreeMergeCorrectSelfSupersessionCmd(inv), newWorktreeMergePreparePublishedForwardRepairCmd(inv), newWorktreeMergePrepareConflictReplacementCmd(inv))
+	command.AddCommand(newWorktreeMergeAcknowledgeLandedFailedCmd(inv), newWorktreeMergeAcknowledgeStrandedLandingCmd(inv), newWorktreeMergeAcknowledgeAttestedLandingCmd(inv), newWorktreeMergeAcknowledgeAbsorbedConflictCmd(inv), newWorktreeMergeAcknowledgeRetiredPrepareCandidateCmd(inv), newWorktreeMergeAcknowledgeRetiredPublicationCmd(inv), newWorktreeMergeAcknowledgeUnpublishedValidationFailureCmd(inv), newWorktreeMergeAcknowledgeMissingCleanupCmd(inv), newWorktreeMergeAcknowledgeTargetAbsorbedCmd(inv), newWorktreeMergeAcknowledgeReceiptCollisionCmd(inv), newWorktreeMergeAdoptPublishedCandidateCmd(inv), newWorktreeMergeSealValidationFailedCmd(inv), newWorktreeMergeSupersedeValidationFailedCmd(inv), newWorktreeMergeCorrectSelfSupersessionCmd(inv), newWorktreeMergePreparePublishedForwardRepairCmd(inv), newWorktreeMergePrepareConflictReplacementCmd(inv))
 	return command
 }
 
@@ -749,6 +755,70 @@ candidate not proved contained in the current remote target, refuses closed.`,
 	command.Flags().BoolVar(&apply, "apply", false, "write the separate audited acknowledgement artifact")
 	command.Flags().StringVar(&actor, "actor", "", "required with --apply: trusted operator or agent identity")
 	command.Flags().StringVar(&reason, "reason", "", "required with --apply: bounded audited acknowledgement reason")
+	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
+	addMergeAdmissionFlags(command)
+	return command
+}
+
+func newWorktreeMergeAcknowledgeAttestedLandingCmd(inv *mergeInvocation) *cobra.Command {
+	var apply bool
+	var actor, reason, format string
+	command := &cobra.Command{
+		Use:   "acknowledge-attested-landing <merge-receipt>",
+		Short: "Release a merged pull request's stranded lane on a named person's attestation",
+		Long: `Record a human attestation, not a proof, that a stranded land receipt's
+merged pull request delivered its candidate, so a fresh candidate can own the
+lane. Use it only when GitHub reports the pull request MERGED but WB cannot
+prove the content landed -- for example the head was rebased and narrowed
+before merging, or a file the candidate changed was later renamed on the
+target -- so acknowledge-stranded-landing correctly refuses.
+
+WB still checks, and refuses on any failure: the receipt is a non-terminal
+land receipt with conflict, published, checks_pending, or checks_failed status,
+no landing SHA, the pull-request route, a pull request and a candidate;
+GitHub reports that pull request MERGED into exactly the receipted target with
+a merge time and merge commit; and the freshly fetched exact target contains
+that merge commit. --actor (a named person, never an automated WB actor) and
+--reason are always required.
+
+The acknowledgement records computed evidence only: the pull request number,
+merge commit, merged head, candidate, receipted and fetched target SHAs, and
+every path the candidate changed with whether its candidate-side blob is
+present, absent, or differs at that path on the target. That per-path
+comparison is whole-blob and informational: "differs" means not byte-identical,
+not that the change is missing, and it never blocks the attestation. The
+record is immutable, bound to the receipt's SHA-256, and revalidated whenever
+a lane reader honours it, exactly as a stranded-landing acknowledgement. The
+historical receipt and Work Log are never rewritten. This is a dry run by
+default and prints exactly what would be recorded; --apply writes it.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(command *cobra.Command, args []string) error {
+			if err := shared.RequireOutputFormat(format, "text", "json"); err != nil {
+				return err
+			}
+			_, releaseAdmission, err := inv.bindings.Admission(command, apply)
+			if err != nil {
+				return err
+			}
+			defer releaseAdmission()
+			ack, err := inv.operations.AcknowledgeAttestedLanding(command.Context(), orchestrate.WorktreeMergeAttestedLandingOptions{
+				ProjectsRoot: inv.runtime.Flags().ProjectsRoot, Receipt: args[0], Apply: apply, Actor: actor, Reason: reason,
+			})
+			if err != nil {
+				return err
+			}
+			if format == "json" {
+				encoder := json.NewEncoder(command.OutOrStdout())
+				encoder.SetIndent("", "  ")
+				return encoder.Encode(ack)
+			}
+			_, err = fmt.Fprint(command.OutOrStdout(), ack.AttestedLandingText(apply))
+			return err
+		},
+	}
+	command.Flags().BoolVar(&apply, "apply", false, "write the immutable attested-landing acknowledgement")
+	command.Flags().StringVar(&actor, "actor", "", "required: the named person signing this attestation")
+	command.Flags().StringVar(&reason, "reason", "", "required: why this person vouches for the landing")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	addMergeAdmissionFlags(command)
 	return command

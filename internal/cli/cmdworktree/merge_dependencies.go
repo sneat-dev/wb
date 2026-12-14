@@ -20,6 +20,7 @@ type MergeOperations struct {
 	AcknowledgeRetiredPrepareCandidate             func(ctx context.Context, options orchestrate.WorktreeMergeRetiredPrepareCandidateAcknowledgementOptions) (retiredcandidateack.Acknowledgement, error)
 	AcknowledgeRetiredPublication                  func(ctx context.Context, options orchestrate.WorktreeMergeRetiredPublicationAcknowledgementOptions) (orchestrate.WorktreeMergeRetiredPublicationAcknowledgement, error)
 	AcknowledgeStrandedPullRequestLanding          func(ctx context.Context, options orchestrate.WorktreeMergeStrandedLandingAcknowledgementOptions) (orchestrate.WorktreeMergeStrandedLandingAcknowledgement, error)
+	AcknowledgeAttestedLanding                     func(ctx context.Context, options orchestrate.WorktreeMergeAttestedLandingOptions) (orchestrate.WorktreeMergeAttestedLandingAcknowledgement, error)
 	AcknowledgeUnpublishedValidationFailure        func(ctx context.Context, options orchestrate.WorktreeMergeUnpublishedValidationFailureAcknowledgementOptions) (orchestrate.WorktreeMergeUnpublishedValidationFailureAcknowledgement, error)
 	AcknowledgeWorktreeMergeReceiptCollision       func(ctx context.Context, options orchestrate.WorktreeMergeReceiptCollisionAcknowledgementOptions) (orchestrate.WorktreeMergeReceiptCollisionAcknowledgement, error)
 	AdoptPublishedWorktreeMergeCandidate           func(ctx context.Context, options orchestrate.WorktreeMergePublishedCandidateAdoptionOptions) (orchestrate.WorktreeMergePublishedCandidateAdoption, error)
@@ -47,6 +48,7 @@ func DefaultMergeOperations() MergeOperations {
 		AcknowledgeRetiredPrepareCandidate:             orchestrate.AcknowledgeRetiredPrepareCandidate,
 		AcknowledgeRetiredPublication:                  orchestrate.AcknowledgeRetiredPublication,
 		AcknowledgeStrandedPullRequestLanding:          orchestrate.AcknowledgeStrandedPullRequestLanding,
+		AcknowledgeAttestedLanding:                     orchestrate.AcknowledgeAttestedLanding,
 		AcknowledgeUnpublishedValidationFailure:        orchestrate.AcknowledgeUnpublishedValidationFailure,
 		AcknowledgeWorktreeMergeReceiptCollision:       orchestrate.AcknowledgeWorktreeMergeReceiptCollision,
 		AdoptPublishedWorktreeMergeCandidate:           orchestrate.AdoptPublishedWorktreeMergeCandidate,
