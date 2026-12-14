@@ -1,7 +1,7 @@
 ---
 name: wb-worktrees
 description: >-
-  Isolated-worktree lifecycle with WB: create, guard, inspect, resume, land, sync the canonical clone, revert a landed batch forward, and clean up with `wb clean` (`wb worktree retire <task|branch>` for one item). Use before editing or branching, and when asked to merge, land, finish, push to main, drain agent branches, resume a merge, clean up, ask what is safe to delete, move an agent session, or audit repository hygiene. A multi-repository round is ONE task, landed once per repository. Never `gh pr merge` or hand-rolled Git worktree or branch deletion.
+  Isolated-worktree lifecycle with WB: create, guard, inspect, resume, land, sync the canonical clone, revert a landed batch forward, and clean up with `wb clean` (`wb worktree retire <task|branch>` for one item). Use before editing or branching, and when asked to merge, land, finish, push to main, create or merge a PR, drain agent branches, resume a merge, clean up, remove stale worktrees, ask what is safe to delete, move or resume an agent session, or audit repository hygiene. A multi-repository round is ONE task, landed once per repository. Never `gh pr merge` or hand-rolled Git worktree or branch deletion.
 ---
 
 # WB worktrees
@@ -441,9 +441,6 @@ could not be preserved is the one outcome that loses data irrecoverably.
   Agent tool with `isolation: "worktree"` cuts the worktree from the repository
   of the shell's current directory, not the repository the brief names, and the
   checkout carries no Work Log claim. For a WB-managed repository, create the
-  worktree yourself with `wb worktree create <task> <owner/repository>`, then
-  dispatch the subagent without harness isolation and name the printed path and
-  branch in its brief.
-- **CPU-heavy commands in a managed worktree go through WB.** The agent guard
-  refuses `go build`, `go test`, `pnpm test` and similar there; run them as
-  `wb run -- <command>`. Formatters such as `gofmt` and Prettier run directly.
+  worktree yourself (see [Fast path](#fast-path) and
+  [create.md](references/create.md)), then dispatch the subagent without harness
+  isolation and name the printed path and branch in its brief.

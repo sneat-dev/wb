@@ -1,7 +1,7 @@
 ---
 name: wb-merge
 description: >-
-  Land one or many completed WB worktrees into the default or a named target branch. `wb worktree land` (alias `wb land`) is the fast path, `wb pr create` commits, pushes and opens one worktree's pull request, and `wb pr land` lands an open one. Use whenever work is ready to merge, land, finish, push to main, open or merge a PR, resume an interrupted merge, repair failed post-target CI or prepare a forward revert, and before committing and pushing a worktree's change by hand.
+  Land one or many completed WB worktrees into the default or a named target branch. `wb worktree land` (alias `wb land`) is the fast path, `wb pr create` pushes and opens one worktree's pull request (committing too when asked), and `wb pr land` lands an open one. Use whenever work is ready to merge, integrate, land, finish, deliver, drain a batch, push to main, open or merge a PR, resume an interrupted merge, repair failed post-target CI or prepare a forward revert, and before committing and pushing a worktree's change by hand.
 ---
 
 # WB merge
@@ -473,27 +473,20 @@ their own merger workflow.
 
 ## Gotchas
 
-- **Never run `wb worktree land` on a task whose pull request already merged.**
-  Retire the task instead: `wb worktree retire <task>`, then `--apply
-  --remote`. Landing it again has published a fresh `wb/integration/<target>/<id>`
-  branch, failed with "No commits between …", and left a `merge-…` task behind
-  that needed its own cleanup.
-- **Landing a stacked pull request closes the one above it.** Landing deletes
-  the head branch, and GitHub closes, rather than retargets, any open pull
-  request whose base is the deleted branch. Before landing the lower pull
-  request, find dependents with `gh pr list --base <branch>` and retarget each
-  to the target (`gh pr edit <n> --base main`). If one was already closed:
-  recreate the base ref at its pre-merge SHA, reopen the pull request, set its
-  base to the target, re-diff it to confirm it does not carry the landed change
-  twice, then delete the temporary ref.
+- **Deleting a stacked pull request's base outside WB closes it.** `wb pr land`
+  keeps a head branch that an open pull request targets, and `wb worktree land`
+  refuses to delete one remotely. Deleting it any other way
+  (`gh pr merge --delete-branch`, `git push --delete`) makes GitHub close, not
+  retarget, every open pull request based on it. To recover: recreate the base
+  ref at its pre-merge SHA, reopen the pull request, set its base to the target
+  the lower pull request merged into, re-diff it to confirm it does not carry the
+  landed change twice, then delete the temporary ref.
 - **Catching up a stacked branch after a squash landing needs no force push.**
-  When `git rev-parse origin/main^{tree}` equals the tree of the lower pull
-  request's last head (true right after its squash landing, with nothing else
-  merged), run `git merge <lower-head>` and then `git merge -s ours origin/main`
-  on the upper branch and push normally. The second merge only records `main` as
-  a parent, which is sound because the trees match; ask the reviewer to verify
-  the tree equality and the resulting diff.
-- **In a repository that releases on every push to main, wait for the tag.**
-  Do not land the next pull request until the release run has tagged the
-  previous `feat:` or `fix:` landing; otherwise the release is cut from the
-  wrong commit. Re-run a failed release first.
+  Fetch, pin the target (`T=$(git rev-parse origin/main)`), and continue only
+  when `git rev-parse "$T^{tree}"` equals `git rev-parse "<lower-head>^{tree}"`
+  (true right after the lower pull request's squash landing, with nothing else
+  merged). On the upper branch run `git merge <lower-head>`, then
+  `git merge -s ours "$T"`; the second merge only records the target as a parent,
+  which is sound because the trees match. Check that `git diff "$T"` is just the
+  upper slice, publish with `wb git push --wait`, and ask the reviewer to verify
+  the tree equality and the diff.
