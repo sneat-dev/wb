@@ -928,7 +928,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 	if rebatch != nil {
 		postLockExcept = append(postLockExcept, rebatch.ReceiptPath)
 	}
-	if active, activeErr := activeWorktreeMergeLaneReceiptWithRunner(ctx, projectsRoot, reportsDir, lane, run, postLockExcept...); activeErr != nil {
+	if active, activeErr := activeWorktreeMergeLaneReceiptScan(ctx, projectsRoot, reportsDir, lane, run, nil, postLockExcept...); activeErr != nil {
 		return WorktreeMergeReceipt{}, activeErr
 	} else if active != nil {
 		return *active, fmt.Errorf("merger lane %s is still owned by non-terminal receipt %s with status %s", lane, active.ReceiptPath, active.Status)
@@ -2293,6 +2293,14 @@ func activeWorktreeMergeLaneReceipt(ctx context.Context, projectsRoot, reportsDi
 }
 
 func activeWorktreeMergeLaneReceiptWithRunner(ctx context.Context, projectsRoot, reportsDir, lane string, remoteRunner runner.Runner, except ...string) (*WorktreeMergeReceipt, error) {
+	return activeWorktreeMergeLaneReceiptScan(ctx, projectsRoot, reportsDir, lane, remoteRunner, githubchecks.WaitForCommitChecks, except...)
+}
+
+// activeWorktreeMergeLaneReceiptScan takes the post-target CI observer target
+// absorption may use. The post-lock scan passes nil: it runs while holding
+// the lane operation lock, so it never waits on GitHub checks and honors
+// only an acknowledgement the pre-lock scan (or a sweep) already recorded.
+func activeWorktreeMergeLaneReceiptScan(ctx context.Context, projectsRoot, reportsDir, lane string, remoteRunner runner.Runner, observe targetDescendantChecksObserver, except ...string) (*WorktreeMergeReceipt, error) {
 	entries, err := os.ReadDir(reportsDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -2337,7 +2345,7 @@ func activeWorktreeMergeLaneReceiptWithRunner(ctx context.Context, projectsRoot,
 			}
 			// Work that already reached the remote target has nothing left to
 			// land: prove that, record it, and stop blocking the lane.
-			if worktreeMergeReceiptReleasedByTargetAbsorption(ctx, remoteRunner, projectsRoot, receipt) {
+			if worktreeMergeReceiptReleasedByTargetAbsorptionWith(ctx, remoteRunner, projectsRoot, receipt, observe, time.Now) {
 				continue
 			}
 			return &receipt, nil

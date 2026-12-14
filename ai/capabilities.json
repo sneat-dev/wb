@@ -18640,7 +18640,7 @@
           "limitation": null
         }
       },
-      "notes": "The merge prepare and land lane scan writes the same acknowledgement on demand; this verb only clears lanes before their next lander. Live candidate branch heads must be on the target too; landed receipts need passed post-target CI for the exact landing and a 15-minute quiet period; preparing and landed_post_target_ci_failed receipts are never released, and any proof or write failure keeps the lane blocked."
+      "notes": "The merge prepare and land lane scan writes the same acknowledgement on demand; this verb only clears lanes before their next lander. Live candidate branch heads must be on the target too; landed receipts need a 15-minute quiet period and passed post-target CI for the exact landing, re-observed (about two minutes per commit) when the receipt never recorded a conclusion; a landing pending only on never-registered required checks may rest on a strictly descending target that passed a non-empty required policy and every check that ran on the landing; preparing and landed_post_target_ci_failed receipts are never released, and any proof or write failure keeps the lane blocked."
     },
     {
       "id": "wb.worktree.merge.acknowledge-unpublished-conflict",

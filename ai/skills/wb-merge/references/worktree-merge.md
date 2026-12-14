@@ -189,7 +189,21 @@ bytes, and moves on without rewriting the receipt. Live heads of the
 candidate branch, local and remote, must be on the target too, so work
 committed on the candidate after prepare keeps the lane. A landed receipt
 qualifies only once post-target CI passed for its exact landing commit and it
-has been untouched for 15 minutes. A failed fetch, a missing object, or an
+has been untouched for 15 minutes. When the receipt never recorded a
+conclusion for that CI (still pending or empty, for example a required check
+that is path-filtered, event-limited, or added after the landing), WB
+re-observes the exact landing under land's own post-target rule, each
+observation bounded to about two minutes, dry runs included. A pass releases
+the receipt and a failure keeps it. A landing pending only because required
+checks never registered on it, with every check that did register passed or
+skipped, may rest instead on the target it was proved absorbed into: that
+target must strictly descend from the landing, pass a non-empty required-check
+policy, and pass every check that ran on the landing. The acknowledgement
+records what WB observed as `post_target_checks`. Only `merge prepare`'s
+pre-lock lane scan and `acknowledge-target-absorbed` observe; the post-lock
+scan honors only an acknowledgement already recorded. Failed landing checks,
+`checks_failed` receipts, and direct-route CI deferrals never take this
+route. A failed fetch, a missing object, or an
 unwritable acknowledgement keeps the lane blocked as before. `preparing` and
 `landed_post_target_ci_failed` receipts are never released this way, and a
 squash- or rebase-merged pull request never proves ancestry, so its receipt
