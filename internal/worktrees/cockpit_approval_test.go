@@ -14,8 +14,11 @@ func setCockpitApproval(t *testing.T, action string) {
 		t.Setenv(name, value)
 	}
 }
+
+//nolint:paralleltest // setCockpitApproval installs the approval environment with t.Setenv.
 func TestCleanupCustodyRecheckRejectsExpandedRepositoryAndHeadBeforeMutation(t *testing.T) {
 	for _, failure := range []string{"repository", "head", "remote", "moved-checkout", "different-task", "bare-branch-approval"} {
+		//nolint:paralleltest // each case installs its approval environment with t.Setenv.
 		t.Run(failure, func(t *testing.T) {
 			action := "worktree.retire"
 			if failure == "bare-branch-approval" {
@@ -42,6 +45,8 @@ func TestCleanupCustodyRecheckRejectsExpandedRepositoryAndHeadBeforeMutation(t *
 		})
 	}
 }
+
+//nolint:paralleltest // setCockpitApproval installs the approval environment with t.Setenv.
 func TestCleanupCASNeverDeletesARefOutsideOperatorApproval(t *testing.T) {
 	setCockpitApproval(t, "worktree.retire")
 	called := false
@@ -58,6 +63,7 @@ func TestCleanupCASNeverDeletesARefOutsideOperatorApproval(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // setCockpitApproval installs the approval environment with t.Setenv.
 func TestApprovedBareBranchDoesNotResolveToANewCheckout(t *testing.T) {
 	setCockpitApproval(t, "branch.delete")
 	if !IsQualifiedRetirementBranch(context.Background(), "feature") {
