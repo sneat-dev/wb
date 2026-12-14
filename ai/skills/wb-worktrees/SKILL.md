@@ -1,7 +1,7 @@
 ---
 name: wb-worktrees
 description: >-
-  Use WB for the full isolated-worktree lifecycle: create, guard, inspect, resume, mechanically merge/land one or many completed worktrees to a default or target branch, synchronize the canonical clone, revert a landed batch forward, and safely clean branches/worktrees with `wb clean` (the one fleet cleanup verb; `wb worktree retire <task|branch>` retires one item). Use before editing or branching and whenever asked to merge, integrate, land, finish, deliver, push to main, create/merge a PR, drain completed agent branches, resume a merge, clean up, delete merged branches, remove stale worktrees, ask what is safe to delete, move/resume an agent session, or audit repository hygiene. A round that touches several repositories is ONE task, never one task per repository, and lands once per repository. Finish work with `wb worktree land` (its root alias is `wb land`), never `gh pr merge`. Prefer `wb worktree merge` for conflict-free AI-agent handoffs; never hand-roll Git worktree or branch deletion, or a repeated PR landing sequence.
+  Isolated-worktree lifecycle with WB: create, guard, inspect, resume, land, sync the canonical clone, revert a landed batch forward, and clean up with `wb clean` (`wb worktree retire <task|branch>` for one item). Use before editing or branching, and when asked to merge, land, finish, push to main, create or merge a PR, drain agent branches, resume a merge, clean up, remove stale worktrees, ask what is safe to delete, move or resume an agent session, or audit repository hygiene. A multi-repository round is ONE task, landed once per repository. Never `gh pr merge` or hand-rolled Git worktree or branch deletion.
 ---
 
 # WB worktrees
@@ -434,3 +434,13 @@ Flags: `--apply`, `--repo` (narrow a coordinated task), `--note`, `--no-capture`
 
 If a capture fails, **nothing is removed** — retiring a checkout whose work
 could not be preserved is the one outcome that loses data irrecoverably.
+
+## Gotchas
+
+- **A harness's own isolation worktree is the wrong checkout.** Claude Code's
+  Agent tool with `isolation: "worktree"` cuts the worktree from the repository
+  of the shell's current directory, not the repository the brief names, and the
+  checkout carries no Work Log claim. For a WB-managed repository, create the
+  worktree yourself (see [Fast path](#fast-path) and
+  [create.md](references/create.md)), then dispatch the subagent without harness
+  isolation and name the printed path and branch in its brief.

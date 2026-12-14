@@ -1,6 +1,7 @@
 ---
 name: wb-branches
-description: Use WB to inventory and safely delete Git branches across the fleet — merged branches, stale branches, leftover branches that have no worktree, and stale remote branches. Deletion goes through `wb clean` (the one fleet cleanup verb, dry run until --apply) or `wb worktree retire <branch>` for one branch; `wb branch list` is the read-only inventory. Use when asked to clean up branches, what is safe to delete, delete merged branches, prune remote branches, tidy leftover or historic branches, or audit branch hygiene, in one repository or across every repository. Never hand-roll `git branch -d`, `git branch --merged`, `git branch -D`, or `git push --delete` sweeps — they have no audit trail, no lease protection, and cannot tell work that landed from work that landed and was then reverted.
+description: >-
+  Inventory and safely delete Git branches across the fleet with WB: `wb branch list` is the read-only inventory, `wb clean` deletes (dry run until --apply), `wb worktree retire <branch>` retires one. Use when asked to clean up, prune or audit merged, stale, leftover or remote branches, or what is safe to delete, in one repository or all. Never hand-roll `git branch -d`/`-D`, `git branch --merged` or `git push --delete` sweeps: they leave no audit trail, take no lease, and cannot tell landed work from work that landed and was then reverted.
 ---
 
 # WB branches
