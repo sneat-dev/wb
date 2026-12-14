@@ -655,6 +655,11 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 			} else if strandedAcknowledged {
 				return existing, fmt.Errorf("merge receipt %s was acknowledged as a proved stranded landing; prepare a new source candidate", receiptPath)
 			}
+			if attested, attestedErr := hasAttestedLandingAcknowledgement(existing); attestedErr != nil {
+				return existing, attestedErr
+			} else if attested {
+				return existing, fmt.Errorf("merge receipt %s was released by an operator attestation of its merged pull request; prepare a new source candidate", receiptPath)
+			}
 			if absorbedAcknowledged, absorbedErr := hasAbsorbedConflictAcknowledgement(existing); absorbedErr != nil {
 				return existing, absorbedErr
 			} else if absorbedAcknowledged {
@@ -1472,6 +1477,7 @@ var worktreeMergeReportSidecarSuffixes = []string{
 	worktreeMergePreparedRebatchSuffix,
 	worktreeMergePublishedCandidateAdoptionSuffix,
 	worktreeMergeStrandedLandingAcknowledgementSuffix,
+	worktreeMergeAttestedLandingAcknowledgementSuffix,
 	worktreeMergeReceiptCollisionAcknowledgementSuffix,
 	worktreeMergeMissingCleanupAcknowledgementSuffix,
 	worktreeMergeAbsorbedConflictAcknowledgementSuffix,
@@ -2399,6 +2405,15 @@ func worktreeMergeReceiptReleasedByRecordedEvidence(ctx context.Context, project
 		return false, strandedErr
 	}
 	if strandedAcknowledged {
+		return true, nil
+	}
+	// An operator attestation releases the lane exactly as a stranded-landing
+	// acknowledgement does; it is a named human's sign-off, not a proof.
+	attested, attestedErr := hasAttestedLandingAcknowledgement(receipt)
+	if attestedErr != nil {
+		return false, attestedErr
+	}
+	if attested {
 		return true, nil
 	}
 	absorbedAcknowledged, absorbedErr := hasAbsorbedConflictAcknowledgement(receipt)

@@ -14,6 +14,7 @@ wb worktree merge acknowledge-landed-failed <merge-receipt> --apply --actor <ope
 wb worktree merge acknowledge-missing-cleanup <merge-receipt> --apply --actor <operator> --reason <reason>
 wb worktree merge acknowledge-target-absorbed [merge-receipt...] --apply --actor <operator> --reason <reason>
 wb worktree merge acknowledge-stranded-landing <merge-receipt> --apply --actor <operator> --reason <reason>
+wb worktree merge acknowledge-attested-landing <merge-receipt> --apply --actor <person> --reason <reason>
 wb worktree merge acknowledge-absorbed-conflict <merge-receipt> --apply --actor <operator> --reason <reason>
 wb worktree merge acknowledge-retired-prepare-candidate <merge-receipt> --apply --actor <operator> --reason <reason>
 wb worktree merge acknowledge-retired-publication <merge-receipt> --apply --actor <operator> --reason <reason>
@@ -341,6 +342,26 @@ territory instead. It writes a separate audited acknowledgement and frees the
 merger lane without changing the historical receipt or Work Log. A pull
 request that is not proved MERGED, or a merge commit or candidate not proved
 contained in the current remote target, refuses closed.
+
+When `acknowledge-stranded-landing` correctly refuses because GitHub reports
+the pull request MERGED but WB cannot prove its content landed -- the head was
+rebased and narrowed before merging, or a file the candidate changed was later
+renamed on the target (PR #1070, 2026-12-06) -- a named person may release the
+lane with `acknowledge-attested-landing`. This is a human attestation, not a
+proof. WB still requires a non-terminal pull-request-route land receipt the
+stranded verb would accept, GitHub reporting the pull request MERGED into
+exactly the receipted target with a merge time and merge commit, and the
+freshly fetched exact target containing that merge commit. `--actor` (a named
+person, never an automated WB actor) and `--reason` are always required, and
+nothing is written without `--apply`; the dry run prints exactly what would be
+recorded. The record holds computed evidence only: the pull request number,
+merge commit, merged head, candidate, receipted and fetched target SHAs, and
+every path the candidate changed with whether its candidate-side blob is
+`present`, `absent`, or `differs` at that path on the target. That comparison
+is whole-blob and informational -- `differs` means not byte-identical, not that
+the change is missing -- and it never gates the attestation. The immutable
+acknowledgement is bound to the receipt's SHA-256, and every lane reader
+revalidates it and honours it exactly as a stranded-landing acknowledgement.
 
 When an old prepare `validation_failed` candidate did not land and its source
 was later squash-landed, `seal-validation-failed` can prepare the narrow

@@ -17942,6 +17942,84 @@
       "notes": "This recovers an unpublished prepare conflict whose every receipted source worktree is already gone -- the one case neither resume nor prepare-conflict-replacement/supersede-validation-failed can reach, since both require an exact clean receipted source worktree to still exist. Containment is proved per source, path by path against the freshly fetched target: graph ancestry for the whole source, exact blob equality, a lines-absorbed proof for a *.jsonl append-only ledger path (every line the source added relative to its merge-base present verbatim as a line in the target's copy), or an operator-audited --derived-path exclusion for a generated spec/**/README.md index that also exists on the target -- and rechecked live under the lane lock at apply time. It never deletes the preserved, unpublished candidate worktree."
     },
     {
+      "id": "wb.worktree.merge.acknowledge-attested-landing",
+      "feature_refs": [
+        "spec/features/mechanical-worktree-merge/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb worktree merge acknowledge-attested-landing",
+              "flags": [
+                "--actor",
+                "--apply",
+                "--format",
+                "--initiator",
+                "--mode",
+                "--reason"
+              ],
+              "modes": [
+                "Records a named person's human attestation, not a proof, that a stranded land receipt's merged pull request delivered its candidate, releasing the lane exactly as a stranded-landing acknowledgement does",
+                "WB itself still requires a non-terminal pull-request-route land receipt the stranded verb would accept, GitHub reporting the pull request MERGED into exactly the receipted target with a merge commit, and the freshly fetched target containing that merge commit; --actor (never an automated WB actor) and --reason are always required",
+                "Records computed evidence only: pull request number, merge commit, merged head, candidate, receipted and fetched target SHAs, and each candidate-changed path's whole-blob state on the target (present, absent, or differs), which is informational and never a gate"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb worktree merge acknowledge-attested-landing --help",
+              "contains": [
+                "human attestation, not a proof",
+                "--apply",
+                "--actor",
+                "--initiator",
+                "--mode",
+                "--reason"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-merge/references/worktree-merge.md",
+              "marker": "# Mechanical worktree merge",
+              "examples": [
+                "wb worktree merge acknowledge-attested-landing <merge-receipt> --apply --actor <person> --reason <reason>"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/orchestrate/worktree_merge_attested_landing_e2e_test.go",
+              "name": "TestE2EAttestedLandingReleasesMergedPullRequestOnNamedSignOff",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/orchestrate/worktree_merge_attested_landing_test.go",
+              "name": "TestAttestedLandingRefusesUnprovedMergeOrSignOff",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "A human override with an audit trail for the case acknowledge-stranded-landing correctly refuses (PR #1070, 2026-12-06: the head was rebased and narrowed and a changed file was later renamed on main). It is a human attestation, not a proof: WB proves only that the pull request merged into the receipted target and that the fetched target contains the merge commit. The immutable acknowledgement is bound to the receipt's SHA-256, hashed into its ID over every field, decoded strictly, and revalidated by every lane reader."
+    },
+    {
       "id": "wb.worktree.merge.acknowledge-landed-failed",
       "feature_refs": [
         "spec/features/mechanical-worktree-merge/README.md"

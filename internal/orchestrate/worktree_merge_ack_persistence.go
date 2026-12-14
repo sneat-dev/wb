@@ -23,6 +23,7 @@ type mergeAcknowledgementDocument interface {
 		WorktreeMergeSelfSupersessionCorrection |
 		WorktreeMergeRetiredPublicationAcknowledgement |
 		WorktreeMergeStrandedLandingAcknowledgement |
+		WorktreeMergeAttestedLandingAcknowledgement |
 		WorktreeMergeUnpublishedValidationFailureAcknowledgement |
 		WorktreeMergePublishedCandidateAdoption
 }
