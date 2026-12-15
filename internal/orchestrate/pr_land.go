@@ -225,6 +225,11 @@ type PullRequestLandOptions struct {
 	// worktree-merge PR route uses it to persist the receipt's advanced
 	// target/candidate before fast-forwarding the local candidate worktree.
 	headUpdated func(previous, updated string) error
+	// beforeArm is called by the shared engine with the exact view it is
+	// about to arm auto-merge on, after every update-branch cycle. A non-nil
+	// refusal stops the landing unarmed. `wb pr land` uses it to check the
+	// review record's Reviewed-Head against the head GitHub would merge.
+	beforeArm func(view githubchecks.PullRequestView) *landRefusal
 	// git overrides this package's Git port (ports.go); nil uses defaultGit.
 	// A unit test sets this to a *gitclitest.Fake so a landing that reaches
 	// the migrated call sites (spec/plans/coverage-to-100 task-17) never
@@ -452,7 +457,58 @@ func LandPullRequest(ctx context.Context, options PullRequestLandOptions) (resul
 		// nothing ever goes wrong.
 		appendLandEvent(options, result, started, err)
 	}()
-	return landPullRequest(ctx, options)
+	result, err = landPullRequest(ctx, options)
+	return withdrawUnlandedAutoMerge(ctx, options, result, err)
+}
+
+// withdrawUnlandedAutoMerge turns off an auto-merge this landing owns when the
+// landing ends without merging, other than with checks still pending.
+//
+// Leaving it on after a refusal hands the merge to GitHub with nobody
+// checking what it merges: the next push that passes the required checks —
+// a conflict resolution, a CI fix — lands, although the review record names
+// a different head. Checks still pending are the one exception: the head
+// was checked against the review immediately before arming, and arming
+// exists so that a wait which runs out of budget does not strand a
+// complete change.
+//
+// The withdrawal is said in the refusal text; a withdrawal that fails is
+// said loudly there, naming the pull request and the command to run.
+func withdrawUnlandedAutoMerge(ctx context.Context, options PullRequestLandOptions, result PullRequestLandResult, err error) (PullRequestLandResult, error) {
+	if !result.AutoMergeArmed || result.Evidence["merged_by"] != "" || result.MergeSHA != "" {
+		return result, err
+	}
+	if err == nil {
+		switch {
+		case result.Outcome == LandSuccess, result.Outcome == LandLandedIncomplete:
+			return result, err
+		case result.Outcome == LandFindings && result.RefusalCode == LandRefusalChecksPending:
+			return result, err
+		}
+	}
+	number := strconv.Itoa(result.PullRequest)
+	if result.PullRequest == 0 {
+		parsed, parseErr := githubchecks.PullRequestNumber(options.PullRequest)
+		if parseErr != nil {
+			return result, err
+		}
+		number = parsed
+	}
+	note, withdrawn := withdrawAutoMerge(ctx, options.Repository, number)
+	if withdrawn {
+		result.AutoMergeArmed = false
+		result.Evidence["auto_merge"] = "withdrawn: " + note
+	} else if note != "" {
+		result.Evidence["auto_merge"] = note
+	}
+	if note == "" {
+		return result, err
+	}
+	if err != nil {
+		return result, fmt.Errorf("%w; %s", err, note)
+	}
+	result.Reason = strings.TrimSuffix(result.Reason, ".") + "; " + note
+	return result, err
 }
 
 // withPullRequestLandResumeGuidance appends the exact resumable `wb pr land`
@@ -728,6 +784,18 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.Evidence["recovery"] = "pull request was already merged when landing resumed"
 		return finalizeLandedPullRequest(ctx, options, result, view, view.Head.SHA, number)
 	}
+	// An auto-merge already on is either WB's own, armed by an earlier
+	// invocation of this landing that ended with checks pending, or someone
+	// else's. WB's own is this landing's to withdraw if it now refuses
+	// (LandPullRequest does that); anyone else's is never touched.
+	if view.AutoMerge != nil {
+		if autoMergeArmedByWB(view.AutoMerge, options.Repository, view.Number) {
+			result.AutoMergeArmed = true
+			result.Evidence["auto_merge"] = "already armed by an earlier wb pr land of this pull request"
+		} else {
+			result.Evidence["auto_merge"] = "already on before this invocation, enabled by " + autoMergeEnabler(view.AutoMerge) + "; left as it is"
+		}
+	}
 
 	if refusal := landPreflightRefusal(view, options.Repository, number); refusal != nil {
 		return mergeRefusal(result, *refusal), nil
@@ -965,11 +1033,21 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// posted against this exact head) and for a mechanical/no-review
 	// landing (reviewedHead == "" or unset); it can differ for a back-compat
 	// file/URL review naming an older head, which is exactly the case this
-	// guards. autoMergeArmed is always false here — arming has not happened
-	// yet — so the refusal never claims an armed state it has not reached.
+	// guards. This invocation has armed nothing yet; an auto-merge an
+	// earlier wb pr land of this pull request left on is withdrawn by
+	// LandPullRequest when this refuses.
 	if !result.Mechanical && reviewedHead != "" && reviewedHead != view.Head.SHA {
-		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, false, number, &result); refusal != nil {
+		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, number, &result); refusal != nil {
 			return mergeRefusal(result, *refusal), nil
+		}
+	}
+	// The head the engine arms on can differ from the one checked above: a
+	// foreign push between its read and an update-branch is re-read and
+	// adopted. Check the review against the exact head GitHub would merge,
+	// immediately before arming.
+	if !result.Mechanical && reviewedHead != "" {
+		options.beforeArm = func(armView githubchecks.PullRequestView) *landRefusal {
+			return applyPullRequestLandReviewBinding(ctx, options, armView, reviewedHead, armView.Head.SHA, number, &result)
 		}
 	}
 
@@ -1010,7 +1088,10 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	if options.mergeQueue != nil {
 		deadline = waitDeadline(options)
 	}
-	view, waited, result.AutoMergeArmed, mergedByGitHub, updateRefusal, err = awaitLandablePullRequest(ctx, options, view, number, subject, body, result.Evidence)
+	autoMergeOnBefore := view.AutoMerge != nil
+	var armedNow bool
+	view, waited, armedNow, mergedByGitHub, updateRefusal, err = awaitLandablePullRequest(ctx, options, view, number, subject, body, result.Evidence)
+	result.AutoMergeArmed = result.AutoMergeArmed || armedNow
 	// Record the exact head this attempt last observed on every path - the
 	// refusal and error returns below included - so a caller reading the
 	// result can see what it landed against even when the attempt did not
@@ -1061,15 +1142,10 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.Outcome = LandFindings
 		result.RefusalCode = LandRefusalChecksFailed
 		result.Reason = waited.Reason
-		// Auto-merge stays armed through a red result. CI is the gate: whoever
-		// pushes a fix is responsible for it, the required checks re-run
-		// against what they pushed, and the merge happens only if they pass.
-		// A review that must not be skippable belongs in the workflow, where
-		// it runs on every push, rather than in an approval recorded once
-		// against a head that no longer exists.
-		if result.AutoMergeArmed {
-			result.Reason = waited.Reason + "; auto-merge stays armed, so a pushed fix lands once the required checks pass"
-		}
+		// A red result does not leave auto-merge armed: the fix someone
+		// pushes is a head the recorded review never saw, and GitHub would
+		// merge it on green. LandPullRequest withdraws an arming this
+		// landing owns and says so in the reason.
 		if strings.Contains(waited.Reason, "strict up-to-date fence") {
 			// This is a policy gap, not a red check: say which, and name the
 			// widening rather than leaving the operator to guess that green
@@ -1182,7 +1258,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// auto-merge, performs the merge write below — so refusing here still
 	// prevents it.
 	if !result.Mechanical && !mergedByGitHub && reviewedHead != "" {
-		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, result.AutoMergeArmed, number, &result); refusal != nil {
+		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, number, &result); refusal != nil {
 			return mergeRefusal(result, *refusal), nil
 		}
 	}
@@ -1260,7 +1336,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	}
 
 	result.ManualEquivalent[3] = manualPullRequestMergeCommand(options.Repository, number, mergeMethod)
-	mergeSHA, mergeCallRefusal, mergeErr := mergeOrAdoptAutoMerge(ctx, options, number, head, mergeMethod, subject, body, result.AutoMergeArmed, mergedByGitHub, result.Evidence)
+	mergeSHA, mergeCallRefusal, mergeErr := mergeOrAdoptAutoMerge(ctx, options, number, head, mergeMethod, subject, body, result.AutoMergeArmed || autoMergeOnBefore, mergedByGitHub, result.Evidence)
 	if mergeErr != nil {
 		return result, mergeErr
 	}

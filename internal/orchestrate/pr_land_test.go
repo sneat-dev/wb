@@ -201,8 +201,16 @@ case "$*" in
     if [ -f "$S/body" ]; then body=$(cat "$S/body"); fi
     base_sha=""
     if [ -f "$S/base-sha" ]; then base_sha=$(cat "$S/base-sha"); fi
-    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
-      "$state" "$body" "$merged" "$merge_sha" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
+    # auto_merge mirrors GitHub: null while off, the request once armed. A
+    # test may plant a request enabled before the landing (auto-merge-request).
+    auto_merge=null
+    if [ -f "$S/auto-merge-request" ]; then
+      auto_merge=$(cat "$S/auto-merge-request")
+    elif [ "$(cat "$S/auto-merge" 2>/dev/null)" = armed ]; then
+      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"feat: the change (#7)","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
+    fi
+    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
+      "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
     # M3: a force push that landed in the exact window between the
     # update-branch write and this read must be visible on the NEXT read,
     # never THIS one - the response above already used the head captured at
@@ -284,6 +292,14 @@ case "$*" in
       next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$tip^{tree}")" -p "$tip" -m "landed mid-wait")
       git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
     fi
+    if [ -f "$S/foreign-push-on-checks" ]; then
+      # A commit nobody reviewed is pushed to the pull request's branch
+      # while its checks run.
+      rm -f "$S/foreign-push-on-checks"
+      next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$head^{tree}")" -p "$head" -m "fix pushed mid-wait, not reviewed")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
+      printf '%s' "$next" >"$S/head"
+    fi
     if [ -f "$S/auto-merge-lands-on-checks" ]; then
       # GitHub's own armed auto-merge lands the exact candidate head right
       # between the wait's own stable-terminal decision (reached after the
@@ -351,6 +367,9 @@ case "$*" in
     printf '{"status":"%s","base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' \
       "$status" "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$left")" "$(git --git-dir="$WB_LAND_REMOTE" merge-base "$left" "$right" 2>/dev/null || git --git-dir="$WB_LAND_REMOTE" rev-parse "$left")" ;;
   'api --method PUT repos/acme/app/pulls/7/merge'*)
+    if [ -f "$S/merge-forbidden" ]; then
+      echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1
+    fi
     if [ "$(cat "$S/merged")" = true ]; then
       printf '{"message":"Pull Request is not mergeable"}\n'; exit 1
     fi
@@ -399,6 +418,15 @@ case "$*" in
           printf 'closed' >"$S/pr-state"
         fi
         printf '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-09-18T00:00:00Z"}}}}}\n' ;;
+      *disablePullRequestAutoMerge*)
+        printf '%s\n' "$*" >>"$S/auto-merge-disable-calls"
+        if [ -f "$S/disable-auto-merge-fails" ]; then
+          printf '{"errors":[{"message":"Resource not accessible by integration"}]}\n' >&2
+          exit 1
+        fi
+        printf 'disabled' >"$S/auto-merge"
+        rm -f "$S/auto-merge-request"
+        printf '{"data":{"disablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":null}}}}\n' ;;
       *enqueuePullRequest*)
         # GitHub's merge queue: the fixture records the pinned head and
         # queues the pull request; queue-outcome decides what the queue does
@@ -681,9 +709,11 @@ func TestLandRefusesADraftAndAFailedCheck(t *testing.T) {
 	// #600: the finding must name the failing check. This fixture's mocked
 	// check-run carries no annotation and no Actions run/job link, so the
 	// finding falls back to the quoted check name alone ("CI") rather than
-	// fabricating a diagnosis line.
-	if !strings.HasSuffix(result.Reason, `; "check-run:CI"`) {
-		t.Fatalf("reason must end with the quoted failing check name: %q", result.Reason)
+	// fabricating a diagnosis line. The finding is followed only by the
+	// sentence saying the auto-merge this landing armed was turned off.
+	finding, _, _ := strings.Cut(result.Reason, "; auto-merge, which this landing armed, has been turned off")
+	if !strings.HasSuffix(finding, `; "check-run:CI"`) {
+		t.Fatalf("the finding must end with the quoted failing check name: %q", result.Reason)
 	}
 	if fixture.readState(t, "merged") != "false" {
 		t.Fatal("a red pull request must not merge")

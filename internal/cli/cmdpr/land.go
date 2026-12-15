@@ -106,15 +106,19 @@ one aggregated commit that records the reason. Each kept commit must build on
 its own; one that does not is refused, naming a smaller set, because a commit
 that does not build is not a place anyone can bisect to.
 
-AUTO-MERGE IS ARMED FIRST. Before waiting on anything, wb arms GitHub
-auto-merge with the chosen merge method and WB's own commit message, pinned to
-the head it observed, so the pull request lands even if this process, its
-session or its host dies while the checks run — provided the target does not
-move again first: GitHub does not bring a behind branch up to date by itself,
-so a pull request left behind waits for the next 'wb pr land'. CI is the gate: a
-failed check refuses this invocation but auto-merge stays armed, so whoever
-pushes the fix gets it landed as soon as the required checks pass. Put any gate
-that must hold (an AI review, say) in the CI workflow. --no-auto-merge opts out.
+AUTO-MERGE IS ARMED BEFORE WAITING. Once the candidate is up to date with its
+target and its review still names the head GitHub would merge, and before
+waiting on any check, wb arms GitHub auto-merge with the chosen merge method and
+WB's own commit message, pinned to that head, so the pull request lands even if
+this process, its session or its host dies while the checks run — provided the
+target does not move again first: GitHub does not bring a behind branch up to
+date by itself, so a pull request left behind waits for the next 'wb pr land'.
+Auto-merge outlives only a wait that ends with checks still pending. Any other
+refusal or error (a conflicting update, a failed check, a stale review, a
+GitHub error) turns off the auto-merge this landing armed and says so, because
+the next push is a head nobody reviewed; if turning it off fails, the refusal
+says so loudly with the command to run. An auto-merge someone else enabled
+before wb ran is left as it is. --no-auto-merge opts out.
 
 BEHIND IS NOT A REFUSAL. On a target that requires branches to be up to date, a
 candidate behind the target is brought up to date through GitHub's

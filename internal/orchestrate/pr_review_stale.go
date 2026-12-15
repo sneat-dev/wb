@@ -293,9 +293,9 @@ func recordMergedByGitHubReviewBinding(ctx context.Context, options PullRequestL
 }
 
 // reviewStaleRefusal is the landRefusal `landPullRequest` returns when the
-// reviewed head is provably no longer current. Auto-merge is never disarmed
-// here — WB never disarms it — so when it is armed the refusal says so
-// explicitly, naming what will still happen without WB.
+// reviewed head is provably no longer current. It never touches auto-merge:
+// a refusal before arming leaves nothing armed, and after arming
+// LandPullRequest withdraws an arming this landing owns and says so.
 //
 // The second return is a non-empty note, never a refusal, when the binding
 // could not be verified at all — no local checkout anywhere, or a transient
@@ -303,7 +303,7 @@ func recordMergedByGitHubReviewBinding(ctx context.Context, options PullRequestL
 // 5) rather than always blamed on "no local checkout" regardless of which
 // one actually happened: the caller records it as a finding and lands,
 // rather than refusing on a check that never actually ran.
-func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, autoMergeArmed bool, number string) (*landRefusal, string) {
+func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, number string) (*landRefusal, string) {
 	advanced, unverifiable, cause := reviewedHeadStillCurrent(ctx, options, view, reviewedHead, currentHead)
 	if advanced {
 		return nil, ""
@@ -316,9 +316,6 @@ func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, vie
 	reason := "the pull request's head (" + shortMergeRevision(currentHead) +
 		") is not the head that was reviewed (" + shortMergeRevision(reviewedHead) +
 		"); it moved by more than WB's own update-branch merges since the review was recorded"
-	if autoMergeArmed {
-		reason += "; auto-merge remains armed; GitHub will merge on green unless you disable it"
-	}
 	return &landRefusal{
 		code:    LandRefusalReviewStale,
 		reason:  reason,
@@ -329,8 +326,8 @@ func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, vie
 // applyPullRequestLandReviewBinding records the same proof decision before
 // arming and after waiting. The caller owns phase eligibility and supplies the
 // exact armed state; proof and refusal policy remain in reviewStaleRefusal.
-func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, autoMergeArmed bool, number string, result *PullRequestLandResult) *landRefusal {
-	refusal, note := reviewStaleRefusal(ctx, options, view, reviewedHead, currentHead, autoMergeArmed, number)
+func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, number string, result *PullRequestLandResult) *landRefusal {
+	refusal, note := reviewStaleRefusal(ctx, options, view, reviewedHead, currentHead, number)
 	if refusal != nil {
 		return refusal
 	}

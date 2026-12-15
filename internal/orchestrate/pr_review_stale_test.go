@@ -11,10 +11,11 @@ import (
 	"github.com/sneat-dev/wb/internal/runner"
 )
 
-// #586: when auto-merge is armed, WB never disarms it, so the review-stale
-// refusal must say so explicitly rather than silently leaving the operator
-// to guess whether the pull request could still merge without them.
-func TestReviewStaleRefusalNamesArmedAutoMergeState(t *testing.T) {
+// #586: the review-stale refusal never speaks for auto-merge. Before arming
+// nothing is armed, and after arming the caller withdraws an arming it owns
+// and says so itself (withdrawUnlandedAutoMerge), so a refusal that claimed
+// "auto-merge remains armed" would contradict that.
+func TestReviewStaleRefusalNeverClaimsAutoMergeRemainsArmed(t *testing.T) {
 	restoreProof := reviewHeadAdvanceProof
 	restoreParents := reviewCommitParents
 	restoreCheckout := resolveReviewCheckout
@@ -40,7 +41,7 @@ func TestReviewStaleRefusalNamesArmedAutoMergeState(t *testing.T) {
 	view.Base.Ref = "main"
 	view.Head.Ref = "feature"
 
-	armed, armedNote := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", true, "7")
+	armed, armedNote := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", "7")
 	if armed == nil {
 		t.Fatal("a head that is not the reviewed one must refuse")
 	}
@@ -50,19 +51,8 @@ func TestReviewStaleRefusalNamesArmedAutoMergeState(t *testing.T) {
 	if armed.code != LandRefusalReviewStale {
 		t.Fatalf("code = %q, want %q", armed.code, LandRefusalReviewStale)
 	}
-	if !strings.Contains(armed.reason, "auto-merge remains armed") {
-		t.Fatalf("armed refusal must name the armed state: %q", armed.reason)
-	}
-
-	notArmed, notArmedNote := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", false, "7")
-	if notArmed == nil {
-		t.Fatal("expected a refusal")
-	}
-	if notArmedNote != "" {
-		t.Fatalf("a genuine refusal must carry no unverifiable note: %q", notArmedNote)
-	}
-	if strings.Contains(notArmed.reason, "auto-merge remains armed") {
-		t.Fatalf("an unarmed refusal must not claim auto-merge is armed: %q", notArmed.reason)
+	if strings.Contains(armed.reason, "auto-merge") {
+		t.Fatalf("a review-stale refusal must not speak for auto-merge: %q", armed.reason)
 	}
 }
 
@@ -84,7 +74,7 @@ func TestReviewStaleRefusalUnverifiableWithNoCheckoutDoesNotRefuse(t *testing.T)
 	view.Base.Ref = "main"
 	view.Head.Ref = "feature"
 
-	refusal, note := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", true, "7")
+	refusal, note := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", "7")
 	if refusal != nil {
 		t.Fatalf("an unverifiable binding must never be refused: %#v", refusal)
 	}
@@ -126,7 +116,7 @@ func TestReviewStaleRefusalNamesTheTransientCauseNotAlwaysNoCheckout(t *testing.
 	view.Base.Ref = "main"
 	view.Head.Ref = "feature"
 
-	refusal, note := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", true, "7")
+	refusal, note := reviewStaleRefusal(context.Background(), options, view, "reviewed-head", "current-head", "7")
 	if refusal != nil {
 		t.Fatalf("a transient read failure must never be refused as review-stale: %#v", refusal)
 	}
@@ -209,10 +199,10 @@ func TestReviewStaleRefusalNilWhenHeadUnchanged(t *testing.T) {
 	view := githubchecks.PullRequestView{}
 	view.Base.Ref = "main"
 	view.Head.Ref = "feature"
-	if refusal, note := reviewStaleRefusal(context.Background(), options, view, "same", "same", false, "7"); refusal != nil || note != "" {
+	if refusal, note := reviewStaleRefusal(context.Background(), options, view, "same", "same", "7"); refusal != nil || note != "" {
 		t.Fatalf("unchanged head must not refuse or note: refusal=%#v note=%q", refusal, note)
 	}
-	if refusal, note := reviewStaleRefusal(context.Background(), options, view, "", "current", false, "7"); refusal != nil || note != "" {
+	if refusal, note := reviewStaleRefusal(context.Background(), options, view, "", "current", "7"); refusal != nil || note != "" {
 		t.Fatalf("an unrecorded reviewed head must not refuse or note: refusal=%#v note=%q", refusal, note)
 	}
 }

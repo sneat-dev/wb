@@ -75,30 +75,6 @@ func TestLandDoesNotArmAutoMergeWhenRefused(t *testing.T) {
 	}
 }
 
-// TestLandRefusesAConflictingUpdateWithoutWithdrawingAutoMerge covers the case
-// the founder decided: a conflict is the author's to resolve, and the arming
-// stays, so their resolution lands once CI passes against it. CI is the gate,
-// not an approval recorded against a head that no longer exists.
-func TestLandRefusesAConflictingUpdateWithoutWithdrawingAutoMerge(t *testing.T) {
-	fixture := newLandFixture(t, "feature")
-	fixtureMarker(t, fixture, "update-conflict")
-	advanceLandTarget(t, fixture)
-
-	result, err := LandPullRequest(context.Background(), landOptions(fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.RefusalCode != LandRefusalUpdateConflict {
-		t.Fatalf("refusal = %q, want %q; reason = %s", result.RefusalCode, LandRefusalUpdateConflict, result.Reason)
-	}
-	if !result.AutoMergeArmed {
-		t.Error("auto-merge was withdrawn on a conflict; it must stay armed so a pushed resolution lands once CI passes")
-	}
-	if !strings.Contains(result.SanctionedCommand, "resolve the conflict") {
-		t.Errorf("refusal did not name what the author must do: %q", result.SanctionedCommand)
-	}
-}
-
 func TestUpdateBranchConflictClassification(t *testing.T) {
 	t.Parallel()
 	for reason, want := range map[string]bool{

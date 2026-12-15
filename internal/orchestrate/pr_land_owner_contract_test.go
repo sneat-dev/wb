@@ -379,7 +379,7 @@ func TestLandReviewBindingLeavesProvenSameHeadEvidenceUntouched(t *testing.T) {
 	result := PullRequestLandResult{ReviewBound: boolPtr(true), Evidence: map[string]string{"review": "already bound", "other": "retained"}}
 	options := PullRequestLandOptions{Repository: "acme/app", ProjectsRoot: t.TempDir()}
 	before := map[string]string{"review": "already bound", "other": "retained"}
-	if refusal := applyPullRequestLandReviewBinding(context.Background(), options, githubchecks.PullRequestView{}, landOwnerHead, landOwnerHead, false, "7", &result); refusal != nil || result.ReviewBound == nil || !*result.ReviewBound || !reflect.DeepEqual(result.Evidence, before) {
+	if refusal := applyPullRequestLandReviewBinding(context.Background(), options, githubchecks.PullRequestView{}, landOwnerHead, landOwnerHead, "7", &result); refusal != nil || result.ReviewBound == nil || !*result.ReviewBound || !reflect.DeepEqual(result.Evidence, before) {
 		t.Fatalf("same-head binding mutated %+v refusal %+v", result, refusal)
 	}
 }

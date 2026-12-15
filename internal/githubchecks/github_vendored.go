@@ -50,7 +50,11 @@ type PullRequestView struct {
 	// mergeable or conflicted.
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
-	Head           struct {
+	// AutoMerge is GitHub's auto-merge request, nil when auto-merge is off. A
+	// landing reads it to tell an auto-merge it armed itself from one that
+	// was already on before it started.
+	AutoMerge *PullRequestAutoMerge `json:"auto_merge"`
+	Head      struct {
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
 		Repo *struct {
@@ -64,6 +68,16 @@ type PullRequestView struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
 	} `json:"base"`
+}
+
+// PullRequestAutoMerge is the REST shape of an enabled auto-merge request.
+type PullRequestAutoMerge struct {
+	EnabledBy struct {
+		Login string `json:"login"`
+	} `json:"enabled_by"`
+	MergeMethod   string `json:"merge_method"`
+	CommitTitle   string `json:"commit_title"`
+	CommitMessage string `json:"commit_message"`
 }
 
 // ReadPullRequest reads one pull request. It replaces `gh pr view --json`,

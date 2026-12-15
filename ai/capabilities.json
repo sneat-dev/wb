@@ -10270,7 +10270,7 @@
                 "Keeping commits separate re-observes the REWRITTEN head's own checks before merging, and is refused on a target with no required status check unless --allow-unfenced is explicit, because the checks observed before the rewrite describe content that no longer exists",
                 "Source commits are paired with the commits that landed them by git patch-id --stable over the base's new commits, never by the scratch worktree's SHAs, which exist nowhere after a rebase merge",
                 "The landing is verified as an effect: the pull request must report itself merged and the merge commit must be reachable from the base before the branch is deleted",
-                "Auto-merge is armed before any wait, so the pull request lands even if the invoking process, session or host dies; a failed check refuses the invocation but never disarms, because CI is the gate and a pushed fix lands once the required checks pass. --no-auto-merge opts out",
+                "Auto-merge is armed after update-branch and a Reviewed-Head check of that exact head, before any wait, so the pull request lands even if the invoking process dies while checks are pending; any other refusal or error turns off the auto-merge this landing (or an earlier wb pr land of it) armed and says so, loudly with the command to run if that fails; anyone else's is left alone. --no-auto-merge opts out",
                 "A candidate behind the target is brought up to date through GitHub update-branch with the observed head as expected_head_sha, then its checks are waited on again inside one --timeout budget, repeating when the target moves mid-wait; a conflicting update refuses with update-branch-conflict, and --no-update-branch refuses a behind candidate instead",
                 "On a merge_queue target the PR's own checks are waited on without update-branch or auto-merge, the exact head is enqueued with GraphQL enqueuePullRequest, and the queue is observed until merged, removed (merge-group-failed, merge-queue-dequeued) or out of budget (merge-queue-pending, resumable without a second enqueue); no merge endpoint is called, so a bypass actor cannot land around the queue",
                 "After each successful update-branch, a local WB worktree holding the PR's head branch is fast-forwarded to the new head, best effort: clean and an ancestor of it is fast-forwarded and recorded on local_sync, otherwise it is left untouched with a note; never blocks the landing",
@@ -10292,7 +10292,7 @@
                 "--reason",
                 "made from the diff",
                 "gh api",
-                "AUTO-MERGE IS ARMED FIRST",
+                "AUTO-MERGE IS ARMED BEFORE WAITING",
                 "BEHIND IS NOT A REFUSAL",
                 "--no-update-branch",
                 "MERGE QUEUE TARGETS ARE ENQUEUED, NEVER MERGED"

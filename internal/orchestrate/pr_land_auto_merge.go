@@ -57,6 +57,67 @@ func enablePullRequestAutoMerge(ctx context.Context, repository, number, mergeMe
 	return ""
 }
 
+// disablePullRequestAutoMerge turns GitHub auto-merge off for one pull
+// request. It returns "" on success and the reason on failure.
+func disablePullRequestAutoMerge(ctx context.Context, repository, number string) string {
+	nodeID, reason := pullRequestNodeID(ctx, repository, number)
+	if reason != "" {
+		return reason
+	}
+	mutation := "mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{autoMergeRequest{enabledAt}}}}"
+	response := githubExecute(ctx, "", "api", "graphql", "-f", "query="+mutation, "-f", "id="+nodeID)
+	if response.ExitCode != 0 {
+		return "disable auto-merge: " + githubobserver.CommandDiagnostic(response)
+	}
+	return ""
+}
+
+// autoMergeArmedByWB reports whether an auto-merge request that was already
+// on carries the commit message a WB landing of this exact pull request arms
+// with: its "Pull request: <repository>#<n>" and "Review: " lines (see
+// aggregatedCommitMessage). Such a request is WB's own, left on by an
+// earlier invocation that ended with checks still pending, and a refusal
+// withdraws it. Any other request was enabled by someone else and is never
+// touched.
+func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository string, number int) bool {
+	if request == nil {
+		return false
+	}
+	message := "\n" + strings.ToLower(strings.ReplaceAll(request.CommitMessage, "\r\n", "\n")) + "\n"
+	marker := strings.ToLower(fmt.Sprintf("\nPull request: %s#%d\nReview: ", strings.TrimSpace(repository), number))
+	return strings.Contains(message, marker)
+}
+
+// disableAutoMergeCommand is the command an operator runs when WB could not
+// turn auto-merge off itself.
+func disableAutoMergeCommand(repository, number string) string {
+	return "gh pr merge " + number + " --repo " + repository + " --disable-auto"
+}
+
+// withdrawAutoMerge turns off an auto-merge this landing owns because the
+// landing ended without merging, and returns the sentence that says what
+// happened. A pull request that is already merged has nothing to withdraw.
+// When the disable call fails and a fresh read still shows auto-merge on (or
+// cannot tell), the returned sentence is an alarm naming the pull request
+// and the command that turns it off: GitHub would otherwise merge the next
+// head that passes the required checks, reviewed or not.
+func withdrawAutoMerge(ctx context.Context, repository, number string) (note string, withdrawn bool) {
+	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
+		return "", false
+	}
+	reason := disablePullRequestAutoMerge(ctx, repository, number)
+	if reason == "" {
+		return "auto-merge, which this landing armed, has been turned off, so nothing merges until the landing is run again", true
+	}
+	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
+		return "", false
+	} else if err == nil && view.AutoMerge == nil {
+		return "auto-merge is off", true
+	}
+	return fmt.Sprintf("WARNING: AUTO-MERGE IS STILL ON for %s#%s and WB could not turn it off (%s); GitHub will merge the next head that passes the required checks, reviewed or not. Turn it off now: %s",
+		repository, number, reason, disableAutoMergeCommand(repository, number)), false
+}
+
 // pullRequestNodeID reads the GraphQL node id for one pull request.
 func pullRequestNodeID(ctx context.Context, repository, number string) (string, string) {
 	output, err := githubGet(ctx, "", repository, "", "", "repos/"+repository+"/pulls/"+number)
@@ -107,4 +168,12 @@ func autoMergeBypassesAGuard(ctx context.Context, options PullRequestLandOptions
 		return target + " has no strict up-to-date policy; pass --allow-unfenced to arm anyway"
 	}
 	return ""
+}
+
+// autoMergeEnabler names who enabled an auto-merge request, for evidence.
+func autoMergeEnabler(request *githubchecks.PullRequestAutoMerge) string {
+	if login := strings.TrimSpace(request.EnabledBy.Login); login != "" {
+		return login
+	}
+	return "an unknown account"
 }

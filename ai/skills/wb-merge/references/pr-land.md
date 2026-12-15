@@ -44,18 +44,28 @@ wb pr land sneat-co/sneat-go#1041 --format json
 Exit codes: `0` landed · `1` the work is not ready (checks red or pending, or
 the landing could not be verified) · `2` a guard refused.
 
-## Auto-merge is armed first; behind is not a refusal
+## Auto-merge is armed before waiting; behind is not a refusal
 
-Before waiting on anything, `wb pr land` arms GitHub auto-merge (pinned to the
-observed head, carrying WB's commit message), so the pull request lands even if
+Once the candidate is up to date with its target and the review's
+`Reviewed-Head` still covers the head GitHub would merge, and before waiting on
+any check, `wb pr land` arms GitHub auto-merge (pinned to that head, carrying
+WB's commit message), so the pull request lands even if
 the process, session or host dies while checks run — unless the target moves
 again first: GitHub does not update a behind branch by itself, so rerun
 `wb pr land` for a pull request left behind. When GitHub wins the race to merge
 the green head, the verb still verifies, syncs and cleans up, and records
-`merged_by: github auto-merge`. CI is
-the gate: a red check ends the invocation with exit 1 but **auto-merge stays
-armed**, so whoever pushes the fix gets it landed when the required checks pass.
-Anything that must hold — an AI review, say — belongs in the CI workflow.
+`merged_by: github auto-merge`. Auto-merge outlives only a wait that ends with
+**checks still pending**. Every other refusal or error — a conflicting update,
+a red check, a stale review, a GitHub error — **turns off the auto-merge this
+landing armed** and says so in the reason: the fix or conflict resolution
+someone pushes next is a head the recorded review never saw, and GitHub
+(which keeps auto-merge on across pushes by anyone with write access) would
+merge it on green. If turning it off fails, the reason starts a loud
+`WARNING: AUTO-MERGE IS STILL ON` naming the pull request and
+`gh pr merge <n> --repo <owner/repo> --disable-auto`. An auto-merge that was
+already on counts as this landing's only when its commit message is WB's own
+for this pull request (an earlier `wb pr land` that ended pending); one
+someone else enabled is left exactly as it is.
 
 On a target that requires branches to be up to date, a candidate behind the
 target is updated through GitHub's update-branch (observed head as
@@ -247,10 +257,9 @@ happened to observe.
 Each update-branch hop in between is proved, not assumed: its target-side
 parent must be an ancestor of the current remote target, and its tree must
 exactly match `git merge-tree --write-tree`. A foreign push, a "fix lint"
-commit, or a force-push in between fails that proof and is refused. **WB
-never disarms auto-merge**, so a `review-stale` refusal with auto-merge
-armed says so explicitly: the pull request can still merge on green without
-you.
+commit, or a force-push in between fails that proof and is refused. A
+`review-stale` refusal after arming turns off the auto-merge this landing
+armed, and the reason says so.
 
 **Round 3 (issue #619's blockers): this check runs before auto-merge is ever
 armed**, not after, whenever the review names a head different from the one
@@ -419,7 +428,7 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | `keep-commits-without-reason` | `--keep-commits` with no justification | add `--reason "<why these commits stand alone>"` |
 | `keep-commit-not-on-branch` | a named commit is not on this branch | name a commit of the branch being landed |
 | `kept-commit-does-not-build` | a kept commit does not build on its own | `--keep-commits` with a smaller set |
-| `update-branch-conflict` | the candidate is behind and updating it conflicts; auto-merge stays armed | resolve the conflict on the branch, push, rerun `wb pr land …` |
+| `update-branch-conflict` | the candidate is behind and updating it conflicts; nothing is armed, and an auto-merge this landing armed earlier is turned off | resolve the conflict on the branch, push, rerun `wb pr land …` |
 | `merge-queue-option-conflict` | the target's merge queue overrides `--merge-method`, `--subject` or `--keep-commits` | rerun the printed command, which drops the overridden flags |
 | `merge-queue-enqueue-rejected` | GitHub refused to add the pull request to the merge queue | open the pull request, fix what GitHub names, rerun `wb pr land …` |
 | `merge-group-failed` | exit 1: the queue removed the pull request because its merge group's checks failed or timed out; the finding names the failing checks | push a fix (a newer head is enqueued again automatically), or run the printed command, which adds `--requeue`, to retry the same head |

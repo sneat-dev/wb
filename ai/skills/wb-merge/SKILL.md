@@ -76,8 +76,10 @@ nothing to remember:
 | A durable daemon operation finishing | `wb wait operation <id>` | `wb daemon operation wait` |
 | What am I waiting for right now? | `wb wait list` | — |
 
-Since `wb pr land` (#598, v0.143.0), it arms GitHub auto-merge before waiting
-and never disarms it on a red check, because CI is the gate, not this verb. A
+Since `wb pr land` (#598, v0.143.0), it arms GitHub auto-merge before waiting,
+after the update-branch step and the Reviewed-Head check; it leaves it armed
+only when the wait ends with checks pending, and turns it off on any other
+refusal or error, since the next push would be an unreviewed head. A
 PR that is behind its target is brought up to date through update-branch
 rather than refused. After another PR lands ahead of yours, rerun `wb pr
 land` — it re-arms and waits again; never merge `main` by hand to catch up.
