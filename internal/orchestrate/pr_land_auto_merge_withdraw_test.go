@@ -309,3 +309,36 @@ func TestAwaitLandablePullRequestRefusesUnarmedWhenTheArmCheckRefuses(t *testing
 		t.Fatalf("beforeArm saw head %q, want the head being armed", checked)
 	}
 }
+
+// TestWithdrawAutoMergeStillReachesGitHubWhenTheLandingWasCancelled covers a
+// landing that ends because its context was cancelled or timed out: that is
+// exactly when auto-merge must not be left on.
+func TestWithdrawAutoMergeStillReachesGitHubWhenTheLandingWasCancelled(t *testing.T) {
+	t.Parallel()
+	fake := &withdrawTestGitHub{reads: []string{withdrawTestOpenArmed}}
+	cancelled, cancel := context.WithCancel(fake.context(t))
+	cancel()
+	var observedErr error
+	reader := githubobserver.Reader{
+		Get: func(ctx context.Context, r githubobserver.GetRequest) (githubobserver.Response, error) {
+			observedErr = errors.Join(observedErr, ctx.Err())
+			return githubobserver.Response{Body: []byte(withdrawTestOpenArmed)}, nil
+		},
+		Execute: func(ctx context.Context, _ string, args ...string) githubobserver.CommandResponse {
+			observedErr = errors.Join(observedErr, ctx.Err())
+			fake.mutations = append(fake.mutations, args)
+			return githubobserver.CommandResponse{}
+		},
+	}
+	cancelled = githubobserver.WithReader(cancelled, reader)
+	note, withdrawn := withdrawAutoMerge(cancelled, "acme/app", "7")
+	if !withdrawn || !strings.Contains(note, "has been turned off") {
+		t.Fatalf("withdrawn = %v note = %q", withdrawn, note)
+	}
+	if observedErr != nil {
+		t.Fatalf("the withdrawal ran on the cancelled context: %v", observedErr)
+	}
+	if len(fake.mutations) != 1 {
+		t.Fatalf("mutations = %q, want one disable", fake.mutations)
+	}
+}

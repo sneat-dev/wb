@@ -102,9 +102,12 @@ Once a candidate is published on the PR route, the exact-head wait and the
 merge itself are driven by the same engine `wb pr land` uses
 (`awaitLandablePullRequest` / `mergeOrAdoptAutoMerge`), not a bespoke
 wait-then-`gh pr merge` sequence. GitHub auto-merge is armed on the published
-head before the wait starts, unless arming would bypass a guard (rewriting the
-branch, or the target having no server-enforced strict up-to-date policy
-without `--allow-unfenced`) — see `AutoMergeArmed` on the receipt. If the
+head just before the wait starts, after any update-branch step, unless arming
+would bypass a guard (rewriting the branch, or the target having no
+server-enforced strict up-to-date policy without `--allow-unfenced`) — see
+`AutoMergeArmed` on the receipt. An update-branch that conflicts, or advances
+the head to something WB cannot trace, turns that auto-merge off again and the
+failure says so: whoever resolves it pushes a head this receipt does not pin. If the
 target advances while checks are pending, WB asks GitHub's own
 `update-branch` endpoint to merge the target into the published head — a
 different mechanism from the pre-publish `target_refreshes` refresh described

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/githubobserver"
@@ -94,6 +95,10 @@ func disableAutoMergeCommand(repository, number string) string {
 	return "gh pr merge " + number + " --repo " + repository + " --disable-auto"
 }
 
+// withdrawAutoMergeTimeout bounds a withdrawal that runs after the landing's
+// own context was cancelled.
+const withdrawAutoMergeTimeout = 2 * time.Minute
+
 // withdrawAutoMerge turns off an auto-merge this landing owns because the
 // landing ended without merging, and returns the sentence that says what
 // happened. A pull request that is already merged has nothing to withdraw.
@@ -102,6 +107,10 @@ func disableAutoMergeCommand(repository, number string) string {
 // and the command that turns it off: GitHub would otherwise merge the next
 // head that passes the required checks, reviewed or not.
 func withdrawAutoMerge(ctx context.Context, repository, number string) (note string, withdrawn bool) {
+	// The landing may be ending because its context was cancelled or ran out
+	// of time; the withdrawal must still reach GitHub.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), withdrawAutoMergeTimeout)
+	defer cancel()
 	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
 		return "", false
 	}
