@@ -1052,6 +1052,8 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// immediately before arming.
 	if !result.Mechanical && reviewedHead != "" {
 		options.beforeArm = reviewArmCheck(ctx, options, reviewedHead, number, &result)
+	} else if result.Mechanical {
+		options.beforeArm = mechanicalArmCheck(result.HeadSHA)
 	}
 
 	// The commit message is settled before arming too, because when GitHub
@@ -2447,6 +2449,19 @@ func reviewArmCheck(ctx context.Context, options PullRequestLandOptions, reviewe
 		}
 		if result.ReviewBound != nil && !*result.ReviewBound {
 			return nil, "the review is not proven to cover head " + shortMergeRevision(armView.Head.SHA)
+		}
+		return nil, ""
+	}
+}
+
+// mechanicalArmCheck is beforeArm for a diff classified as mechanical: only
+// the head that classification read may be handed to GitHub to merge. Any
+// other head (an update-branch merge, or a push adopted during one) is left
+// unarmed, so WB merges or refuses it itself.
+func mechanicalArmCheck(classifiedHead string) func(githubchecks.PullRequestView) (*landRefusal, string) {
+	return func(armView githubchecks.PullRequestView) (*landRefusal, string) {
+		if armView.Head.SHA != classifiedHead {
+			return nil, "head " + shortMergeRevision(armView.Head.SHA) + " is not the head classified as mechanical (" + shortMergeRevision(classifiedHead) + ")"
 		}
 		return nil, ""
 	}

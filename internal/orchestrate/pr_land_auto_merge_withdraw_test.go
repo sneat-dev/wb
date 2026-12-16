@@ -287,9 +287,22 @@ func TestArmAutoMergeBeforeWaitLeavesAnAutoMergeThatIsAlreadyOnAlone(t *testing.
 // to arm on, and that a refusal there ends the landing with nothing armed.
 func TestAwaitLandablePullRequestRefusesUnarmedWhenTheArmCheckRefuses(t *testing.T) {
 	t.Parallel()
-	ctx := autoMergeContractContext(t, githubobserver.Reader{})
+	ctx := autoMergeContractContext(t, githubobserver.Reader{
+		// The candidate is up to date with its target.
+		Get: func(_ context.Context, r githubobserver.GetRequest) (githubobserver.Response, error) {
+			switch r.Endpoint {
+			case "repos/acme/app/git/ref/heads/main":
+				return githubobserver.Response{Body: []byte(`{"object":{"sha":"target-sha"}}`)}, nil
+			case "repos/acme/app/compare/target-sha...adopted-head":
+				return githubobserver.Response{Body: []byte(`{"status":"ahead","base_commit":{"sha":"target-sha"},"merge_base_commit":{"sha":"target-sha"}}`)}, nil
+			}
+			t.Fatalf("unexpected read %q", r.Endpoint)
+			return githubobserver.Response{}, nil
+		},
+	})
 	var view githubchecks.PullRequestView
 	view.Head.SHA = "adopted-head"
+	view.Base.Ref = "main"
 	var checked string
 	options := PullRequestLandOptions{
 		Repository: "acme/app", NoUpdateBranch: true, Slice: time.Minute, CheckPollInterval: time.Millisecond,
@@ -463,11 +476,15 @@ func TestArmAutoMergeBeforeWaitOwnsOnlyAnAppliedRequestThatIsItsOwn(t *testing.T
 		{name: "applied with our title", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":{"commit_title":"s"}}`, wantArmed: true},
 		{name: "someone else's request", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":{"commit_title":"theirs"}}`},
 		{name: "nothing applied", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":null}`},
+		{name: "re-read fails too", wantArmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := autoMergeContractContext(t, githubobserver.Reader{
 				Get: func(_ context.Context, r githubobserver.GetRequest) (githubobserver.Response, error) {
+					if tc.afterRead == "" {
+						return githubobserver.Response{}, errors.New("HTTP 502")
+					}
 					return githubobserver.Response{Body: []byte(tc.afterRead)}, nil
 				},
 				Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
@@ -551,5 +568,45 @@ func TestAutoMergeTitledRecognisesOnlyTheTitleThisLandingSent(t *testing.T) {
 	}
 	if ours(&githubchecks.PullRequestAutoMerge{CommitTitle: "someone else's"}) {
 		t.Fatal("another title was taken for this landing's")
+	}
+}
+
+func TestMechanicalArmCheckArmsOnlyTheClassifiedHead(t *testing.T) {
+	t.Parallel()
+	check := mechanicalArmCheck("0123456789abcdef")
+	var view githubchecks.PullRequestView
+	view.Head.SHA = "0123456789abcdef"
+	if refusal, skip := check(view); refusal != nil || skip != "" {
+		t.Fatalf("the classified head: refusal = %+v skip = %q", refusal, skip)
+	}
+	view.Head.SHA = "fedcba9876543210"
+	if refusal, skip := check(view); refusal != nil || skip != "head fedcba987654 is not the head classified as mechanical (0123456789ab)" {
+		t.Fatalf("another head: refusal = %+v skip = %q", refusal, skip)
+	}
+}
+
+// TestAwaitLandablePullRequestWithoutUpdatesDoesNotArmABehindCandidate:
+// --no-update-branch skips the update, not the freshness precondition.
+func TestAwaitLandablePullRequestWithoutUpdatesDoesNotArmABehindCandidate(t *testing.T) {
+	t.Parallel()
+	ctx := autoMergeContractContext(t, githubobserver.Reader{
+		Get: func(context.Context, githubobserver.GetRequest) (githubobserver.Response, error) {
+			return githubobserver.Response{}, githubobserver.ErrTransientRetriesExhausted
+		},
+	})
+	var view githubchecks.PullRequestView
+	view.Head.SHA = "0123456789abcdef"
+	view.Base.Ref = "main"
+	asked := 0
+	options := PullRequestLandOptions{
+		Repository: "acme/app", NoUpdateBranch: true, Slice: 30 * time.Millisecond, CheckPollInterval: time.Millisecond,
+		beforeArm: func(githubchecks.PullRequestView) (*landRefusal, string) {
+			asked++
+			return nil, ""
+		},
+	}
+	_, _, armed, merged, refusal, err := awaitLandablePullRequest(ctx, options, view, "7", "s", "b", map[string]string{})
+	if armed || merged || refusal != nil || asked != 0 {
+		t.Fatalf("armed = %v merged = %v refusal = %+v beforeArm asked %d times; err = %v", armed, merged, refusal, asked, err)
 	}
 }

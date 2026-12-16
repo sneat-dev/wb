@@ -156,6 +156,12 @@ func awaitLandablePullRequest(
 				reportPullRequestLandProgress(options.OperationProgress, "update_branch", progress.Completed, shortMergeRevision(updatedView.Head.SHA), 0, 0)
 				continue
 			}
+		} else if !armStepDone && options.mergeQueue == nil && !options.NoAutoMerge {
+			// --no-update-branch still never arms a candidate that is behind
+			// its target, or whose freshness cannot be read: GitHub would
+			// merge it unfenced on an --allow-unfenced target.
+			behind, reason := candidateIsBehindTarget(ctx, options.Repository, updatedView.Base.Ref, updatedView.Head.SHA)
+			freshnessUnknown = reason != "" || behind
 		}
 
 		// Arm auto-merge only now, once per call: after the candidate is up
@@ -215,7 +221,10 @@ func awaitLandablePullRequest(
 		if autoMergeArmed || updatedView.AutoMerge != nil {
 			if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
 				reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, mergedByGitHubAutoMergeDetail, len(waited.Checks), len(waited.Checks))
-				return updatedView, waited, autoMergeArmed, true, nil, nil
+				// Report the head GitHub merged, which a push during the
+				// wait can have replaced: the receipt and the branch lease
+				// must name it, not the head this wait started from.
+				return merged, waited, autoMergeArmed, true, nil, nil
 			}
 		}
 		reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, string(waited.Status), len(waited.Checks), len(waited.Checks))
@@ -329,8 +338,16 @@ func armAutoMergeBeforeWait(ctx context.Context, options PullRequestLandOptions,
 		// The request can take effect although its response was lost. It
 		// was off a moment ago, so an auto-merge on now is this arming's,
 		// and the caller must be able to withdraw it.
-		if fresh, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && fresh.AutoMerge != nil && !fresh.Merged &&
-			!autoMergeReplacedByAnother(ctx, fresh.AutoMerge, autoMergeTitled(subject)) {
+		fresh, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number)
+		if readErr != nil {
+			// Neither the request nor the re-read can say whether GitHub
+			// applied it: treat it as armed, so a refusal tries to turn it
+			// off and says so if it cannot.
+			evidence["auto_merge"] = "possibly armed: the request reported " + armReason + " and the pull request could not be re-read"
+			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "possibly armed", 0, 0)
+			return true, nil
+		}
+		if fresh.AutoMerge != nil && !fresh.Merged && !autoMergeReplacedByAnother(ctx, fresh.AutoMerge, autoMergeTitled(subject)) {
 			evidence["auto_merge"] = "armed before waiting (GitHub applied it although the request reported: " + armReason + ")"
 			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "armed", 0, 0)
 			return true, nil

@@ -407,6 +407,9 @@ func TestLandFileReviewWithNoReviewedHeadLandsUnbound(t *testing.T) {
 	if !strings.Contains(result.Evidence["review"], "review-unbound") {
 		t.Fatalf("Evidence[review] = %q, want the review-unbound finding", result.Evidence["review"])
 	}
+	if fixtureHasMarker(fixture, "auto-merge") || result.AutoMergeArmed {
+		t.Fatal("a review naming no head must never hand GitHub the merge: auto-merge was armed")
+	}
 }
 
 // #586: a URL review pointing at a GitHub PR/issue comment is fetched

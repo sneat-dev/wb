@@ -324,4 +324,7 @@ func TestLandDoesNotClaimTheReviewBoundWhenGitHubMergedALaterPush(t *testing.T) 
 	if reviewBound(result) {
 		t.Fatalf("review_bound = true for a merge of a head the review does not name; evidence = %q", result.Evidence["review"])
 	}
+	if merged := fixture.readState(t, "head"); result.HeadSHA != merged || merged == fixture.headSHA {
+		t.Fatalf("receipt head = %q, want the head GitHub merged %q (reviewed head %q)", result.HeadSHA, merged, fixture.headSHA)
+	}
 }
