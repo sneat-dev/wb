@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"os"
 
 	"github.com/sneat-dev/wb/internal/checkoutsetup"
 
@@ -134,6 +135,7 @@ func newWorktreeCreateCmd(inv *invocation) *cobra.Command {
 func worktreeCreateDependencies(inv *invocation) cmdworktree.CreateDependencies {
 	return cmdworktree.CreateDependencies{
 		Run:                worktrees.Create,
+		ReadFile:           os.ReadFile,
 		OriginSlug:         worktrees.OriginSlug,
 		PrepareLog:         worktrees.PrepareWorkLogOptions,
 		RegisteredIdentity: worktrees.RegisteredIdentity,

@@ -54,7 +54,7 @@ func renderCheck(record briefcheck.CheckRecord) string {
 	if outcome.Verdict != "" {
 		verdict = outcome.Verdict
 	}
-	fmt.Fprintf(&text, "\n%s  %d responses (minimum %d), %s, %.1fs  %s\n", verdict, outcome.Responses, outcome.MinResponses, outcome.Rule, float64(outcome.WallTimeMS)/1000, record.CheckID)
+	fmt.Fprintf(&text, "\n%s  %d responses (minimum %d), %s, %.1fs\n", verdict, outcome.Responses, outcome.MinResponses, outcome.Rule, float64(outcome.WallTimeMS)/1000)
 	for _, voter := range outcome.Voters {
 		if !voter.OK {
 			fmt.Fprintf(&text, "failed: %s (%s): %s\n", voter.Profile, voter.ErrorClass, voter.Error)
@@ -83,6 +83,7 @@ func renderCheck(record briefcheck.CheckRecord) string {
 			fmt.Fprintf(&text, "Arbiter on %s: %s. %s\n", question.Key, yesNo(*question.ArbiterYes), question.ArbiterWhy)
 		}
 	}
+	fmt.Fprintf(&text, "check: %s\n", record.CheckID)
 	return text.String()
 }
 

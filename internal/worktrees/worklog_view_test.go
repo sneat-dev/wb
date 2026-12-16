@@ -169,3 +169,113 @@ func TestObserveWorkLogGitLeavesFailedStatusUnobserved(t *testing.T) {
 		t.Fatalf("failed Git observation leaked into work-log view: %+v", view)
 	}
 }
+
+func createBriefedWorktree(t *testing.T, fixture *gitFixture, task string, brief []byte) string {
+	t.Helper()
+	created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot,
+		Operation:    task,
+		WorkLog: WorkLogOptions{
+			RunID: task + "-run", Model: "unknown",
+			OriginalPrompt: writeWorkLogPromptFile(t, "the founder's request\n"), RequireOriginalPrompt: true,
+			Brief: brief,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return created[0].WorktreeDir
+}
+
+func TestWorktreeBriefReturnsTheArchivedBriefAndItsSHA256(t *testing.T) {
+	fixture := newGitFixture(t)
+	brief := "# Brief\n\nFix the 403 on /spaces.\n"
+	worktree := createBriefedWorktree(t, fixture, "briefed-work", []byte(brief))
+	got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree)
+	digest := sha256.Sum256([]byte(brief))
+	if err != nil || !ok || got.Body != brief || got.SHA256 != hex.EncodeToString(digest[:]) || got.Archive != "brief.md" {
+		t.Fatalf("brief = %+v, ok = %v, err = %v", got, ok, err)
+	}
+	view, err := LoadWorkLogView(context.Background(), LoadWorkLogOptions{ProjectsRoot: fixture.projectsRoot, Worktree: worktree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Brief != nil || view.Claim.BriefDigest != got.SHA256 {
+		t.Fatalf("headers-only view = %+v / %+v", view.Brief, view.Claim)
+	}
+	if text := FormatWorkLogViewText(view); !strings.Contains(text, "brief_sha256: "+got.SHA256) {
+		t.Fatalf("text dump lacks the brief digest:\n%s", text)
+	}
+}
+
+func TestWorktreeBriefIsAbsentWithoutABriefAndFailsOutsideAWorktree(t *testing.T) {
+	fixture := newGitFixture(t)
+	worktree := createBriefedWorktree(t, fixture, "unbriefed-work", nil)
+	if got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); err != nil || ok || got != (BriefView{}) {
+		t.Fatalf("brief = %+v, ok = %v, err = %v", got, ok, err)
+	}
+	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Fatal("a path that is not a worktree had a brief")
+	}
+}
+
+func TestWorktreeBriefRefusesATamperedArchive(t *testing.T) {
+	fixture := newGitFixture(t)
+	worktree := createBriefedWorktree(t, fixture, "tampered-work", []byte("original brief\n"))
+	var archive string
+	_ = filepath.WalkDir(filepath.Join(fixture.projectsRoot, ".wb"), func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Name() == "brief.md" {
+			archive = path
+		}
+		return nil
+	})
+	if archive == "" {
+		t.Fatal("brief archive not found under the WB home")
+	}
+	if err := os.Chmod(archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, []byte("edited brief\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); ok || err == nil || !strings.Contains(err.Error(), "does not match its recorded sha256") {
+		t.Fatalf("ok = %v, err = %v", ok, err)
+	}
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); err == nil {
+		t.Fatal("a missing archive read as a brief")
+	}
+}
+
+func TestLoadBriefRefusesUnsafeNamesAndMissingRuns(t *testing.T) {
+	t.Parallel()
+	if _, err := loadBrief(t.TempDir(), &WorkLogClaimView{BriefArchive: "../brief.md"}); err == nil || !strings.Contains(err.Error(), "unexpected brief archive name") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := loadBrief(t.TempDir(), &WorkLogClaimView{EffortID: "e", RunID: "r", BriefArchive: "brief.md"}); err == nil {
+		t.Fatal("a missing run read as a brief")
+	}
+}
+
+func TestArchiveBriefKeepsTheFirstBriefOfARun(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	if archive, digest, err := archiveBrief(dir, nil); archive != "" || digest != "" || err != nil {
+		t.Fatalf("empty brief archived: %q %q %v", archive, digest, err)
+	}
+	if _, _, err := archiveBrief(dir, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := archiveBrief(dir, []byte("first")); err != nil {
+		t.Fatalf("same bytes refused: %v", err)
+	}
+	if _, _, err := archiveBrief(dir, []byte("second")); err == nil || !strings.Contains(err.Error(), "archive brief") {
+		t.Fatalf("different bytes accepted: %v", err)
+	}
+}

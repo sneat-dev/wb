@@ -126,6 +126,10 @@ type WorkLogOptions struct {
 	// computed once by the caller from the creation instant; any later
 	// extension is separate append-only evidence, never a rewrite.
 	LeaseExpiresAt time.Time
+	// Brief is the exact task brief (`wb worktree create --brief-file`, or the
+	// task `wb agent run` dispatches). It is archived privately beside the
+	// original prompt and its sha256 is recorded on the claim.
+	Brief []byte
 
 	// snapshot is private local input, never part of a public projection.
 	snapshot worktreeclaims.PromptSnapshot
@@ -618,6 +622,10 @@ func recordWorkLogWithPreparation(home, task string, result CreateResult, option
 	if err != nil {
 		return outcome, err
 	}
+	briefArchive, briefDigest, err := archiveBrief(runDir, options.Brief)
+	if err != nil {
+		return outcome, err
+	}
 	model := strings.TrimSpace(options.Model)
 	provenance := modelProvenanceCallerDeclared
 	if model == "unknown" {
@@ -661,6 +669,7 @@ func recordWorkLogWithPreparation(home, task string, result CreateResult, option
 		Umbrella:      strings.TrimSpace(options.Umbrella),
 		WBSessionID:   sessionID,
 		PromptArchive: promptArchive, PromptDigest: promptDigest,
+		BriefArchive: briefArchive, BriefDigest: briefDigest,
 		AcquiredVia: strings.TrimSpace(options.AcquiredVia), Mode: options.Mode, LeaseExpiresAt: claimLeaseExpiry(options.LeaseExpiresAt),
 		HarnessSessionID: fields.HarnessSessionID, Harness: fields.Harness,
 		EffortLevel: fields.EffortLevel, ToolUseID: fields.ToolUseID, WBVersion: fields.WBVersion}
@@ -1195,6 +1204,23 @@ func terminalizePreApplyRenameReservation(home string, candidate preApplyRenameR
 		EffortID: candidate.EffortID, RunID: candidate.RunID, PromptSHA256: candidate.PromptSHA256,
 		Disposition: string(AbortDiscarded), SealedAt: time.Now().UTC()}
 	return writeJSONImmutableAt(runDir, preApplyRenameTerminalName, terminal, false)
+}
+
+// briefArchiveName is the run-relative private archive of the task brief.
+const briefArchiveName = "brief.md"
+
+// archiveBrief stores the exact brief immutably beside the original prompt
+// archive. A second claim of the same run may record the same bytes; different
+// bytes are refused by the immutable write.
+func archiveBrief(runDir *os.File, brief []byte) (archive, digest string, err error) {
+	if len(brief) == 0 {
+		return "", "", nil
+	}
+	if err := writeBytesImmutableAt(runDir, briefArchiveName, brief, 0o600, true); err != nil {
+		return "", "", fmt.Errorf("archive brief: %w", err)
+	}
+	sum := sha256.Sum256(brief)
+	return briefArchiveName, hex.EncodeToString(sum[:]), nil
 }
 
 func ensureOriginalPromptArchive(runDir *os.File, options WorkLogOptions, now time.Time) (archive, digest string, err error) {
@@ -3082,7 +3108,7 @@ func toClaimOptions(options WorkLogOptions) worktreeclaims.Options {
 		WBSessionID: options.WBSessionID, OriginalPrompt: options.OriginalPrompt,
 		RequireOriginalPrompt: options.RequireOriginalPrompt, AcquiredVia: options.AcquiredVia,
 		Mode: options.Mode, LeaseExpiresAt: options.LeaseExpiresAt,
-		Snapshot: options.snapshot,
+		Brief: options.Brief, Snapshot: options.snapshot,
 	}
 }
 func fromClaimOptions(options worktreeclaims.Options) WorkLogOptions {
@@ -3094,7 +3120,7 @@ func fromClaimOptions(options worktreeclaims.Options) WorkLogOptions {
 		WBSessionID: options.WBSessionID, OriginalPrompt: options.OriginalPrompt,
 		RequireOriginalPrompt: options.RequireOriginalPrompt, AcquiredVia: options.AcquiredVia,
 		Mode: options.Mode, LeaseExpiresAt: options.LeaseExpiresAt,
-		snapshot: options.Snapshot,
+		Brief: options.Brief, snapshot: options.Snapshot,
 	}
 }
 func claimOptionsPorts() worktreeclaims.OptionsPorts {

@@ -89,6 +89,12 @@ type Claim struct {
 	ToolUseID string `json:"tool_use_id,omitempty"`
 	// WBVersion is the wb binary that wrote this claim.
 	WBVersion string `json:"wb_version,omitempty"`
+
+	// BriefArchive (run-relative, beside the original prompt archive) and
+	// BriefDigest record the exact task brief this claim's work was given.
+	// Additive and omitempty: older claims decode with both empty.
+	BriefArchive string `json:"brief_archive,omitempty"`
+	BriefDigest  string `json:"brief_sha256,omitempty"`
 }
 
 // IdentityCorrection is immutable evidence. Field presence, rather

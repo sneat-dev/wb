@@ -134,3 +134,44 @@ func TestStoreReportsEveryWriteFailure(t *testing.T) {
 		t.Fatal("find through a file succeeded")
 	}
 }
+
+func TestChecksForBriefFindsEveryCheckOfThatBriefNewestFirst(t *testing.T) {
+	t.Parallel()
+	store := Store{Dir: t.TempDir()}
+	base := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+	other := sampleCheck("brief-other", base.Add(time.Hour))
+	other.Brief = NewText("other.md", "another brief")
+	for _, record := range []CheckRecord{sampleCheck("brief-old", base), other, sampleCheck("brief-new", base.Add(2*time.Hour)), sampleCheck("brief-mid", base.Add(30*time.Minute))} {
+		if err := store.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	digest := NewText("", "the whole brief").SHA256
+	checks, err := store.ChecksForBrief(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, check := range checks {
+		ids = append(ids, check.CheckID)
+	}
+	if !reflect.DeepEqual(ids, []string{"brief-new", "brief-mid", "brief-old"}) {
+		t.Fatalf("checks = %v", ids)
+	}
+	if one, err := store.ChecksForBrief(other.Brief.SHA256); err != nil || len(one) != 1 || one[0].CheckID != "brief-other" {
+		t.Fatalf("one = %+v, err = %v", one, err)
+	}
+	if none, err := store.ChecksForBrief(NewText("", "never checked").SHA256); err != nil || len(none) != 0 {
+		t.Fatalf("never checked = %+v, err = %v", none, err)
+	}
+	if none, err := (Store{Dir: t.TempDir()}).ChecksForBrief(digest); err != nil || len(none) != 0 {
+		t.Fatalf("empty store = %+v, err = %v", none, err)
+	}
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Store{Dir: blocker}).ChecksForBrief(digest); err == nil {
+		t.Fatal("an unreadable store had no error")
+	}
+}

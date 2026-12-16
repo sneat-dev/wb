@@ -1,5 +1,5 @@
-// Package cmdbrief binds `wb brief check`, `wb brief stats` and
-// `wb brief label` to the brief-check operation (spec/features/brief-check).
+// Package cmdbrief binds `wb brief check`, `show`, `stats` and `label` to the
+// brief-check operation (spec/features/brief-check).
 package cmdbrief
 
 import (
@@ -42,7 +42,7 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 		Short: "Check agent task briefs with decision models, and analyse past checks",
 		Args:  cobra.NoArgs,
 	}
-	command.AddCommand(newCheckCmd(runtime, deps), newStatsCmd(runtime, deps), newLabelCmd(runtime, deps))
+	command.AddCommand(newCheckCmd(runtime, deps), newStatsCmd(runtime, deps), newLabelCmd(runtime, deps), newShowCmd(runtime, deps))
 	return command
 }
 

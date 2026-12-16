@@ -33,6 +33,9 @@ type Options struct {
 	Mode           string
 	LeaseExpiresAt time.Time
 	Snapshot       PromptSnapshot
+	// Brief is the exact task brief, archived privately beside the original
+	// prompt. Empty when the caller supplied none.
+	Brief []byte
 }
 type PromptMetadata struct {
 	Version         int       `json:"version"`

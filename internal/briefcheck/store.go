@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
@@ -195,4 +196,22 @@ func (store Store) Find(checkID string) (CheckRecord, error) {
 		}
 	}
 	return CheckRecord{}, fmt.Errorf("%w %s", ErrCheckNotFound, checkID)
+}
+
+// ChecksForBrief returns every recorded check of the brief with this sha256,
+// newest first: empty means the brief was never checked. It is the lookup from
+// a worktree's brief (worktrees.WorktreeBrief) to its verdicts.
+func (store Store) ChecksForBrief(briefSHA256 string) ([]CheckRecord, error) {
+	records, err := store.Read()
+	if err != nil {
+		return nil, err
+	}
+	var checks []CheckRecord
+	for _, check := range records.Checks {
+		if check.Brief.SHA256 == briefSHA256 {
+			checks = append(checks, check)
+		}
+	}
+	sort.SliceStable(checks, func(i, j int) bool { return checks[i].Time.After(checks[j].Time) })
+	return checks, nil
 }
