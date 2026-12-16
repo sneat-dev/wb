@@ -165,7 +165,9 @@ response MUST be reported as saying whether the request was authenticated and
 naming the token's source, and, when it was not, how to authenticate
 (sneat-dev/wb#1094). With `X-RateLimit-Remaining: 0` and a `Retry-After`
 header, the earliest retry is the later of `Retry-After` and the reset, and the
-message reports that one. For a
+message reports that one, never advising a higher-limit token whenever
+`Retry-After` was present. A numeric `Retry-After` above 24 hours is treated as
+24 hours. For a
 secondary limit (`X-RateLimit-Remaining` not `0`) or a `Retry-After` that is
 the later deadline, the message MUST NOT print the primary `X-RateLimit-Reset` time
 or advise waiting for the reset or using a higher-limit token: it gives only the

@@ -122,7 +122,7 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 	}
-	limit := &RateLimitError{Authenticated: t.token != "", Source: t.source}
+	limit := &RateLimitError{Authenticated: t.token != "", Source: t.source, HadRetryAfter: resp.Header.Get("Retry-After") != ""}
 	// With no quota left the earliest retry is the later of Retry-After and
 	// the primary reset; otherwise (a secondary limit) Retry-After alone.
 	reset := rateLimitReset(resp.Header)
@@ -142,12 +142,16 @@ func blankCredential(value string) bool {
 	return strings.TrimSpace(credential) == ""
 }
 
+// maxRetryAfterSeconds caps a numeric Retry-After (24h) so converting it to a
+// time.Duration cannot overflow.
+const maxRetryAfterSeconds = 24 * 60 * 60
+
 // retryAfterDeadline is when a Retry-After value (seconds or an HTTP date)
 // elapses; the zero time when it is absent or unparseable.
 func retryAfterDeadline(retryAfter string, now time.Time) time.Time {
 	retryAfter = strings.TrimSpace(retryAfter)
 	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
-		return now.Add(time.Duration(seconds) * time.Second)
+		return now.Add(time.Duration(min(seconds, maxRetryAfterSeconds)) * time.Second)
 	}
 	if at, err := http.ParseTime(retryAfter); err == nil {
 		return at
@@ -160,7 +164,7 @@ func retryAfterDeadline(retryAfter string, now time.Time) time.Time {
 func secondaryLimitWait(retryAfter string) string {
 	retryAfter = strings.TrimSpace(retryAfter)
 	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
-		return fmt.Sprintf("wait %d seconds", seconds)
+		return fmt.Sprintf("wait %d seconds", min(seconds, maxRetryAfterSeconds))
 	}
 	if at, err := http.ParseTime(retryAfter); err == nil {
 		return "retry after " + at.UTC().Format(time.RFC3339)
@@ -218,6 +222,9 @@ type RateLimitError struct {
 	// Wait is the retry advice for a secondary limit, which has no primary
 	// reset time; empty for a primary limit.
 	Wait string
+	// HadRetryAfter is set when the response carried Retry-After, in which
+	// case the message never suggests a higher-limit token.
+	HadRetryAfter bool
 }
 
 func (e *RateLimitError) Error() string {
@@ -232,6 +239,9 @@ func (e *RateLimitError) Error() string {
 	reset := ""
 	if !e.Reset.IsZero() {
 		reset = " (resets at " + e.Reset.Format(time.RFC3339) + ")"
+	}
+	if e.Authenticated && e.HadRetryAfter {
+		return fmt.Sprintf("GitHub API rate limit exceeded for an authenticated request (token from %s)%s", e.Source, reset)
 	}
 	if e.Authenticated {
 		return fmt.Sprintf("GitHub API rate limit exceeded for an authenticated request (token from %s)%s; wait for the reset or use a token with a higher limit", e.Source, reset)

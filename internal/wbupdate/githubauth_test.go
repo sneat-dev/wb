@@ -328,8 +328,8 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			env:      map[string]string{"GH_TOKEN": testToken},
 			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)}, "Retry-After": []string{"30"}},
 			status:   http.StatusForbidden,
-			want:     []string{"resets at", "higher limit"},
-			unwanted: []string{"wait 30 seconds"},
+			want:     []string{"authenticated request (token from GH_TOKEN) (resets at"},
+			unwanted: []string{"wait 30 seconds", "higher limit", "wait for the reset"},
 		},
 		{
 			name:     "no quota left with an HTTP-date Retry-After after the reset reports the date",
@@ -344,6 +344,21 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}, "Retry-After": []string{"soon"}},
 			status: http.StatusForbidden,
 			want:   []string{"resets at 2027-01-15T08:00:00Z"},
+		},
+		{
+			name:     "a huge numeric Retry-After is capped at 24 hours",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)}, "Retry-After": []string{"9223372037"}},
+			status:   http.StatusForbidden,
+			want:     []string{"(wait 86400 seconds)"},
+			unwanted: []string{"resets at", "9223372037"},
+		},
+		{
+			name:     "unauthenticated zero quota with the reset winning over Retry-After still says how to authenticate",
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}, "Retry-After": []string{"30"}},
+			status:   http.StatusForbidden,
+			want:     []string{"unauthenticated request (resets at 2027-01-15T08:00:00Z)", "gh auth login"},
+			unwanted: []string{"higher limit"},
 		},
 		{
 			name:   "unauthenticated secondary limit says how to authenticate",
