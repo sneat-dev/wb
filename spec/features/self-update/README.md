@@ -163,12 +163,19 @@ NOT appear in any message. A redirect whose target is still exactly
 token; it is never sent to any other host on any hop. A GitHub rate-limit
 response MUST be reported as saying whether the request was authenticated and
 naming the token's source, and, when it was not, how to authenticate
-(sneat-dev/wb#1094). A rate-limit response is a 403 or 429 with no requests
+(sneat-dev/wb#1094). For a secondary limit (`X-RateLimit-Remaining` not `0`) the message MUST NOT
+print the primary `X-RateLimit-Reset` time: it gives the wait from
+`Retry-After` (seconds or an HTTP date) when present, otherwise says to wait at
+least one minute; the primary-limit message keeps its reset time. When wb has
+no token it MUST NOT send an `Authorization` header with a blank credential
+(for example `Bearer `) on an `api.github.com` request, and when it has one it
+sets its own; a non-blank header someone else set is left alone. A rate-limit
+response is a 403 or 429 with no requests
 remaining (`X-RateLimit-Remaining: 0`), or marked as a secondary limit: with a
 `Retry-After` header, or with a body (at most the first 4 KiB is read; the body
 is restored for any response that is not a limit) containing "secondary rate
 limit", case-insensitively. `wb self-update` and `wb upgrade wb` MUST both use
-this authenticated config. With Go's `GODEBUG=http2debug=2` debug switch the
+this authenticated config. With Go's `GODEBUG=http2debug=1` or `=2` debug switch the
 standard library logs request headers including `Authorization`; that
 operator-enabled debug mode is out of scope.
 

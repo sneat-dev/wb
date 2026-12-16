@@ -202,6 +202,61 @@ func TestRedirectWithinGitHubAPIKeepsToken(t *testing.T) {
 	}
 }
 
+func TestForbiddenWithNilBodyIsNotARateLimitAndDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	github := &recordingTransport{respond: func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusForbidden, Header: make(http.Header)}, nil
+	}}
+	cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)})
+
+	_, err := cfg.LatestRelease(context.Background())
+	var rateLimit *RateLimitError
+	if err == nil || errors.As(err, &rateLimit) {
+		t.Fatalf("LatestRelease() error = %v, want a plain failure", err)
+	}
+}
+
+func TestAuthorizationHeaderHandling(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		token  string
+		header []string
+		want   []string
+	}{
+		{"our token replaces an existing header", testToken, []string{"Bearer other"}, []string{"Bearer " + testToken}},
+		{"blank bearer is removed when we have no token", "", []string{"Bearer "}, nil},
+		{"empty header is removed when we have no token", "", []string{""}, nil},
+		{"scheme-only header is removed when we have no token", "", []string{"Bearer"}, nil},
+		{"non-blank foreign header is kept when we have no token", "", []string{"Bearer foreign"}, []string{"Bearer foreign"}},
+		{"no header stays absent", "", nil, nil},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var seen []string
+			base := &recordingTransport{respond: func(req *http.Request) (*http.Response, error) {
+				seen = req.Header.Values("Authorization")
+				return releasesOK(req)
+			}}
+			client := &http.Client{Transport: &githubAuthTransport{base: base, resolve: func(context.Context) (string, string) { return testCase.token, "GH_TOKEN" }}}
+			req, err := http.NewRequest(http.MethodGet, "https://api.github.com/x", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header["Authorization"] = testCase.header
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if strings.Join(seen, "|") != strings.Join(testCase.want, "|") {
+				t.Fatalf("Authorization = %q, want %q", seen, testCase.want)
+			}
+		})
+	}
+}
+
 func TestWithGitHubAuthKeepsExistingClientUntouched(t *testing.T) {
 	t.Parallel()
 	github := &recordingTransport{respond: releasesOK}
@@ -258,6 +313,39 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			status:   http.StatusTooManyRequests,
 			want:     []string{"authenticated request (token from GITHUB_TOKEN)", "higher limit"},
 			unwanted: []string{"unauthenticated", "resets at", "gh auth login", testToken},
+		},
+		{
+			name:     "primary limit without a reset header prints no time",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}},
+			status:   http.StatusForbidden,
+			want:     []string{"authenticated request (token from GH_TOKEN); wait for the reset"},
+			unwanted: []string{"resets at", "wait 0", "one minute"},
+		},
+		{
+			name:     "secondary limit with Retry-After seconds never prints the primary reset",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"Retry-After": []string{"90"}, "X-Ratelimit-Remaining": []string{"4999"}, "X-Ratelimit-Reset": []string{"1800000000"}},
+			status:   http.StatusForbidden,
+			want:     []string{"(wait 90 seconds)"},
+			unwanted: []string{"resets at", "2027"},
+		},
+		{
+			name:     "secondary limit with Retry-After HTTP date",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"Retry-After": []string{"Fri, 15 Jan 2027 08:00:00 GMT"}, "X-Ratelimit-Reset": []string{"1700000000"}},
+			status:   http.StatusTooManyRequests,
+			want:     []string{"(retry after 2027-01-15T08:00:00Z)"},
+			unwanted: []string{"resets at"},
+		},
+		{
+			name:     "secondary limit without Retry-After says to wait a minute",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Reset": []string{"1800000000"}, "X-Ratelimit-Remaining": []string{"7"}},
+			status:   http.StatusForbidden,
+			body:     `{"message":"secondary rate limit"}`,
+			want:     []string{"(wait at least one minute)"},
+			unwanted: []string{"resets at"},
 		},
 		{
 			name:   "unauthenticated secondary limit named only in the body",

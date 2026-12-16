@@ -107,14 +107,48 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if t.token != "" {
 		req = req.Clone(req.Context())
 		req.Header.Set("Authorization", "Bearer "+t.token)
+	} else if blankCredential(req.Header.Get("Authorization")) && len(req.Header.Values("Authorization")) > 0 {
+		// A wrapper further out set an empty "Bearer " from a blank variable;
+		// GitHub rejects that, so it must not go out. A non-blank header
+		// someone else set is left alone.
+		req = req.Clone(req.Context())
+		req.Header.Del("Authorization")
 	}
 	resp, err := base.RoundTrip(req)
 	if err != nil || !rateLimited(resp) {
 		return resp, err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	_ = resp.Body.Close()
-	return nil, &RateLimitError{Authenticated: t.token != "", Source: t.source, Reset: rateLimitReset(resp.Header)}
+	if resp.Body != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}
+	limit := &RateLimitError{Authenticated: t.token != "", Source: t.source}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		limit.Reset = rateLimitReset(resp.Header)
+	} else {
+		limit.Wait = secondaryLimitWait(resp.Header.Get("Retry-After"))
+	}
+	return nil, limit
+}
+
+// blankCredential reports an Authorization value with no credential after the
+// scheme ("", "Bearer", "Bearer ").
+func blankCredential(value string) bool {
+	_, credential, _ := strings.Cut(strings.TrimSpace(value), " ")
+	return strings.TrimSpace(credential) == ""
+}
+
+// secondaryLimitWait words how long to wait after a secondary limit, from
+// Retry-After (seconds or an HTTP date); the primary reset time is never used.
+func secondaryLimitWait(retryAfter string) string {
+	retryAfter = strings.TrimSpace(retryAfter)
+	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
+		return fmt.Sprintf("wait %d seconds", seconds)
+	}
+	if at, err := http.ParseTime(retryAfter); err == nil {
+		return "retry after " + at.UTC().Format(time.RFC3339)
+	}
+	return "wait at least one minute"
 }
 
 // rateLimitBodyProbe is how much of a 403/429 body is read to find GitHub's
@@ -132,6 +166,9 @@ func rateLimited(resp *http.Response) bool {
 	}
 	if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
 		return true
+	}
+	if resp.Body == nil {
+		return false
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, rateLimitBodyProbe))
 	resp.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), Closer: resp.Body}
@@ -161,12 +198,18 @@ type RateLimitError struct {
 	Source string
 	// Reset is when GitHub says the limit resets; zero when it did not say.
 	Reset time.Time
+	// Wait is the retry advice for a secondary limit, which has no primary
+	// reset time; empty for a primary limit.
+	Wait string
 }
 
 func (e *RateLimitError) Error() string {
 	reset := ""
 	if !e.Reset.IsZero() {
 		reset = " (resets at " + e.Reset.Format(time.RFC3339) + ")"
+	}
+	if e.Wait != "" {
+		reset = " (" + e.Wait + ")"
 	}
 	if e.Authenticated {
 		return fmt.Sprintf("GitHub API rate limit exceeded for an authenticated request (token from %s)%s; wait for the reset or use a token with a higher limit", e.Source, reset)
