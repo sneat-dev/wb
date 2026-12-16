@@ -323,7 +323,7 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&waiveBaseline, "waive-baseline", "", "first-parent ancestor of the target tip (within 20 commits) to judge waived checks against when the tip has no concluded run of them")
 	command.Flags().StringSliceVar(&waiveAggregates, "waive-aggregate", nil, "aggregator check to waive when every input in its workflow job's needs: passed or is waived (repeatable)")
 	command.Flags().DurationVar(&pollInterval, "poll-interval", githubchecks.DefaultCheckPollInterval, "interval between check observations")
-	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultPRLandTimeout, "total wait budget for the checks; nothing merges after it runs out (WB uses bounded resumable CI observation slices internally)")
+	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultPRLandTimeout, "total wait budget for the checks; when it runs out WB stops waiting and makes no merge write of its own (WB uses bounded resumable CI observation slices internally)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&nonInteractive, "non-interactive", false, "never use a terminal UI, and suppress the savings footer")
 	command.Flags().BoolVar(&takeOverLane, "take-over-lane", false, "override a refused landing lane held by a different WB session; requires --lane-reason <text>, which is recorded on the lane and the receipt")

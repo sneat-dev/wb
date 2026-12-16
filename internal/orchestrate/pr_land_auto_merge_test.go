@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
@@ -202,7 +201,7 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 			if note != tc.wantNote || stillOn != tc.wantStillOn || (refusal != nil) != tc.wantRefusal || disabled != tc.wantDisable {
 				t.Fatalf("note = %q stillOn = %v refusal = %+v disabled = %v", note, stillOn, refusal, disabled)
 			}
-			if refusal != nil && (refusal.code != LandRefusalAutoMergeStillOn || !strings.Contains(refusal.command, "disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\"")) {
+			if refusal != nil && (refusal.code != LandRefusalAutoMergeStillOn || refusal.command != "gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\" && wb pr land acme/app#7") {
 				t.Fatalf("refusal = %+v", refusal)
 			}
 		})

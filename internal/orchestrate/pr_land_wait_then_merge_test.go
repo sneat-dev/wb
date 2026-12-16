@@ -193,7 +193,7 @@ func TestLandRefusesWhileAnAutoMergeAnEarlierWBArmedCannotBeTurnedOff(t *testing
 	if result.RefusalCode != LandRefusalAutoMergeStillOn {
 		t.Fatalf("refusal = %q: %s", result.RefusalCode, result.Reason)
 	}
-	if !strings.Contains(result.SanctionedCommand, "disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\"") {
+	if result.SanctionedCommand != "gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\" && wb pr land acme/app#7" {
 		t.Fatalf("command = %q, want the command that turns it off", result.SanctionedCommand)
 	}
 	assertNothingMerged(t, fixture, result)

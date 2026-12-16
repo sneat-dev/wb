@@ -269,7 +269,7 @@ wb pr create --format json`,
 	command.Flags().BoolVar(&autoMerge, "auto-merge", false, "arm GitHub auto-merge immediately after the pull request is created or adopted")
 	command.Flags().BoolVar(&land, "land", false, "land the pull request in-process through wb pr land once it is created or adopted")
 	command.Flags().BoolVar(&keep, "keep", false, "with --land: retain the task's worktree and claim instead of retiring them")
-	command.Flags().DurationVar(&timeout, "timeout", shared.DefaultPRLandTimeout, "with --land: total wait budget for the checks; nothing merges after it runs out")
+	command.Flags().DurationVar(&timeout, "timeout", shared.DefaultPRLandTimeout, "with --land: total wait budget for the checks; when it runs out WB stops waiting and makes no merge write of its own")
 	command.Flags().StringVar(&approvedBy, "approved-by", "", "the recorded review that authorizes --auto-merge/--land on a non-mechanical change: a review file, a comment URL, or (with --land) a reviewer identity {model}[@{harness}[@{session}]] plus --review-comment/--review-comment-file")
 	command.Flags().StringVar(&reviewComment, "review-comment", "", "with --land: the review text for a reviewer-identity --approved-by; mutually exclusive with --review-comment-file")
 	command.Flags().StringVar(&reviewCommentFile, "review-comment-file", "", "with --land: path to the review text for a reviewer-identity --approved-by; mutually exclusive with --review-comment")

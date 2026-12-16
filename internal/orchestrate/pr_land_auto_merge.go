@@ -205,7 +205,7 @@ func retireEarlierAutoMerge(ctx context.Context, repository, number string, view
 			code: LandRefusalAutoMergeStillOn,
 			reason: "auto-merge wb armed earlier is still on for " + repository + "#" + number +
 				" and WB could not turn it off (" + reason + "); GitHub would merge the next head that passes the required checks, reviewed or not",
-			command: disableAutoMergeCommand(repository, number) + ", then: wb pr land " + repository + "#" + number,
+			command: disableAutoMergeCommand(repository, number) + " && wb pr land " + repository + "#" + number,
 		}
 	}
 	return "turned off: wb armed it earlier, and wb pr land now waits and merges the reviewed head itself", false, nil

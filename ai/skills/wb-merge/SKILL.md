@@ -77,8 +77,9 @@ nothing to remember:
 | What am I waiting for right now? | `wb wait list` | — |
 
 `wb pr land` never arms GitHub auto-merge: it waits for the required checks
-itself and merges the reviewed head with the head SHA as a lease, so nothing
-merges unless a `wb pr land` run is alive when the checks go green. It blocks
+itself and merges the reviewed head with the head SHA as a lease, so WB makes
+no merge write unless a `wb pr land` run is alive when the checks go green (an
+auto-merge someone else enabled, or a merge-queue entry, can still merge). It blocks
 until the checks settle or `--timeout` (default 45m) runs out, so run it in the
 background when CI may outlast the harness's ~10-minute foreground ceiling. A
 PR that is behind its target is brought up to date through update-branch
