@@ -158,10 +158,19 @@ With no token the request goes out unauthenticated. The token MUST be resolved
 on the first API request, never when the command tree is built; MUST NOT be
 sent to any other host or over plain HTTP, including a redirect hop away from
 `api.github.com` and the release-asset download from `github.com`; and MUST
-NOT appear in any message. A GitHub rate-limit response (403 or 429 with no
-requests remaining, or with `Retry-After`) MUST be reported as saying whether
-the request was authenticated and naming the token's source, and, when it was
-not, how to authenticate (sneat-dev/wb#1094).
+NOT appear in any message. A redirect whose target is still exactly
+`https://api.github.com` (GitHub uses these for renamed repositories) keeps the
+token; it is never sent to any other host on any hop. A GitHub rate-limit
+response MUST be reported as saying whether the request was authenticated and
+naming the token's source, and, when it was not, how to authenticate
+(sneat-dev/wb#1094). A rate-limit response is a 403 or 429 with no requests
+remaining (`X-RateLimit-Remaining: 0`), or marked as a secondary limit: with a
+`Retry-After` header, or with a body (at most the first 4 KiB is read; the body
+is restored for any response that is not a limit) containing "secondary rate
+limit", case-insensitively. `wb self-update` and `wb upgrade wb` MUST both use
+this authenticated config. With Go's `GODEBUG=http2debug=2` debug switch the
+standard library logs request headers including `Authorization`; that
+operator-enabled debug mode is out of scope.
 
 ### Exit codes
 

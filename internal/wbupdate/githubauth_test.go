@@ -181,6 +181,27 @@ func TestRedirectFromGitHubAPIToForeignHostDropsToken(t *testing.T) {
 	}
 }
 
+func TestRedirectWithinGitHubAPIKeepsToken(t *testing.T) {
+	t.Parallel()
+	github := &recordingTransport{respond: func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/repositories/1/releases" {
+			header := http.Header{"Location": []string{"https://api.github.com/repositories/1/releases"}}
+			return textResponse(http.StatusMovedPermanently, header, ""), nil
+		}
+		return releasesOK(req)
+	}}
+	resolver := GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)}
+	cfg := authConfig(github, resolver)
+
+	if _, err := cfg.LatestRelease(context.Background()); err != nil {
+		t.Fatalf("LatestRelease(): %v", err)
+	}
+	got := github.authorizations()
+	if len(got) != 2 || got[0] != "Bearer "+testToken || got[1] != "Bearer "+testToken {
+		t.Fatalf("Authorization headers = %q, want the token on both api.github.com hops", got)
+	}
+}
+
 func TestWithGitHubAuthKeepsExistingClientUntouched(t *testing.T) {
 	t.Parallel()
 	github := &recordingTransport{respond: releasesOK}
@@ -220,6 +241,7 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 		env      map[string]string
 		header   http.Header
 		status   int
+		body     string
 		want     []string
 		unwanted []string
 	}{
@@ -237,6 +259,20 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			want:     []string{"authenticated request (token from GITHUB_TOKEN)", "higher limit"},
 			unwanted: []string{"unauthenticated", "resets at", "gh auth login", testToken},
 		},
+		{
+			name:   "unauthenticated secondary limit named only in the body",
+			status: http.StatusForbidden,
+			body:   `{"message":"You have exceeded a Secondary Rate Limit. Please wait."}`,
+			want:   []string{"unauthenticated request", "gh auth login"},
+		},
+		{
+			name:     "authenticated 429 with no rate-limit headers, named in the body",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			status:   http.StatusTooManyRequests,
+			body:     `{"message":"secondary rate limit"}`,
+			want:     []string{"authenticated request (token from GH_TOKEN)"},
+			unwanted: []string{testToken},
+		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -246,7 +282,11 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 				gh.ExpectArgv(ghAuthTokenArgv, runner.Result{ExitCode: 1}, nil)
 			}
 			github := &recordingTransport{respond: func(*http.Request) (*http.Response, error) {
-				return textResponse(testCase.status, testCase.header, `{"message":"API rate limit exceeded"}`), nil
+				body := testCase.body
+				if body == "" {
+					body = `{"message":"API rate limit exceeded"}`
+				}
+				return textResponse(testCase.status, testCase.header, body), nil
 			}}
 			cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(testCase.env), Runner: gh})
 
@@ -279,6 +319,9 @@ func TestNonRateLimitFailuresPassThroughWithoutToken(t *testing.T) {
 		{"forbidden without rate-limit headers", func(*http.Request) (*http.Response, error) {
 			return textResponse(http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": []string{"12"}}, "Resource not accessible"), nil
 		}, "status 403: Resource not accessible"},
+		{"secondary-limit wording beyond the 4 KiB probe", func(*http.Request) (*http.Response, error) {
+			return textResponse(http.StatusForbidden, nil, strings.Repeat("x", rateLimitBodyProbe)+" secondary rate limit"), nil
+		}, "status 403"},
 		{"server error", func(*http.Request) (*http.Response, error) {
 			return textResponse(http.StatusBadGateway, nil, "bad gateway"), nil
 		}, "status 502"},

@@ -1,6 +1,7 @@
 package wbupdate
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -116,13 +117,30 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	return nil, &RateLimitError{Authenticated: t.token != "", Source: t.source, Reset: rateLimitReset(resp.Header)}
 }
 
+// rateLimitBodyProbe is how much of a 403/429 body is read to find GitHub's
+// secondary-rate-limit wording.
+const rateLimitBodyProbe = 4 << 10
+
 // rateLimited reports GitHub's primary limit (403/429 with no requests
-// remaining) and its secondary limit (403/429 with Retry-After).
+// remaining) and its secondary limit (403/429 with Retry-After, or whose body
+// says "secondary rate limit"). It reads at most rateLimitBodyProbe bytes of
+// the body and restores resp.Body so a non-limit response reaches the caller
+// intact.
 func rateLimited(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return false
 	}
-	return resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" {
+		return true
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, rateLimitBodyProbe))
+	resp.Body = readCloser{Reader: io.MultiReader(bytes.NewReader(head), resp.Body), Closer: resp.Body}
+	return strings.Contains(strings.ToLower(string(head)), "secondary rate limit")
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 func rateLimitReset(header http.Header) time.Time {
