@@ -238,6 +238,11 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 			progress.Start(repository, number, "", "")
 			// Land resolves the authoritative PR head before checking its source
 			// worktrees. Other branches of this repository are independent work.
+			if command.Flags().Changed("no-auto-merge") {
+				if _, err := fmt.Fprintln(command.ErrOrStderr(), "wb pr land: --no-auto-merge is deprecated and has no effect; wb pr land never arms GitHub auto-merge"); err != nil {
+					return err
+				}
+			}
 			events, streamName := deps.Events(runtime.Flags().ProjectsRoot, repository)
 			result, err := deps.Land(command.Context(), orchestrate.PullRequestLandOptions{
 				Repository:          repository,
@@ -315,7 +320,10 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&mergeMethod, "merge-method", "merge", "merge (default), squash, or rebase")
 	command.Flags().BoolVar(&noUpdateBranch, "no-update-branch", false, "refuse a candidate that is behind the target instead of bringing it up to date")
 	command.Flags().BoolVar(&noAutoMerge, "no-auto-merge", false, "deprecated, no effect: wb pr land never arms GitHub auto-merge")
-	_ = command.Flags().MarkDeprecated("no-auto-merge", "wb pr land never arms GitHub auto-merge; the flag has no effect")
+	// Hidden rather than cobra-deprecated: cobra writes its deprecation
+	// note to stdout, which would corrupt --format json. The note goes to
+	// stderr instead, before the landing starts.
+	_ = command.Flags().MarkHidden("no-auto-merge")
 	command.Flags().BoolVar(&requeue, "requeue", false, "on a merge-queue target, enqueue again a head the queue already removed")
 	command.Flags().BoolVar(&allowUnfenced, "allow-unfenced", false, "land on observed checks where the target has no server-enforced strict up-to-date policy")
 	command.Flags().StringSliceVar(&waiveChecks, "waive-check", nil, "GitHub check name whose failure to waive when it is not required by target policy and fails on target tip with the same conclusion (repeatable)")

@@ -3,6 +3,7 @@ package cmdpr
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -196,7 +197,7 @@ func TestCreateOutcomeCodesAndSuggestion(t *testing.T) {
 func TestLandOperationErrorsOptionsAndOutputBranches(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("land failed")
-	for _, kind := range []string{"operation", "json-write", "text-write", "footer-write", "usage", "findings", "json", "success"} {
+	for _, kind := range []string{"operation", "json-write", "text-write", "footer-write", "deprecation-write", "usage", "findings", "json", "success"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			deps := testDependencies()
@@ -233,15 +234,27 @@ func TestLandOperationErrorsOptionsAndOutputBranches(t *testing.T) {
 				c.SetOut(failingWriter{})
 			}
 			if kind == "footer-write" {
-				// --no-auto-merge is deprecated: cobra writes its note first, so the
-				// footer is the fourth write.
-				c.SetOut(&failAtCallWriter{failAt: 4})
+				c.SetOut(&failAtCallWriter{failAt: 3})
 			}
 			c.SetErr(&errOut)
+			if kind == "deprecation-write" {
+				c.SetErr(failingWriter{})
+			}
 			c.SilenceUsage = true
 			c.SilenceErrors = true
 			c.SetArgs(args)
 			err := c.Execute()
+			if kind == "json" {
+				// The deprecated --no-auto-merge note goes to stderr, so
+				// stdout stays one parseable JSON document.
+				var decoded map[string]any
+				if decodeErr := json.Unmarshal(out.Bytes(), &decoded); decodeErr != nil {
+					t.Fatalf("stdout is not JSON (%v):\n%s", decodeErr, out.String())
+				}
+				if !strings.Contains(errOut.String(), "--no-auto-merge is deprecated") {
+					t.Fatalf("stderr = %q, want the deprecation note", errOut.String())
+				}
+			}
 			if kind == "operation" {
 				if err != sentinel {
 					t.Fatal(err)
