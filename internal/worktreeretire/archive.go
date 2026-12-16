@@ -146,6 +146,20 @@ func CaptureTree(source, destination string, include func(string) bool, hashes m
 	})
 }
 
+// makeTrustedTempDir creates a staging directory beneath the physical
+// identity of the operating system's temporary directory. Only that trusted
+// base is resolved: macOS's default TMPDIR lives under /var, a symlink to
+// /private/var, which the no-follow secure walk would otherwise refuse
+// (sneat-dev/wb#1099). Every component created beneath the base keeps the
+// no-follow check, so a symlink planted inside the staging tree is refused.
+func makeTrustedTempDir(pattern string) (string, error) {
+	base, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, pattern)
+}
+
 func PublishArchive(ctx context.Context, home, remote string, result *Receipt, ports Ports) error {
 	claim, err := ports.ReadClaim(home, result.Worktree)
 	if err != nil {
@@ -154,7 +168,7 @@ func PublishArchive(ctx context.Context, home, remote string, result *Receipt, p
 	if claim.ClaimID != result.ClaimID || claim.Repository != result.Repository || claim.Branch != result.Branch {
 		return fmt.Errorf("retirement archive claim identity changed")
 	}
-	working, err := os.MkdirTemp("", "wb-retirement-archive-")
+	working, err := makeTrustedTempDir("wb-retirement-archive-")
 	if err != nil {
 		return err
 	}
