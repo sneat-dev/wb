@@ -699,6 +699,8 @@ func TestLandRefusesABumpWhoseDiffTouchesCode(t *testing.T) {
 
 	approved := landOptions(fixture)
 	approved.ApprovedBy = "https://github.com/acme/app/pull/7#issuecomment-1"
+	// #1105: the review comment names the head it reviewed.
+	fixture.writeState(t, "comment-body", "Approved.\\nReviewed-Head: "+fixture.headSHA)
 	landed, err := LandPullRequest(context.Background(), approved)
 	if err != nil {
 		t.Fatal(err)

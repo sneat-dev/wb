@@ -109,9 +109,12 @@ that does not build is not a place anyone can bisect to.
 WAIT, THEN MERGE. wb never arms GitHub auto-merge. It waits for the required
 checks itself and then merges with the head SHA as a lease, so the merge
 happens only if the head is still the one the review covers (the Reviewed-Head,
-or WB's own proven update-branch merge of it). A push during the wait, a red
-check, a conflicting update, or a head the review no longer covers refuses and
-merges nothing. The wait blocks until the checks settle or --timeout (default
+or WB's own proven update-branch merge of it). A review file or comment URL
+must name a Reviewed-Head: one naming none refuses review-unbound, and a binding
+WB cannot prove (no local checkout to check the update merges, or a failed
+GitHub read) refuses review-unverified. A push during the wait, a red check, a
+conflicting update, or a head the review no longer covers refuses and merges
+nothing. The wait blocks until the checks settle or --timeout (default
 45m) runs out; run it in the background when CI takes longer than the
 harness's foreground limit. When the budget runs out wb arms nothing and
 merges nothing: run the printed resume command. An auto-merge wb armed

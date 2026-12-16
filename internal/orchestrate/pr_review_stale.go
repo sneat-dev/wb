@@ -24,6 +24,17 @@ import (
 // head carrying a stale "Review:" line.
 const LandRefusalReviewStale = "review-stale"
 
+// LandRefusalReviewUnbound reports a file or comment-URL review that names
+// no "Reviewed-Head: <sha>" (#1105). wb pr land merges only a head a review
+// provably covers, and a review that names no head covers none.
+const LandRefusalReviewUnbound = "review-unbound"
+
+// LandRefusalReviewUnverified reports a review naming a head other than the
+// current one where WB could not prove the difference is only update-branch
+// merges (#1105): no local checkout to recompute the merges, or a GitHub read
+// failed mid-walk. An unproven binding is refused, never landed.
+const LandRefusalReviewUnverified = "review-unverified"
+
 // LandRefusalReviewHeadMalformed reports a "Reviewed-Head:" line whose value
 // is not a full 40-hex SHA (round 3, minor 1). A short SHA is never treated
 // as a legitimate reviewed head to compare against: it can never again
@@ -166,9 +177,8 @@ func reviewedHeadAdvanceChain(ctx context.Context, git Git, run runner.Runner, w
 
 // reviewedHeadLinePattern matches the machine-readable "Reviewed-Head: <sha>"
 // line: WB's own posted identity-form comments always carry it (#604), and a
-// file or PR/issue-comment review may carry it anywhere in its text (#586,
-// founder-decided 2026-09-18: warn, still land, rather than refuse a review
-// that names no head). Round 3, minor 1: the trailing run uses [ \t]*, never
+// file or PR/issue-comment review may carry it anywhere in its text (#586; a
+// review that names no head refuses with review-unbound, #1105). Round 3, minor 1: the trailing run uses [ \t]*, never
 // \s*, because \s matches a newline too — an unbounded \s* would let the
 // line's value bleed into the next line of the review text. The captured
 // value is deliberately unrestricted in length here; parseReviewedHeadLine
@@ -214,8 +224,8 @@ var issueCommentURLPattern = regexp.MustCompile(`^https://github\.com/([^/]+/[^/
 // that same line fetched from the comment's body via the GitHub API.
 //
 // It returns ("", nil) for a review that names no head, or a URL this
-// cannot resolve: the caller treats that as "review-unbound", an
-// informational finding, never a refusal. A non-nil error (errReviewedHeadMalformed
+// cannot resolve: the caller refuses that with review-unbound (#1105). A
+// non-nil error (errReviewedHeadMalformed
 // or errReviewedHeadCrossRepository) is different: the caller refuses,
 // because these are cases where the review artifact plainly asserts
 // something and it does not check out — never silently downgraded to
@@ -301,8 +311,8 @@ func recordMergedByGitHubReviewBinding(ctx context.Context, options PullRequestL
 // could not be verified at all — no local checkout anywhere, or a transient
 // GitHub read failure mid-walk, named as the actual cause (round 4, minor
 // 5) rather than always blamed on "no local checkout" regardless of which
-// one actually happened: the caller records it as a finding and lands,
-// rather than refusing on a check that never actually ran.
+// one actually happened: applyPullRequestLandReviewBinding turns it into a
+// review-unverified refusal (#1105) that names that cause.
 func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, number string) (*landRefusal, string) {
 	advanced, unverifiable, cause := reviewedHeadStillCurrent(ctx, options, view, reviewedHead, currentHead)
 	if advanced {
@@ -323,17 +333,24 @@ func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, vie
 	}, ""
 }
 
-// applyPullRequestLandReviewBinding records the same proof decision before
-// and after the wait. The caller owns phase eligibility; proof and refusal
-// policy remain in reviewStaleRefusal.
+// applyPullRequestLandReviewBinding applies the same proof decision before
+// and after the wait. The caller owns phase eligibility. A binding that is
+// provably stale refuses with review-stale; one that could not be verified
+// at all refuses with review-unverified (#1105), naming the cause.
 func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, number string, result *PullRequestLandResult) *landRefusal {
 	refusal, note := reviewStaleRefusal(ctx, options, view, reviewedHead, currentHead, number)
 	if refusal != nil {
 		return refusal
 	}
-	if note != "" {
-		result.ReviewBound = boolPtr(false)
-		result.Evidence["review"] = "review-unverified: " + note
+	if note == "" {
+		return nil
 	}
-	return nil
+	result.ReviewBound = boolPtr(false)
+	result.Evidence["review"] = "review-unverified: " + note
+	return &landRefusal{
+		code:   LandRefusalReviewUnverified,
+		reason: note + "; wb pr land merges only the Reviewed-Head or a head WB proves is only update-branch merges of it",
+		command: "rerun from a machine with a local checkout of " + options.Repository + " once GitHub reads succeed, or review the current head, then: wb pr land " +
+			options.Repository + "#" + number + " --approved-by <review naming Reviewed-Head>",
+	}
 }

@@ -275,19 +275,19 @@ explanatory finding instead.
 **"Provably stale" is not the same as "unverifiable."** Proving the
 update-branch chain needs a real local checkout of the branch to walk; when
 none exists anywhere WB can find (no worktree, no canonical clone), the check
-cannot run at all. That case never refuses as `review-stale` — it downgrades
-to an honest `review_bound: false` finding and the landing proceeds. A
-transient GitHub read failure while proving a hop gets the same treatment,
-never a false refusal.
+cannot run at all. A transient GitHub read failure while proving a hop is the
+same. Neither is reported as `review-stale`: both refuse with
+`review-unverified` (founder decision 2026-12-16, #1105), naming the cause,
+and nothing merges. WB merges only the `Reviewed-Head` or a head it proves is
+only update-branch merges of it.
 
-**When a review names no head at all — founder decision 2026-09-18, "warn,
-still land"** — `wb pr land` does not refuse. It lands, and records an
-informational finding `review-unbound` (in text and JSON) saying the review
-does not name the commit it reviewed and suggesting `Reviewed-Head: <sha>`
-be added. `reviewed_head` is `omitempty` on the receipt: it appears only
-when a review named a head at all, and is omitted — not present as an
-empty string — both when the review was unbound and when no review
-applied in the first place (e.g. a mechanical bump).
+**When a review names no head at all** — a review file or comment URL with no
+`Reviewed-Head:` line — `wb pr land` refuses with `review-unbound` (founder
+decision 2026-12-16, #1105, replacing 2026-09-18's "warn, still land"): a
+review that names no head covers none. Add `Reviewed-Head: <sha>` and rerun.
+`reviewed_head` is `omitempty` on the receipt: it appears only when a review
+named a head, and is omitted when no review applied (e.g. a mechanical
+bump).
 `review_bound` is tri-state (round 3, minor 7): omitted entirely on a
 landing no review ever applied to (e.g. a mechanical bump), and otherwise
 `true` or `false`.
@@ -405,7 +405,9 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | `unapproved-patch-set` | the diff is not a mechanical bump | `wb pr land … --approved-by <review-file-or-comment-url-or-reviewer-identity>` |
 | `review-comment-empty` | a reviewer-identity `--approved-by` with no (or empty) review text | add `--review-comment "<the review>"` or `--review-comment-file <path>` |
 | `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
-| `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line, or omit it to land unbound |
+| `review-unbound` | a review file or comment URL names no `Reviewed-Head:` | add `Reviewed-Head: <the full SHA you reviewed>` to the review, then rerun `wb pr land …` |
+| `review-unverified` | the review names a different head and WB could not prove the difference is only update-branch merges (no local checkout, or a GitHub read failed) | rerun where a local checkout exists once GitHub reads succeed, or review the current head and rerun with a fresh `--approved-by` |
+| `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line to the full 40-character SHA |
 | `review-comment-cross-repo` | the `--approved-by` comment URL names a different repository or pull request than the one being landed | pass the comment URL for this repository/pull request |
 | `draft-pull-request` | landing a draft would bypass the review it is waiting for | `gh pr ready <n> --repo <repo>` |
 | `pull-request-not-open` | already merged, or closed | `wb clean --apply` when it is merged; open it in the browser otherwise |

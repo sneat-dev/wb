@@ -226,7 +226,10 @@ func TestE2ELandKeptRewritePreservesNativePublicationOnFailure(t *testing.T) {
 	}
 }
 
-func TestE2ELandPostWaitReviewRefusalUsesRestoredNativeForeignHistory(t *testing.T) {
+// #1105: with no proof checkout at admission the binding cannot be proved, so
+// the landing refuses review-unverified before any wait; it never reaches the
+// post-wait proof that the restored checkout would have run.
+func TestE2ELandRefusesAnUnprovableReviewBeforeWaitingOnNativeForeignHistory(t *testing.T) {
 	t.Parallel()
 	fixture, source, p := nativeLandOwnerProtocol(t)
 	reviewed := p.target
@@ -270,11 +273,8 @@ func TestE2ELandPostWaitReviewRefusalUsesRestoredNativeForeignHistory(t *testing
 	options.ApprovedBy = review
 	p.files = []byte(`[{"filename":"first.txt","status":"modified","patch":"@@ -1 +1 @@\n-old\n+first\n"}]`)
 	result, err := landPullRequest(nativeLandOwnerContext(t, p), options)
-	if err != nil || result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewStale || !restored || p.merges != 0 || p.arms != 0 || result.AutoMergeArmed || result.HeadSHA != head || !strings.Contains(result.Evidence["review"], "review-unverified:") {
-		t.Fatalf("postwait native review refusal %+v err %v reads %v", result, err, p.calls)
-	}
-	if !strings.Contains(strings.Join(p.calls, "\n"), "repos/acme/app/commits/"+head) {
-		t.Fatalf("postwait never read real foreign DAG parents %v", p.calls)
+	if err != nil || result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewUnverified || restored || p.merges != 0 || p.arms != 0 || result.AutoMergeArmed || result.HeadSHA != head || !strings.Contains(result.Evidence["review"], "review-unverified:") {
+		t.Fatalf("unprovable native review refusal %+v err %v reads %v", result, err, p.calls)
 	}
 	if current := strings.TrimSpace(runEngineGit(t, source.WorktreeDir, "rev-parse", "HEAD")); current != head {
 		t.Fatalf("proof refused but source moved %s", current)

@@ -872,13 +872,12 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			pendingIdentity = &identity
 			pendingComment = comment
 		case approvalKindFile, approvalKindURL:
-			// #586 (founder-decided 2026-09-18: warn, still land): a file or
-			// comment review binds to whatever commit its own
+			// #586: a file or comment review binds to whatever commit its own
 			// "Reviewed-Head: <sha>" line names — read now, from the review
 			// artifact itself, so a foreign push that happened between when
 			// the review was written and this invocation is still caught.
-			// A review that names no head is never refused for it; it lands,
-			// with the gap surfaced as the "review-unbound" finding. A
+			// A review that names no head is refused with review-unbound
+			// (#1105, founder-decided 2026-12-16): it covers no head. A
 			// malformed line, or (URL kind) a comment naming a different
 			// repository or pull request, IS refused (round 3, minors 1/2):
 			// those are cases where the review artifact plainly asserts
@@ -906,8 +905,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 				result.ReviewedHeadSHA = named
 				result.ReviewBound = boolPtr(true)
 			} else {
-				result.ReviewBound = boolPtr(false)
-				result.Evidence["review"] = "review-unbound: the review does not name the commit it reviewed; add \"Reviewed-Head: <sha>\""
+				return mergeRefusal(result, landRefusal{
+					code: LandRefusalReviewUnbound,
+					reason: "the review named by --approved-by " + result.ApprovedBy +
+						" does not name the commit it reviewed, so it covers no head; wb pr land merges only a head a review names",
+					command: "add a \"Reviewed-Head: <the full SHA you reviewed>\" line to the review, then: wb pr land " +
+						options.Repository + "#" + number + " --approved-by " + result.ApprovedBy,
+				}), nil
 			}
 		}
 	}
