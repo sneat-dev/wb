@@ -106,29 +106,26 @@ one aggregated commit that records the reason. Each kept commit must build on
 its own; one that does not is refused, naming a smaller set, because a commit
 that does not build is not a place anyone can bisect to.
 
-AUTO-MERGE IS ARMED BEFORE WAITING. Once the candidate is up to date with its
-target and its review still names the head GitHub would merge, and before
-waiting on any check, wb arms GitHub auto-merge with the chosen merge method and
-WB's own commit message, pinned to that head, so the pull request lands even if
-this process, its session or its host dies while the checks run — provided the
-target does not move again first: GitHub does not bring a behind branch up to
-date by itself, so a pull request left behind waits for the next 'wb pr land'.
-A review not proven to cover that head is never armed; wb merges, or refuses,
-itself. Auto-merge outlives only a wait that ends with checks still pending, and
-that refusal names the command to turn it off. Any other
-refusal or error (a conflicting update, a failed check, a stale review, a
-GitHub error) turns off the auto-merge this landing armed and says so, because
-the next push is a head nobody reviewed; if turning it off fails, the refusal
-says so loudly with the command to run. An auto-merge someone else enabled
-before wb ran is left as it is. --no-auto-merge opts out.
+WAIT, THEN MERGE. wb never arms GitHub auto-merge. It waits for the required
+checks itself and then merges with the head SHA as a lease, so the merge
+happens only if the head is still the one the review covers (the Reviewed-Head,
+or WB's own proven update-branch merge of it). A push during the wait, a red
+check, a conflicting update, or a head the review no longer covers refuses and
+merges nothing. The wait blocks until the checks settle or --timeout (default
+45m) runs out; run it in the background when CI takes longer than the
+harness's foreground limit. When the budget runs out nothing is armed and
+nothing merges: run the printed resume command. An auto-merge an earlier wb
+pr land armed (enabled by the account wb acts as) is turned off; anyone else's
+is reported and left as it is. --no-auto-merge is deprecated and has no
+effect.
 
 BEHIND IS NOT A REFUSAL. On a target that requires branches to be up to date, a
 candidate behind the target is brought up to date through GitHub's
 update-branch (with the observed head as a compare-and-swap), and the checks are
 waited on again, inside one --timeout budget. A target that moves again while
-the checks run is caught up again. Auto-merge is not armed where it would skip
-one of this verb's guards: with --keep-commits, or on a target without a strict
-up-to-date policy unless --allow-unfenced is explicit. A conflicting update refuses with
+the checks run is caught up again. An update changes the head, so the review
+must cover the new one: WB accepts its own proven update-branch merge of the
+reviewed head and nothing else. A conflicting update refuses with
 update-branch-conflict. --no-update-branch refuses a behind candidate instead.
 
 MERGE QUEUE TARGETS ARE ENQUEUED, NEVER MERGED. When the target's active rules
@@ -175,7 +172,7 @@ ancestor (within 20 commits) that failed the same way; pass it as
 --waive-baseline <sha>. --waive-aggregate <name> waives an aggregator job whose
 needs: are all green or waived. A required check is never waived. A target with
 no server-enforced required checks accepts waivers only with --allow-unfenced,
-and WB then merges itself after the verdict instead of arming auto-merge.
+and WB merges after the verdict.
 
 PROMOTION PULL REQUESTS. A pull request opened by wb integration promote (its
 body carries the promotion marker) lands only with --approved-by naming a
@@ -317,7 +314,8 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&reason, "reason", "", "why the kept commits stand alone; required with --keep-commits")
 	command.Flags().StringVar(&mergeMethod, "merge-method", "merge", "merge (default), squash, or rebase")
 	command.Flags().BoolVar(&noUpdateBranch, "no-update-branch", false, "refuse a candidate that is behind the target instead of bringing it up to date")
-	command.Flags().BoolVar(&noAutoMerge, "no-auto-merge", false, "do not arm GitHub auto-merge; a wait that runs out of budget leaves the pull request for someone to land later")
+	command.Flags().BoolVar(&noAutoMerge, "no-auto-merge", false, "deprecated, no effect: wb pr land never arms GitHub auto-merge")
+	_ = command.Flags().MarkDeprecated("no-auto-merge", "wb pr land never arms GitHub auto-merge; the flag has no effect")
 	command.Flags().BoolVar(&requeue, "requeue", false, "on a merge-queue target, enqueue again a head the queue already removed")
 	command.Flags().BoolVar(&allowUnfenced, "allow-unfenced", false, "land on observed checks where the target has no server-enforced strict up-to-date policy")
 	command.Flags().StringSliceVar(&waiveChecks, "waive-check", nil, "GitHub check name whose failure to waive when it is not required by target policy and fails on target tip with the same conclusion (repeatable)")
@@ -325,7 +323,7 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&waiveBaseline, "waive-baseline", "", "first-parent ancestor of the target tip (within 20 commits) to judge waived checks against when the tip has no concluded run of them")
 	command.Flags().StringSliceVar(&waiveAggregates, "waive-aggregate", nil, "aggregator check to waive when every input in its workflow job's needs: passed or is waived (repeatable)")
 	command.Flags().DurationVar(&pollInterval, "poll-interval", githubchecks.DefaultCheckPollInterval, "interval between check observations")
-	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultCIWaitSlice, "total foreground wait budget; WB uses bounded resumable CI observation slices internally")
+	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultPRLandTimeout, "total wait budget for the checks; nothing merges after it runs out (WB uses bounded resumable CI observation slices internally)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&nonInteractive, "non-interactive", false, "never use a terminal UI, and suppress the savings footer")
 	command.Flags().BoolVar(&takeOverLane, "take-over-lane", false, "override a refused landing lane held by a different WB session; requires --lane-reason <text>, which is recorded on the lane and the receipt")

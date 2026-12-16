@@ -108,7 +108,7 @@ func TestCreateAndLandDefaultsAndPerInstanceIsolation(t *testing.T) {
 			t.Fatal(code, errOut.String())
 		}
 		deps.Land = func(_ context.Context, o orchestrate.PullRequestLandOptions) (orchestrate.PullRequestLandResult, error) {
-			if o.ProjectsRoot != root || o.Repository != "acme/app" || o.PullRequest != "2" || o.MergeMethod != "merge" || o.MergeMethodExplicit || o.Keep || o.NoAutoMerge || o.NoUpdateBranch || o.AllowUnfenced || o.Slice != shared.DefaultCIWaitSlice || o.CheckPollInterval != githubchecks.DefaultCheckPollInterval || len(o.KeepCommits) != 0 {
+			if o.ProjectsRoot != root || o.Repository != "acme/app" || o.PullRequest != "2" || o.MergeMethod != "merge" || o.MergeMethodExplicit || o.Keep || o.NoAutoMerge || o.NoUpdateBranch || o.AllowUnfenced || o.Slice != shared.DefaultPRLandTimeout || o.CheckPollInterval != githubchecks.DefaultCheckPollInterval || len(o.KeepCommits) != 0 {
 				t.Fatalf("defaults %+v", o)
 			}
 			return orchestrate.PullRequestLandResult{Outcome: orchestrate.LandSuccess}, nil

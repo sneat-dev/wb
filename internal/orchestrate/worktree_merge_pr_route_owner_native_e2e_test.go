@@ -576,9 +576,7 @@ func TestE2EPRRouteSharedEnginePreservesFailureAndServerResultContracts(t *testi
 				}
 			}
 			if mode == "update proof transient" {
-				// The update-branch step runs before auto-merge is armed, so a
-				// proof read that fails there leaves nothing armed.
-				if !githubobserver.IsTransientReadFailure(e) || !strings.Contains(e.Error(), "read commit parents") || got.AutoMergeArmed || got.Candidate.SHA != r.Candidate.SHA || len(got.TargetRefreshes) != len(r.TargetRefreshes) {
+				if !githubobserver.IsTransientReadFailure(e) || !strings.Contains(e.Error(), "read commit parents") || !got.AutoMergeArmed || got.Candidate.SHA != r.Candidate.SHA || len(got.TargetRefreshes) != len(r.TargetRefreshes) {
 					t.Fatalf("retryable proof checkpoint=%+v error=%v", got, e)
 				}
 				if _, err := os.Stat(filepath.Join(gh.state, "transient-parents-consumed")); err != nil {

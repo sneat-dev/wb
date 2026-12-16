@@ -128,8 +128,10 @@ func TestWorkerExecutesOnlyFixedDispositionForApprovedSnapshot(t *testing.T) {
 					t.Fatalf("unguarded action %s %v", name, argv)
 				}
 			}
-			if action == "pr.land" && (!slices.Contains(argv, "--no-auto-merge") || !slices.Contains(argv, "--no-update-branch")) {
-				t.Fatalf("landing can outlive or replace the approved head: %v", argv)
+			// wb pr land never arms auto-merge, so it cannot outlive the
+			// approved head; --no-update-branch keeps it from replacing it.
+			if action == "pr.land" && (slices.Contains(argv, "--no-auto-merge") || !slices.Contains(argv, "--no-update-branch")) {
+				t.Fatalf("landing can replace the approved head, or passes a deprecated flag: %v", argv)
 			}
 			if action == "pr.comment" && argv[len(argv)-1] != "body="+p.Comment {
 				t.Fatal("comment altered")

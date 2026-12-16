@@ -69,10 +69,10 @@ rejected: a draft pull request cannot be merged.
 
 --land goes further and lands the pull request in-process through the same
 'wb pr land', in one command: commit, push, open/adopt, wait for checks, and
-merge. It implies arming the way 'wb pr land' itself does, so --auto-merge
-alongside it is redundant rather than an error, and --approved-by/
---allow-unfenced are meaningful with --land exactly as they are with
---auto-merge. --commit-staged --land with unstaged or untracked changes that
+merge. Like 'wb pr land' it never arms GitHub auto-merge: it waits for the
+checks and merges the reviewed head itself, so --auto-merge alongside it is
+ignored rather than an error, and --approved-by/--allow-unfenced mean what
+they mean for 'wb pr land'. --commit-staged --land with unstaged or untracked changes that
 would remain, or --add --land with any change outside --add's own paths, is
 refused before anything is committed, because landing retires the worktree
 and a leftover dirty checkout cannot be cleaned up afterward; --commit-all,
@@ -269,7 +269,7 @@ wb pr create --format json`,
 	command.Flags().BoolVar(&autoMerge, "auto-merge", false, "arm GitHub auto-merge immediately after the pull request is created or adopted")
 	command.Flags().BoolVar(&land, "land", false, "land the pull request in-process through wb pr land once it is created or adopted")
 	command.Flags().BoolVar(&keep, "keep", false, "with --land: retain the task's worktree and claim instead of retiring them")
-	command.Flags().DurationVar(&timeout, "timeout", shared.DefaultCIWaitSlice, "with --land: total foreground wait budget")
+	command.Flags().DurationVar(&timeout, "timeout", shared.DefaultPRLandTimeout, "with --land: total wait budget for the checks; nothing merges after it runs out")
 	command.Flags().StringVar(&approvedBy, "approved-by", "", "the recorded review that authorizes --auto-merge/--land on a non-mechanical change: a review file, a comment URL, or (with --land) a reviewer identity {model}[@{harness}[@{session}]] plus --review-comment/--review-comment-file")
 	command.Flags().StringVar(&reviewComment, "review-comment", "", "with --land: the review text for a reviewer-identity --approved-by; mutually exclusive with --review-comment-file")
 	command.Flags().StringVar(&reviewCommentFile, "review-comment-file", "", "with --land: path to the review text for a reviewer-identity --approved-by; mutually exclusive with --review-comment")

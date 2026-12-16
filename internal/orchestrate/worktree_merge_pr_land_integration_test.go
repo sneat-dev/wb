@@ -275,9 +275,6 @@ case "$*" in
           printf 'github-actions' >"$S/merged-by"
         fi
         printf '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-09-18T00:00:00Z"}}}}}\n' ;;
-      *disablePullRequestAutoMerge*)
-        printf 'disabled' >"$S/auto-merge"
-        printf '{"data":{"disablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":null}}}}\n' ;;
       *enqueuePullRequest*)
         printf '%s' "$*" >"$S/enqueue-args"
         printf '1' >"$S/queued"
@@ -681,14 +678,6 @@ func TestLandWorktreeMergePullRequestUpdateConflictGivesConflictWithResumeGuidan
 	}
 	if !strings.Contains(conflicted.Failure, "wb worktree merge resume") {
 		t.Fatalf("conflict failure did not carry resume guidance: %q", conflicted.Failure)
-	}
-	// Auto-merge was armed before the wait; the resolution of the conflict
-	// is a head this receipt does not pin, so it must not stay armed.
-	if state := gh.readState(t, "auto-merge"); state != "disabled" || conflicted.AutoMergeArmed {
-		t.Fatalf("auto-merge state = %q armed = %v after a conflict, want disabled", state, conflicted.AutoMergeArmed)
-	}
-	if !strings.Contains(conflicted.Failure, "has been turned off") {
-		t.Fatalf("conflict failure did not say auto-merge was turned off: %q", conflicted.Failure)
 	}
 }
 

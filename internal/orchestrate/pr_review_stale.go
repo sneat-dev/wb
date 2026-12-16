@@ -293,9 +293,8 @@ func recordMergedByGitHubReviewBinding(ctx context.Context, options PullRequestL
 }
 
 // reviewStaleRefusal is the landRefusal `landPullRequest` returns when the
-// reviewed head is provably no longer current. It never touches auto-merge:
-// a refusal before arming leaves nothing armed, and after arming
-// LandPullRequest withdraws an arming this landing owns and says so.
+// reviewed head is provably no longer current. It says nothing about
+// auto-merge: wb pr land never arms it, so a refusal leaves nothing armed.
 //
 // The second return is a non-empty note, never a refusal, when the binding
 // could not be verified at all — no local checkout anywhere, or a transient

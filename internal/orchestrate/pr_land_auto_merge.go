@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/githubobserver"
 )
+
+// LandRefusalAutoMergeStillOn is an auto-merge an earlier wb pr land armed
+// that WB could not turn off: it would merge the next green head, reviewed or
+// not, so the landing refuses until it is off.
+const LandRefusalAutoMergeStillOn = "auto-merge-still-on"
 
 // enablePullRequestAutoMerge asks GitHub to merge this pull request once its
 // required checks pass, without WB present.
@@ -74,13 +78,11 @@ func disablePullRequestAutoMerge(ctx context.Context, repository, number string)
 }
 
 // autoMergeArmedByWB reports whether an auto-merge request carries the
-// commit message a WB landing of this exact pull request arms with: its
-// "Pull request: <repository>#<n>" and "Review: " lines (see
-// aggregatedCommitMessage). A request that was already on counts as this
-// landing's own only when it also was enabled by the account WB acts as
-// (autoMergeEnabledByViewer): an earlier invocation that ended with checks
-// still pending. Any other request was enabled by someone else and is never
-// touched.
+// commit message an earlier WB landing of this exact pull request armed it
+// with: its "Pull request: <repository>#<n>" and "Review: " lines (see
+// aggregatedCommitMessage). wb pr land no longer arms auto-merge; such a
+// request was left by an older wb, and together with
+// autoMergeEnabledByViewer it is the only kind wb turns off.
 func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository string, number int) bool {
 	if request == nil {
 		return false
@@ -94,42 +96,6 @@ func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository s
 // turn auto-merge off itself.
 func disableAutoMergeCommand(repository, number string) string {
 	return "gh pr merge " + number + " --repo " + repository + " --disable-auto"
-}
-
-// withdrawAutoMergeTimeout bounds a withdrawal that runs after the landing's
-// own context was cancelled.
-const withdrawAutoMergeTimeout = 2 * time.Minute
-
-// withdrawAutoMerge turns off an auto-merge this landing owns because the
-// landing ended without merging, and returns the sentence that says what
-// happened. A pull request that is already merged has nothing to withdraw.
-// When the disable call fails and a fresh read still shows auto-merge on (or
-// cannot tell), the returned sentence is an alarm naming the pull request
-// and the command that turns it off: GitHub would otherwise merge the next
-// head that passes the required checks, reviewed or not.
-func withdrawAutoMerge(ctx context.Context, repository, number string, owns func(*githubchecks.PullRequestAutoMerge) bool) (note string, withdrawn bool) {
-	// The landing may be ending because its context was cancelled or ran out
-	// of time; the withdrawal must still reach GitHub.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), withdrawAutoMergeTimeout)
-	defer cancel()
-	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
-		return "", false
-	} else if err == nil && view.AutoMerge != nil && owns != nil && autoMergeReplacedByAnother(ctx, view.AutoMerge, owns) {
-		// Someone replaced this landing's request since it was armed: theirs
-		// is not this landing's to turn off.
-		return "auto-merge was re-enabled by " + autoMergeEnabler(view.AutoMerge) + " after this landing armed it, and is left as it is", false
-	}
-	reason := disablePullRequestAutoMerge(ctx, repository, number)
-	if reason == "" {
-		return "auto-merge, which this landing armed, has been turned off, so nothing merges until the landing is run again", true
-	}
-	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
-		return "", false
-	} else if err == nil && view.AutoMerge == nil {
-		return "auto-merge is off", true
-	}
-	return fmt.Sprintf("WARNING: AUTO-MERGE IS STILL ON for %s#%s and WB could not turn it off (%s); GitHub will merge the next head that passes the required checks, reviewed or not. Turn it off now: %s",
-		repository, number, reason, disableAutoMergeCommand(repository, number)), false
 }
 
 // pullRequestNodeID reads the GraphQL node id for one pull request.
@@ -184,33 +150,6 @@ func autoMergeBypassesAGuard(ctx context.Context, options PullRequestLandOptions
 	return ""
 }
 
-// autoMergeReplacedByAnother reports whether there is positive evidence that
-// the auto-merge request now on is not the one this landing armed: a commit
-// title or message that is not this landing's own (ours), or an enabling
-// account that is not the one WB acts as. Without such evidence (GitHub
-// returns no message for a rebase, or the account cannot be read) the
-// request is treated as this landing's, because the failure to fear is
-// leaving an auto-merge on, not turning one off that was just re-enabled.
-func autoMergeReplacedByAnother(ctx context.Context, request *githubchecks.PullRequestAutoMerge, ours func(*githubchecks.PullRequestAutoMerge) bool) bool {
-	if strings.TrimSpace(request.CommitTitle+request.CommitMessage) != "" && !ours(request) {
-		return true
-	}
-	enabler := strings.TrimSpace(request.EnabledBy.Login)
-	if enabler == "" {
-		return false
-	}
-	viewer, known := viewerLogin(ctx)
-	return known && !strings.EqualFold(viewer, enabler)
-}
-
-// autoMergeTitled recognises an auto-merge request armed with commit title
-// subject: the request this landing itself sent.
-func autoMergeTitled(subject string) func(*githubchecks.PullRequestAutoMerge) bool {
-	return func(request *githubchecks.PullRequestAutoMerge) bool {
-		return request.CommitTitle == subject
-	}
-}
-
 // viewerLogin reads the account WB acts as.
 func viewerLogin(ctx context.Context) (string, bool) {
 	response := githubExecute(ctx, "", "api", "user")
@@ -241,4 +180,29 @@ func autoMergeEnabler(request *githubchecks.PullRequestAutoMerge) string {
 		return login
 	}
 	return "an unknown account"
+}
+
+// retireEarlierAutoMerge deals with an auto-merge that is already on when
+// wb pr land starts. wb pr land never relies on GitHub auto-merge: it waits
+// for the checks and merges the reviewed head itself. A request an earlier wb
+// armed, enabled by the account wb acts as, is turned off, because it would
+// merge the next green head whether or not anyone reviewed it; if turning it
+// off fails, the landing refuses, naming the command to run. Anyone else's
+// request is reported and left as it is.
+func retireEarlierAutoMerge(ctx context.Context, repository, number string, view githubchecks.PullRequestView) (evidence string, stillOn bool, refusal *landRefusal) {
+	if view.AutoMerge == nil {
+		return "", false, nil
+	}
+	if !autoMergeArmedByWB(view.AutoMerge, repository, view.Number) || !autoMergeEnabledByViewer(ctx, view.AutoMerge) {
+		return "on, enabled by " + autoMergeEnabler(view.AutoMerge) + "; wb pr land does not rely on it and leaves it as it is", true, nil
+	}
+	if reason := disablePullRequestAutoMerge(ctx, repository, number); reason != "" {
+		return "an earlier wb pr land armed it and it could not be turned off: " + reason, true, &landRefusal{
+			code: LandRefusalAutoMergeStillOn,
+			reason: "auto-merge an earlier wb pr land armed is still on for " + repository + "#" + number +
+				" and WB could not turn it off (" + reason + "); GitHub would merge the next head that passes the required checks, reviewed or not",
+			command: disableAutoMergeCommand(repository, number) + ", then: wb pr land " + repository + "#" + number,
+		}
+	}
+	return "turned off: an earlier wb pr land armed it, and wb pr land now waits and merges the reviewed head itself", false, nil
 }

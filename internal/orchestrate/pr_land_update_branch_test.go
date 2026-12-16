@@ -23,55 +23,28 @@ func fixtureHasMarker(fixture *landFixture, name string) bool {
 	return err == nil
 }
 
-// TestLandArmsAutoMergeBeforeWaiting pins the ordering that makes every later
-// failure survivable. Arming after the wait would protect only the ending that
-// already reported itself; arming first means a killed host, an elapsed budget
-// or a dead session all still land the change.
-func TestLandArmsAutoMergeBeforeWaiting(t *testing.T) {
+// TestLandRefusesABehindCandidateWhoseUpdateConflicts: a conflict is the
+// author's to resolve, and their resolution is a head nobody has reviewed, so
+// the landing refuses with nothing armed and nothing merged.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesABehindCandidateWhoseUpdateConflicts(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
+	fixtureMarker(t, fixture, "update-conflict")
+	advanceLandTarget(t, fixture)
+
 	result, err := LandPullRequest(context.Background(), landOptions(fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fixtureHasMarker(fixture, "auto-merge") {
-		t.Fatalf("auto-merge was never armed; outcome = %s reason = %s", result.Outcome, result.Reason)
+	if result.RefusalCode != LandRefusalUpdateConflict {
+		t.Fatalf("refusal = %q, want %q; reason = %s", result.RefusalCode, LandRefusalUpdateConflict, result.Reason)
 	}
-	if !result.AutoMergeArmed {
-		t.Errorf("AutoMergeArmed = false, want true so the receipt records who authorized the unattended merge")
+	if fixtureHasMarker(fixture, "auto-merge") || result.AutoMergeArmed || fixture.readState(t, "merged") != "false" {
+		t.Fatal("a conflicting update armed auto-merge or merged")
 	}
-}
-
-// TestLandSurvivesAnUnarmableAutoMerge proves arming is best effort. A
-// repository with auto-merge disabled must still land normally: failing to set
-// up the safety net is not a reason to refuse the work.
-func TestLandSurvivesAnUnarmableAutoMerge(t *testing.T) {
-	fixture := newLandFixture(t, "feature")
-	fixtureMarker(t, fixture, "auto-merge-unavailable")
-	result, err := LandPullRequest(context.Background(), landOptions(fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Outcome != LandSuccess {
-		t.Fatalf("outcome = %s, want success; reason = %s", result.Outcome, result.Reason)
-	}
-	if result.AutoMergeArmed {
-		t.Error("AutoMergeArmed = true although the mutation failed")
-	}
-	if !strings.Contains(result.Evidence["auto_merge"], "not armed") {
-		t.Errorf("evidence did not record the failure: %q", result.Evidence["auto_merge"])
-	}
-}
-
-// TestLandDoesNotArmAutoMergeWhenRefused honours the opt-out.
-func TestLandDoesNotArmAutoMergeWhenRefused(t *testing.T) {
-	fixture := newLandFixture(t, "feature")
-	options := landOptions(fixture)
-	options.NoAutoMerge = true
-	if _, err := LandPullRequest(context.Background(), options); err != nil {
-		t.Fatal(err)
-	}
-	if fixtureHasMarker(fixture, "auto-merge") {
-		t.Error("auto-merge was armed despite --no-auto-merge")
+	if !strings.Contains(result.SanctionedCommand, "resolve the conflict") {
+		t.Errorf("refusal did not name what the author must do: %q", result.SanctionedCommand)
 	}
 }
 
@@ -170,37 +143,21 @@ func TestLandHonoursNoUpdateBranch(t *testing.T) {
 	}
 }
 
-// TestLandDoesNotArmAutoMergeOnAnUnfencedTarget proves arming never skips the
-// --allow-unfenced guard. GitHub's auto-merge enforces branch protection only;
-// on a target without a strict up-to-date policy it would merge a head that was
-// green once, which is the merge this verb refuses unless told otherwise.
-func TestLandDoesNotArmAutoMergeOnAnUnfencedTarget(t *testing.T) {
-	fixture := newLandFixture(t, "feature")
-	fixtureMarker(t, fixture, "unfenced")
-	result, err := LandPullRequest(context.Background(), landOptions(fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fixtureHasMarker(fixture, "auto-merge") || result.AutoMergeArmed {
-		t.Fatal("auto-merge was armed on an unfenced target without --allow-unfenced")
-	}
-	if !strings.Contains(result.Evidence["auto_merge"], "no strict up-to-date policy") {
-		t.Errorf("evidence did not name the skipped guard: %q", result.Evidence["auto_merge"])
-	}
-}
-
-// TestLandArmsAutoMergeOnAnUnfencedTargetWhenAllowed proves --allow-unfenced
-// is the one explicit choice that covers both the landing and the arming.
-func TestLandArmsAutoMergeOnAnUnfencedTargetWhenAllowed(t *testing.T) {
+// TestLandNeverArmsAutoMergeOnAnUnfencedTarget: wb pr land never arms
+// auto-merge, with or without --allow-unfenced.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandNeverArmsAutoMergeOnAnUnfencedTarget(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixtureMarker(t, fixture, "unfenced")
 	options := landOptions(fixture)
 	options.AllowUnfenced = true
-	if _, err := LandPullRequest(context.Background(), options); err != nil {
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !fixtureHasMarker(fixture, "auto-merge") {
-		t.Fatal("auto-merge was not armed although --allow-unfenced was explicit")
+	if fixtureHasMarker(fixture, "auto-merge") || result.AutoMergeArmed {
+		t.Fatal("auto-merge was armed on an unfenced target")
 	}
 }
 
@@ -214,14 +171,16 @@ func TestAutoMergeNeverArmsForKeptCommits(t *testing.T) {
 	}
 }
 
-// TestLandTreatsAGitHubMergeDuringTheWaitAsALanding is the normal success path
-// once auto-merge is armed: GitHub merges within seconds of green, usually
-// before WB's confirming observation, and the wait then sees the target move
-// past the head. Reporting that as checks-failed would call a landing a
-// failure and skip the sync, branch deletion and cleanup.
+// TestLandTreatsAGitHubMergeDuringTheWaitAsALanding: wb pr land does not
+// arm auto-merge, but one someone else enabled can merge the green head
+// during the wait, usually before WB's confirming observation, and the wait
+// then sees the target move past the head. Reporting that as checks-failed
+// would call a landing a failure and skip the sync, branch deletion and
+// cleanup.
 func TestLandTreatsAGitHubMergeDuringTheWaitAsALanding(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
-	fixtureMarker(t, fixture, "github-merges-on-arm")
+	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"merge","commit_title":"feat","commit_message":"theirs"}`)
+	fixtureMarker(t, fixture, "auto-merge-lands-on-checks")
 	result, err := LandPullRequest(context.Background(), landOptions(fixture))
 	if err != nil {
 		t.Fatal(err)
@@ -234,23 +193,6 @@ func TestLandTreatsAGitHubMergeDuringTheWaitAsALanding(t *testing.T) {
 	}
 	if !result.LandingOnBase {
 		t.Error("the GitHub merge was not verified on the base")
-	}
-}
-
-// TestLandArmsWithTheObservedHeadAndWBsMessage: GitHub merges with what it
-// was armed with, so the arming must carry WB's subject and be pinned to the
-// head WB observed.
-func TestLandArmsWithTheObservedHeadAndWBsMessage(t *testing.T) {
-	fixture := newLandFixture(t, "feature")
-	head := fixture.readState(t, "head")
-	if _, err := LandPullRequest(context.Background(), landOptions(fixture)); err != nil {
-		t.Fatal(err)
-	}
-	args := fixture.readState(t, "auto-merge-args")
-	for _, want := range []string{"expectedHeadOid", "head=" + head, "subject=feat: the change (#7)"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("arming arguments lack %q: %s", want, args)
-		}
 	}
 }
 
@@ -291,17 +233,14 @@ func TestLandTreatsABudgetShorterThanOnePollAsSpent(t *testing.T) {
 
 // TestLandChecksPendingResumeCarriesATimeoutFloor pins #584: re-running the
 // printed resume command with no --timeout at all gets another bite of the
-// same short-lived default and cannot converge. With auto-merge disabled
-// (so the plain resume command is printed, rather than the auto-merge-armed
-// "GitHub lands it" alternative) a budget below the recommended floor must
-// have the resume command carry that floor instead of the budget that just
-// ran out.
+// same short-lived default and cannot converge. A budget below the
+// recommended floor must have the resume command carry that floor instead of
+// the budget that just ran out.
 func TestLandChecksPendingResumeCarriesATimeoutFloor(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	options := landOptions(fixture)
 	options.CheckPollInterval = time.Minute
 	options.Slice = 30 * time.Second
-	options.NoAutoMerge = true
 	result, err := LandPullRequest(context.Background(), options)
 	if err != nil {
 		t.Fatalf("a short budget must end pending, not in an error: %v", err)
@@ -309,10 +248,9 @@ func TestLandChecksPendingResumeCarriesATimeoutFloor(t *testing.T) {
 	if result.RefusalCode != LandRefusalChecksPending {
 		t.Fatalf("refusal = %s, want %s: %s", result.RefusalCode, LandRefusalChecksPending, result.Reason)
 	}
-	// --keep (this fixture's default) and --no-auto-merge (set by this test)
-	// are both carried through: resuming without them would silently revert
-	// behavior the original invocation explicitly chose.
-	want := "wb pr land " + options.Repository + "#" + "7" + " --timeout 45m --keep --no-auto-merge"
+	// --keep (this fixture's default) is carried through: resuming without it
+	// would silently revert behavior the original invocation explicitly chose.
+	want := "wb pr land " + options.Repository + "#" + "7" + " --timeout 45m --keep"
 	if result.SanctionedCommand != want {
 		t.Fatalf("checks-pending resume command = %q, want %q", result.SanctionedCommand, want)
 	}
@@ -323,7 +261,7 @@ func TestLandChecksPendingResumeCarriesATimeoutFloor(t *testing.T) {
 
 // TestPullRequestLandResumeCommandCarriesOriginalFlagsQuoted pins #584: the
 // resume command must reproduce every flag that changed this invocation's
-// behavior - --timeout, --no-auto-merge, --allow-unfenced, --approved-by,
+// behavior - --timeout, --allow-unfenced, --approved-by,
 // --keep-commits/--reason - with free-text values POSIX single-quoted
 // (round 4: shellSingleQuote, not strconv.Quote, is this function's
 // convention for --reason/--subject/--approved-by) so a review string
@@ -334,13 +272,12 @@ func TestPullRequestLandResumeCommandCarriesOriginalFlagsQuoted(t *testing.T) {
 	t.Parallel()
 	got := pullRequestLandResumeCommand(PullRequestLandOptions{
 		Repository:    "acme/app",
-		NoAutoMerge:   true,
 		AllowUnfenced: true,
 		ApprovedBy:    `review with a space and a ' quote`,
 		KeepCommits:   []string{"abc123", "def456"},
 		Reason:        "kept for audit",
 	}, "9", "45m")
-	want := `wb pr land acme/app#9 --timeout 45m --no-auto-merge --allow-unfenced --keep-commits abc123,def456 --reason 'kept for audit' --approved-by 'review with a space and a '\'' quote'`
+	want := `wb pr land acme/app#9 --timeout 45m --allow-unfenced --keep-commits abc123,def456 --reason 'kept for audit' --approved-by 'review with a space and a '\'' quote'`
 	if got != want {
 		t.Fatalf("pullRequestLandResumeCommand = %q, want %q", got, want)
 	}

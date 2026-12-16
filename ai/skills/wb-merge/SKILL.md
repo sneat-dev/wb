@@ -76,13 +76,14 @@ nothing to remember:
 | A durable daemon operation finishing | `wb wait operation <id>` | `wb daemon operation wait` |
 | What am I waiting for right now? | `wb wait list` | — |
 
-Since `wb pr land` (#598, v0.143.0), it arms GitHub auto-merge before waiting,
-after the update-branch step and the Reviewed-Head check; it leaves it armed
-only when the wait ends with checks pending, and turns it off on any other
-refusal or error, since the next push would be an unreviewed head. A
+`wb pr land` never arms GitHub auto-merge: it waits for the required checks
+itself and merges the reviewed head with the head SHA as a lease, so nothing
+merges unless a `wb pr land` run is alive when the checks go green. It blocks
+until the checks settle or `--timeout` (default 45m) runs out, so run it in the
+background when CI may outlast the harness's ~10-minute foreground ceiling. A
 PR that is behind its target is brought up to date through update-branch
 rather than refused. After another PR lands ahead of yours, rerun `wb pr
-land` — it re-arms and waits again; never merge `main` by hand to catch up.
+land`; never merge `main` by hand to catch up.
 
 ```sh
 wb wait checks --repo acme/app --target main --head 0123456789012345678901234567890123456789 --json

@@ -167,22 +167,8 @@ func landWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMergeRece
 		return failWorktreeMergePRLandRead(receipt, err)
 	}
 	if updateRefusal != nil {
-		// A conflicting or untraced update leaves the next head to whoever
-		// resolves it, and that head is not the candidate this receipt
-		// pins: withdraw an auto-merge this receipt armed, so GitHub does
-		// not merge it on green. A resume arms again on the head it adopts.
-		withdrawal := ""
-		if receipt.AutoMergeArmed {
-			note, withdrawn := withdrawAutoMerge(ctx, receipt.Repository, number, autoMergeTitled(title))
-			if withdrawn {
-				receipt.AutoMergeArmed = false
-			}
-			if note != "" {
-				withdrawal = "; " + note
-			}
-		}
 		return failWorktreeMergePRLand(receipt, WorktreeMergeConflict,
-			fmt.Errorf("%s%s; resume with wb worktree merge resume %s", updateRefusal.reason, withdrawal, receipt.ReceiptPath))
+			fmt.Errorf("%s; resume with wb worktree merge resume %s", updateRefusal.reason, receipt.ReceiptPath))
 	}
 	receipt.Checks = waited
 	// Round 3 (sneat-dev/wb#591 red-team follow-up): a deferred candidate's

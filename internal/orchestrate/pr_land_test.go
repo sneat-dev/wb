@@ -207,9 +207,7 @@ case "$*" in
     if [ -f "$S/auto-merge-request" ]; then
       auto_merge=$(cat "$S/auto-merge-request")
     elif [ "$(cat "$S/auto-merge" 2>/dev/null)" = armed ]; then
-      title="feat: the change (#7)"
-      if [ -f "$S/auto-merge-subject" ]; then title=$(cat "$S/auto-merge-subject"); fi
-      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"'"$title"'","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
+      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"feat: the change (#7)","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
     fi
     printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
       "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
@@ -307,7 +305,7 @@ case "$*" in
       git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
       printf '%s' "$next" >"$S/head"
       if [ -f "$S/github-merges-foreign-push" ]; then
-        # GitHub's armed auto-merge lands that push as soon as it is green.
+        # An auto-merge someone else enabled lands that push once green.
         git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
         printf 'true' >"$S/merged"
         printf 'closed' >"$S/pr-state"
@@ -423,15 +421,6 @@ case "$*" in
         fi
         printf 'armed' >"$S/auto-merge"
         printf '%s' "$*" >"$S/auto-merge-args"
-        # GitHub echoes the commit title it was armed with.
-        for arg in "$@"; do
-          case "$arg" in subject=*) printf '%s' "${arg#subject=}" | sed 's/["\\]/\\&/g' >"$S/auto-merge-subject" ;; esac
-        done
-        if [ -f "$S/auto-merge-response-lost" ]; then
-          # GitHub applied the request, but its response never arrived.
-          echo 'gh: Bad Gateway (HTTP 502)' >&2
-          exit 1
-        fi
         if [ -f "$S/github-merges-on-arm" ]; then
           # GitHub merging the moment it is armed on an already-green head:
           # the race a real auto-merge wins against WB's confirming poll.
@@ -731,11 +720,9 @@ func TestLandRefusesADraftAndAFailedCheck(t *testing.T) {
 	// #600: the finding must name the failing check. This fixture's mocked
 	// check-run carries no annotation and no Actions run/job link, so the
 	// finding falls back to the quoted check name alone ("CI") rather than
-	// fabricating a diagnosis line. The finding is followed only by the
-	// sentence saying the auto-merge this landing armed was turned off.
-	finding, _, _ := strings.Cut(result.Reason, "; auto-merge, which this landing armed, has been turned off")
-	if !strings.HasSuffix(finding, `; "check-run:CI"`) {
-		t.Fatalf("the finding must end with the quoted failing check name: %q", result.Reason)
+	// fabricating a diagnosis line.
+	if !strings.HasSuffix(result.Reason, `; "check-run:CI"`) {
+		t.Fatalf("reason must end with the quoted failing check name: %q", result.Reason)
 	}
 	if fixture.readState(t, "merged") != "false" {
 		t.Fatal("a red pull request must not merge")

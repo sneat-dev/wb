@@ -114,9 +114,9 @@ type PullRequestCreateOptions struct {
 
 	// Land lands the pull request in-process through the existing
 	// `LandPullRequest`, using LandOptions as a template: Repository and
-	// PullRequest are filled in here once both are known. `--land` implies
-	// arming, the way `wb pr land` itself does, so AutoMerge is not armed
-	// separately when Land is set.
+	// PullRequest are filled in here once both are known. Like `wb pr land`,
+	// `--land` never arms auto-merge: it waits and merges the reviewed head
+	// itself, so AutoMerge is ignored when Land is set.
 	Land        bool
 	LandOptions *PullRequestLandOptions
 
@@ -435,10 +435,10 @@ func createPullRequest(ctx context.Context, options PullRequestCreateOptions) (P
 }
 
 // createPullRequestLand lands the just-created or -adopted pull request
-// in-process, through the existing, unmodified `LandPullRequest`. `--land`
-// implies arming the way `wb pr land` itself does, so this never also runs
-// `createPullRequestAutoMerge`: arming twice would be redundant at best and a
-// race against itself at worst.
+// in-process, through the existing `LandPullRequest`, which waits and merges
+// the reviewed head itself. It never also runs `createPullRequestAutoMerge`:
+// an auto-merge armed here would merge whatever head next goes green, the
+// very thing `wb pr land` refuses to rely on.
 func createPullRequestLand(ctx context.Context, options PullRequestCreateOptions, result PullRequestCreateResult, repository, number string) (PullRequestCreateResult, error) {
 	if options.LinkPreflight != nil {
 		if err := options.LinkPreflight(repository); err != nil {

@@ -274,7 +274,7 @@ func Execute(ctx context.Context, p Payload, executable string, ports Ports, out
 	argv := []string{"--projects-root", p.Root, "--filter", fresh.Repository}
 	switch p.Action {
 	case "pr.land":
-		argv = append(argv, "pr", "land", fmt.Sprintf("%s#%d", fresh.Repository, fresh.Number), "--no-update-branch", "--no-auto-merge", "--format", "json")
+		argv = append(argv, "pr", "land", fmt.Sprintf("%s#%d", fresh.Repository, fresh.Number), "--no-update-branch", "--format", "json")
 	case "worktree.retire":
 		argv = append(argv, "worktree", "retire", fresh.Task, "--apply", "--remote", "--format", "json")
 	case "branch.delete":

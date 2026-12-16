@@ -20,14 +20,11 @@ const mergedByGitHubAutoMergeDetail = "merged by GitHub auto-merge"
 
 // awaitLandablePullRequest is the shared wait-and-arm engine both `wb pr
 // land` and the worktree-merge PR route drive to reach a green, mergeable
-// head. It loops bringing a candidate that is behind its target up to date
-// and waiting for its checks, and arms GitHub auto-merge once, just before
-// the first wait — after the update step, so a conflicting update refuses
-// with nothing armed, and only where arming would not bypass a guard the
-// caller enforces (see armAutoMergeBeforeWait). A GitHub merge that
-// completes mid-wait (because auto-merge is on) is the success it is rather
-// than a moved target. The engine never withdraws auto-merge: on a refusal
-// or error the caller does, for an arming it owns.
+// head. It arms GitHub auto-merge first — unless doing so would bypass a
+// guard the caller enforces (see autoMergeBypassesAGuard) — then loops
+// bringing a candidate that is behind its target up to date and waiting for
+// its checks, treating a GitHub merge that completes mid-wait (because
+// auto-merge is armed) as the success it is rather than a moved target.
 //
 // evidence is mutated in place with the same keys `wb pr land` has always
 // recorded ("auto_merge", "head", "updated_onto_target"); callers that do not
@@ -48,11 +45,29 @@ func awaitLandablePullRequest(
 		evidence = map[string]string{}
 	}
 	updatedView = view
+
+	// Arm auto-merge BEFORE waiting, not after — see the long comment on this
+	// in the original `wb pr land` call site (pr_land.go) for why: everything
+	// below can end without landing, and arming first means none of those
+	// endings strand a complete change.
 	if options.mergeQueue != nil {
 		// On a merge-queue target GitHub's auto-merge means "enqueue when
 		// ready", an authorization WB would hand over before the pull request's
 		// own checks were observed. WB enqueues itself once they pass.
 		evidence["auto_merge"] = "not armed: " + updatedView.Base.Ref + " merges through its merge queue, which WB enqueues once the pull request's own checks pass"
+	} else if !options.NoAutoMerge {
+		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Started, options.Repository+"#"+number, 0, 0)
+		if bypassed := autoMergeBypassesAGuard(ctx, options, updatedView.Base.Ref); bypassed != "" {
+			evidence["auto_merge"] = "not armed: " + bypassed
+			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "skipped: "+bypassed, 0, 0)
+		} else if armReason := enablePullRequestAutoMerge(ctx, options.Repository, number, options.MergeMethod, updatedView.Head.SHA, subject, body); armReason != "" {
+			evidence["auto_merge"] = "not armed: " + armReason
+			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Failed, armReason, 0, 0)
+		} else {
+			autoMergeArmed = true
+			evidence["auto_merge"] = "armed before waiting"
+			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "armed", 0, 0)
+		}
 	}
 
 	// The merge queue builds its merge group on the current target, so a
@@ -63,7 +78,6 @@ func awaitLandablePullRequest(
 		pollInterval = githubchecks.DefaultCheckPollInterval
 	}
 	deadline := waitDeadline(options)
-	armStepDone := false
 	for {
 		remaining := remainingWaitBudget(options, deadline)
 		// A budget no longer than one poll cannot observe anything; it is
@@ -77,12 +91,8 @@ func awaitLandablePullRequest(
 			return updatedView, waited, autoMergeArmed, false, nil, nil
 		}
 
-		freshnessUnknown := false
 		if updates {
 			behind, reason := candidateIsBehindTarget(ctx, options.Repository, updatedView.Base.Ref, updatedView.Head.SHA)
-			// A transient read failure is not a passed precondition: wait,
-			// but do not arm, until a later round proves the candidate fresh.
-			freshnessUnknown = reason != ""
 			if reason != "" && !githubobserver.IsTransientReadReason(reason) {
 				return updatedView, waited, autoMergeArmed, false, nil, fmt.Errorf("determine whether %s#%s is behind %s: %s", options.Repository, number, updatedView.Base.Ref, reason)
 			}
@@ -92,9 +102,9 @@ func awaitLandablePullRequest(
 				updatedHead, updateReason := updatePullRequestBranch(ctx, options.Repository, number, updatedView.Head.SHA, options.OperationProgress)
 				if updateReason != "" {
 					if updateBranchConflict(updateReason) {
-						// A conflict is the author's to resolve, and their
-						// resolution is a new head nobody has reviewed: the
-						// caller withdraws any auto-merge this landing armed.
+						// A conflict is the author's to resolve. Auto-merge
+						// stays armed: once they resolve and push, CI runs
+						// against the resolution and merges it if it passes.
 						return updatedView, waited, autoMergeArmed, false, &landRefusal{
 							code:    LandRefusalUpdateConflict,
 							reason:  "candidate is behind " + updatedView.Base.Ref + " and updating it conflicts; resolving that is a judgement WB does not make for you: " + updateReason,
@@ -156,26 +166,6 @@ func awaitLandablePullRequest(
 				reportPullRequestLandProgress(options.OperationProgress, "update_branch", progress.Completed, shortMergeRevision(updatedView.Head.SHA), 0, 0)
 				continue
 			}
-		} else if !armStepDone && options.mergeQueue == nil && !options.NoAutoMerge {
-			// --no-update-branch still never arms a candidate that is behind
-			// its target, or whose freshness cannot be read: GitHub would
-			// merge it unfenced on an --allow-unfenced target.
-			behind, reason := candidateIsBehindTarget(ctx, options.Repository, updatedView.Base.Ref, updatedView.Head.SHA)
-			freshnessUnknown = reason != "" || behind
-		}
-
-		// Arm auto-merge only now, once per call: after the candidate is up
-		// to date with its target (a conflicting update refuses above with
-		// nothing armed) and after the caller's beforeArm check of the exact
-		// head GitHub would merge. Armed this late it still outlives a wait
-		// that ends pending, which is what it is for.
-		if !armStepDone && !freshnessUnknown {
-			armStepDone = true
-			var armRefusal *landRefusal
-			autoMergeArmed, armRefusal = armAutoMergeBeforeWait(ctx, options, updatedView, number, subject, body, evidence)
-			if armRefusal != nil {
-				return updatedView, waited, false, false, armRefusal, nil
-			}
 		}
 
 		waitOptions := githubchecks.PullRequestWaitOptions{
@@ -218,12 +208,14 @@ func awaitLandablePullRequest(
 		// auto-merge afterwards is exactly what produced
 		// "candidate checks: 10/10: failed" on a pull request every one of
 		// whose checks was green and that GitHub had already merged.
+		// An auto-merge someone else enabled can merge too: wb pr land does
+		// not rely on it, but must not report its merge as a red check.
 		if autoMergeArmed || updatedView.AutoMerge != nil {
 			if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
 				reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, mergedByGitHubAutoMergeDetail, len(waited.Checks), len(waited.Checks))
 				// Report the head GitHub merged, which a push during the
-				// wait can have replaced: the receipt and the branch lease
-				// must name it, not the head this wait started from.
+				// wait can have replaced, so the receipt and the review
+				// binding judge what actually landed.
 				return merged, waited, autoMergeArmed, true, nil, nil
 			}
 		}
@@ -297,66 +289,4 @@ func mergeOrAdoptAutoMerge(
 	}
 	reportPullRequestLandProgress(options.OperationProgress, "merge_pull_request", progress.Completed, shortMergeRevision(merge), 0, 0)
 	return merge, nil, nil
-}
-
-// armAutoMergeBeforeWait arms GitHub auto-merge on view's exact head, unless
-// the target merges through a queue, --no-auto-merge is set, arming would skip
-// one of this verb's guards, or auto-merge is already on. armed reports only
-// an arming this call performed. A non-nil refusal comes from the caller's
-// beforeArm check and means nothing was armed.
-//
-// An auto-merge that is already on is left exactly as it is: re-arming it
-// would replace someone else's merge method and message, and the caller, not
-// this engine, decides whether it may withdraw it.
-func armAutoMergeBeforeWait(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, number, subject, body string, evidence map[string]string) (armed bool, refusal *landRefusal) {
-	if options.mergeQueue != nil || options.NoAutoMerge {
-		return false, nil
-	}
-	if options.beforeArm != nil {
-		refusal, skip := options.beforeArm(view)
-		if refusal != nil {
-			return false, refusal
-		}
-		if skip != "" {
-			evidence["auto_merge"] = "not armed: " + skip
-			return false, nil
-		}
-	}
-	if view.AutoMerge != nil {
-		if _, recorded := evidence["auto_merge"]; !recorded {
-			evidence["auto_merge"] = "already on before this invocation; left as it is"
-		}
-		return false, nil
-	}
-	reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Started, options.Repository+"#"+number, 0, 0)
-	if bypassed := autoMergeBypassesAGuard(ctx, options, view.Base.Ref); bypassed != "" {
-		evidence["auto_merge"] = "not armed: " + bypassed
-		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "skipped: "+bypassed, 0, 0)
-		return false, nil
-	}
-	if armReason := enablePullRequestAutoMerge(ctx, options.Repository, number, options.MergeMethod, view.Head.SHA, subject, body); armReason != "" {
-		// The request can take effect although its response was lost. It
-		// was off a moment ago, so an auto-merge on now is this arming's,
-		// and the caller must be able to withdraw it.
-		fresh, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number)
-		if readErr != nil {
-			// Neither the request nor the re-read can say whether GitHub
-			// applied it: treat it as armed, so a refusal tries to turn it
-			// off and says so if it cannot.
-			evidence["auto_merge"] = "possibly armed: the request reported " + armReason + " and the pull request could not be re-read"
-			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "possibly armed", 0, 0)
-			return true, nil
-		}
-		if fresh.AutoMerge != nil && !fresh.Merged && !autoMergeReplacedByAnother(ctx, fresh.AutoMerge, autoMergeTitled(subject)) {
-			evidence["auto_merge"] = "armed before waiting (GitHub applied it although the request reported: " + armReason + ")"
-			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "armed", 0, 0)
-			return true, nil
-		}
-		evidence["auto_merge"] = "not armed: " + armReason
-		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Failed, armReason, 0, 0)
-		return false, nil
-	}
-	evidence["auto_merge"] = "armed before waiting"
-	reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "armed", 0, 0)
-	return true, nil
 }
