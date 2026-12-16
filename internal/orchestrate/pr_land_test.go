@@ -207,7 +207,9 @@ case "$*" in
     if [ -f "$S/auto-merge-request" ]; then
       auto_merge=$(cat "$S/auto-merge-request")
     elif [ "$(cat "$S/auto-merge" 2>/dev/null)" = armed ]; then
-      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"feat: the change (#7)","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
+      title="feat: the change (#7)"
+      if [ -f "$S/auto-merge-subject" ]; then title=$(cat "$S/auto-merge-subject"); fi
+      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"'"$title"'","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
     fi
     printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
       "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
@@ -223,6 +225,11 @@ case "$*" in
       rm -f "$S/pending-force-push"
       printf '%s' "$raced" >"$S/head"
     fi ;;
+  'api user')
+    # The account WB acts as; a test may name another.
+    login=wb-operator
+    if [ -f "$S/viewer-login" ]; then login=$(cat "$S/viewer-login"); fi
+    printf '{"login":"%s"}\n' "$login" ;;
   'api repos/acme/app/pulls/7/files?per_page=100 --include'|'api repos/acme/app/pulls/7/files?per_page=100') sed "s#{\"filename\"#{\"contents_url\":\"https://api.github.com/repos/acme/app/contents/f?ref=$head\",\"filename\"#g" "$S/files" ;;
   'api repos/acme/app/pulls/7/commits?per_page=100 --include'|'api repos/acme/app/pulls/7/commits?per_page=100') cat "$S/commits" ;;
   'api repos/acme/app/pulls?state=all&per_page=1&base='*|'api repos/acme/app/pulls?state=all&per_page=1&base='*' --include')
@@ -299,6 +306,12 @@ case "$*" in
       next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$head^{tree}")" -p "$head" -m "fix pushed mid-wait, not reviewed")
       git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
       printf '%s' "$next" >"$S/head"
+      if [ -f "$S/github-merges-foreign-push" ]; then
+        # GitHub's armed auto-merge lands that push as soon as it is green.
+        git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
+        printf 'true' >"$S/merged"
+        printf 'closed' >"$S/pr-state"
+      fi
     fi
     if [ -f "$S/auto-merge-lands-on-checks" ]; then
       # GitHub's own armed auto-merge lands the exact candidate head right
@@ -410,6 +423,15 @@ case "$*" in
         fi
         printf 'armed' >"$S/auto-merge"
         printf '%s' "$*" >"$S/auto-merge-args"
+        # GitHub echoes the commit title it was armed with.
+        for arg in "$@"; do
+          case "$arg" in subject=*) printf '%s' "${arg#subject=}" | sed 's/["\\]/\\&/g' >"$S/auto-merge-subject" ;; esac
+        done
+        if [ -f "$S/auto-merge-response-lost" ]; then
+          # GitHub applied the request, but its response never arrived.
+          echo 'gh: Bad Gateway (HTTP 502)' >&2
+          exit 1
+        fi
         if [ -f "$S/github-merges-on-arm" ]; then
           # GitHub merging the moment it is armed on an already-green head:
           # the race a real auto-merge wins against WB's confirming poll.

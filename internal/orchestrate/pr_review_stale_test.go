@@ -206,3 +206,44 @@ func TestReviewStaleRefusalNilWhenHeadUnchanged(t *testing.T) {
 		t.Fatalf("an unrecorded reviewed head must not refuse or note: refusal=%#v note=%q", refusal, note)
 	}
 }
+
+//nolint:paralleltest // swaps the package-level review proof seams
+func TestReviewArmCheckRefusesAStaleReviewAndLeavesAnUnprovenOneUnarmed(t *testing.T) {
+	restoreParents := reviewCommitParents
+	restoreCheckout := resolveReviewCheckout
+	t.Cleanup(func() {
+		reviewCommitParents = restoreParents
+		resolveReviewCheckout = restoreCheckout
+	})
+	reviewCommitParents = func(context.Context, string, string) ([]string, error) {
+		return []string{"unrelated-parent"}, nil
+	}
+	options := PullRequestLandOptions{Repository: "acme/app"}
+	view := githubchecks.PullRequestView{}
+	view.Base.Ref = "main"
+	view.Head.Ref = "feature"
+
+	view.Head.SHA = "reviewed-head"
+	result := PullRequestLandResult{Evidence: map[string]string{}}
+	if refusal, skip := reviewArmCheck(context.Background(), options, "reviewed-head", "7", &result)(view); refusal != nil || skip != "" {
+		t.Fatalf("the reviewed head itself: refusal = %+v skip = %q", refusal, skip)
+	}
+
+	view.Head.SHA = "current-head"
+	resolveReviewCheckout = func(context.Context, PullRequestLandOptions, githubchecks.PullRequestView) (string, string, bool) {
+		return "wt", "feature", true
+	}
+	result = PullRequestLandResult{Evidence: map[string]string{}}
+	if refusal, skip := reviewArmCheck(context.Background(), options, "reviewed-head", "7", &result)(view); refusal == nil || refusal.code != LandRefusalReviewStale || skip != "" {
+		t.Fatalf("a head the review does not cover: refusal = %+v skip = %q", refusal, skip)
+	}
+
+	resolveReviewCheckout = func(context.Context, PullRequestLandOptions, githubchecks.PullRequestView) (string, string, bool) {
+		return "", "", false
+	}
+	result = PullRequestLandResult{Evidence: map[string]string{}}
+	refusal, skip := reviewArmCheck(context.Background(), options, "reviewed-head", "7", &result)(view)
+	if refusal != nil || skip != "the review is not proven to cover head current-head" {
+		t.Fatalf("an unprovable head: refusal = %+v skip = %q", refusal, skip)
+	}
+}

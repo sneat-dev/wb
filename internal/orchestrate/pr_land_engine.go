@@ -77,8 +77,12 @@ func awaitLandablePullRequest(
 			return updatedView, waited, autoMergeArmed, false, nil, nil
 		}
 
+		freshnessUnknown := false
 		if updates {
 			behind, reason := candidateIsBehindTarget(ctx, options.Repository, updatedView.Base.Ref, updatedView.Head.SHA)
+			// A transient read failure is not a passed precondition: wait,
+			// but do not arm, until a later round proves the candidate fresh.
+			freshnessUnknown = reason != ""
 			if reason != "" && !githubobserver.IsTransientReadReason(reason) {
 				return updatedView, waited, autoMergeArmed, false, nil, fmt.Errorf("determine whether %s#%s is behind %s: %s", options.Repository, number, updatedView.Base.Ref, reason)
 			}
@@ -159,7 +163,7 @@ func awaitLandablePullRequest(
 		// nothing armed) and after the caller's beforeArm check of the exact
 		// head GitHub would merge. Armed this late it still outlives a wait
 		// that ends pending, which is what it is for.
-		if !armStepDone {
+		if !armStepDone && !freshnessUnknown {
 			armStepDone = true
 			var armRefusal *landRefusal
 			autoMergeArmed, armRefusal = armAutoMergeBeforeWait(ctx, options, updatedView, number, subject, body, evidence)
@@ -300,8 +304,13 @@ func armAutoMergeBeforeWait(ctx context.Context, options PullRequestLandOptions,
 		return false, nil
 	}
 	if options.beforeArm != nil {
-		if refusal := options.beforeArm(view); refusal != nil {
+		refusal, skip := options.beforeArm(view)
+		if refusal != nil {
 			return false, refusal
+		}
+		if skip != "" {
+			evidence["auto_merge"] = "not armed: " + skip
+			return false, nil
 		}
 	}
 	if view.AutoMerge != nil {
@@ -317,6 +326,15 @@ func armAutoMergeBeforeWait(ctx context.Context, options PullRequestLandOptions,
 		return false, nil
 	}
 	if armReason := enablePullRequestAutoMerge(ctx, options.Repository, number, options.MergeMethod, view.Head.SHA, subject, body); armReason != "" {
+		// The request can take effect although its response was lost. It
+		// was off a moment ago, so an auto-merge on now is this arming's,
+		// and the caller must be able to withdraw it.
+		if fresh, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && fresh.AutoMerge != nil && !fresh.Merged &&
+			!autoMergeReplacedByAnother(ctx, fresh.AutoMerge, autoMergeTitled(subject)) {
+			evidence["auto_merge"] = "armed before waiting (GitHub applied it although the request reported: " + armReason + ")"
+			reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Completed, "armed", 0, 0)
+			return true, nil
+		}
 		evidence["auto_merge"] = "not armed: " + armReason
 		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Failed, armReason, 0, 0)
 		return false, nil

@@ -173,7 +173,7 @@ func landWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMergeRece
 		// not merge it on green. A resume arms again on the head it adopts.
 		withdrawal := ""
 		if receipt.AutoMergeArmed {
-			note, withdrawn := withdrawAutoMerge(ctx, receipt.Repository, number)
+			note, withdrawn := withdrawAutoMerge(ctx, receipt.Repository, number, autoMergeTitled(title))
 			if withdrawn {
 				receipt.AutoMergeArmed = false
 			}

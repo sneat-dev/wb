@@ -153,7 +153,7 @@ func TestWithdrawAutoMergeTurnsItOffOrSaysLoudlyThatItIsStillOn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &withdrawTestGitHub{reads: tc.reads, readErrs: tc.readErrs, disable: tc.disable}
-			note, withdrawn := withdrawAutoMerge(fake.context(t), "acme/app", "7")
+			note, withdrawn := withdrawAutoMerge(fake.context(t), "acme/app", "7", nil)
 			if withdrawn != tc.wantWithdrawn {
 				t.Fatalf("withdrawn = %v, want %v (note %q)", withdrawn, tc.wantWithdrawn, note)
 			}
@@ -293,9 +293,9 @@ func TestAwaitLandablePullRequestRefusesUnarmedWhenTheArmCheckRefuses(t *testing
 	var checked string
 	options := PullRequestLandOptions{
 		Repository: "acme/app", NoUpdateBranch: true, Slice: time.Minute, CheckPollInterval: time.Millisecond,
-		beforeArm: func(armView githubchecks.PullRequestView) *landRefusal {
+		beforeArm: func(armView githubchecks.PullRequestView) (*landRefusal, string) {
 			checked = armView.Head.SHA
-			return &landRefusal{code: LandRefusalReviewStale, reason: "stale"}
+			return &landRefusal{code: LandRefusalReviewStale, reason: "stale"}, ""
 		},
 	}
 	_, _, armed, merged, refusal, err := awaitLandablePullRequest(ctx, options, view, "7", "s", "b", map[string]string{})
@@ -331,7 +331,7 @@ func TestWithdrawAutoMergeStillReachesGitHubWhenTheLandingWasCancelled(t *testin
 		},
 	}
 	cancelled = githubobserver.WithReader(cancelled, reader)
-	note, withdrawn := withdrawAutoMerge(cancelled, "acme/app", "7")
+	note, withdrawn := withdrawAutoMerge(cancelled, "acme/app", "7", nil)
 	if !withdrawn || !strings.Contains(note, "has been turned off") {
 		t.Fatalf("withdrawn = %v note = %q", withdrawn, note)
 	}
@@ -340,5 +340,216 @@ func TestWithdrawAutoMergeStillReachesGitHubWhenTheLandingWasCancelled(t *testin
 	}
 	if len(fake.mutations) != 1 {
 		t.Fatalf("mutations = %q, want one disable", fake.mutations)
+	}
+}
+
+func TestWithdrawAutoMergeLeavesARequestSomeoneElseReplacedItWith(t *testing.T) {
+	t.Parallel()
+	replaced := `{"number":7,"node_id":"node-7","state":"open","merged":false,"auto_merge":{"enabled_by":{"login":"maintainer"},"commit_message":"their own"}}`
+	fake := &withdrawTestGitHub{reads: []string{replaced}}
+	note, withdrawn := withdrawAutoMerge(fake.context(t), "acme/app", "7", func(request *githubchecks.PullRequestAutoMerge) bool {
+		return autoMergeArmedByWB(request, "acme/app", 7)
+	})
+	if withdrawn || len(fake.mutations) != 0 {
+		t.Fatalf("withdrawn = %v mutations = %q: a replacement request was turned off", withdrawn, fake.mutations)
+	}
+	if note != "auto-merge was re-enabled by maintainer after this landing armed it, and is left as it is" {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestAutoMergeEnabledByViewerNeedsTheSameAccount(t *testing.T) {
+	t.Parallel()
+	request := &githubchecks.PullRequestAutoMerge{}
+	request.EnabledBy.Login = "Operator"
+	for _, tc := range []struct {
+		name     string
+		response githubobserver.CommandResponse
+		want     bool
+	}{
+		{name: "same account", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":"operator"}`)}, want: true},
+		{name: "another account", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":"maintainer"}`)}},
+		{name: "viewer unreadable", response: githubobserver.CommandResponse{ExitCode: 1, Stderr: []byte("HTTP 401")}},
+		{name: "viewer undecodable", response: githubobserver.CommandResponse{Stdout: []byte(`{`)}},
+		{name: "viewer without login", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":" "}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := autoMergeContractContext(t, githubobserver.Reader{
+				Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+					if !reflect.DeepEqual(args, []string{"api", "user"}) {
+						t.Fatalf("args = %q", args)
+					}
+					return tc.response
+				},
+			})
+			if got := autoMergeEnabledByViewer(ctx, request); got != tc.want {
+				t.Fatalf("autoMergeEnabledByViewer = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestArmAutoMergeBeforeWaitLeavesItOffWhenTheReviewIsNotProven: a review
+// that cannot be proven to cover the head never hands GitHub the merge.
+func TestArmAutoMergeBeforeWaitLeavesItOffWhenTheReviewIsNotProven(t *testing.T) {
+	t.Parallel()
+	var executed [][]string
+	ctx := autoMergeContractContext(t, githubobserver.Reader{
+		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+			executed = append(executed, args)
+			return githubobserver.CommandResponse{}
+		},
+	})
+	var view githubchecks.PullRequestView
+	view.Head.SHA = "0123456789abcdef"
+	evidence := map[string]string{}
+	options := PullRequestLandOptions{
+		Repository: "acme/app",
+		beforeArm: func(githubchecks.PullRequestView) (*landRefusal, string) {
+			return nil, "the review is not proven to cover head 0123456789ab"
+		},
+	}
+	armed, refusal := armAutoMergeBeforeWait(ctx, options, view, "7", "s", "b", evidence)
+	if armed || refusal != nil || len(executed) != 0 {
+		t.Fatalf("armed = %v refusal = %+v executed = %q", armed, refusal, executed)
+	}
+	if evidence["auto_merge"] != "not armed: the review is not proven to cover head 0123456789ab" {
+		t.Fatalf("evidence = %q", evidence["auto_merge"])
+	}
+}
+
+func TestAutoMergeReplacedByAnotherNeedsPositiveEvidence(t *testing.T) {
+	t.Parallel()
+	ours := func(request *githubchecks.PullRequestAutoMerge) bool { return request.CommitTitle == "ours" }
+	viewer := func(login string, exit int) githubobserver.CommandResponse {
+		return githubobserver.CommandResponse{ExitCode: exit, Stdout: []byte(`{"login":"` + login + `"}`)}
+	}
+	for _, tc := range []struct {
+		name    string
+		title   string
+		message string
+		enabler string
+		viewer  githubobserver.CommandResponse
+		want    bool
+	}{
+		{name: "another commit title", title: "theirs", want: true},
+		{name: "our title, same account", title: "ours", enabler: "operator", viewer: viewer("operator", 0)},
+		{name: "our title, another account", title: "ours", enabler: "maintainer", viewer: viewer("operator", 0), want: true},
+		{name: "no message, no enabler", message: " "},
+		{name: "no message, account unreadable", enabler: "maintainer", viewer: viewer("", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := autoMergeContractContext(t, githubobserver.Reader{
+				Execute: func(context.Context, string, ...string) githubobserver.CommandResponse { return tc.viewer },
+			})
+			request := &githubchecks.PullRequestAutoMerge{CommitTitle: tc.title, CommitMessage: tc.message}
+			request.EnabledBy.Login = tc.enabler
+			if got := autoMergeReplacedByAnother(ctx, request, ours); got != tc.want {
+				t.Fatalf("autoMergeReplacedByAnother = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestArmAutoMergeBeforeWaitOwnsOnlyAnAppliedRequestThatIsItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		afterRead string
+		wantArmed bool
+	}{
+		{name: "applied with our title", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":{"commit_title":"s"}}`, wantArmed: true},
+		{name: "someone else's request", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":{"commit_title":"theirs"}}`},
+		{name: "nothing applied", afterRead: `{"number":7,"node_id":"node-7","state":"open","auto_merge":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := autoMergeContractContext(t, githubobserver.Reader{
+				Get: func(_ context.Context, r githubobserver.GetRequest) (githubobserver.Response, error) {
+					return githubobserver.Response{Body: []byte(tc.afterRead)}, nil
+				},
+				Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+					if strings.Contains(strings.Join(args, " "), "enablePullRequestAutoMerge") {
+						return githubobserver.CommandResponse{ExitCode: 1, Stderr: []byte("gh: Bad Gateway (HTTP 502)")}
+					}
+					return githubobserver.CommandResponse{}
+				},
+			})
+			var view githubchecks.PullRequestView
+			view.Head.SHA = "0123456789abcdef"
+			evidence := map[string]string{}
+			options := PullRequestLandOptions{Repository: "acme/app", AllowUnfenced: true}
+			armed, refusal := armAutoMergeBeforeWait(ctx, options, view, "7", "s", "b", evidence)
+			if refusal != nil || armed != tc.wantArmed {
+				t.Fatalf("armed = %v refusal = %+v evidence = %v", armed, refusal, evidence)
+			}
+		})
+	}
+}
+
+func TestBindReviewToTheHeadGitHubMergedNeverClaimsAnUnreadMerge(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		err  error
+		want string
+	}{
+		{name: "read fails", body: `{}`, err: errors.New("HTTP 500"), want: "could not be re-read: "},
+		{name: "not merged", body: `{"number":7,"state":"open","merged":false}`, want: "could not be re-read, so"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := autoMergeContractContext(t, githubobserver.Reader{
+				Get: func(context.Context, githubobserver.GetRequest) (githubobserver.Response, error) {
+					return githubobserver.Response{Body: []byte(tc.body)}, tc.err
+				},
+			})
+			result := PullRequestLandResult{Evidence: map[string]string{}}
+			bindReviewToTheHeadGitHubMerged(ctx, PullRequestLandOptions{Repository: "acme/app"}, "0123456789abcdef", "7", &result)
+			if result.ReviewBound == nil || *result.ReviewBound || !strings.Contains(result.Evidence["review"], tc.want) {
+				t.Fatalf("review_bound = %v evidence = %q", result.ReviewBound, result.Evidence["review"])
+			}
+		})
+	}
+}
+
+// TestAwaitLandablePullRequestDoesNotArmWhileFreshnessIsUnknown: a transient
+// failure to read whether the candidate is behind its target is not a passed
+// precondition, so nothing is armed on that round.
+func TestAwaitLandablePullRequestDoesNotArmWhileFreshnessIsUnknown(t *testing.T) {
+	t.Parallel()
+	ctx := autoMergeContractContext(t, githubobserver.Reader{
+		Get: func(context.Context, githubobserver.GetRequest) (githubobserver.Response, error) {
+			return githubobserver.Response{}, githubobserver.ErrTransientRetriesExhausted
+		},
+	})
+	var view githubchecks.PullRequestView
+	view.Head.SHA = "0123456789abcdef"
+	view.Base.Ref = "main"
+	asked := 0
+	options := PullRequestLandOptions{
+		Repository: "acme/app", Slice: 30 * time.Millisecond, CheckPollInterval: time.Millisecond,
+		beforeArm: func(githubchecks.PullRequestView) (*landRefusal, string) {
+			asked++
+			return nil, ""
+		},
+	}
+	_, waited, armed, merged, refusal, err := awaitLandablePullRequest(ctx, options, view, "7", "s", "b", map[string]string{})
+	if armed || merged || refusal != nil || asked != 0 {
+		t.Fatalf("armed = %v merged = %v refusal = %+v beforeArm asked %d times; err = %v waited = %+v", armed, merged, refusal, asked, err, waited)
+	}
+}
+
+func TestAutoMergeTitledRecognisesOnlyTheTitleThisLandingSent(t *testing.T) {
+	t.Parallel()
+	ours := autoMergeTitled("feat: the change (#7)")
+	if !ours(&githubchecks.PullRequestAutoMerge{CommitTitle: "feat: the change (#7)"}) {
+		t.Fatal("the title this landing sent was not recognised")
+	}
+	if ours(&githubchecks.PullRequestAutoMerge{CommitTitle: "someone else's"}) {
+		t.Fatal("another title was taken for this landing's")
 	}
 }

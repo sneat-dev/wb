@@ -47,6 +47,7 @@ func reviewFileFor(t *testing.T, head string) string {
 	return path
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandWithdrawsItsAutoMergeWhenAnUpdateAfterArmingConflicts(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	// The candidate is up to date when armed; the target moves during the
@@ -67,6 +68,7 @@ func TestLandWithdrawsItsAutoMergeWhenAnUpdateAfterArmingConflicts(t *testing.T)
 	assertAutoMergeWithdrawn(t, fixture, result)
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandWithdrawsItsAutoMergeWhenChecksFail(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixture.writeState(t, "check-conclusion", "failure")
@@ -81,6 +83,7 @@ func TestLandWithdrawsItsAutoMergeWhenChecksFail(t *testing.T) {
 	assertAutoMergeWithdrawn(t, fixture, result)
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandWithdrawsItsAutoMergeWhenGitHubRefusesTheMerge(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixtureMarker(t, fixture, "merge-forbidden")
@@ -95,6 +98,7 @@ func TestLandWithdrawsItsAutoMergeWhenGitHubRefusesTheMerge(t *testing.T) {
 	assertAutoMergeWithdrawn(t, fixture, result)
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandWithdrawsItsAutoMergeWhenTheHeadMovesAfterTheReviewedHeadWasArmed(t *testing.T) {
 	fixture := newLandFixture(t, "feature/moved-after-arm", "main.go")
 	// A fix commit nobody reviewed is pushed while the checks run.
@@ -120,6 +124,8 @@ func TestLandWithdrawsItsAutoMergeWhenTheHeadMovesAfterTheReviewedHeadWasArmed(t
 // ended with checks pending; a commit nobody reviewed was pushed; this run
 // refuses review-stale before arming anything, and must still turn off the
 // auto-merge WB left on.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandWithdrawsAnEarlierWBAutoMergeWhenTheReviewIsStale(t *testing.T) {
 	fixture := newLandFixture(t, "feature/earlier-arm", "main.go")
 	fixture.writeState(t, "auto-merge", "armed")
@@ -141,6 +147,7 @@ func TestLandWithdrawsAnEarlierWBAutoMergeWhenTheReviewIsStale(t *testing.T) {
 	assertAutoMergeWithdrawn(t, fixture, result)
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandRefusesAConflictingUpdateBeforeArmingAutoMerge(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixtureMarker(t, fixture, "update-conflict")
@@ -161,6 +168,7 @@ func TestLandRefusesAConflictingUpdateBeforeArmingAutoMerge(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandSaysLoudlyWhenItCannotWithdrawItsAutoMerge(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixture.writeState(t, "check-conclusion", "failure")
@@ -182,6 +190,7 @@ func TestLandSaysLoudlyWhenItCannotWithdrawItsAutoMerge(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandLeavesAnAutoMergeSomeoneElseEnabledAlone(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"squash","commit_title":"feat","commit_message":"* change go.sum"}`)
@@ -206,6 +215,7 @@ func TestLandLeavesAnAutoMergeSomeoneElseEnabledAlone(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandArmsOnceAndLandsWithoutWithdrawing(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	result, err := LandPullRequest(context.Background(), landOptions(fixture))
@@ -224,6 +234,7 @@ func TestLandArmsOnceAndLandsWithoutWithdrawing(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandLeavesItsAutoMergeOnWhenChecksArePending(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
 	fixture.writeState(t, "check-runs", `{"total_count":1,"check_runs":[{"name":"CI","status":"in_progress","conclusion":null,"app":{"id":42}}]}`)
@@ -241,4 +252,76 @@ func TestLandLeavesItsAutoMergeOnWhenChecksArePending(t *testing.T) {
 		t.Fatalf("auto-merge state = %q armed = %v, want armed: pending checks are what it is for", fixture.readState(t, "auto-merge"), result.AutoMergeArmed)
 	}
 	assertAutoMergeNeverWithdrawn(t, fixture)
+	if !strings.Contains(result.Reason, "a push before then would merge too, unreviewed") || !strings.Contains(result.Reason, "gh pr merge 7 --repo acme/app --disable-auto") {
+		t.Fatalf("the pending reason does not say what auto-merge left on means and how to stop it: %q", result.Reason)
+	}
+}
+
+// TestLandWithdrawsAnAutoMergeGitHubAppliedAlthoughTheRequestFailed covers an
+// enable request whose response is lost after GitHub applied it: the landing
+// must still own, and withdraw, what it armed.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandWithdrawsAnAutoMergeGitHubAppliedAlthoughTheRequestFailed(t *testing.T) {
+	fixture := newLandFixture(t, "feature")
+	fixtureMarker(t, fixture, "auto-merge-response-lost")
+	fixture.writeState(t, "check-conclusion", "failure")
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RefusalCode != LandRefusalChecksFailed {
+		t.Fatalf("refusal = %q: %s", result.RefusalCode, result.Reason)
+	}
+	assertAutoMergeWithdrawn(t, fixture, result)
+}
+
+// TestLandLeavesAWBShapedAutoMergeAnotherAccountEnabledAlone: a commit
+// message alone does not make an auto-merge this landing's; it must also
+// have been enabled by the account WB acts as.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandLeavesAWBShapedAutoMergeAnotherAccountEnabledAlone(t *testing.T) {
+	fixture := newLandFixture(t, "feature")
+	fixture.writeState(t, "auto-merge", "armed")
+	fixture.writeState(t, "viewer-login", "someone-else")
+	fixture.writeState(t, "check-conclusion", "failure")
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RefusalCode != LandRefusalChecksFailed {
+		t.Fatalf("refusal = %q: %s", result.RefusalCode, result.Reason)
+	}
+	assertAutoMergeNeverWithdrawn(t, fixture)
+	if fixture.readState(t, "auto-merge") != "armed" || result.AutoMergeArmed {
+		t.Fatalf("another account's auto-merge was touched or claimed: state = %q armed = %v", fixture.readState(t, "auto-merge"), result.AutoMergeArmed)
+	}
+}
+
+// TestLandDoesNotClaimTheReviewBoundWhenGitHubMergedALaterPush: when a push
+// nobody reviewed goes green and GitHub's auto-merge lands it during the
+// wait, the receipt must judge the binding on the head GitHub merged, not on
+// the reviewed head the wait started from.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandDoesNotClaimTheReviewBoundWhenGitHubMergedALaterPush(t *testing.T) {
+	fixture := newLandFixture(t, "feature/merged-later-push", "main.go")
+	fixtureMarker(t, fixture, "foreign-push-on-checks")
+	fixtureMarker(t, fixture, "github-merges-foreign-push")
+	options := landOptions(fixture)
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Evidence["merged_by"] != "github auto-merge" {
+		t.Fatalf("GitHub did not win the race in this fixture: outcome = %s evidence = %v reason = %s", result.Outcome, result.Evidence, result.Reason)
+	}
+	if reviewBound(result) {
+		t.Fatalf("review_bound = true for a merge of a head the review does not name; evidence = %q", result.Evidence["review"])
+	}
 }

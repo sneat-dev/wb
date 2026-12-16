@@ -227,9 +227,11 @@ type PullRequestLandOptions struct {
 	headUpdated func(previous, updated string) error
 	// beforeArm is called by the shared engine with the exact view it is
 	// about to arm auto-merge on, after every update-branch cycle. A non-nil
-	// refusal stops the landing unarmed. `wb pr land` uses it to check the
-	// review record's Reviewed-Head against the head GitHub would merge.
-	beforeArm func(view githubchecks.PullRequestView) *landRefusal
+	// refusal stops the landing unarmed; a non-empty skip leaves auto-merge
+	// off and lets the landing go on, so WB merges, or refuses, itself.
+	// `wb pr land` uses it to check the review record's Reviewed-Head against
+	// the head GitHub would merge.
+	beforeArm func(view githubchecks.PullRequestView) (refusal *landRefusal, skip string)
 	// git overrides this package's Git port (ports.go); nil uses defaultGit.
 	// A unit test sets this to a *gitclitest.Fake so a landing that reaches
 	// the migrated call sites (spec/plans/coverage-to-100 task-17) never
@@ -494,7 +496,10 @@ func withdrawUnlandedAutoMerge(ctx context.Context, options PullRequestLandOptio
 		}
 		number = parsed
 	}
-	note, withdrawn := withdrawAutoMerge(ctx, options.Repository, number)
+	pullRequest, _ := strconv.Atoi(number)
+	note, withdrawn := withdrawAutoMerge(ctx, options.Repository, number, func(request *githubchecks.PullRequestAutoMerge) bool {
+		return autoMergeArmedByWB(request, options.Repository, pullRequest)
+	})
 	if withdrawn {
 		result.AutoMergeArmed = false
 		result.Evidence["auto_merge"] = "withdrawn: " + note
@@ -789,7 +794,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// else's. WB's own is this landing's to withdraw if it now refuses
 	// (LandPullRequest does that); anyone else's is never touched.
 	if view.AutoMerge != nil {
-		if autoMergeArmedByWB(view.AutoMerge, options.Repository, view.Number) {
+		if autoMergeArmedByWB(view.AutoMerge, options.Repository, view.Number) && autoMergeEnabledByViewer(ctx, view.AutoMerge) {
 			result.AutoMergeArmed = true
 			result.Evidence["auto_merge"] = "already armed by an earlier wb pr land of this pull request"
 		} else {
@@ -1046,9 +1051,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// adopted. Check the review against the exact head GitHub would merge,
 	// immediately before arming.
 	if !result.Mechanical && reviewedHead != "" {
-		options.beforeArm = func(armView githubchecks.PullRequestView) *landRefusal {
-			return applyPullRequestLandReviewBinding(ctx, options, armView, reviewedHead, armView.Head.SHA, number, &result)
-		}
+		options.beforeArm = reviewArmCheck(ctx, options, reviewedHead, number, &result)
 	}
 
 	// The commit message is settled before arming too, because when GitHub
@@ -1131,7 +1134,8 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		// stranded change: GitHub lands it when the checks pass. Say so, and
 		// name the one part GitHub cannot do.
 		if result.AutoMergeArmed {
-			result.Reason = waited.Reason + "; auto-merge is armed, so this lands without WB once checks pass"
+			result.Reason = waited.Reason + "; auto-merge is armed, so this lands without WB once checks pass; " +
+				"a push before then would merge too, unreviewed: to stop that, " + disableAutoMergeCommand(options.Repository, number)
 			result.SanctionedCommand = "wb clean --apply  (after GitHub merges it)"
 			if options.Keep {
 				result.SanctionedCommand = "none: GitHub merges it when the checks pass"
@@ -1268,7 +1272,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// bullet). recordMergedByGitHubReviewBinding verifies the merge is
 	// provably covered before letting the receipt claim it is.
 	if !result.Mechanical && mergedByGitHub && reviewedHead != "" {
-		recordMergedByGitHubReviewBinding(ctx, options, view, reviewedHead, &result)
+		bindReviewToTheHeadGitHubMerged(ctx, options, reviewedHead, number, &result)
 	}
 
 	if options.mergeQueue != nil {
@@ -2410,4 +2414,40 @@ func appendLandEvent(options PullRequestLandOptions, result PullRequestLandResul
 		DurationMS:  time.Since(started).Milliseconds(),
 		Evidence:    evidence,
 	})
+}
+
+// bindReviewToTheHeadGitHubMerged judges the review binding of a merge that
+// GitHub's auto-merge performed on the head GitHub actually merged. The
+// engine reports the head it last waited on, and a push during that wait can
+// be what GitHub merged. A merge whose head cannot be re-read is never
+// claimed as review-bound.
+func bindReviewToTheHeadGitHubMerged(ctx context.Context, options PullRequestLandOptions, reviewedHead, number string, result *PullRequestLandResult) {
+	merged, err := githubchecks.ReadPullRequest(ctx, options.Repository, number)
+	if err != nil || !merged.Merged {
+		reason := "the merged pull request could not be re-read"
+		if err != nil {
+			reason += ": " + err.Error()
+		}
+		result.ReviewBound = boolPtr(false)
+		result.Evidence["review"] = "review-unverified: GitHub's auto-merge landed it, but " + reason + ", so the merged head is not proven to be " + shortMergeRevision(reviewedHead)
+		return
+	}
+	recordMergedByGitHubReviewBinding(ctx, options, merged, reviewedHead, result)
+}
+
+// reviewArmCheck is `wb pr land`'s beforeArm: it checks the review against the
+// exact head GitHub would merge. A stale review refuses; a review that cannot
+// be proven to cover that head leaves auto-merge off, because GitHub would
+// merge whatever head is green and that decision is never handed to it
+// without a covering review.
+func reviewArmCheck(ctx context.Context, options PullRequestLandOptions, reviewedHead, number string, result *PullRequestLandResult) func(githubchecks.PullRequestView) (*landRefusal, string) {
+	return func(armView githubchecks.PullRequestView) (*landRefusal, string) {
+		if refusal := applyPullRequestLandReviewBinding(ctx, options, armView, reviewedHead, armView.Head.SHA, number, result); refusal != nil {
+			return refusal, ""
+		}
+		if result.ReviewBound != nil && !*result.ReviewBound {
+			return nil, "the review is not proven to cover head " + shortMergeRevision(armView.Head.SHA)
+		}
+		return nil, ""
+	}
 }

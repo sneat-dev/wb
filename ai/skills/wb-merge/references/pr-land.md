@@ -259,7 +259,14 @@ parent must be an ancestor of the current remote target, and its tree must
 exactly match `git merge-tree --write-tree`. A foreign push, a "fix lint"
 commit, or a force-push in between fails that proof and is refused. A
 `review-stale` refusal after arming turns off the auto-merge this landing
-armed, and the reason says so.
+armed, and the reason says so. A review that is only `review-unverified`
+(its proof could not be read) is never armed: WB itself merges or refuses.
+An auto-merge that was already on counts as an earlier landing's, and is
+withdrawn on refusal, only when it carries WB's commit message for this pull
+request and was enabled by the account WB acts as; an auto-merge someone
+re-enabled after this landing armed is left alone. When GitHub's auto-merge
+lands a push made during the wait, the review binding is judged on the head
+GitHub merged.
 
 **Round 3 (issue #619's blockers): this check runs before auto-merge is ever
 armed**, not after, whenever the review names a head different from the one

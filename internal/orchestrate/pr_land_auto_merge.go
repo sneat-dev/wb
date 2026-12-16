@@ -73,12 +73,13 @@ func disablePullRequestAutoMerge(ctx context.Context, repository, number string)
 	return ""
 }
 
-// autoMergeArmedByWB reports whether an auto-merge request that was already
-// on carries the commit message a WB landing of this exact pull request arms
-// with: its "Pull request: <repository>#<n>" and "Review: " lines (see
-// aggregatedCommitMessage). Such a request is WB's own, left on by an
-// earlier invocation that ended with checks still pending, and a refusal
-// withdraws it. Any other request was enabled by someone else and is never
+// autoMergeArmedByWB reports whether an auto-merge request carries the
+// commit message a WB landing of this exact pull request arms with: its
+// "Pull request: <repository>#<n>" and "Review: " lines (see
+// aggregatedCommitMessage). A request that was already on counts as this
+// landing's own only when it also was enabled by the account WB acts as
+// (autoMergeEnabledByViewer): an earlier invocation that ended with checks
+// still pending. Any other request was enabled by someone else and is never
 // touched.
 func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository string, number int) bool {
 	if request == nil {
@@ -106,13 +107,17 @@ const withdrawAutoMergeTimeout = 2 * time.Minute
 // cannot tell), the returned sentence is an alarm naming the pull request
 // and the command that turns it off: GitHub would otherwise merge the next
 // head that passes the required checks, reviewed or not.
-func withdrawAutoMerge(ctx context.Context, repository, number string) (note string, withdrawn bool) {
+func withdrawAutoMerge(ctx context.Context, repository, number string, owns func(*githubchecks.PullRequestAutoMerge) bool) (note string, withdrawn bool) {
 	// The landing may be ending because its context was cancelled or ran out
 	// of time; the withdrawal must still reach GitHub.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), withdrawAutoMergeTimeout)
 	defer cancel()
 	if view, err := githubchecks.ReadPullRequest(ctx, repository, number); err == nil && view.Merged {
 		return "", false
+	} else if err == nil && view.AutoMerge != nil && owns != nil && autoMergeReplacedByAnother(ctx, view.AutoMerge, owns) {
+		// Someone replaced this landing's request since it was armed: theirs
+		// is not this landing's to turn off.
+		return "auto-merge was re-enabled by " + autoMergeEnabler(view.AutoMerge) + " after this landing armed it, and is left as it is", false
 	}
 	reason := disablePullRequestAutoMerge(ctx, repository, number)
 	if reason == "" {
@@ -177,6 +182,57 @@ func autoMergeBypassesAGuard(ctx context.Context, options PullRequestLandOptions
 		return target + " has no strict up-to-date policy; pass --allow-unfenced to arm anyway"
 	}
 	return ""
+}
+
+// autoMergeReplacedByAnother reports whether there is positive evidence that
+// the auto-merge request now on is not the one this landing armed: a commit
+// title or message that is not this landing's own (ours), or an enabling
+// account that is not the one WB acts as. Without such evidence (GitHub
+// returns no message for a rebase, or the account cannot be read) the
+// request is treated as this landing's, because the failure to fear is
+// leaving an auto-merge on, not turning one off that was just re-enabled.
+func autoMergeReplacedByAnother(ctx context.Context, request *githubchecks.PullRequestAutoMerge, ours func(*githubchecks.PullRequestAutoMerge) bool) bool {
+	if strings.TrimSpace(request.CommitTitle+request.CommitMessage) != "" && !ours(request) {
+		return true
+	}
+	enabler := strings.TrimSpace(request.EnabledBy.Login)
+	if enabler == "" {
+		return false
+	}
+	viewer, known := viewerLogin(ctx)
+	return known && !strings.EqualFold(viewer, enabler)
+}
+
+// autoMergeTitled recognises an auto-merge request armed with commit title
+// subject: the request this landing itself sent.
+func autoMergeTitled(subject string) func(*githubchecks.PullRequestAutoMerge) bool {
+	return func(request *githubchecks.PullRequestAutoMerge) bool {
+		return request.CommitTitle == subject
+	}
+}
+
+// viewerLogin reads the account WB acts as.
+func viewerLogin(ctx context.Context) (string, bool) {
+	response := githubExecute(ctx, "", "api", "user")
+	if response.ExitCode != 0 {
+		return "", false
+	}
+	var viewer struct {
+		Login string `json:"login"`
+	}
+	if err := json.Unmarshal(response.Stdout, &viewer); err != nil {
+		return "", false
+	}
+	login := strings.TrimSpace(viewer.Login)
+	return login, login != ""
+}
+
+// autoMergeEnabledByViewer reports whether the account WB is acting as
+// enabled request. Any failure to tell is a no: an auto-merge WB cannot
+// prove it enabled is never withdrawn.
+func autoMergeEnabledByViewer(ctx context.Context, request *githubchecks.PullRequestAutoMerge) bool {
+	login, known := viewerLogin(ctx)
+	return known && strings.EqualFold(login, strings.TrimSpace(request.EnabledBy.Login))
 }
 
 // autoMergeEnabler names who enabled an auto-merge request, for evidence.

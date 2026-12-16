@@ -113,7 +113,9 @@ WB's own commit message, pinned to that head, so the pull request lands even if
 this process, its session or its host dies while the checks run — provided the
 target does not move again first: GitHub does not bring a behind branch up to
 date by itself, so a pull request left behind waits for the next 'wb pr land'.
-Auto-merge outlives only a wait that ends with checks still pending. Any other
+A review not proven to cover that head is never armed; wb merges, or refuses,
+itself. Auto-merge outlives only a wait that ends with checks still pending, and
+that refusal names the command to turn it off. Any other
 refusal or error (a conflicting update, a failed check, a stale review, a
 GitHub error) turns off the auto-merge this landing armed and says so, because
 the next push is a head nobody reviewed; if turning it off fails, the refusal
