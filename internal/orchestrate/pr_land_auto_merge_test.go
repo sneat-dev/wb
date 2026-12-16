@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
 	"github.com/sneat-dev/wb/internal/githubobserver"
@@ -13,8 +15,6 @@ import (
 const (
 	autoMergeTestDisableMutation = "query=mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{autoMergeRequest{enabledAt}}}}"
 	autoMergeTestOpenArmed       = `{"number":7,"node_id":"node-7","state":"open","merged":false,"auto_merge":{"enabled_by":{"login":"op"},"commit_message":"Pull request: acme/app#7\nReview: r\n"}}`
-	autoMergeTestOpenOff         = `{"number":7,"node_id":"node-7","state":"open","merged":false,"auto_merge":null}`
-	autoMergeTestMerged          = `{"number":7,"node_id":"node-7","state":"closed","merged":true,"auto_merge":null}`
 )
 
 // autoMergeTestGitHub fakes the two GitHub surfaces turning auto-merge off touches: the
@@ -178,5 +178,38 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 				t.Fatalf("refusal = %+v", refusal)
 			}
 		})
+	}
+}
+
+// The worktree-merge route still arms auto-merge through the shared engine;
+// when arming fails the engine records why and carries on without it.
+func TestAwaitLandablePullRequestRecordsAnAutoMergeItCouldNotArm(t *testing.T) {
+	t.Parallel()
+	ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{
+		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+			t.Fatalf("arming without a node id sent %q", args)
+			return githubobserver.CommandResponse{}
+		},
+		Get: func(_ context.Context, request githubobserver.GetRequest) (githubobserver.Response, error) {
+			if request.Endpoint != "repos/acme/app/pulls/7" {
+				t.Fatalf("unexpected read %q", request.Endpoint)
+			}
+			return githubobserver.Response{}, errors.New("HTTP 502")
+		},
+	})
+	now := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	// --allow-unfenced arms without reading target policy; a slice no longer
+	// than one poll observes nothing, so the only provider call is arming's.
+	options := PullRequestLandOptions{Repository: "acme/app", AllowUnfenced: true, NoUpdateBranch: true, Slice: githubchecks.DefaultCheckPollInterval, Now: func() time.Time { return now }}
+	var view githubchecks.PullRequestView
+	view.Base.Ref = "main"
+	view.Head.SHA = "pinned-head"
+	evidence := map[string]string{}
+	_, _, armed, merged, refusal, err := awaitLandablePullRequest(ctx, options, view, "7", "subject", "body", evidence)
+	if err != nil || refusal != nil || armed || merged {
+		t.Fatalf("armed=%v merged=%v refusal=%+v err=%v", armed, merged, refusal, err)
+	}
+	if !strings.HasPrefix(evidence["auto_merge"], "not armed: read pull request node id:") {
+		t.Fatalf("evidence.auto_merge = %q", evidence["auto_merge"])
 	}
 }

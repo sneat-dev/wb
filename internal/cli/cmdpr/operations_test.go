@@ -233,7 +233,9 @@ func TestLandOperationErrorsOptionsAndOutputBranches(t *testing.T) {
 				c.SetOut(failingWriter{})
 			}
 			if kind == "footer-write" {
-				c.SetOut(&failAtCallWriter{failAt: 3})
+				// --no-auto-merge is deprecated: cobra writes its note first, so the
+				// footer is the fourth write.
+				c.SetOut(&failAtCallWriter{failAt: 4})
 			}
 			c.SetErr(&errOut)
 			c.SilenceUsage = true
