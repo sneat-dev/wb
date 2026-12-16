@@ -112,6 +112,9 @@ func TestReviewCommentFetchFailureIsUnreadableNotUnbound(t *testing.T) {
 	if body, ok, cross := fetchIssueCommentBody(ctx, "https://github.com/other/app/issues/7#issuecomment-42", "acme/app", "7"); body != "" || ok || !cross {
 		t.Fatalf("cross repository=%q/%v/%v", body, ok, cross)
 	}
+	if body, ok, cross := fetchIssueCommentBody(ctx, "https://example.test/review", "acme/app", "7"); body != "" || ok || cross {
+		t.Fatalf("non-comment URL=%q/%v/%v", body, ok, cross)
+	}
 	if head, err := namedReviewedHead(ctx, "https://example.test/review", approvalKindURL, "acme/app", "7"); head != "" || err != nil {
 		t.Fatalf("unsupported comment URL=%q/%v", head, err)
 	}

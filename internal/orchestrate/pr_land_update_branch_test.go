@@ -324,3 +324,31 @@ func TestTargetMovedClassification(t *testing.T) {
 		t.Error("a compare-and-swap miss was not recognised")
 	}
 }
+
+// #1105: after WB's own update-branch the head is no longer the reviewed one,
+// and the post-wait proof that the difference is only that update could not
+// run (GitHub's commit read failed): the landing refuses review-unverified
+// and merges nothing, rather than landing an unproven binding.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesAfterItsOwnUpdateWhenItCannotProveTheReviewStillCovers(t *testing.T) {
+	fixture := newLandFixture(t, "feature/update-unproven", "main.go")
+	advanceLandTarget(t, fixture)
+	fixtureMarker(t, fixture, "commit-read-fails")
+	options := landOptions(fixture)
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fixtureHasMarker(fixture, "update-branch") {
+		t.Fatalf("the behind candidate was not updated: %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if result.RefusalCode != LandRefusalReviewUnverified {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("an unproven binding merged the pull request")
+	}
+}

@@ -341,6 +341,9 @@ case "$*" in
   'api repos/acme/app/commits/'*' --include'|'api repos/acme/app/commits/'*)
     # A singular commit lookup (#586's parent-shape check), never a
     # /check-runs or /status suffix — those match the patterns above first.
+    if [ -f "$S/commit-read-fails" ]; then
+      echo 'gh: Server Error (HTTP 502)' >&2; exit 1
+    fi
     sha="${2#*commits/}"
     sha="${sha% --include}"
     parents=$(git --git-dir="$WB_LAND_REMOTE" show -s --format=%P "$sha" 2>/dev/null)

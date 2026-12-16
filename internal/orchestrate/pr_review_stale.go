@@ -154,10 +154,12 @@ func reviewedHeadAdvanceChain(ctx context.Context, git Git, run runner.Runner, w
 		}
 		parents, err := reviewCommitParents(ctx, repository, head)
 		if err != nil {
+			// A failed read proves nothing either way (#1105): it is
+			// unverifiable, never "stale".
 			if githubobserver.IsTransientReadFailure(err) {
 				return false, true, "a transient GitHub read failure interrupted the check (" + err.Error() + ")"
 			}
-			return false, false, ""
+			return false, true, "GitHub could not be read to check the update merges (" + err.Error() + ")"
 		}
 		if len(parents) != 2 {
 			return false, false, ""
@@ -167,7 +169,7 @@ func reviewedHeadAdvanceChain(ctx context.Context, git Git, run runner.Runner, w
 			if githubobserver.IsTransientReadFailure(proofErr) {
 				return false, true, "a transient GitHub read failure interrupted the check (" + proofErr.Error() + ")"
 			}
-			return false, false, ""
+			return false, true, "the update-merge proof could not run (" + proofErr.Error() + ")"
 		}
 		if !proven {
 			return false, false, ""
