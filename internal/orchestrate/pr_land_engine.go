@@ -50,10 +50,12 @@ func awaitLandablePullRequest(
 	// in the original `wb pr land` call site (pr_land.go) for why: everything
 	// below can end without landing, and arming first means none of those
 	// endings strand a complete change.
-	if options.mergeQueue != nil {
+	if options.mergeQueue != nil && evidence["auto_merge"] == "" {
 		// On a merge-queue target GitHub's auto-merge means "enqueue when
 		// ready", an authorization WB would hand over before the pull request's
-		// own checks were observed. WB enqueues itself once they pass.
+		// own checks were observed. WB enqueues itself once they pass. A
+		// report the caller already recorded (an auto-merge that was on when
+		// wb pr land started) is kept, not overwritten.
 		evidence["auto_merge"] = "not armed: " + updatedView.Base.Ref + " merges through its merge queue, which WB enqueues once the pull request's own checks pass"
 	} else if !options.NoAutoMerge {
 		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Started, options.Repository+"#"+number, 0, 0)

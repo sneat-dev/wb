@@ -113,10 +113,10 @@ or WB's own proven update-branch merge of it). A push during the wait, a red
 check, a conflicting update, or a head the review no longer covers refuses and
 merges nothing. The wait blocks until the checks settle or --timeout (default
 45m) runs out; run it in the background when CI takes longer than the
-harness's foreground limit. When the budget runs out nothing is armed and
-nothing merges: run the printed resume command. An auto-merge an earlier wb
-pr land armed (enabled by the account wb acts as) is turned off; anyone else's
-is reported and left as it is. --no-auto-merge is deprecated and has no
+harness's foreground limit. When the budget runs out wb arms nothing and
+merges nothing: run the printed resume command. An auto-merge wb armed
+earlier (enabled by the account wb acts as) is turned off; anyone else's is
+reported and left as it is, and can still merge without wb. --no-auto-merge is deprecated and has no
 effect.
 
 BEHIND IS NOT A REFUSAL. On a target that requires branches to be up to date, a
@@ -425,6 +425,14 @@ func printPullRequestLand(command *cobra.Command, result orchestrate.PullRequest
 			if _, err := fmt.Fprintf(out, "resume with: %s\n", result.ResumeCommand); err != nil {
 				return err
 			}
+		}
+	}
+	// An auto-merge that was on when the run started is reported on every
+	// outcome: wb pr land does not rely on it, and one someone else enabled
+	// can still merge without wb.
+	if note := result.Evidence["auto_merge"]; note != "" {
+		if _, err := fmt.Fprintf(out, "auto-merge: %s\n", note); err != nil {
+			return err
 		}
 	}
 	return nil

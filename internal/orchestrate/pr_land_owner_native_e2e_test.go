@@ -293,17 +293,11 @@ func TestE2ELandGitHubAutoMergeReviewBindingAdoptsNativeTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.files = []byte(`[{"filename":"first.txt","status":"modified","patch":"@@ -1 +1 @@\n-old\n+first\n"}]`)
+	// wb pr land never arms auto-merge; this one someone else enabled.
+	p.autoMerge = map[string]any{"enabled_by": map[string]string{"login": "maintainer"}, "merge_method": "merge", "commit_title": "feat", "commit_message": "theirs"}
 	p.mutation = func(args []string) githubobserver.CommandResponse {
-		if len(args) < 2 || args[0] != "api" || args[1] != "graphql" {
-			t.Fatalf("GitHub won race but WB attempted write %q", args)
-		}
-		values := strings.Join(args, "\x00")
-		for _, bound := range []string{"expectedHeadOid:$head", "id=PR_owned", "head=" + originalHead, "method=MERGE"} {
-			if !strings.Contains(values, bound) {
-				t.Fatalf("arming lost binding %s argv %q", bound, args)
-			}
-		}
-		return githubobserver.CommandResponse{Stdout: []byte(`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-10-06T00:00:00Z"}}}}}`)}
+		t.Fatalf("GitHub won race but WB attempted write %q", args)
+		return githubobserver.CommandResponse{}
 	}
 	merged := false
 	p.beforeGet = func(req githubobserver.GetRequest) {
@@ -320,7 +314,7 @@ func TestE2ELandGitHubAutoMergeReviewBindingAdoptsNativeTarget(t *testing.T) {
 	options.NoUpdateBranch = true
 	options.ApprovedBy = review
 	result, err := landPullRequest(nativeLandOwnerContext(t, p), options)
-	if err != nil || result.Outcome != LandSuccess || !merged || !result.AutoMergeArmed || p.arms != 1 || p.merges != 0 || result.Evidence["merged_by"] != "github auto-merge" || result.ReviewBound == nil || !*result.ReviewBound || result.ReviewedHeadSHA != originalHead {
+	if err != nil || result.Outcome != LandSuccess || !merged || result.AutoMergeArmed || p.arms != 0 || p.merges != 0 || result.Evidence["merged_by"] != "github auto-merge" || result.ReviewBound == nil || !*result.ReviewBound || result.ReviewedHeadSHA != originalHead {
 		t.Fatalf("native auto-merge review adoption %+v err %v calls %v", result, err, p.calls)
 	}
 	if target := strings.TrimSpace(runEngineGit(t, fixture.repository.CloneURL, "rev-parse", "refs/heads/main")); target != originalHead {

@@ -83,7 +83,10 @@ func TestE2ELandReportsARealFailureOverARunningWaivedCheck(t *testing.T) {
 //nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
 func TestE2ELandRecordsWaiversAsMootOnceGitHubMerged(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
-	fixtureMarker(t, fixture, "github-merges-on-arm")
+	// wb pr land never arms auto-merge; one someone else enabled merges the
+	// pull request while WB waits.
+	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"merge","commit_title":"feat","commit_message":"theirs"}`)
+	fixtureMarker(t, fixture, "auto-merge-lands-on-checks")
 	opts := landOptions(fixture)
 	opts.WaiveChecks = []string{"deploy-gate"}
 	opts.WaiveReason = "aggregator red on public-demo"

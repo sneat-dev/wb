@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/githubchecks"
 )
 
 // These tests drive `wb pr land` end to end against the fake GitHub in
@@ -172,7 +174,7 @@ func TestLandTurnsOffAnAutoMergeAnEarlierWBArmed(t *testing.T) {
 	if fixture.readState(t, "auto-merge") != "disabled" {
 		t.Fatalf("auto-merge state = %q, want disabled", fixture.readState(t, "auto-merge"))
 	}
-	if !strings.HasPrefix(result.Evidence["auto_merge"], "turned off: an earlier wb pr land armed it") {
+	if !strings.HasPrefix(result.Evidence["auto_merge"], "turned off: wb armed it earlier") {
 		t.Fatalf("evidence = %q", result.Evidence["auto_merge"])
 	}
 	assertNeverArmed(t, fixture, result)
@@ -191,7 +193,7 @@ func TestLandRefusesWhileAnAutoMergeAnEarlierWBArmedCannotBeTurnedOff(t *testing
 	if result.RefusalCode != LandRefusalAutoMergeStillOn {
 		t.Fatalf("refusal = %q: %s", result.RefusalCode, result.Reason)
 	}
-	if !strings.Contains(result.SanctionedCommand, "gh pr merge 7 --repo acme/app --disable-auto") {
+	if !strings.Contains(result.SanctionedCommand, "disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\"") {
 		t.Fatalf("command = %q, want the command that turns it off", result.SanctionedCommand)
 	}
 	assertNothingMerged(t, fixture, result)
@@ -258,8 +260,48 @@ func TestLandJudgesTheReviewOnTheHeadSomeoneElsesAutoMergeMerged(t *testing.T) {
 	if reviewBound(result) {
 		t.Fatalf("review_bound = true for a merge of a head the review does not name; evidence = %q", result.Evidence["review"])
 	}
-	if merged := fixture.readState(t, "head"); result.HeadSHA != merged || merged == fixture.headSHA {
-		t.Fatalf("receipt head = %q, want the head GitHub merged %q (reviewed head %q)", result.HeadSHA, merged, fixture.headSHA)
+	assertReceiptNamesTheHeadGitHubMerged(t, fixture, result)
+	if result.Checks == nil || result.Checks.Head != fixture.headSHA || result.Checks.Status == githubchecks.PullRequestWaitPassed {
+		t.Fatalf("checks = %+v, want WB's own observation of the head it waited for (%s), not a pass it never saw", result.Checks, fixture.headSHA)
 	}
 	assertNeverArmed(t, fixture, result)
+}
+
+// After the wait passed, an auto-merge someone else enabled merged a later
+// push, so GitHub refuses WB's own merge write: that is a landing WB did not
+// make, and the receipt says which head it was.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandNamesTheHeadSomeoneElsesAutoMergeMergedWhenGitHubRefusesWBsMerge(t *testing.T) {
+	fixture := newLandFixture(t, "feature/merged-at-merge", "main.go")
+	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"merge","commit_title":"feat","commit_message":"theirs"}`)
+	fixtureMarker(t, fixture, "github-merges-foreign-push-at-merge")
+	options := landOptions(fixture)
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Evidence["merged_by"] != "github auto-merge" {
+		t.Fatalf("outcome = %s (%s) evidence = %v: %s", result.Outcome, result.RefusalCode, result.Evidence, result.Reason)
+	}
+	assertReceiptNamesTheHeadGitHubMerged(t, fixture, result)
+	assertNeverArmed(t, fixture, result)
+}
+
+// A merge someone else's auto-merge made of a head the review does not name
+// is reported on that head, and never as review-bound.
+func assertReceiptNamesTheHeadGitHubMerged(t *testing.T, fixture *landFixture, result PullRequestLandResult) {
+	t.Helper()
+	if reviewBound(result) {
+		t.Fatalf("review_bound = true for a merge of a head the review does not name; evidence = %q", result.Evidence["review"])
+	}
+	merged := fixture.readState(t, "head")
+	if result.HeadSHA != merged || merged == fixture.headSHA {
+		t.Fatalf("receipt head = %q, want the head GitHub merged %q (reviewed head %q)", result.HeadSHA, merged, fixture.headSHA)
+	}
+	if result.Evidence["head"] != shortMergeRevision(merged) {
+		t.Fatalf("evidence.head = %q, want %q", result.Evidence["head"], shortMergeRevision(merged))
+	}
 }

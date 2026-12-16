@@ -37,6 +37,7 @@ type landOwnerProtocol struct {
 	parentBody                                 func(string) []byte
 	compareBody                                func(string) []byte
 	mutation                                   func([]string) githubobserver.CommandResponse
+	autoMerge                                  map[string]any
 	calls                                      []string
 	comments, merges, arms, checkReads         int
 }
@@ -71,7 +72,7 @@ func (p *landOwnerProtocol) get(_ context.Context, request githubobserver.GetReq
 	var body []byte
 	switch request.Endpoint {
 	case "repos/acme/app/pulls/7":
-		raw, err := json.Marshal(map[string]any{"number": 7, "node_id": "PR_owned", "state": "open", "draft": p.draft, "mergeable": true, "mergeable_state": "clean", "title": "Owned change", "html_url": "https://github.com/acme/app/pull/7", "merged": p.merged, "merge_commit_sha": p.head, "head": map[string]any{"ref": p.branch, "sha": p.head, "repo": map[string]string{"full_name": "acme/app"}}, "base": map[string]any{"ref": "main", "repo": map[string]string{"full_name": "acme/app"}}})
+		raw, err := json.Marshal(map[string]any{"number": 7, "node_id": "PR_owned", "state": "open", "draft": p.draft, "mergeable": true, "mergeable_state": "clean", "title": "Owned change", "html_url": "https://github.com/acme/app/pull/7", "merged": p.merged, "merge_commit_sha": p.head, "auto_merge": p.autoMerge, "head": map[string]any{"ref": p.branch, "sha": p.head, "repo": map[string]string{"full_name": "acme/app"}}, "base": map[string]any{"ref": "main", "repo": map[string]string{"full_name": "acme/app"}}})
 		if err != nil {
 			p.t.Fatal(err)
 		}

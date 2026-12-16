@@ -274,7 +274,8 @@ func fetchIssueCommentBody(ctx context.Context, url, repository, number string) 
 }
 
 // recordMergedByGitHubReviewBinding is B3's third check (round 3): when
-// GitHub's own armed auto-merge already landed the pull request — before
+// a GitHub auto-merge (someone else's: wb pr land never arms one) already
+// landed the pull request — before
 // this process's own review-stale check ever ran, because GitHub, not this
 // process, performed the merge write — the merge cannot be undone, so this
 // never refuses. But the receipt must never claim the review is bound to a
@@ -288,7 +289,7 @@ func recordMergedByGitHubReviewBinding(ctx context.Context, options PullRequestL
 		return
 	}
 	result.ReviewBound = boolPtr(false)
-	result.Evidence["review"] = "review-unbound: GitHub's armed auto-merge landed " + shortMergeRevision(view.Head.SHA) +
+	result.Evidence["review"] = "review-unbound: GitHub auto-merge landed " + shortMergeRevision(view.Head.SHA) +
 		", which this review does not provably cover (reviewed " + shortMergeRevision(reviewedHead) + ")"
 }
 
@@ -323,8 +324,8 @@ func reviewStaleRefusal(ctx context.Context, options PullRequestLandOptions, vie
 }
 
 // applyPullRequestLandReviewBinding records the same proof decision before
-// arming and after waiting. The caller owns phase eligibility and supplies the
-// exact armed state; proof and refusal policy remain in reviewStaleRefusal.
+// and after the wait. The caller owns phase eligibility; proof and refusal
+// policy remain in reviewStaleRefusal.
 func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string, number string, result *PullRequestLandResult) *landRefusal {
 	refusal, note := reviewStaleRefusal(ctx, options, view, reviewedHead, currentHead, number)
 	if refusal != nil {

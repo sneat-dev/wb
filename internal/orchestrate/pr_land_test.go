@@ -381,6 +381,18 @@ case "$*" in
     if [ -f "$S/merge-forbidden" ]; then
       echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1
     fi
+    if [ -f "$S/github-merges-foreign-push-at-merge" ]; then
+      # After the wait passed, someone pushed and an auto-merge someone else
+      # enabled merged that push before WB's own merge write arrived.
+      rm -f "$S/github-merges-foreign-push-at-merge"
+      head=$(cat "$S/head")
+      next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$head^{tree}")" -p "$head" -m "fix pushed after the wait, not reviewed")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
+      git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
+      printf '%s' "$next" >"$S/head"
+      printf 'true' >"$S/merged"
+      printf 'closed' >"$S/pr-state"
+    fi
     if [ "$(cat "$S/merged")" = true ]; then
       printf '{"message":"Pull Request is not mergeable"}\n'; exit 1
     fi
@@ -421,13 +433,6 @@ case "$*" in
         fi
         printf 'armed' >"$S/auto-merge"
         printf '%s' "$*" >"$S/auto-merge-args"
-        if [ -f "$S/github-merges-on-arm" ]; then
-          # GitHub merging the moment it is armed on an already-green head:
-          # the race a real auto-merge wins against WB's confirming poll.
-          git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$(cat "$S/head")"
-          printf 'true' >"$S/merged"
-          printf 'closed' >"$S/pr-state"
-        fi
         printf '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-09-18T00:00:00Z"}}}}}\n' ;;
       *disablePullRequestAutoMerge*)
         printf '%s\n' "$*" >>"$S/auto-merge-disable-calls"

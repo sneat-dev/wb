@@ -370,3 +370,35 @@ func TestPrintPullRequestCreatePropagatesAWriteFailureInDefaultOutcome(t *testin
 
 // TestRenderSessionsPropagatesAWriteFailure drives the two "return err"
 // branches in renderSessions: the header line and a data row.
+
+// An auto-merge that was on when wb pr land started is reported in text
+// output on every outcome, a refusal included: one someone else enabled can
+// still merge without wb, so the operator has to be told it is there.
+func TestPrintPullRequestLandReportsAnAutoMergeThatWasOnOnEveryOutcome(t *testing.T) {
+	t.Parallel()
+	note := "on, enabled by maintainer; wb pr land does not rely on it and leaves it as it is"
+	for _, result := range []orchestrate.PullRequestLandResult{
+		{Repository: "acme/app", PullRequest: 7, Outcome: orchestrate.LandSuccess, MergeSHA: "0123456789abcdef", BaseRef: "main", Evidence: map[string]string{"auto_merge": note}},
+		{Repository: "acme/app", PullRequest: 7, Outcome: orchestrate.LandFindings, RefusalCode: orchestrate.LandRefusalChecksPending, Reason: "pending", Evidence: map[string]string{"auto_merge": note}},
+	} {
+		command, out := newOutputCapturingCommand()
+		if err := printPullRequestLand(command, result); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "auto-merge: "+note+"\n") {
+			t.Fatalf("%s output does not report the auto-merge:\n%s", result.Outcome, out.String())
+		}
+		// The report is the last line; a failed write of it is surfaced.
+		lines := strings.Count(out.String(), "\n")
+		if err := printPullRequestLand(newFailingCommand(lines), result); err == nil {
+			t.Fatalf("%s: a failed write of the auto-merge line must be surfaced", result.Outcome)
+		}
+	}
+	command, out := newOutputCapturingCommand()
+	if err := printPullRequestLand(command, orchestrate.PullRequestLandResult{Repository: "acme/app", PullRequest: 7, Outcome: orchestrate.LandSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "auto-merge:") {
+		t.Fatalf("no auto-merge was on, yet the output reports one:\n%s", out.String())
+	}
+}

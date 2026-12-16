@@ -243,3 +243,20 @@ func TestLandOnAMergeQueueTargetKeepsAnIntegrationHeadBranch(t *testing.T) {
 		t.Fatal("remote branch public-demo was deleted")
 	}
 }
+
+// An auto-merge someone else enabled before the run is still reported on a
+// merge-queue target: the queue's own note must not overwrite it.
+//
+//nolint:paralleltest // calls a fixture helper (newLandFixture/newEngineFixture/createMergeSource) that calls t.Setenv, which Go's testing package forbids combined with t.Parallel
+func TestLandOnAMergeQueueTargetKeepsTheReportOfAnAutoMergeThatWasOn(t *testing.T) {
+	fixture := newMergeQueueLandFixture(t, "bump/queued-with-auto-merge", "merge")
+	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"merge","commit_title":"feat","commit_message":"theirs"}`)
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "on, enabled by maintainer; wb pr land does not rely on it and leaves it as it is"; result.Evidence["auto_merge"] != want {
+		t.Fatalf("evidence.auto_merge = %q, want %q (outcome %s: %s)", result.Evidence["auto_merge"], want, result.Outcome, result.Reason)
+	}
+}

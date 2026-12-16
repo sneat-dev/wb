@@ -10,7 +10,8 @@ import (
 	"github.com/sneat-dev/wb/internal/githubobserver"
 )
 
-// LandRefusalAutoMergeStillOn is an auto-merge an earlier wb pr land armed
+// LandRefusalAutoMergeStillOn is an auto-merge wb armed earlier (WB's own
+// commit message for this pull request, enabled by the account wb acts as)
 // that WB could not turn off: it would merge the next green head, reviewed or
 // not, so the landing refuses until it is off.
 const LandRefusalAutoMergeStillOn = "auto-merge-still-on"
@@ -93,9 +94,12 @@ func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository s
 }
 
 // disableAutoMergeCommand is the command an operator runs when WB could not
-// turn auto-merge off itself.
+// turn off an auto-merge it armed earlier. It sends the same GraphQL mutation
+// WB does rather than `gh pr merge --disable-auto`, which WB's own agent guard
+// refuses as a landing outside WB's verbs.
 func disableAutoMergeCommand(repository, number string) string {
-	return "gh pr merge " + number + " --repo " + repository + " --disable-auto"
+	return "gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}'" +
+		" -f id=\"$(gh api repos/" + repository + "/pulls/" + number + " --jq .node_id)\""
 }
 
 // pullRequestNodeID reads the GraphQL node id for one pull request.
@@ -197,12 +201,12 @@ func retireEarlierAutoMerge(ctx context.Context, repository, number string, view
 		return "on, enabled by " + autoMergeEnabler(view.AutoMerge) + "; wb pr land does not rely on it and leaves it as it is", true, nil
 	}
 	if reason := disablePullRequestAutoMerge(ctx, repository, number); reason != "" {
-		return "an earlier wb pr land armed it and it could not be turned off: " + reason, true, &landRefusal{
+		return "wb armed it earlier and it could not be turned off: " + reason, true, &landRefusal{
 			code: LandRefusalAutoMergeStillOn,
-			reason: "auto-merge an earlier wb pr land armed is still on for " + repository + "#" + number +
+			reason: "auto-merge wb armed earlier is still on for " + repository + "#" + number +
 				" and WB could not turn it off (" + reason + "); GitHub would merge the next head that passes the required checks, reviewed or not",
 			command: disableAutoMergeCommand(repository, number) + ", then: wb pr land " + repository + "#" + number,
 		}
 	}
-	return "turned off: an earlier wb pr land armed it, and wb pr land now waits and merges the reviewed head itself", false, nil
+	return "turned off: wb armed it earlier, and wb pr land now waits and merges the reviewed head itself", false, nil
 }

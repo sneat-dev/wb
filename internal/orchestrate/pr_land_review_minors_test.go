@@ -105,12 +105,14 @@ func TestAdvancePublishedWorktreeMergeCandidateAppendsLocalSyncToDriftError(t *t
 
 // TestCandidateChecksProgressReportsGitHubAutoMergeNotFailed is the required
 // label test (#600/#614): when the candidate-checks wait ends because the
-// target moved under the head and the re-read shows GitHub's own armed
-// auto-merge already merged the pull request, the phase's progress detail
+// target moved under the head and the re-read shows an auto-merge someone
+// else enabled (wb pr land never arms one) already merged the pull request,
+// the phase's progress detail
 // must say so - never the generic wait-result status string ("failed"),
 // which every one of GitHub's own green checks contradicts.
 func TestCandidateChecksProgressReportsGitHubAutoMergeNotFailed(t *testing.T) {
 	fixture := newLandFixture(t, "feature")
+	fixture.writeState(t, "auto-merge-request", `{"enabled_by":{"login":"maintainer"},"merge_method":"merge","commit_title":"feat","commit_message":"theirs"}`)
 	fixture.writeState(t, "auto-merge-lands-on-checks", "1")
 
 	var candidateChecksDetail string
