@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -321,6 +322,28 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			status:   http.StatusForbidden,
 			want:     []string{"(wait 90 seconds)"},
 			unwanted: []string{"resets at", "higher limit", "wait for the reset"},
+		},
+		{
+			name:     "no quota left and a reset later than Retry-After reports the reset",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)}, "Retry-After": []string{"30"}},
+			status:   http.StatusForbidden,
+			want:     []string{"resets at", "higher limit"},
+			unwanted: []string{"wait 30 seconds"},
+		},
+		{
+			name:     "no quota left with an HTTP-date Retry-After after the reset reports the date",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1700000000"}, "Retry-After": []string{"Fri, 15 Jan 2027 08:00:00 GMT"}},
+			status:   http.StatusForbidden,
+			want:     []string{"(retry after 2027-01-15T08:00:00Z)"},
+			unwanted: []string{"resets at"},
+		},
+		{
+			name:   "no quota left with an unparseable Retry-After reports the reset",
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}, "Retry-After": []string{"soon"}},
+			status: http.StatusForbidden,
+			want:   []string{"resets at 2027-01-15T08:00:00Z"},
 		},
 		{
 			name:   "unauthenticated secondary limit says how to authenticate",

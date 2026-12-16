@@ -123,10 +123,12 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		_ = resp.Body.Close()
 	}
 	limit := &RateLimitError{Authenticated: t.token != "", Source: t.source}
-	// Retry-After is GitHub's explicit wait and wins over the reset time, even
-	// when no quota remains.
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" && resp.Header.Get("Retry-After") == "" {
-		limit.Reset = rateLimitReset(resp.Header)
+	// With no quota left the earliest retry is the later of Retry-After and
+	// the primary reset; otherwise (a secondary limit) Retry-After alone.
+	reset := rateLimitReset(resp.Header)
+	retryAfter := resp.Header.Get("Retry-After")
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" && (retryAfter == "" || !reset.IsZero() && !retryAfterDeadline(retryAfter, time.Now()).After(reset)) {
+		limit.Reset = reset
 	} else {
 		limit.Wait = secondaryLimitWait(resp.Header.Get("Retry-After"))
 	}
@@ -138,6 +140,19 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 func blankCredential(value string) bool {
 	_, credential, _ := strings.Cut(strings.TrimSpace(value), " ")
 	return strings.TrimSpace(credential) == ""
+}
+
+// retryAfterDeadline is when a Retry-After value (seconds or an HTTP date)
+// elapses; the zero time when it is absent or unparseable.
+func retryAfterDeadline(retryAfter string, now time.Time) time.Time {
+	retryAfter = strings.TrimSpace(retryAfter)
+	if seconds, err := strconv.ParseInt(retryAfter, 10, 64); err == nil && seconds >= 0 {
+		return now.Add(time.Duration(seconds) * time.Second)
+	}
+	if at, err := http.ParseTime(retryAfter); err == nil {
+		return at
+	}
+	return time.Time{}
 }
 
 // secondaryLimitWait words how long to wait after a secondary limit, from

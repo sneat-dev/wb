@@ -163,9 +163,11 @@ NOT appear in any message. A redirect whose target is still exactly
 token; it is never sent to any other host on any hop. A GitHub rate-limit
 response MUST be reported as saying whether the request was authenticated and
 naming the token's source, and, when it was not, how to authenticate
-(sneat-dev/wb#1094). A `Retry-After` header always wins, even with `X-RateLimit-Remaining: 0`. For a
-secondary limit (`X-RateLimit-Remaining` not `0`) or any response with
-`Retry-After`, the message MUST NOT print the primary `X-RateLimit-Reset` time
+(sneat-dev/wb#1094). With `X-RateLimit-Remaining: 0` and a `Retry-After`
+header, the earliest retry is the later of `Retry-After` and the reset, and the
+message reports that one. For a
+secondary limit (`X-RateLimit-Remaining` not `0`) or a `Retry-After` that is
+the later deadline, the message MUST NOT print the primary `X-RateLimit-Reset` time
 or advise waiting for the reset or using a higher-limit token: it gives only the
 wait from `Retry-After` (seconds or an HTTP date), otherwise says to wait at
 least one minute, plus how to authenticate when the request was
