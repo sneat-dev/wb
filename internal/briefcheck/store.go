@@ -178,3 +178,21 @@ func readRecords(reader io.Reader) (Records, error) {
 	}
 	return records, nil
 }
+
+// ErrCheckNotFound reports a check ID the store does not hold.
+var ErrCheckNotFound = errors.New("no recorded brief check")
+
+// Find returns the recorded check with this ID: the read path from a check ID
+// to its brief, original prompt, digests, answers and verdict.
+func (store Store) Find(checkID string) (CheckRecord, error) {
+	records, err := store.Read()
+	if err != nil {
+		return CheckRecord{}, err
+	}
+	for _, check := range records.Checks {
+		if check.CheckID == checkID {
+			return check, nil
+		}
+	}
+	return CheckRecord{}, fmt.Errorf("%w %s", ErrCheckNotFound, checkID)
+}
