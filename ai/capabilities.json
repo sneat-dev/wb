@@ -1497,6 +1497,335 @@
       "notes": "Retired refs are explicit operator quarantine and are never automatic cleanup candidates. Remote archive preflight exists only as an internal future-retirement planner; this public command neither resolves archive configuration nor performs remote/worktree retirement."
     },
     {
+      "id": "wb.brief.check",
+      "feature_refs": [
+        "spec/features/brief-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb brief check",
+              "flags": [
+                "--config",
+                "--consensus",
+                "--format",
+                "--json",
+                "--min-responses",
+                "--no-arbiter",
+                "--original-prompt",
+                "--profile",
+                "--source",
+                "--standard",
+                "--tag",
+                "--timeout",
+                "--worktree"
+              ],
+              "modes": [
+                "Asks every voting decision profile (typesafe, gemini-decisions) the standard's typed questions in parallel, each under its own timeout",
+                "READY only when every noul question ends yes under the unanimous or majority rule and at least min_responses providers answered; score questions never decide",
+                "A disputed question, or a lone voter, goes to one read-only codex arbiter call that sees the brief, the original prompt and only those questions",
+                "Keys are read from the named environment variables and never logged, echoed or stored",
+                "Appends one private 0600 JSONL record per check: the brief and original prompt in full plus the standard, question, request and arbiter-prompt sha256",
+                "Text output ends with check: <check_id>; exit 0 READY, 1 FIX or error, 2 usage"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb brief check --help",
+              "contains": [
+                "--consensus",
+                "--no-arbiter",
+                "--original-prompt",
+                "api_key_env",
+                "read-only",
+                "Exit codes: 0 READY, 1 FIX or error, 2 usage."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "# Brief check",
+              "examples": [
+                "wb brief check task.md",
+                "wb brief check task.md --profile jev,d2 --consensus majority --format json",
+                "wb brief check task.md --original-prompt request.txt --tag pilot --source orchestrator"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/briefcheck/check_test.go",
+              "name": "TestArbiterSettlesOnlyDisputedQuestions",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/check_test.go",
+              "name": "TestUnanimousAndMajorityRulesSettleDisputesDifferently",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/http_test.go",
+              "name": "TestProviderFailuresAreClassifiedAndNeverCarryTheKey",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/arbiter_test.go",
+              "name": "TestCodexArbiterArgvIsTheApprovedReadOnlyShape",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdbrief/command_test.go",
+              "name": "TestCheckRecordsTheBriefInFullWithEveryDigest",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/cli/cmdbrief/command_test.go",
+              "name": "TestCheckRejectsUsageErrorsBeforeAskingAnyModel",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": null
+    },
+    {
+      "id": "wb.brief.label",
+      "feature_refs": [
+        "spec/features/brief-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb brief label",
+              "flags": [
+                "--config",
+                "--note"
+              ],
+              "modes": [
+                "Appends a human yes/no ground-truth label for one noul question of a recorded check; past records are never rewritten",
+                "A later label for the same check and question supersedes an earlier one in wb brief stats"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb brief label --help",
+              "contains": [
+                "ground-truth",
+                "never rewritten"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "# Brief check",
+              "examples": [
+                "wb brief label brief-0123456789abcdef01234567 P_verify no --note untested-AC5"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdbrief/stats_test.go",
+              "name": "TestLabelAppendsWithoutRewritingPastRecords",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/cli/cmdbrief/stats_test.go",
+              "name": "TestLabelRejectsUnknownChecksQuestionsAndAnswers",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": null
+    },
+    {
+      "id": "wb.brief.show",
+      "feature_refs": [
+        "spec/features/brief-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb brief show",
+              "flags": [
+                "--config",
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Prints one stored check by ID: the brief and original prompt in full, every digest, every answer, the arbiter rulings and the verdict",
+                "--format json prints the stored record exactly; an unknown check ID is a usage error"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb brief show --help",
+              "contains": [
+                "original prompt",
+                "--format json prints the stored record exactly"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "# Brief check",
+              "examples": [
+                "wb brief show brief-0123456789abcdef01234567"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdbrief/command_test.go",
+              "name": "TestShowPrintsTheStoredRecord",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/cli/cmdbrief/command_test.go",
+              "name": "TestShowRejectsUnknownChecksAndUnreadableStores",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": null
+    },
+    {
+      "id": "wb.brief.stats",
+      "feature_refs": [
+        "spec/features/brief-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb brief stats",
+              "flags": [
+                "--config",
+                "--disputes",
+                "--format",
+                "--json",
+                "--question",
+                "--since"
+              ],
+              "modes": [
+                "Reports checks, the READY/FIX/error split, per-question yes, dispute and arbitration rates, per-model agreement, p50/p95 latency, mean input tokens, failure share and label accuracy",
+                "--disputes lists arbitrated questions newest first with each voter's probability and the arbiter's full reasoning, and per question version the dispute rate and arbiter agreement with each voter"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb brief stats --help",
+              "contains": [
+                "--disputes",
+                "p50/p95 latency",
+                "question version"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "# Brief check",
+              "examples": [
+                "wb brief stats --since 168h",
+                "wb brief stats --disputes --question P_verify"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/briefcheck/stats_test.go",
+              "name": "TestAggregateReportsVerdictsQuestionsModelsAndLabels",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/stats_test.go",
+              "name": "TestDisputesListArbitratedCasesNewestFirstPerQuestionVersion",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdbrief/stats_test.go",
+              "name": "TestStatsDisputesListArbitratedCasesWithTheirReasoning",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": null
+    },
+    {
       "id": "wb.check",
       "feature_refs": [],
       "since": "existing",
@@ -3754,6 +4083,7 @@
                 "--base",
                 "--branch",
                 "--branch-prefix",
+                "--brief-file",
                 "--cli",
                 "--effort",
                 "--format",
@@ -15999,6 +16329,7 @@
                 "--base",
                 "--branch",
                 "--branch-prefix",
+                "--brief-file",
                 "--cli",
                 "--effort",
                 "--format",

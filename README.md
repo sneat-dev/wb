@@ -317,6 +317,61 @@ local Linux limits. They do not prove that a particular host has an updated WB
 binary, a valid keyless image or an enabled `agents.execution` policy; each of
 those must be verified separately.
 
+### `wb brief` — check a task brief with decision models
+
+`wb brief check <file|->` asks decision models, in parallel, whether an agent
+task brief is ready to dispatch, and reports READY (exit 0) or FIX (exit 1)
+by consensus. Usage errors exit 2. A disputed question, or a check where only
+one voter answered, goes to one read-only arbiter call that decides it and
+records why. Configure it in `~/.config/wb/wb.yaml`:
+
+```yaml
+decisions:
+  profiles:
+    jev:  {provider: typesafe, model: jev-latest, api_key_env: JEV_API_KEY, timeout: 30s}
+    d2:   {provider: gemini-decisions, model: gemini-decision-2, api_key_env: GEMINI_API_KEY, timeout: 30s}
+    luna: {provider: codex, model: gpt-6-luna, effort: low, timeout: 2m}
+briefs:
+  standard: ~/briefs/questions.json   # JSON object of typed questions; WB ships none
+  check:
+    profiles: [jev, d2]               # voters; default: every voting profile
+    min_responses: 2                  # successful providers needed for READY; default 2, minimum 1
+    arbiter: luna                     # codex profile; default luna when configured; "" disables
+    store: ~/private/briefs           # default: <WB home>/briefs
+```
+
+The `decisions.profiles` settings:
+
+- `provider` is `typesafe` or `gemini-decisions` for voters, or `codex` for
+  the arbiter, which never votes.
+- `api_key_env` names the environment variable that holds an HTTP provider's
+  key. Only the name is stored; the key is read at call time and never
+  logged, printed or stored.
+- `effort` applies to `codex` only.
+- `timeout` bounds one call, and `--timeout` overrides it.
+
+The section is strict: an unknown field, a profile name containing a comma,
+or an arbiter that is not a `codex` profile is rejected with the file named.
+
+The arbiter runs `codex exec -s read-only --skip-git-repo-check` in a fresh,
+empty, private directory, with the prompt on stdin and `--output-schema`. Codex
+has no switch to stop it loading `$CODEX_HOME/AGENTS.md`, so the arbiter also
+reads the user's global Codex instructions.
+
+Every check appends one line to a private `checks.jsonl` (directory 0700,
+file 0600). The line holds the brief and the original prompt in full, the
+standard, question, request and arbiter-prompt sha256, every answer, the
+arbiter's reasoning and the verdict. Text output ends with `check: <id>`.
+
+- `wb brief show <id>` prints a stored check.
+- `wb brief stats [--since 168h] [--disputes [--question <key>]]` reports
+  question, model and arbiter behaviour over time.
+- `wb brief label <id> <question> yes|no` adds a ground-truth label for
+  accuracy.
+- `wb worktree create --brief-file <path>` archives a brief beside the
+  original prompt, and `wb agent run` does the same with its task. The
+  brief's sha256 then leads to every check of it.
+
 ### `wb worktree` — isolated feature branches
 
 Keep canonical clones at `<projects-root>/<host>/<org>/<repository>` clean when

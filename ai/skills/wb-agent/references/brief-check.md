@@ -1,0 +1,48 @@
+# Brief check
+
+Check a task brief before dispatching it. `wb brief check` asks every voting
+decision model in parallel the typed questions of your standard, and reports
+READY or FIX by consensus. A disputed question, or a check with only one
+voter answering, goes to one arbiter call, which decides it and records why.
+
+```sh
+wb brief check task.md
+wb brief check task.md --profile jev,d2 --consensus majority --format json
+wb brief check task.md --original-prompt request.txt --tag pilot --source orchestrator
+```
+
+Exit codes: `0` READY, `1` FIX or error, `2` usage. Text output ends with
+`check: <check_id>`, and JSON carries `check_id`.
+
+Configure it in `~/.config/wb/wb.yaml`. Each profile names only the
+environment variable that holds its key, never the key itself:
+
+```yaml
+decisions:
+  profiles:
+    jev:  {provider: typesafe, model: jev-latest, api_key_env: JEV_API_KEY, timeout: 30s}
+    d2:   {provider: gemini-decisions, model: gemini-decision-2, api_key_env: GEMINI_API_KEY, timeout: 30s}
+    luna: {provider: codex, model: gpt-6-luna, effort: low, timeout: 2m}
+briefs:
+  standard: ~/briefs/questions.json
+  check: {profiles: [jev, d2], min_responses: 2, arbiter: luna}
+```
+
+Every check is appended to a private store with the brief and the original
+prompt in full, every digest, every answer and the verdict.
+
+```sh
+wb brief show brief-0123456789abcdef01234567
+wb brief stats --since 168h
+wb brief stats --disputes --question P_verify
+wb brief label brief-0123456789abcdef01234567 P_verify no --note untested-AC5
+```
+
+To link a worktree to its brief, pass it at creation. WB archives the exact
+text beside the original prompt and records its sha256; that sha256 finds every
+check of the brief. `wb agent run` records its task the same way. No check is
+required.
+
+```sh
+wb worktree create fix-login acme/app --model unknown --original-prompt-file request.txt --brief-file task.md
+```

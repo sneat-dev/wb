@@ -456,6 +456,20 @@ contract. Authorized retirement stores the actual private prompt and Work Log
 files as plain files only in the configured private retirement repository;
 they never enter a public operational envelope or the source repository.
 
+#### REQ: brief-archive
+
+`wb worktree create --brief-file <path>` reads the task brief (non-empty, at
+most 1 MiB) before any mutation. Each claim it creates archives the exact
+bytes immutably as `brief.md` in the run directory, beside the original
+prompt archive, and records `brief_archive` and `brief_sha256`. `wb agent
+run` records its dispatched task the same way. The brief body stays private
+like the prompt, and only its sha256 appears in the claim and in `wb worktree
+log` output. `worktrees.WorktreeBrief` returns a worktree's brief text and
+sha256 and refuses an archive whose bytes no longer match. The sha256 is the
+key `briefcheck.Store.ChecksForBrief` uses (brief-check#req:brief-lookup). No
+brief check is required, and a worktree created without `--brief-file` has
+no brief.
+
 ## Dependencies
 
 - [worktree-lifecycle](../worktree-lifecycle/README.md) — validates the
@@ -472,6 +486,19 @@ with an exact private prompt and immutable Git base
 Run, claim, agent provenance, prompt digests, Git evidence, progress, and unsent
 events without exposing prompt bodies in Git status, normal command output, or
 source files.
+
+### AC: brief-archived-beside-the-prompt
+
+**Requirements:** work-log#req:brief-archive
+
+**Given** `wb worktree create ... --brief-file task.md`, and separately a
+`wb agent run` dispatch
+**When** the worktree is created
+**Then** `worktrees.WorktreeBrief` returns the exact brief text and its
+sha256, and the claim records `brief_sha256`. Editing the archived bytes
+makes the accessor fail. An unreadable, empty or oversized brief file is
+refused before any mutation. A worktree created without the flag has no
+brief.
 
 ### AC: orphan-explains-itself-without-anything-else
 
