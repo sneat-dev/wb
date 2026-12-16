@@ -165,15 +165,15 @@ response MUST be reported as saying whether the request was authenticated and
 naming the token's source, and, when it was not, how to authenticate
 (sneat-dev/wb#1094). With `X-RateLimit-Remaining: 0` and a `Retry-After`
 header, the earliest retry is the later of `Retry-After` and the reset, and the
-message reports that one, never advising a higher-limit token whenever
-`Retry-After` was present. A numeric `Retry-After` above 24 hours is treated as
-24 hours. For a
-secondary limit (`X-RateLimit-Remaining` not `0`) or a `Retry-After` that is
-the later deadline, the message MUST NOT print the primary `X-RateLimit-Reset` time
-or advise waiting for the reset or using a higher-limit token: it gives only the
-wait from `Retry-After` (seconds or an HTTP date), otherwise says to wait at
-least one minute, plus how to authenticate when the request was
-unauthenticated; the primary-limit message keeps its reset time. When wb has
+message reports that one. A `Retry-After` in seconds is reported as given; one
+too large for a duration (above about 292 years) is treated as unparseable and
+falls back to the reset. For a secondary limit (`X-RateLimit-Remaining` not `0`)
+or a `Retry-After` that is the later deadline, the message MUST NOT print the
+primary `X-RateLimit-Reset` time: it gives the wait from `Retry-After` (seconds
+or an HTTP date), otherwise says to wait at least one minute. No rate-limit
+message ever advises a higher-limit token: it says only whether the request was
+authenticated (and the token's source), the deadline, and, for an
+unauthenticated request, how to authenticate. When wb has
 no token it MUST NOT send an `Authorization` header with a blank credential
 (for example `Bearer `) on an `api.github.com` request, and when it has one it
 sets its own; a non-blank header someone else set is left alone. A rate-limit

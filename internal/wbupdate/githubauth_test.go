@@ -292,6 +292,15 @@ func TestWithGitHubAuthFallsBackToDefaultTransport(t *testing.T) {
 
 func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 	t.Parallel()
+	// Every deadline is relative to the test's clock so no fixture expires.
+	now := time.Now().Truncate(time.Second)
+	resetAt := now.Add(48 * time.Hour)
+	resetHdr := strconv.FormatInt(resetAt.Unix(), 10)
+	resetText := resetAt.UTC().Format(time.RFC3339)
+	soonHdr := strconv.FormatInt(now.Add(10*time.Minute).Unix(), 10)
+	dateAt := now.Add(72 * time.Hour)
+	dateHdr := dateAt.UTC().Format(http.TimeFormat)
+	dateText := dateAt.UTC().Format(time.RFC3339)
 	cases := []struct {
 		name     string
 		env      map[string]string
@@ -303,9 +312,9 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 	}{
 		{
 			name:   "unauthenticated primary limit",
-			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}},
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{resetHdr}},
 			status: http.StatusForbidden,
-			want:   []string{"unauthenticated request", "resets at 2027-01-15T08:00:00Z", "GH_TOKEN or GITHUB_TOKEN", "gh auth login"},
+			want:   []string{"unauthenticated request", "resets at " + resetText, "GH_TOKEN or GITHUB_TOKEN", "gh auth login"},
 		},
 		{
 			name:     "authenticated secondary limit",
@@ -313,7 +322,7 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			header:   http.Header{"Retry-After": []string{"60"}},
 			status:   http.StatusTooManyRequests,
 			want:     []string{"authenticated request (token from GITHUB_TOKEN)", "(wait 60 seconds)"},
-			unwanted: []string{"unauthenticated", "resets at", "gh auth login", "higher limit", "wait for the reset", testToken},
+			unwanted: []string{"unauthenticated", "resets at", "gh auth login", testToken},
 		},
 		{
 			name:     "no quota left but Retry-After later than the reset honours Retry-After",
@@ -321,44 +330,51 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1"}, "Retry-After": []string{"90"}},
 			status:   http.StatusForbidden,
 			want:     []string{"(wait 90 seconds)"},
-			unwanted: []string{"resets at", "higher limit", "wait for the reset"},
+			unwanted: []string{"resets at"},
 		},
 		{
 			name:     "no quota left and a reset later than Retry-After reports the reset",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)}, "Retry-After": []string{"30"}},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{soonHdr}, "Retry-After": []string{"30"}},
 			status:   http.StatusForbidden,
 			want:     []string{"authenticated request (token from GH_TOKEN) (resets at"},
-			unwanted: []string{"wait 30 seconds", "higher limit", "wait for the reset"},
+			unwanted: []string{"wait 30 seconds"},
 		},
 		{
 			name:     "no quota left with an HTTP-date Retry-After after the reset reports the date",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1700000000"}, "Retry-After": []string{"Fri, 15 Jan 2027 08:00:00 GMT"}},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{resetHdr}, "Retry-After": []string{dateHdr}},
 			status:   http.StatusForbidden,
-			want:     []string{"(retry after 2027-01-15T08:00:00Z)"},
+			want:     []string{"(retry after " + dateText + ")"},
 			unwanted: []string{"resets at"},
 		},
 		{
 			name:   "no quota left with an unparseable Retry-After reports the reset",
-			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}, "Retry-After": []string{"soon"}},
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{resetHdr}, "Retry-After": []string{"soon"}},
 			status: http.StatusForbidden,
-			want:   []string{"resets at 2027-01-15T08:00:00Z"},
+			want:   []string{"resets at " + resetText},
 		},
 		{
-			name:     "a huge numeric Retry-After is capped at 24 hours",
+			name:     "a long Retry-After is reported as given, not truncated",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)}, "Retry-After": []string{"9223372037"}},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{soonHdr}, "Retry-After": []string{"172800"}},
 			status:   http.StatusForbidden,
-			want:     []string{"(wait 86400 seconds)"},
-			unwanted: []string{"resets at", "9223372037"},
+			want:     []string{"(wait 172800 seconds)"},
+			unwanted: []string{"resets at"},
 		},
 		{
-			name:     "unauthenticated zero quota with the reset winning over Retry-After still says how to authenticate",
-			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}, "Retry-After": []string{"30"}},
+			name:     "a Retry-After too large for a duration is unparseable and falls back to the reset",
+			env:      map[string]string{"GH_TOKEN": testToken},
+			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{soonHdr}, "Retry-After": []string{"9223372037"}},
 			status:   http.StatusForbidden,
-			want:     []string{"unauthenticated request (resets at 2027-01-15T08:00:00Z)", "gh auth login"},
-			unwanted: []string{"higher limit"},
+			want:     []string{"(resets at "},
+			unwanted: []string{"9223372037", "wait "},
+		},
+		{
+			name:   "unauthenticated zero quota with the reset winning over Retry-After still says how to authenticate",
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{resetHdr}, "Retry-After": []string{"30"}},
+			status: http.StatusForbidden,
+			want:   []string{"unauthenticated request (resets at " + resetText + ")", "gh auth login"},
 		},
 		{
 			name:   "unauthenticated secondary limit says how to authenticate",
@@ -371,29 +387,29 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			env:      map[string]string{"GH_TOKEN": testToken},
 			header:   http.Header{"X-Ratelimit-Remaining": []string{"0"}},
 			status:   http.StatusForbidden,
-			want:     []string{"authenticated request (token from GH_TOKEN); wait for the reset"},
+			want:     []string{"authenticated request (token from GH_TOKEN)"},
 			unwanted: []string{"resets at", "wait 0", "one minute"},
 		},
 		{
 			name:     "secondary limit with Retry-After seconds never prints the primary reset",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"Retry-After": []string{"90"}, "X-Ratelimit-Remaining": []string{"4999"}, "X-Ratelimit-Reset": []string{"1800000000"}},
+			header:   http.Header{"Retry-After": []string{"90"}, "X-Ratelimit-Remaining": []string{"4999"}, "X-Ratelimit-Reset": []string{resetHdr}},
 			status:   http.StatusForbidden,
 			want:     []string{"(wait 90 seconds)"},
-			unwanted: []string{"resets at", "2027"},
+			unwanted: []string{"resets at", resetText},
 		},
 		{
 			name:     "secondary limit with Retry-After HTTP date",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"Retry-After": []string{"Fri, 15 Jan 2027 08:00:00 GMT"}, "X-Ratelimit-Reset": []string{"1700000000"}},
+			header:   http.Header{"Retry-After": []string{dateHdr}, "X-Ratelimit-Reset": []string{resetHdr}},
 			status:   http.StatusTooManyRequests,
-			want:     []string{"(retry after 2027-01-15T08:00:00Z)"},
+			want:     []string{"(retry after " + dateText + ")"},
 			unwanted: []string{"resets at"},
 		},
 		{
 			name:     "secondary limit without Retry-After says to wait a minute",
 			env:      map[string]string{"GH_TOKEN": testToken},
-			header:   http.Header{"X-Ratelimit-Reset": []string{"1800000000"}, "X-Ratelimit-Remaining": []string{"7"}},
+			header:   http.Header{"X-Ratelimit-Reset": []string{resetHdr}, "X-Ratelimit-Remaining": []string{"7"}},
 			status:   http.StatusForbidden,
 			body:     `{"message":"secondary rate limit"}`,
 			want:     []string{"(wait at least one minute)"},
@@ -434,6 +450,9 @@ func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
 			var rateLimit *RateLimitError
 			if !errors.As(err, &rateLimit) || selfupdate.KindOf(err) != selfupdate.KindReleaseLookup {
 				t.Fatalf("LatestRelease() error = %v, want a release-lookup *RateLimitError", err)
+			}
+			if strings.Contains(err.Error(), "higher limit") {
+				t.Errorf("error %q offers a higher-limit token", err)
 			}
 			for _, want := range testCase.want {
 				if !strings.Contains(err.Error(), want) {
