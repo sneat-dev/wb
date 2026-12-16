@@ -123,7 +123,9 @@ func (t *githubAuthTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		_ = resp.Body.Close()
 	}
 	limit := &RateLimitError{Authenticated: t.token != "", Source: t.source}
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+	// Retry-After is GitHub's explicit wait and wins over the reset time, even
+	// when no quota remains.
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" && resp.Header.Get("Retry-After") == "" {
 		limit.Reset = rateLimitReset(resp.Header)
 	} else {
 		limit.Wait = secondaryLimitWait(resp.Header.Get("Retry-After"))
@@ -204,12 +206,17 @@ type RateLimitError struct {
 }
 
 func (e *RateLimitError) Error() string {
+	if e.Wait != "" {
+		// A secondary limit or an explicit Retry-After: wait advice only.
+		wait := " (" + e.Wait + ")"
+		if e.Authenticated {
+			return fmt.Sprintf("GitHub API rate limit exceeded for an authenticated request (token from %s)%s", e.Source, wait)
+		}
+		return fmt.Sprintf("GitHub API rate limit exceeded for an unauthenticated request%s; authenticate by setting GH_TOKEN or GITHUB_TOKEN, or by running `gh auth login`", wait)
+	}
 	reset := ""
 	if !e.Reset.IsZero() {
 		reset = " (resets at " + e.Reset.Format(time.RFC3339) + ")"
-	}
-	if e.Wait != "" {
-		reset = " (" + e.Wait + ")"
 	}
 	if e.Authenticated {
 		return fmt.Sprintf("GitHub API rate limit exceeded for an authenticated request (token from %s)%s; wait for the reset or use a token with a higher limit", e.Source, reset)
