@@ -1,8 +1,11 @@
 package main
 
 import (
-	"github.com/sneat-dev/wb/internal/stalewb"
+	"os"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/stalewb"
 
 	"github.com/sneat-dev/wb/internal/daemonruntime"
 
@@ -12,7 +15,10 @@ import (
 )
 
 func newSelfUpdateCmd() *cobra.Command {
-	return cmdinstall.NewSelfUpdate(newCLIErrorRuntime(), wbupdate.Config(collectVersion().Version), maintenanceUpdateService().AfterUpdate)
+	// The release lookup is authenticated with GH_TOKEN, GITHUB_TOKEN or
+	// `gh auth token` when one is available (sneat-dev/wb#1094).
+	cfg := wbupdate.WithGitHubAuth(wbupdate.Config(collectVersion().Version), wbupdate.GitHubTokenResolver{Getenv: os.Getenv, Runner: runner.New()})
+	return cmdinstall.NewSelfUpdate(newCLIErrorRuntime(), cfg, maintenanceUpdateService().AfterUpdate)
 }
 func maintenanceUpdateService() wbupdate.Service {
 	return wbupdate.Service{RunChild: wbupdate.RunChild, HandoffTimeout: daemonHandoffTimeout(daemonruntime.DefaultLifecycleBounds), StaleScanner: stalewb.New}

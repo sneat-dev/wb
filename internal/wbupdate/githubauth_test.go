@@ -1,0 +1,305 @@
+package wbupdate
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/runner/runnertest"
+	"github.com/strongo/cli-helpers/selfupdate"
+)
+
+const testToken = "ghp_test-token-must-never-leak"
+
+var ghAuthTokenArgv = []string{"gh", "auth", "token", "--hostname", "github.com"}
+
+// recordingTransport is an in-process GitHub: it records every request it
+// receives and answers it with respond. No request ever leaves the process.
+type recordingTransport struct {
+	mu       sync.Mutex
+	requests []*http.Request
+	respond  func(*http.Request) (*http.Response, error)
+}
+
+func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	r.requests = append(r.requests, req)
+	r.mu.Unlock()
+	return r.respond(req)
+}
+
+func (r *recordingTransport) authorizations() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	values := make([]string, 0, len(r.requests))
+	for _, req := range r.requests {
+		values = append(values, req.Header.Get("Authorization"))
+	}
+	return values
+}
+
+func releasesOK(*http.Request) (*http.Response, error) {
+	return textResponse(http.StatusOK, nil, `[{"tag_name":"v9.9.9","prerelease":false,"draft":false}]`), nil
+}
+
+func textResponse(status int, header http.Header, body string) *http.Response {
+	if header == nil {
+		header = make(http.Header)
+	}
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func envOf(values map[string]string) func(string) string {
+	return func(name string) string { return values[name] }
+}
+
+// authConfig is wb's self-update Config as cmd/wb builds it, with only the
+// network transport replaced by the in-process fake. ReleasesAPIURL keeps
+// its real api.github.com default, so the host check is exercised as is.
+func authConfig(base http.RoundTripper, resolver GitHubTokenResolver) selfupdate.Config {
+	cfg := Config("0.1.0")
+	cfg.HTTPClient = &http.Client{Transport: base}
+	return WithGitHubAuth(cfg, resolver)
+}
+
+func TestReleaseLookupSendsTokenFromFirstAvailableSource(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		env  map[string]string
+		gh   *runner.Result
+	}{
+		{"GH_TOKEN wins over GITHUB_TOKEN", map[string]string{"GH_TOKEN": testToken, "GITHUB_TOKEN": "other"}, nil},
+		{"GITHUB_TOKEN when GH_TOKEN is unset", map[string]string{"GITHUB_TOKEN": " " + testToken + "\n"}, nil},
+		{"gh auth token when no variable is set", map[string]string{"GH_TOKEN": "  "}, &runner.Result{Stdout: testToken + "\n"}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			gh := runnertest.New(t)
+			if testCase.gh != nil {
+				gh.ExpectArgv(ghAuthTokenArgv, *testCase.gh, nil)
+			}
+			github := &recordingTransport{respond: releasesOK}
+			cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(testCase.env), Runner: gh})
+
+			tag, err := cfg.LatestRelease(context.Background())
+			if err != nil || tag != "v9.9.9" {
+				t.Fatalf("LatestRelease() = %q, %v; want v9.9.9", tag, err)
+			}
+			if got := github.authorizations(); len(got) != 1 || got[0] != "Bearer "+testToken {
+				t.Fatalf("Authorization headers = %q, want one bearer token", got)
+			}
+		})
+	}
+}
+
+func TestReleaseLookupIsUnauthenticatedWhenNoTokenSourceYieldsOne(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		result runner.Result
+		err    error
+	}{
+		{"gh is missing", runner.Result{}, errors.New("exec: \"gh\": executable file not found in $PATH")},
+		{"gh is not logged in", runner.Result{ExitCode: 1, Stderr: "no oauth token"}, nil},
+		{"gh prints nothing", runner.Result{Stdout: "\n"}, nil},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			gh := runnertest.New(t).ExpectArgv(ghAuthTokenArgv, testCase.result, testCase.err)
+			github := &recordingTransport{respond: releasesOK}
+			cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(nil), Runner: gh})
+
+			if _, err := cfg.LatestRelease(context.Background()); err != nil {
+				t.Fatalf("LatestRelease(): %v", err)
+			}
+			if _, err := cfg.LatestRelease(context.Background()); err != nil {
+				t.Fatalf("second LatestRelease(): %v", err)
+			}
+			if got := github.authorizations(); len(got) != 2 || got[0] != "" || got[1] != "" {
+				t.Fatalf("Authorization headers = %q, want none", got)
+			}
+			if gh.CallCount() != 1 {
+				t.Fatalf("gh auth token ran %d times, want once per command", gh.CallCount())
+			}
+		})
+	}
+}
+
+func TestTokenIsSentOnlyToGitHubAPIOverHTTPS(t *testing.T) {
+	t.Parallel()
+	for _, url := range []string{
+		"https://github.com/sneat-dev/wb/releases/download/v9.9.9/wb_9.9.9_checksums.txt",
+		"https://objects.githubusercontent.com/asset",
+		"http://api.github.com/repos/sneat-dev/wb/releases",
+		"https://api.github.com.example.com/repos/sneat-dev/wb/releases",
+	} {
+		t.Run(url, func(t *testing.T) {
+			t.Parallel()
+			github := &recordingTransport{respond: releasesOK}
+			resolver := GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)}
+			client := authConfig(github, resolver).HTTPClient
+
+			resp, err := client.Get(url)
+			if err != nil {
+				t.Fatalf("GET %s: %v", url, err)
+			}
+			_ = resp.Body.Close()
+			if got := github.authorizations(); len(got) != 1 || got[0] != "" {
+				t.Fatalf("Authorization headers = %q, want none for %s", got, url)
+			}
+		})
+	}
+}
+
+func TestRedirectFromGitHubAPIToForeignHostDropsToken(t *testing.T) {
+	t.Parallel()
+	github := &recordingTransport{respond: func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == githubAPIHost {
+			header := http.Header{"Location": []string{"https://objects.githubusercontent.com/redirected"}}
+			return textResponse(http.StatusFound, header, ""), nil
+		}
+		return releasesOK(req)
+	}}
+	resolver := GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)}
+	cfg := authConfig(github, resolver)
+
+	if _, err := cfg.LatestRelease(context.Background()); err != nil {
+		t.Fatalf("LatestRelease(): %v", err)
+	}
+	got := github.authorizations()
+	if len(got) != 2 || got[0] != "Bearer "+testToken || got[1] != "" {
+		t.Fatalf("Authorization headers = %q, want the token on api.github.com only", got)
+	}
+}
+
+func TestWithGitHubAuthKeepsExistingClientUntouched(t *testing.T) {
+	t.Parallel()
+	github := &recordingTransport{respond: releasesOK}
+	original := &http.Client{Transport: github, Timeout: time.Minute}
+	cfg := Config("0.1.0")
+	cfg.HTTPClient = original
+
+	authed := WithGitHubAuth(cfg, GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)})
+
+	if original.Transport != http.RoundTripper(github) {
+		t.Fatal("WithGitHubAuth replaced the caller's own client transport")
+	}
+	if authed.HTTPClient == original || authed.HTTPClient.Timeout != time.Minute {
+		t.Fatalf("WithGitHubAuth did not copy the existing client: %+v", authed.HTTPClient)
+	}
+}
+
+func TestWithGitHubAuthFallsBackToDefaultTransport(t *testing.T) {
+	t.Parallel()
+	cfg := WithGitHubAuth(Config("0.1.0"), GitHubTokenResolver{Getenv: envOf(nil), Runner: runnertest.New(t)})
+	transport, ok := cfg.HTTPClient.Transport.(*githubAuthTransport)
+	if !ok || transport.base != nil {
+		t.Fatalf("HTTPClient.Transport = %#v, want an auth transport over the default transport", cfg.HTTPClient.Transport)
+	}
+	// http.DefaultTransport refuses an unsupported scheme before any
+	// connection, so this proves the nil base resolves to it without network.
+	req, _ := http.NewRequest(http.MethodGet, "unsupported://github.com/x", nil)
+	if _, err := transport.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "unsupported protocol scheme") {
+		t.Fatalf("RoundTrip over the default transport = %v, want its unsupported-scheme refusal", err)
+	}
+}
+
+func TestRateLimitErrorSaysWhetherLookupWasAuthenticated(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		env      map[string]string
+		header   http.Header
+		status   int
+		want     []string
+		unwanted []string
+	}{
+		{
+			name:   "unauthenticated primary limit",
+			header: http.Header{"X-Ratelimit-Remaining": []string{"0"}, "X-Ratelimit-Reset": []string{"1800000000"}},
+			status: http.StatusForbidden,
+			want:   []string{"unauthenticated request", "resets at 2027-01-15T08:00:00Z", "GH_TOKEN or GITHUB_TOKEN", "gh auth login"},
+		},
+		{
+			name:     "authenticated secondary limit",
+			env:      map[string]string{"GITHUB_TOKEN": testToken},
+			header:   http.Header{"Retry-After": []string{"60"}},
+			status:   http.StatusTooManyRequests,
+			want:     []string{"authenticated request (token from GITHUB_TOKEN)", "higher limit"},
+			unwanted: []string{"unauthenticated", "resets at", "gh auth login", testToken},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			gh := runnertest.New(t)
+			if testCase.env == nil {
+				gh.ExpectArgv(ghAuthTokenArgv, runner.Result{ExitCode: 1}, nil)
+			}
+			github := &recordingTransport{respond: func(*http.Request) (*http.Response, error) {
+				return textResponse(testCase.status, testCase.header, `{"message":"API rate limit exceeded"}`), nil
+			}}
+			cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(testCase.env), Runner: gh})
+
+			_, err := cfg.LatestRelease(context.Background())
+			var rateLimit *RateLimitError
+			if !errors.As(err, &rateLimit) || selfupdate.KindOf(err) != selfupdate.KindReleaseLookup {
+				t.Fatalf("LatestRelease() error = %v, want a release-lookup *RateLimitError", err)
+			}
+			for _, want := range testCase.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			for _, unwanted := range testCase.unwanted {
+				if strings.Contains(err.Error(), unwanted) {
+					t.Errorf("error %q contains %q", err, unwanted)
+				}
+			}
+		})
+	}
+}
+
+func TestNonRateLimitFailuresPassThroughWithoutToken(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		respond func(*http.Request) (*http.Response, error)
+		want    string
+	}{
+		{"forbidden without rate-limit headers", func(*http.Request) (*http.Response, error) {
+			return textResponse(http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": []string{"12"}}, "Resource not accessible"), nil
+		}, "status 403: Resource not accessible"},
+		{"server error", func(*http.Request) (*http.Response, error) {
+			return textResponse(http.StatusBadGateway, nil, "bad gateway"), nil
+		}, "status 502"},
+		{"transport failure", func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		}, "connection refused"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			github := &recordingTransport{respond: testCase.respond}
+			cfg := authConfig(github, GitHubTokenResolver{Getenv: envOf(map[string]string{"GH_TOKEN": testToken}), Runner: runnertest.New(t)})
+
+			_, err := cfg.LatestRelease(context.Background())
+			var rateLimit *RateLimitError
+			if err == nil || errors.As(err, &rateLimit) || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("LatestRelease() error = %v, want a plain failure containing %q", err, testCase.want)
+			}
+			if strings.Contains(err.Error(), testToken) {
+				t.Fatalf("error leaks the token: %v", err)
+			}
+		})
+	}
+}

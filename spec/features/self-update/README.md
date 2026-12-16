@@ -149,6 +149,20 @@ is a known version that sorts below its release, not an undetermined one. The
 post-swap version probe MUST use `version --json`, wb's machine-readable
 spelling.
 
+#### REQ: authenticated-release-lookup
+
+wb MUST supply the library's `HTTPClient` so that requests to
+`https://api.github.com` carry a bearer token from the first available source:
+`GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token --hostname github.com`.
+With no token the request goes out unauthenticated. The token MUST be resolved
+on the first API request, never when the command tree is built; MUST NOT be
+sent to any other host or over plain HTTP, including a redirect hop away from
+`api.github.com` and the release-asset download from `github.com`; and MUST
+NOT appear in any message. A GitHub rate-limit response (403 or 429 with no
+requests remaining, or with `Retry-After`) MUST be reported as saying whether
+the request was authenticated and naming the token's source, and, when it was
+not, how to authenticate (sneat-dev/wb#1094).
+
 ### Exit codes
 
 #### REQ: exit-code-mapping
@@ -191,11 +205,19 @@ for a wb user specifically.
 
 ### AC: behavior-comes-from-the-library
 
-**Requirements:** self-update#req:library-provided-behavior, self-update#req:wb-release-identity, self-update#req:wb-version-identity
+**Requirements:** self-update#req:library-provided-behavior, self-update#req:wb-release-identity, self-update#req:wb-version-identity, self-update#req:authenticated-release-lookup
 
 **Given** the wb source tree
 **When** the self-update command is built
-**Then** detection, release resolution, verification, and replacement come from `github.com/strongo/cli-helpers/selfupdate`, wb supplies only its release identity, version and undetermined placeholder, and no copy of that logic exists in wb's own tree.
+**Then** detection, release resolution, verification, and replacement come from `github.com/strongo/cli-helpers/selfupdate`, wb supplies only its release identity, version, undetermined placeholder and the authenticated HTTP client, and no copy of that logic exists in wb's own tree.
+
+### AC: release-lookup-authenticated-when-a-token-exists
+
+**Requirements:** self-update#req:authenticated-release-lookup
+
+**Given** `GH_TOKEN`, `GITHUB_TOKEN` or a signed-in `gh`, and separately none of them
+**When** the user runs `wb self-update --check` and GitHub answers with a rate limit
+**Then** the release lookup to api.github.com carries the token when one exists and no other host ever receives it, and the error says whether the lookup was authenticated and how to authenticate, without printing the token.
 
 ### AC: homebrew-updates-through-manager-never-overwritten
 
