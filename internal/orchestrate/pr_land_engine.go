@@ -212,13 +212,17 @@ func awaitLandablePullRequest(
 		// whose checks was green and that GitHub had already merged.
 		// An auto-merge someone else enabled can merge too: wb pr land does
 		// not rely on it, but must not report its merge as a red check.
-		if autoMergeArmed || updatedView.AutoMerge != nil {
+		if autoMergeArmed || options.observeForeignMerge {
 			if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
 				reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, mergedByGitHubAutoMergeDetail, len(waited.Checks), len(waited.Checks))
-				// Report the head GitHub merged, which a push during the
-				// wait can have replaced, so the receipt and the review
-				// binding judge what actually landed.
-				return merged, waited, autoMergeArmed, true, nil, nil
+				landed := updatedView
+				if options.observeForeignMerge {
+					// wb pr land reports the head GitHub merged, which a
+					// push during the wait can have replaced, so the
+					// receipt and the review binding judge what landed.
+					landed = merged
+				}
+				return landed, waited, autoMergeArmed, true, nil, nil
 			}
 		}
 		reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, string(waited.Status), len(waited.Checks), len(waited.Checks))

@@ -123,41 +123,6 @@ func TestAutoMergeEnablerNamesTheAccountOrSaysItIsUnknown(t *testing.T) {
 	}
 }
 
-func TestAutoMergeEnabledByViewerNeedsTheSameAccount(t *testing.T) {
-	t.Parallel()
-	request := &githubchecks.PullRequestAutoMerge{}
-	request.EnabledBy.Login = "Operator"
-	for _, tc := range []struct {
-		name     string
-		response githubobserver.CommandResponse
-		want     bool
-	}{
-		{name: "same account", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":"operator"}`)}, want: true},
-		{name: "another account", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":"maintainer"}`)}},
-		{name: "viewer unreadable", response: githubobserver.CommandResponse{ExitCode: 1, Stderr: []byte("HTTP 401")}},
-		{name: "viewer undecodable", response: githubobserver.CommandResponse{Stdout: []byte(`{`)}},
-		{name: "viewer without login", response: githubobserver.CommandResponse{Stdout: []byte(`{"login":" "}`)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ctx := autoMergeContractContext(t, githubobserver.Reader{
-				Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
-					if !reflect.DeepEqual(args, []string{"api", "user"}) {
-						t.Fatalf("args = %q", args)
-					}
-					return tc.response
-				},
-			})
-			if got := autoMergeEnabledByViewer(ctx, request); got != tc.want {
-				t.Fatalf("autoMergeEnabledByViewer = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// TestArmAutoMergeBeforeWaitLeavesItOffWhenTheReviewIsNotProven: a review
-// that cannot be proven to cover the head never hands GitHub the merge.
-
 func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testing.T) {
 	t.Parallel()
 	wbRequest := func() *githubchecks.PullRequestAutoMerge {
@@ -171,6 +136,7 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 		name        string
 		request     *githubchecks.PullRequestAutoMerge
 		disable     githubobserver.CommandResponse
+		viewer      *githubobserver.CommandResponse
 		wantNote    string
 		wantStillOn bool
 		wantRefusal bool
@@ -179,6 +145,10 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 		{name: "off", wantNote: ""},
 		{name: "someone else's", request: theirs, wantNote: "on, enabled by maintainer; wb pr land does not rely on it and leaves it as it is", wantStillOn: true},
 		{name: "WB's, turned off", request: wbRequest(), wantNote: "turned off: wb armed it earlier, and wb pr land now waits and merges the reviewed head itself", wantDisable: true},
+		{name: "WB's message, another account", request: wbRequest(), viewer: &githubobserver.CommandResponse{Stdout: []byte(`{"login":"someone-else"}`)}, wantNote: "on, enabled by operator; wb pr land does not rely on it and leaves it as it is", wantStillOn: true},
+		{name: "WB's message, account unknown", request: wbRequest(), viewer: &githubobserver.CommandResponse{ExitCode: 1, Stderr: []byte("HTTP 502")}, wantNote: "possibly armed by wb earlier: it carries WB's commit message, but the account WB acts as could not be read to tell whether WB enabled it", wantStillOn: true, wantRefusal: true},
+		{name: "WB's message, account unreadable", request: wbRequest(), viewer: &githubobserver.CommandResponse{Stdout: []byte(`not json`)}, wantNote: "possibly armed by wb earlier: it carries WB's commit message, but the account WB acts as could not be read to tell whether WB enabled it", wantStillOn: true, wantRefusal: true},
+		{name: "WB's message, account blank", request: wbRequest(), viewer: &githubobserver.CommandResponse{Stdout: []byte(`{"login":" "}`)}, wantNote: "possibly armed by wb earlier: it carries WB's commit message, but the account WB acts as could not be read to tell whether WB enabled it", wantStillOn: true, wantRefusal: true},
 		{name: "WB's, cannot be turned off", request: wbRequest(), disable: githubobserver.CommandResponse{ExitCode: 1, Stderr: []byte("HTTP 403")}, wantNote: "wb armed it earlier and it could not be turned off: disable auto-merge: HTTP 403", wantStillOn: true, wantRefusal: true, wantDisable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -190,6 +160,9 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 				},
 				Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
 					if reflect.DeepEqual(args, []string{"api", "user"}) {
+						if tc.viewer != nil {
+							return *tc.viewer
+						}
 						return githubobserver.CommandResponse{Stdout: []byte(`{"login":"operator"}`)}
 					}
 					disabled = true
@@ -201,7 +174,7 @@ func TestRetireEarlierAutoMergeTurnsOffOnlyWBsOwnAndRefusesWhenItCannot(t *testi
 			if note != tc.wantNote || stillOn != tc.wantStillOn || (refusal != nil) != tc.wantRefusal || disabled != tc.wantDisable {
 				t.Fatalf("note = %q stillOn = %v refusal = %+v disabled = %v", note, stillOn, refusal, disabled)
 			}
-			if refusal != nil && (refusal.code != LandRefusalAutoMergeStillOn || refusal.command != "gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\" && wb pr land acme/app#7") {
+			if refusal != nil && (refusal.code != LandRefusalAutoMergeStillOn || refusal.command != "gh api graphql -f query='mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}' -f id=\"$(gh api repos/acme/app/pulls/7 --jq .node_id)\"") {
 				t.Fatalf("refusal = %+v", refusal)
 			}
 		})

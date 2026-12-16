@@ -93,6 +93,18 @@ func autoMergeArmedByWB(request *githubchecks.PullRequestAutoMerge, repository s
 	return strings.Contains(message, marker)
 }
 
+// autoMergeStillOnRefusal refuses a landing while an auto-merge wb may have
+// armed earlier is still on. Its command only turns that auto-merge off; the
+// operator then reruns their own wb pr land invocation, with its own flags.
+func autoMergeStillOnRefusal(repository, number, why string) *landRefusal {
+	return &landRefusal{
+		code: LandRefusalAutoMergeStillOn,
+		reason: "an auto-merge wb may have armed earlier is still on for " + repository + "#" + number + " (" + why +
+			"); GitHub would merge the next head that passes the required checks, reviewed or not. Turn it off, then rerun the same wb pr land invocation",
+		command: disableAutoMergeCommand(repository, number),
+	}
+}
+
 // disableAutoMergeCommand is the command an operator runs when WB could not
 // turn off an auto-merge it armed earlier. It sends the same GraphQL mutation
 // WB does rather than `gh pr merge --disable-auto`, which WB's own agent guard
@@ -170,14 +182,6 @@ func viewerLogin(ctx context.Context) (string, bool) {
 	return login, login != ""
 }
 
-// autoMergeEnabledByViewer reports whether the account WB is acting as
-// enabled request. Any failure to tell is a no: an auto-merge WB cannot
-// prove it enabled is never withdrawn.
-func autoMergeEnabledByViewer(ctx context.Context, request *githubchecks.PullRequestAutoMerge) bool {
-	login, known := viewerLogin(ctx)
-	return known && strings.EqualFold(login, strings.TrimSpace(request.EnabledBy.Login))
-}
-
 // autoMergeEnabler names who enabled an auto-merge request, for evidence.
 func autoMergeEnabler(request *githubchecks.PullRequestAutoMerge) string {
 	if login := strings.TrimSpace(request.EnabledBy.Login); login != "" {
@@ -197,16 +201,23 @@ func retireEarlierAutoMerge(ctx context.Context, repository, number string, view
 	if view.AutoMerge == nil {
 		return "", false, nil
 	}
-	if !autoMergeArmedByWB(view.AutoMerge, repository, view.Number) || !autoMergeEnabledByViewer(ctx, view.AutoMerge) {
-		return "on, enabled by " + autoMergeEnabler(view.AutoMerge) + "; wb pr land does not rely on it and leaves it as it is", true, nil
+	leftAlone := "on, enabled by " + autoMergeEnabler(view.AutoMerge) + "; wb pr land does not rely on it and leaves it as it is"
+	if !autoMergeArmedByWB(view.AutoMerge, repository, view.Number) {
+		return leftAlone, true, nil
+	}
+	login, known := viewerLogin(ctx)
+	if !known {
+		// WB's own message, but whether WB's account enabled it is unknown:
+		// neither leave a possibly-WB authorization on nor turn off one
+		// that may be someone else's.
+		reason := "it carries WB's commit message, but the account WB acts as could not be read to tell whether WB enabled it"
+		return "possibly armed by wb earlier: " + reason, true, autoMergeStillOnRefusal(repository, number, reason)
+	}
+	if !strings.EqualFold(login, strings.TrimSpace(view.AutoMerge.EnabledBy.Login)) {
+		return leftAlone, true, nil
 	}
 	if reason := disablePullRequestAutoMerge(ctx, repository, number); reason != "" {
-		return "wb armed it earlier and it could not be turned off: " + reason, true, &landRefusal{
-			code: LandRefusalAutoMergeStillOn,
-			reason: "auto-merge wb armed earlier is still on for " + repository + "#" + number +
-				" and WB could not turn it off (" + reason + "); GitHub would merge the next head that passes the required checks, reviewed or not",
-			command: disableAutoMergeCommand(repository, number) + " && wb pr land " + repository + "#" + number,
-		}
+		return "wb armed it earlier and it could not be turned off: " + reason, true, autoMergeStillOnRefusal(repository, number, "WB could not turn it off: "+reason)
 	}
 	return "turned off: wb armed it earlier, and wb pr land now waits and merges the reviewed head itself", false, nil
 }

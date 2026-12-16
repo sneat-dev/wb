@@ -213,6 +213,12 @@ type PullRequestLandOptions struct {
 	CheckoutUpdated func(context.Context, CheckoutUpdate)
 	// mergeAttempted is a test seam recording that the merge write was issued.
 	beforeMerge func()
+	// observeForeignMerge is set by wb pr land, which never arms auto-merge:
+	// a wait that does not pass re-reads the pull request, because an
+	// auto-merge someone else enabled (at any time) may have merged it, and
+	// the engine then returns the merged view so the receipt names the head
+	// GitHub merged. The worktree-merge route leaves it unset.
+	observeForeignMerge bool
 	// headUpdated is called by the shared awaitLandablePullRequest engine
 	// after every successful update-branch and re-read, with the previous
 	// and the updated head SHA. A non-nil error aborts the wait and is
@@ -605,6 +611,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	// wb pr land waits and merges the reviewed head itself; it never arms
 	// GitHub auto-merge (see NoAutoMerge).
 	options.NoAutoMerge = true
+	options.observeForeignMerge = true
 	number, err := githubchecks.PullRequestNumber(options.PullRequest)
 	if err != nil {
 		return PullRequestLandResult{}, err
@@ -1249,14 +1256,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		return result, mergeErr
 	}
 	if mergeCallRefusal != nil {
-		if foreignAutoMerge {
-			// GitHub refuses the SHA lease once the head moves; with someone
-			// else's auto-merge on, that can be because it merged a later
-			// push. That is a landing WB did not make and cannot undo, so
-			// the receipt names the merged head and judges the review on it.
-			if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged && merged.Head.SHA != head {
-				return landMergedByForeignAutoMerge(ctx, options, result, merged, reviewedHead, number)
-			}
+		// GitHub refuses the merge write once the pull request is merged:
+		// wb pr land never arms auto-merge, so that is an auto-merge someone
+		// else enabled (possibly after WB's first read), on this head or a
+		// later push. That is a landing WB did not make and cannot undo, so
+		// the receipt names the merged head and judges the review on it.
+		if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
+			return landMergedByForeignAutoMerge(ctx, options, result, merged, reviewedHead, number)
 		}
 		return mergeRefusal(result, *mergeCallRefusal), nil
 	}

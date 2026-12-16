@@ -55,7 +55,9 @@ head: the `Reviewed-Head`, or WB's own proven update-branch merge of it. A push
 during the wait, a red check, a conflicting update, or a head the review no
 longer covers refuses and merges nothing.
 
-Nothing merges unless a `wb pr land` run is alive when the checks go green. The
+WB makes no merge write unless a `wb pr land` run is alive when the checks go
+green (an auto-merge someone else enabled, or a merge-queue entry, can still
+merge without it). The
 run blocks until they settle or `--timeout` (default 45m) runs out, so **run it
 in the background** when CI may outlast the harness's ~10-minute foreground
 ceiling. A run that runs out of budget ends `checks-pending` with nothing armed;
