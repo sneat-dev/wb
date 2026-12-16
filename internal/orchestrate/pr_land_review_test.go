@@ -385,6 +385,8 @@ func TestLandReviewStaleRefusedBeforeAutoMergeIsArmed(t *testing.T) {
 
 // #1105 (founder-decided 2026-12-16): a file review with no "Reviewed-Head:"
 // line covers no head, so it refuses with review-unbound and merges nothing.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandRefusesAFileReviewThatNamesNoReviewedHead(t *testing.T) {
 	fixture := newLandFixture(t, "feature/file-unbound", "main.go")
 	dir := t.TempDir()
@@ -558,5 +560,29 @@ func TestLandReportsClosesFindingWithLinkedIssues(t *testing.T) {
 	}
 	if result.Evidence["closes"] != "closes: #591, #614" {
 		t.Fatalf("Evidence[closes] = %q", result.Evidence["closes"])
+	}
+}
+
+// #1105: a review file WB cannot read is not a review naming no head; it
+// refuses review-unverified, naming the cause, and merges nothing.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesAReviewFileItCannotRead(t *testing.T) {
+	fixture := newLandFixture(t, "feature/file-unreadable", "main.go")
+	options := landOptions(fixture)
+	options.ApprovedBy = filepath.Join(t.TempDir(), "absent review.md")
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewUnverified || !strings.Contains(result.Reason, "could not be read") {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if !strings.Contains(result.SanctionedCommand, shellSingleQuote(options.ApprovedBy)) {
+		t.Fatalf("sanctioned command = %q, want the approval path quoted", result.SanctionedCommand)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("an unreadable review merged the pull request")
 	}
 }

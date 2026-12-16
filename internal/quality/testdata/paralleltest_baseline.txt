@@ -1282,7 +1282,6 @@ internal/orchestrate::TestLandChecksPendingResumeCommandCarriesPostedCommentURLN
 internal/orchestrate::TestLandDefaultsToMergeCommit	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/orchestrate::TestLandFileReviewStaleAfterForeignPushInASeparateInvocation	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/orchestrate::TestLandFileReviewWithMatchingReviewedHeadLands	serial pending case-by-case review (sneat-dev/wb#623 baseline)
-internal/orchestrate::TestLandFileReviewWithNoReviewedHeadLandsUnbound	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/orchestrate::TestLandFileReviewWithShortReviewedHeadGivesParseError	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/orchestrate::TestLandHonoursNoUpdateBranch	serial pending case-by-case review (sneat-dev/wb#623 baseline)
 internal/orchestrate::TestLandIdentityReviewCommentContainsExactReviewedHeadLine	serial pending case-by-case review (sneat-dev/wb#623 baseline)

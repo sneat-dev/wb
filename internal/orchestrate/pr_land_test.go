@@ -1034,7 +1034,11 @@ func TestEveryLandingLeavesOneEventAndARefusalSavesNothing(t *testing.T) {
 
 	// The same is true of a success, and of --keep.
 	approved := options
-	approved.ApprovedBy = "review.md"
+	// #1105: the review names the head it reviewed.
+	approved.ApprovedBy = filepath.Join(t.TempDir(), "review.md")
+	if err := os.WriteFile(approved.ApprovedBy, []byte("Reviewed-Head: "+fixture.headSHA+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	landed, err := LandPullRequest(context.Background(), approved)
 	if err != nil {
 		t.Fatal(err)
@@ -1046,7 +1050,7 @@ func TestEveryLandingLeavesOneEventAndARefusalSavesNothing(t *testing.T) {
 		t.Fatalf("events = %d, want one per invocation", len(recorder.events))
 	}
 	success := recorder.events[1]
-	if success.Outcome != "success" || success.Evidence["approved_by"] != "review.md" || success.Evidence["kept"] != "true" {
+	if success.Outcome != "success" || success.Evidence["approved_by"] != approved.ApprovedBy || success.Evidence["kept"] != "true" {
 		t.Fatalf("success event = %#v", success)
 	}
 	if success.Evidence["merge_commit"] == "" {

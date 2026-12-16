@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -89,7 +90,8 @@ var reviewCommitParents = pullRequestCommitParents
 // from advanced=false: the caller must not refuse review-stale on an
 // unverifiable result, since a false "stale" here is exactly the false
 // refusal that made landing another pull request after WB's own
-// update-branch fail outright. It records a finding and lands instead.
+// update-branch fail outright. The caller refuses it as review-unverified
+// (#1105) instead, naming the cause.
 func reviewedHeadStillCurrent(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, reviewedHead, currentHead string) (advanced, unverifiable bool, cause string) {
 	reviewedHead = strings.ToLower(strings.TrimSpace(reviewedHead))
 	currentHead = strings.ToLower(strings.TrimSpace(currentHead))
@@ -184,12 +186,20 @@ func reviewedHeadAdvanceChain(ctx context.Context, git Git, run runner.Runner, w
 // value is deliberately unrestricted in length here; parseReviewedHeadLine
 // itself enforces the full 40-hex shape so a short SHA is reported as a
 // parse error, not silently accepted as a permanently-unmatchable head.
-var reviewedHeadLinePattern = regexp.MustCompile(`(?m)^Reviewed-Head:[ \t]*([0-9a-fA-F]+)[ \t]*$`)
+var reviewedHeadLinePattern = regexp.MustCompile(`(?m)^Reviewed-Head:[ \t]*(\S*)[ \t\r]*$`)
 
 // errReviewedHeadMalformed is returned by parseReviewedHeadLine/namedReviewedHead
 // when a "Reviewed-Head:" line is present but its value is not a full
 // 40-hex SHA.
 var errReviewedHeadMalformed = errors.New("Reviewed-Head line is not a full 40-character SHA")
+
+// fullCommitSHA is a full 40-hex commit id, already lowercased.
+var fullCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// errReviewUnreadable is returned by namedReviewedHead when the review file
+// or comment could not be read at all (#1105): that is not a review naming
+// no head, so the caller refuses review-unverified, naming the cause.
+var errReviewUnreadable = errors.New("the review could not be read")
 
 // errReviewedHeadCrossRepository is returned by namedReviewedHead when a
 // comment URL names a repository or pull/issue number other than the one
@@ -206,7 +216,7 @@ func parseReviewedHeadLine(text string) (string, error) {
 		return "", nil
 	}
 	value := strings.ToLower(strings.TrimSpace(match[1]))
-	if len(value) != 40 {
+	if !fullCommitSHA.MatchString(value) {
 		return "", errReviewedHeadMalformed
 	}
 	return value, nil
@@ -223,10 +233,10 @@ var issueCommentURLPattern = regexp.MustCompile(`^https://github\.com/([^/]+/[^/
 // it, or — for a URL pointing at a GitHub pull-request or issue comment —
 // that same line fetched from the comment's body via the GitHub API.
 //
-// It returns ("", nil) for a review that names no head, or a URL this
-// cannot resolve: the caller refuses that with review-unbound (#1105). A
-// non-nil error (errReviewedHeadMalformed
-// or errReviewedHeadCrossRepository) is different: the caller refuses,
+// It returns ("", nil) for a review that names no head, or a URL that is not
+// a comment URL: the caller refuses that with review-unbound (#1105). A
+// review it could not read returns errReviewUnreadable (review-unverified).
+// errReviewedHeadMalformed and errReviewedHeadCrossRepository are different: the caller refuses,
 // because these are cases where the review artifact plainly asserts
 // something and it does not check out — never silently downgraded to
 // "unbound".
@@ -235,16 +245,20 @@ func namedReviewedHead(ctx context.Context, approvedBy string, kind approvalKind
 	case approvalKindFile:
 		data, err := os.ReadFile(approvedBy)
 		if err != nil {
-			return "", nil
+			return "", fmt.Errorf("%w: %v", errReviewUnreadable, err)
 		}
 		return parseReviewedHeadLine(string(data))
 	case approvalKindURL:
+		if !issueCommentURLPattern.MatchString(strings.TrimSpace(approvedBy)) {
+			// Not a comment URL: it names no fetchable review text.
+			return "", nil
+		}
 		body, ok, crossRepo := fetchIssueCommentBody(ctx, approvedBy, repository, number)
 		if crossRepo {
 			return "", errReviewedHeadCrossRepository
 		}
 		if !ok {
-			return "", nil
+			return "", fmt.Errorf("%w: the comment %s could not be fetched from GitHub", errReviewUnreadable, approvedBy)
 		}
 		return parseReviewedHeadLine(body)
 	default:
@@ -350,7 +364,8 @@ func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestL
 	return &landRefusal{
 		code:   LandRefusalReviewUnverified,
 		reason: note + "; wb pr land merges only the Reviewed-Head or a head WB proves is only update-branch merges of it",
-		command: "rerun from a machine with a local checkout of " + options.Repository + " once GitHub reads succeed, or review the current head, then: wb pr land " +
-			options.Repository + "#" + number + " --approved-by <review naming Reviewed-Head>",
+		command: "rerun the same wb pr land invocation where a local checkout of " + options.Repository +
+			" exists and GitHub reads succeed, or review the current head and rerun with that review: wb pr land " +
+			options.Repository + "#" + number + " --approved-by " + shellSingleQuote(result.ApprovedBy),
 	}
 }

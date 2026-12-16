@@ -885,6 +885,14 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			// to "unbound".
 			named, namedErr := namedReviewedHead(ctx, result.ApprovedBy, kind, options.Repository, number)
 			if namedErr != nil {
+				if errors.Is(namedErr, errReviewUnreadable) {
+					return mergeRefusal(result, landRefusal{
+						code:   LandRefusalReviewUnverified,
+						reason: namedErr.Error() + "; wb pr land merges only a head a review it has read names",
+						command: "make the review readable, then rerun the same invocation: wb pr land " + options.Repository + "#" + number +
+							" --approved-by " + shellSingleQuote(result.ApprovedBy),
+					}), nil
+				}
 				if errors.Is(namedErr, errReviewedHeadCrossRepository) {
 					return mergeRefusal(result, landRefusal{
 						code: LandRefusalReviewCommentCrossRepo,
@@ -909,8 +917,8 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 					code: LandRefusalReviewUnbound,
 					reason: "the review named by --approved-by " + result.ApprovedBy +
 						" does not name the commit it reviewed, so it covers no head; wb pr land merges only a head a review names",
-					command: "add a \"Reviewed-Head: <the full SHA you reviewed>\" line to the review, then: wb pr land " +
-						options.Repository + "#" + number + " --approved-by " + result.ApprovedBy,
+					command: "add a \"Reviewed-Head: <the full SHA you reviewed>\" line to the review, then rerun the same invocation: wb pr land " +
+						options.Repository + "#" + number + " --approved-by " + shellSingleQuote(result.ApprovedBy),
 				}), nil
 			}
 		}

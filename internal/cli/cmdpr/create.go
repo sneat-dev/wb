@@ -60,9 +60,10 @@ commit's own body, or a bullet list of commits for several. A "wip"-shaped
 subject never becomes the title. --title overrides the title alone and does
 not discard the commit-derived body; pass --body or --body-file for that.
 
---auto-merge arms GitHub auto-merge immediately, without --land. It needs the
-approval 'wb pr land' needs to merge: a mechanical diff needs none, and a
-non-mechanical one is refused without --approved-by. Arming is skipped, with
+--auto-merge arms GitHub auto-merge immediately, without --land: a mechanical
+diff needs no approval, and a non-mechanical one is refused without
+--approved-by (it does not check the review's Reviewed-Head the way 'wb pr
+land' does). Arming is skipped, with
 the pull request left open, wherever it would bypass a guard 'wb pr land'
 would also refuse to bypass without --allow-unfenced. --draft --auto-merge is
 rejected: a draft pull request cannot be merged.

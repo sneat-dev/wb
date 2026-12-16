@@ -183,8 +183,9 @@ verification with no review ledger entry.
 Anything else needs `--approved-by <value>`, which is recorded on the receipt
 and in the aggregated commit body. The value is one of:
 
-- an existing **review file path** or a pull-request **comment URL** —
-  unchanged, back-compatible;
+- an existing **review file path** or a pull-request **comment URL** whose
+  text carries a `Reviewed-Head: <full sha>` line (without one it refuses
+  `review-unbound`; an unreadable file or comment refuses `review-unverified`);
 - a **reviewer identity** `{model}[@{harness}[@{session}]]` (e.g.
   `opus@codex@run-42`), which needs a non-empty `--review-comment <text>` or
   `--review-comment-file <path>`. WB posts that text as a PR comment whose
