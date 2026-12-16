@@ -3,8 +3,11 @@ package cmdinstall
 import (
 	"errors"
 	"io/fs"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/wbupdate"
 
 	"github.com/strongo/cli-helpers/selfupdate" // TestNewSelfUpdateCmdRegistration pins REQ: command-and-alias: the command
 	// is named "self-update" and answers to the "update" alias, with --check,
@@ -135,6 +138,40 @@ func TestSelfUpdateErrorsUpdateAvailableMapsToExitFindings(t *testing.T) {
 			}
 			if !strings.Contains(coded.Error(), result.Current) || !strings.Contains(coded.Error(), result.Latest) {
 				t.Errorf("message %q does not name both current (%q) and latest (%q)", coded.Error(), result.Current, result.Latest)
+			}
+		})
+	}
+}
+
+// TestSelfUpdateErrorsFailureRateLimitStatesAuthentication pins the
+// sneat-dev/wb#1094 remedy: a GitHub rate limit, still wrapped the way the
+// HTTP client and the library wrap it, is reported as exitFindings with
+// whether the lookup was authenticated and how to authenticate, without the
+// request URL noise and without any token.
+func TestSelfUpdateErrorsFailureRateLimitStatesAuthentication(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		limit *wbupdate.RateLimitError
+		want  string
+	}{
+		{"unauthenticated", &wbupdate.RateLimitError{}, "unauthenticated request; authenticate by setting GH_TOKEN or GITHUB_TOKEN, or by running `gh auth login`"},
+		{"authenticated", &wbupdate.RateLimitError{Authenticated: true, Source: wbupdate.TokenSourceGHCLI}, "authenticated request (token from gh auth token)"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			wrapped := &url.Error{Op: "Get", URL: "https://api.github.com/repos/sneat-dev/wb/releases", Err: testCase.limit}
+			mapped := selfUpdateErrors{runtime: testRuntime()}.Failure(&selfupdate.Failure{Kind: selfupdate.KindReleaseLookup, Err: wrapped})
+			var coded *exitError
+			if !errors.As(mapped, &coded) || coded.code != exitFindings {
+				t.Fatalf("Failure() = %v, want an exitFindings *exitError", mapped)
+			}
+			if !strings.HasPrefix(coded.message, "self-update: GitHub API rate limit exceeded for an ") || !strings.Contains(coded.message, testCase.want) {
+				t.Errorf("message = %q, want it to contain %q", coded.message, testCase.want)
+			}
+			if strings.Contains(coded.message, "api.github.com") {
+				t.Errorf("message = %q still carries the request URL", coded.message)
 			}
 		})
 	}
