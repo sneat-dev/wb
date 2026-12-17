@@ -126,6 +126,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `session register`, `list`, `prune`, `move`, `receive`, `park`, `resume` (`pickup` alias), `recall` (`request-handoff` alias), `send`, `receive-message` | yes | rejected | rejected | yes |
 | `task offload`, `task park`, `task pickup` | yes | rejected | rejected | yes |
 | `agent dispatch`, `run`, `compare`, `experiment`, `profiles`, `task-types`, `diff`, `review`, `prune`, `status`, `await`, `list`, `stats`, `logs`, `stop` | yes | rejected | rejected | yes |
+| `agent image build`, `agent image verify` | yes | rejected | rejected | yes |
 | `brief check`, `checks`, `show`, `stats`, `label` | yes | rejected | rejected | yes |
 | `stream start`, `stream join`, `stream status`, `stream end`, `stream delete`, `stream sync` | yes | rejected | rejected | yes |
 | `umbrella show`, `umbrella close` | yes | rejected | rejected | yes |

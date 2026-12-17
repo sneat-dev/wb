@@ -264,8 +264,8 @@ exactly.
 agents:
   execution:
     mode: linux-container
-    # Replace this placeholder with the ID of the keyless image you prepared
-    # locally. WB ships no image, pulls none and names no registry.
+    # Replace this placeholder with the ID printed by `wb agent image build`
+    # on this host. WB ships no image, pulls none and names no registry.
     image: sha256:0000000000000000000000000000000000000000000000000000000000000000
     memory_bytes: 8589934592
     memory_swap_bytes: 8589934592
@@ -292,9 +292,15 @@ dependencies are installed per run into ephemeral, container-owned tmpfs masks
 at the worktree's dependency and cache paths; the masks are explicitly
 executable, so a native addon loads the same as on a normal Linux host, while
 host macOS dependency and cache paths stay hidden. Cleanup removes the masks
-with the container; there is no ad-hoc host file relocation. A locally prepared
-keyless image is the only source: there are no image-build steps or registry
-credentials in WB.
+with the container; there is no ad-hoc host file relocation. WB ships, pulls and publishes no image and uses no registry. Build the keyless
+image on each host with `wb agent image build`, which builds the recipe embedded
+in the binary for that host's own platform and verifies it, and check it later
+with `wb agent image verify`. A contained run is admitted only for an image that
+has a passing verification receipt for this binary's recipe, so a hand-built
+image must pass `wb agent image verify` first. See
+[docs/agent-container-image.md](docs/agent-container-image.md), and
+[sneat.dev/workbench/agent-containers](https://sneat.dev/workbench/agent-containers/)
+for the short version.
 
 The container receives exactly one provider credential, resolved from the exact
 `credential_env`/`credential_file` routing and injected as an environment

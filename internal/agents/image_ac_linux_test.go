@@ -5,6 +5,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -308,4 +309,49 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	if err := verifyContainerImageConfig(containerInspectDocument{}); err == nil {
 		t.Fatal("a container with an image healthcheck still running was accepted")
 	}
+}
+
+func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
+	image := newGoodImage(goodID("a"), "arm64")
+	loader := func() (credentialSnapshot, error) { return testImageCredentials, nil }
+
+	t.Run("an image inspect failure other than no such image", func(t *testing.T) {
+		scenario := newACRuntime(t, image, loader)
+		scenario.fake.imageErr = errors.New("docker transport failed")
+		if message := scenario.refused(); !strings.Contains(message, "inspect the configured container image") {
+			t.Fatalf("refusal = %s", message)
+		}
+	})
+	t.Run("an engine architecture that cannot be read", func(t *testing.T) {
+		scenario := newACRuntime(t, image, loader)
+		infos := 0
+		scenario.fake.onInfo = func() {
+			infos++
+			if infos == 2 {
+				scenario.fake.mutex.Lock()
+				scenario.fake.daemonErr = errors.New("daemon went away")
+				scenario.fake.mutex.Unlock()
+			}
+		}
+		if message := scenario.refused(); !strings.Contains(message, "read the Docker Engine architecture") {
+			t.Fatalf("refusal = %s", message)
+		}
+	})
+	t.Run("the user's own wb.yaml supplies the credentials when none are injected", func(t *testing.T) {
+		config := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", config)
+		scenario := newACRuntime(t, image, nil)
+		scenario.options.host.configuredCredentials = nil
+		store := imageReceiptStore{root: filepath.Join(scenario.stateDir, imageReceiptDirName)}
+		key, _ := store.key()
+		if err := store.write(imageReceipt{ImageID: image.id, EngineID: testEngineID, OS: "linux", Architecture: "arm64", RecipeDigest: agentimage.RecipeDigest,
+			Contract: agentimage.ContractRevision, Result: imageReceiptResultPass, CredentialFingerprint: credentialSnapshot{}.fingerprint(key)}); err != nil {
+			t.Fatal(err)
+		}
+		runtime, err := OpenContainerRuntime(context.Background(), scenario.options)
+		if err != nil {
+			t.Fatalf("admission with the default credential loader: %v", err)
+		}
+		_ = runtime.Close()
+	})
 }

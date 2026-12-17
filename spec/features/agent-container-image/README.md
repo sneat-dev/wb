@@ -900,5 +900,38 @@ the founder's standing pre-approval of recommended, reversible options
    `agents.execution.image` in the user's `wb.yaml` and keeps a timestamped
    backup. Without the flag, the build only prints the line.
 
+## Implementation Decisions
+
+Choices made while building #1122, where the requirements left a detail open.
+Each is reversible and covered by a test.
+
+1. **`dsh` dependency overrides.** The recipe's `pnpm-workspace.yaml` pins the
+   `@deepseek-ai/cordis*` packages to the versions the hand-built image ran
+   (`cordis` 4.0.1, `cordis-plugin-hmr` 1.0.16, `-loader` 1.0.2, `-include` 1.0.6,
+   `-group` 1.0.5) and sets `autoInstallPeers: true` and an `allowBuilds` list.
+   Without them, `dsh` 0.1.1-rc.2 resolves newer `cordis` packages and exits with
+   "user patch-layer watching requires the Cordis HMR service". The profile
+   template also carries the hand-built image's `cordis.patch.yml`.
+2. **One work directory per build.** The build context and the `--iidfile` live
+   in one private directory removed after the build.
+3. **Probe limits and identity.** The probe container runs with 1 GiB of memory
+   and swap, one CPU, 64 PIDs, no network, a read-only root, a `/tmp` tmpfs and
+   as UID:GID `61234:61234`, which has no `passwd` entry.
+4. **`--apply` needs the key.** It rewrites `agents.execution.image` at its exact
+   position in the file and refuses when the key is absent, rather than adding
+   an `agents.execution` block with limits WB would have to choose.
+5. **Receipt layout.** `~/.config/wb/linux-execution/image-receipts/<engine-id>/<image-hex>.json`
+   (mode `0600`, directory `0700`), with `fingerprint.key` in
+   `image-receipts/` (mode `0600`).
+6. **Contained runs disable healthchecks.** `docker create` gets
+   `--no-healthcheck`, and the container's inspected `Config.Healthcheck` must be
+   `["NONE"]`. The container's real `Config.Env` is inspected after `create` and
+   before any command starts, so an engine-injected variable refuses the run.
+7. **Scan scope.** The scan reads every layer of `docker image save`, in order,
+   decompressing gzip layers, and merges the `/opt` inventory with whiteout
+   handling. A layer link that cannot be made in the private Docker
+   configuration only leaves `buildx` unavailable, which build reports as
+   `engine.buildkit-missing`.
+
 ---
 *This document follows the https://specscore.md/feature-specification*
