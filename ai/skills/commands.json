@@ -10,6 +10,9 @@
     "branch": [
       "wb-branches"
     ],
+    "brief": [
+      "wb-agent"
+    ],
     "check": [
       "wb-fleet"
     ],

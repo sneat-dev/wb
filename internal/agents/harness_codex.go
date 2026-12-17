@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/codexpolicy"
 )
 
 // HarnessOptions is everything the Codex harness needs that is not in the
@@ -58,13 +60,6 @@ func CodexArgv(options HarnessOptions) ([]string, error) {
 		{prefix + ".base_url", options.Provider.BaseURL},
 		{prefix + ".wire_api", options.Provider.WireAPI},
 		{prefix + ".env_key", options.Provider.CredentialEnv},
-		// A dispatched worker must never block on an interactive approval
-		// prompt: nothing is attached to answer it.
-		{"approval_policy", "never"},
-		// The harness's own shell tool subprocesses must not inherit the
-		// credential the harness authenticates with, so a worker command
-		// cannot read the key that pays for the run.
-		{"shell_environment_policy.inherit", "core"},
 	}
 	sandbox := "workspace-write"
 	if options.ReadOnly {
@@ -80,9 +75,12 @@ func CodexArgv(options HarnessOptions) ([]string, error) {
 		encoded := encodeConfigValue(override.value)
 		argv = append(argv, "-c", override.key+"="+encoded)
 	}
-	// A fixed string slice has no unsupported values or custom marshalers.
-	exclude, _ := json.Marshal([]string{"*KEY*", "*TOKEN*", "*SECRET*"})
-	argv = append(argv, "-c", "shell_environment_policy.exclude="+string(exclude))
+	// A dispatched worker must never block on an interactive approval prompt
+	// (nothing is attached to answer it), and its shell tool subprocesses
+	// must not inherit the credential the harness authenticates with, so a
+	// worker command cannot read the key that pays for the run. The brief
+	// arbiter carries the same overrides.
+	argv = append(argv, codexpolicy.HardeningOverrides()...)
 	// Reasoning is the model's own vocabulary and drifts per model, so WB
 	// passes the configured value through and lets the model be the authority
 	// on which levels exist. An absent value passes no override at all.
