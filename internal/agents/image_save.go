@@ -429,7 +429,7 @@ func deleteTree(merged map[string]inventoryEntry, root string, includeRoot bool)
 func inventoryDigest(inventory []inventoryEntry) string {
 	hash := sha256.New()
 	for _, entry := range inventory {
-		fmt.Fprintf(hash, "%s\t%c\t%o\t%d:%d\t%d\t%s\t%s\n", entry.Path, entry.Kind, entry.Mode, entry.UID, entry.GID, entry.Size, entry.Link, entry.SHA)
+		_, _ = fmt.Fprintf(hash, "%s\t%c\t%o\t%d:%d\t%d\t%s\t%s\n", entry.Path, entry.Kind, entry.Mode, entry.UID, entry.GID, entry.Size, entry.Link, entry.SHA)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }

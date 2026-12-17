@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,24 +159,6 @@ func TestStreamBoundedDockerCommandAndBytesStream(t *testing.T) {
 		t.Fatalf("head buffer = %q", long.buffer.String())
 	}
 
-	output, err := bytesStream(context.Background(), func(_ context.Context, _ []string, _ io.Reader, out io.Writer, _ io.Writer) error {
-		_, _ = out.Write([]byte("hello"))
-		return nil
-	}, []string{"x"}, 10)
-	if err != nil || string(output) != "hello" {
-		t.Fatalf("bytesStream = %q, %v", output, err)
-	}
-	if _, err := bytesStream(context.Background(), func(_ context.Context, _ []string, _ io.Reader, out io.Writer, _ io.Writer) error {
-		_, _ = out.Write([]byte("0123456789abc"))
-		return nil
-	}, []string{"x"}, 4); err == nil || !strings.Contains(err.Error(), "bound") {
-		t.Fatalf("an oversized stream = %v", err)
-	}
-	if _, err := bytesStream(context.Background(), func(context.Context, []string, io.Reader, io.Writer, io.Writer) error {
-		return errors.New("boom")
-	}, []string{"x"}, 4); err == nil {
-		t.Fatal("a failing stream was accepted")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := streamBoundedDockerCommand(ctx, "/bin/sh", nil, []string{"-c", "sleep 5"}, nil, &stdout, nil); err == nil {

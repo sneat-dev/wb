@@ -73,7 +73,7 @@ func TestOpenProductionImageEngineIsolatesTheClient(t *testing.T) {
 	t.Setenv("PATH", fakeDockerOnPath(t)+":/usr/bin:/bin")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("DOCKER_HOST", "")
-	os.Unsetenv("DOCKER_HOST")
+	_ = os.Unsetenv("DOCKER_HOST")
 	engine, err := openProductionImageEngine(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestOpenProductionImageEngineIsolatesTheClient(t *testing.T) {
 		t.Fatalf("no docker on PATH = %v", err)
 	}
 	t.Setenv("PATH", fakeDockerOnPath(t))
-	os.Unsetenv("DOCKER_HOST")
+	_ = os.Unsetenv("DOCKER_HOST")
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
 	if _, err := openProductionImageEngine(context.Background()); err == nil {
 		t.Fatal("an unusable temporary directory was accepted")

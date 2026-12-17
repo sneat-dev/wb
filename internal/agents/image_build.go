@@ -50,6 +50,10 @@ type ImageBuildResult struct {
 // the user's wb.yaml.
 func (service *ImageService) Build(ctx context.Context, apply bool, progress io.Writer) (ImageBuildResult, error) {
 	result := ImageBuildResult{RecipeDigest: agentimage.RecipeDigest, Contract: agentimage.ContractRevision, WBRevision: service.deps.revision(), Findings: []string{}}
+	if imageRecipeDigest() != agentimage.RecipeDigest {
+		result.Findings = []string{"recipe.digest-mismatch"}
+		return result, nil
+	}
 	engine, err := service.deps.openEngine(ctx)
 	if err != nil {
 		result.Findings = []string{"engine.unavailable"}
@@ -104,7 +108,7 @@ func (service *ImageService) buildRecipe(ctx context.Context, engine *imageEngin
 	if err != nil {
 		return "", errors.New("build.context")
 	}
-	defer os.RemoveAll(workDir)
+	defer func() { _ = os.RemoveAll(workDir) }()
 	contextDir := filepath.Join(workDir, "context")
 	if err := materializeRecipe(contextDir); err != nil {
 		return "", errors.New("build.context")
@@ -129,6 +133,10 @@ func (service *ImageService) buildRecipe(ctx context.Context, engine *imageEngin
 	}
 	return imageID, nil
 }
+
+// imageRecipeDigest recomputes the digest of the embedded recipe; a build
+// refuses to run when it differs from the constant, a seam for the test.
+var imageRecipeDigest = agentimage.Digest
 
 // imageRecipeFiles is the recipe source, a seam for the failure tests.
 var imageRecipeFiles = agentimage.Files
@@ -216,7 +224,7 @@ func (progress *buildProgress) line(raw []byte) {
 			continue
 		}
 		progress.state[vertex.Digest] = next
-		fmt.Fprintf(progress.out, "step %d/%d %s: %s\n", number, len(progress.steps), progress.steps[number-1], next)
+		_, _ = fmt.Fprintf(progress.out, "step %d/%d %s: %s\n", number, len(progress.steps), progress.steps[number-1], next)
 	}
 }
 

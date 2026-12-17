@@ -184,19 +184,6 @@ func removeDockerConfigDir(dir string) {
 // containerStreamFunc runs a streamed Docker command.
 type containerStreamFunc func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 
-// bytesStream collects the stdout of a streamed command up to limit bytes.
-func bytesStream(ctx context.Context, stream containerStreamFunc, args []string, limit int) ([]byte, error) {
-	output := &boundedContainerOutput{limit: limit}
-	err := stream(ctx, args, nil, output, nil)
-	if output.exceeded {
-		return nil, fmt.Errorf("docker %s output is above the %d-byte bound", args[0], limit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return bytes.Clone(output.buffer.Bytes()), nil
-}
-
 // headBuffer keeps the first limit bytes written and silently drops the rest,
 // so a long progress stream can never fail the command that produced it.
 type headBuffer struct {

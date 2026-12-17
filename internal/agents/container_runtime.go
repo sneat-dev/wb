@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	goruntime "runtime"
 	"strconv"
 	"strings"
@@ -73,11 +72,6 @@ const (
 	// nanosPerCPU is the Docker NanoCpus representation of one CPU.
 	nanosPerCPU int64 = 1_000_000_000
 )
-
-// containerDockerContextPattern bounds the context name Docker itself reports.
-// A context name is used as an environment value only, but it still must not be
-// empty, option-shaped or able to smuggle whitespace into the transport.
-var containerDockerContextPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // Container labels are the durable identity a recovery or cleanup must see
 // before touching a container. They are fixed here and never supplied by a

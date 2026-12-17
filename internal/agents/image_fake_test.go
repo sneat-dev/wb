@@ -215,7 +215,6 @@ type fakeEngine struct {
 	execExit   int
 	execOutput string
 	execHang   bool
-	execLimit  int
 	counter    int
 	buildArgs  [][]string
 	progress   string

@@ -322,6 +322,11 @@ func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
 			t.Fatalf("refusal = %s", message)
 		}
 	})
+	t.Run("an image inspect document that is not one valid image", func(t *testing.T) {
+		scenario := newACRuntime(t, image, loader)
+		scenario.fake.imageInspect = []byte(`[{"Id":"latest"}]`)
+		scenario.refused()
+	})
 	t.Run("an engine architecture that cannot be read", func(t *testing.T) {
 		scenario := newACRuntime(t, image, loader)
 		infos := 0

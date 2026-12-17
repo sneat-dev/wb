@@ -92,7 +92,7 @@ func (snapshot credentialSnapshot) fingerprint(key []byte) string {
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Name < ordered[j].Name })
 	mac := hmac.New(sha256.New, key)
 	for _, entry := range ordered {
-		fmt.Fprintf(mac, "%d:%s\n%d:%s\n", len(entry.Name), entry.Name, len(entry.Value), entry.Value)
+		_, _ = fmt.Fprintf(mac, "%d:%s\n%d:%s\n", len(entry.Name), entry.Name, len(entry.Value), entry.Value)
 	}
 	return hex.EncodeToString(mac.Sum(nil))
 }

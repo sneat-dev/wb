@@ -266,6 +266,11 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			imageRecipeFiles = func() []agentimage.File { return []agentimage.File{{Path: "bad\x00name", Content: []byte("x")}} }
 			t.Cleanup(func() { imageRecipeFiles = previous })
 		}, "build.context"},
+		{"the embedded recipe differs from its digest constant", func(t *testing.T, _ *fakeEngine, _ *ImageService) {
+			previous := imageRecipeDigest
+			imageRecipeDigest = func() string { return "tampered" }
+			t.Cleanup(func() { imageRecipeDigest = previous })
+		}, "recipe.digest-mismatch"},
 		{"the work directory cannot be created", func(t *testing.T, _ *fakeEngine, _ *ImageService) {
 			t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
 		}, "build.context"},
