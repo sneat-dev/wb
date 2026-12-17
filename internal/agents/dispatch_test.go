@@ -156,6 +156,9 @@ func TestDispatchNewWorktreeRecordsTheResolvedRunAndStartsTheOwner(t *testing.T)
 	if !options.WorkLog.RequireOriginalPrompt {
 		t.Fatal("the private original-prompt archive must be required")
 	}
+	if string(options.WorkLog.Brief) != "do the bounded thing" {
+		t.Fatalf("the dispatched task must be archived as the worktree's brief: %q", options.WorkLog.Brief)
+	}
 	if options.WorkLog.RunID == "" {
 		t.Fatal("the Work Log run id must be prepared")
 	}
