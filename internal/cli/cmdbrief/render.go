@@ -72,13 +72,13 @@ func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
 	for _, voter := range outcome.Voters {
 		header = append(header, voter.Profile)
 	}
-	fmt.Fprintln(table, strings.Join(append(header, "CONSENSUS"), "\t"))
+	_, _ = fmt.Fprintln(table, strings.Join(append(header, "CONSENSUS"), "\t"))
 	for _, question := range outcome.Questions {
 		row := []string{question.Key}
 		for _, voter := range outcome.Voters {
 			row = append(row, cell(voter, question.Key))
 		}
-		fmt.Fprintln(table, strings.Join(append(row, consensusCell(question)), "\t"))
+		_, _ = fmt.Fprintln(table, strings.Join(append(row, consensusCell(question)), "\t"))
 	}
 	_ = table.Flush()
 	verdict := strings.ToUpper(outcome.Status)

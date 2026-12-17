@@ -70,7 +70,7 @@ func TestExecRunnerStopsAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	path := fakeExecutable(t, "exec sleep 30\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
+	t.Cleanup(cancel)
 	started := time.Now()
 	_, err := ExecRunner(ctx, Command{Path: path})
 	var exitErr *HarnessExitError

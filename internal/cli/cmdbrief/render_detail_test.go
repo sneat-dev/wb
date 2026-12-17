@@ -35,7 +35,7 @@ func TestCheckOutputCarriesOnlyFixedErrorMessages(t *testing.T) {
 			t.Fatalf("%s: err = %v, stdout:\n%s", format, err, stdout)
 		}
 		details := ""
-		for _, voter := range h.records().Checks[0].Outcome.Voters {
+		for _, voter := range h.records().Checks[0].Voters {
 			details += voter.ErrorDetail
 		}
 		if details != "PROVIDER SAID THIS" {

@@ -95,13 +95,13 @@ func renderChecks(digest string, summaries []checkSummary) string {
 	}
 	var text strings.Builder
 	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "TIME\tCHECK\tVERDICT\tAGREED NO\tDISPUTED")
+	_, _ = fmt.Fprintln(table, "TIME\tCHECK\tVERDICT\tAGREED NO\tDISPUTED")
 	for _, summary := range summaries {
 		verdict := summary.Verdict
 		if verdict == "" {
 			verdict = strings.ToUpper(summary.Status)
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", summary.Time.Format(time.RFC3339), summary.CheckID, verdict, listCell(summary.AgreedNo), listCell(summary.Disputed))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", summary.Time.Format(time.RFC3339), summary.CheckID, verdict, listCell(summary.AgreedNo), listCell(summary.Disputed))
 	}
 	_ = table.Flush()
 	return text.String()

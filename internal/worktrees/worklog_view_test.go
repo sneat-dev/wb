@@ -315,7 +315,7 @@ func TestArchiveBriefKeepsTheFirstBriefOfARun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = dir.Close() }()
+	t.Cleanup(func() { _ = dir.Close() })
 	if archive, digest, err := archiveBrief(dir, nil); archive != "" || digest != "" || err != nil {
 		t.Fatalf("empty brief archived: %q %q %v", archive, digest, err)
 	}
