@@ -38,7 +38,7 @@ func TestE2ELandWaitsForARunningWaivedCheckInsteadOfJudgingIt(t *testing.T) {
 	opts.WaiveChecks = []string{"deploy-gate"}
 	opts.WaiveReason = "aggregator red on public-demo"
 	opts.NoAutoMerge = true
-	opts.Slice = 300 * time.Millisecond
+	opts.Slice = 3 * time.Second // room for the first observation on a loaded runner (#1119)
 
 	result, err := LandPullRequest(context.Background(), opts)
 	if err != nil {

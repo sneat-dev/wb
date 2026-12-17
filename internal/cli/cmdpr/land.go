@@ -117,8 +117,9 @@ or WB's own proven update-branch merge of it). A review file or comment URL
 must name a Reviewed-Head: one naming none refuses review-unbound, and a binding
 WB cannot prove (no local checkout to check the update merges, or a failed
 GitHub read) refuses review-unverified. A head adopted mid-landing is
-classified again from its complete diff: application code there needs a
-review. A push during the wait, a red check, a conflicting update, or a head
+classified again from its complete diff, bound to that head: anything but a
+mechanical dependency bump there (application code, or a bot's workflow-pin
+or fixture bump after wb's own update merge) needs a review. A push during the wait, a red check, a conflicting update, or a head
 the review no longer covers refuses and merges nothing. The wait blocks until
 the checks settle or --timeout (default 45m) runs out; run it in the
 background when CI takes longer than the harness's foreground limit. When the

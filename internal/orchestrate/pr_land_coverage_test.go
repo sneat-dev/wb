@@ -1064,6 +1064,8 @@ func TestPullRequestLandRerunCommandRepeatsTheOriginalWaitFlags(t *testing.T) {
 		{name: "unset", options: PullRequestLandOptions{Repository: "acme/app"}, want: "wb pr land acme/app#7"},
 		{name: "explicit wait flags", options: PullRequestLandOptions{Repository: "acme/app", Slice: 90 * time.Minute, CheckPollInterval: 5 * time.Second, NoUpdateBranch: true},
 			want: "wb pr land acme/app#7 --timeout 90m --no-update-branch --poll-interval 5s"},
+		{name: "a lane takeover", options: PullRequestLandOptions{Repository: "acme/app", Lane: LaneGuardRequest{TakeOver: true, TakeoverReason: "the owner's session ended"}},
+			want: "wb pr land acme/app#7 --take-over-lane --lane-reason 'the owner'\\''s session ended'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

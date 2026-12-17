@@ -51,12 +51,14 @@ func TestReclassifyAdoptedHeadRefusesWhatItCannotShow(t *testing.T) {
 		wantCode     string
 		wantMech     bool
 		wantEvidence string
+		wantReason   string
 	}{
 		{name: "the listing cannot be read", files: nil, filesErr: errors.New("502"), mechanical: true, wantCode: LandRefusalReviewUnverified},
 		{name: "a file listed for another commit", files: otherCommit, reported: 1, mechanical: true, wantCode: LandRefusalReviewUnverified},
 		{name: "GitHub reports more files than it listed", files: appCode, reported: 2, mechanical: true, wantCode: LandRefusalReviewUnverified},
 		{name: "no file count was reported", files: appCode, reported: 0, mechanical: true, wantCode: LandRefusalReviewUnverified},
-		{name: "a listing at GitHub's cap", files: appCode, reported: maxListedPullRequestFiles, mechanical: true, wantCode: LandRefusalReviewUnverified},
+		{name: "a listing at GitHub's cap", files: appCode, reported: maxListedPullRequestFiles, mechanical: true, wantCode: LandRefusalReviewUnverified,
+			wantReason: "narrow the pull request below the cap"},
 		{name: "still mechanical", files: workflowBump, reported: 1, verdict: mechanicalchange.MechanicalVerdict{Mechanical: true}, mechanical: true, wantMech: true},
 		{name: "a reviewed landing keeps needing its review", files: appCode, reported: 1, verdict: appVerdict,
 			wantEvidence: "main.go is not a dependency manifest"},
@@ -93,6 +95,9 @@ func TestReclassifyAdoptedHeadRefusesWhatItCannotShow(t *testing.T) {
 			}
 			if row.wantEvidence != "" && !strings.Contains(result.Evidence["not_mechanical_because"]+result.Evidence["classification"], row.wantEvidence) {
 				t.Fatalf("evidence = %+v", result.Evidence)
+			}
+			if row.wantReason != "" && (refusal == nil || !strings.Contains(refusal.reason, row.wantReason)) {
+				t.Fatalf("refusal = %+v, want a reason naming %q", refusal, row.wantReason)
 			}
 			if refusal != nil && (!strings.HasPrefix(refusal.command, "wb pr land acme/app#7 ") || !strings.Contains(refusal.command, "--no-update-branch")) {
 				t.Fatalf("command = %q, want the full invocation with its flags", refusal.command)

@@ -103,6 +103,9 @@ func TestE2ELandKeepCommitsAsksForAFreshReviewWhenRewrittenChecksArePending(t *t
 	if result.RefusalCode != LandRefusalChecksPending || result.HeadSHA == fixture.headSHA {
 		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
 	}
+	if result.Checks == nil || strings.Contains(strings.ToLower(result.Checks.Reason), "resume") {
+		t.Fatalf("checks.reason still prescribes a resume: %+v", result.Checks)
+	}
 	if result.SanctionedCommand != "" || strings.Contains(strings.ToLower(result.Reason), "resume") ||
 		!strings.Contains(result.Reason, "had not settled") || !strings.Contains(result.Reason, "Reviewed-Head: "+result.HeadSHA) {
 		t.Fatalf("command=%q reason=%q", result.SanctionedCommand, result.Reason)

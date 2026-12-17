@@ -588,9 +588,11 @@ func pullRequestLandResumeCommand(options PullRequestLandOptions, number, timeou
 }
 
 // pullRequestLandRerunCommand is the full invocation to run again after a
-// refusal: every flag the original used, including its own --timeout and
-// --poll-interval when they differ from the defaults, so a copied command
-// never widens what the original allowed.
+// refusal: every landing flag the original used, including its own
+// --timeout and --poll-interval when they differ from the defaults and a
+// landing-lane takeover, so a copied command never widens what the original
+// allowed. --projects-root and --format are not landing flags: the first is
+// the caller's environment (WB_PROJECTS_ROOT), the second only shapes output.
 func pullRequestLandRerunCommand(options PullRequestLandOptions, number string) string {
 	timeout := ""
 	if options.Slice > 0 && options.Slice != recommendedPRLandResumeTimeout {
@@ -599,6 +601,9 @@ func pullRequestLandRerunCommand(options PullRequestLandOptions, number string) 
 	command := pullRequestLandResumeCommand(options, number, timeout)
 	if options.CheckPollInterval > 0 && options.CheckPollInterval != githubchecks.DefaultCheckPollInterval {
 		command += " --poll-interval " + options.CheckPollInterval.String()
+	}
+	if options.Lane.TakeOver {
+		command += " --take-over-lane --lane-reason " + shellSingleQuote(options.Lane.TakeoverReason)
 	}
 	return command
 }
@@ -1306,6 +1311,8 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			status := "had not settled when the wait budget ran out"
 			if reobserved.Status == githubchecks.PullRequestWaitFailed {
 				status = "are not green: " + reobserved.Reason
+			} else {
+				reobserved.Reason = "the rewritten head's checks had not settled when the wait budget ran out"
 			}
 			result.Reason = "the rewritten branch's own checks " + status +
 				"; the rewrite published a new head, " + keptHead + ", and landing it needs a fresh review of that head " +
@@ -1354,28 +1361,33 @@ const maxListedPullRequestFiles = 3000
 // exception for a bot's pull request after WB's own update merge).
 func reclassifyAdoptedHead(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, classifiedHead, number string, result *PullRequestLandResult) *landRefusal {
 	head := shortMergeRevision(view.Head.SHA)
-	unverified := func(why string) *landRefusal {
+	unverified := func(why, remedy string) *landRefusal {
 		return &landRefusal{
 			code:    LandRefusalReviewUnverified,
-			reason:  "WB could not read the complete diff of the head it would merge (" + head + "): " + why + ", so the head cannot be classified; nothing was merged. Rerun once GitHub serves the full listing",
+			reason:  "WB could not read the complete diff of the head it would merge (" + head + "): " + why + ", so the head cannot be classified; nothing was merged. " + remedy,
 			command: pullRequestLandRerunCommand(options, number),
 		}
 	}
+	const rerun = "Rerun once GitHub serves the full listing"
 	files, err := adoptedHeadChangedFiles(ctx, options.Repository, number)
 	if err != nil {
-		return unverified(err.Error())
+		return unverified(err.Error(), rerun)
 	}
 	result.Evidence["reclassified_at"] = head
 	result.ChangedFiles = result.ChangedFiles[:0]
 	for _, file := range files {
 		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
 	}
-	if view.ChangedFiles <= 0 || view.ChangedFiles >= maxListedPullRequestFiles || len(files) != view.ChangedFiles {
-		return unverified(fmt.Sprintf("GitHub listed %d of the %d changed files it reports", len(files), view.ChangedFiles))
+	if view.ChangedFiles >= maxListedPullRequestFiles {
+		return unverified(fmt.Sprintf("GitHub lists at most %d changed files and this head changes %d", maxListedPullRequestFiles, view.ChangedFiles),
+			"Rerunning cannot change that: narrow the pull request below the cap")
+	}
+	if view.ChangedFiles <= 0 || len(files) != view.ChangedFiles {
+		return unverified(fmt.Sprintf("GitHub listed %d of the %d changed files it reports", len(files), view.ChangedFiles), rerun)
 	}
 	for _, file := range files {
 		if !servedAtHead(file, view.Head.SHA) {
-			return unverified(file.Filename + " was listed for a different commit than that head")
+			return unverified(file.Filename+" was listed for a different commit than that head", rerun)
 		}
 	}
 	verdict := adoptedHeadVerdict(ctx, options.Repository, number, view, files)
