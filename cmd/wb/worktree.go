@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/sneat-dev/wb/internal/agents"
 	"github.com/sneat-dev/wb/internal/checkoutsetup"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 	"github.com/sneat-dev/wb/internal/remotepublish"
 	"github.com/sneat-dev/wb/internal/remotestate"
 	"github.com/sneat-dev/wb/internal/wbconfig"
+	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreerun"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -240,7 +242,20 @@ func requireOutputFormat(value string, allowed ...string) error {
 }
 
 func worktreeJournalOperations() cmdworktree.JournalOperations {
-	return cmdworktree.JournalOperations{Load: worktrees.LoadWorkLogView, Show: worktrees.LogShow, Init: worktrees.LogInit, Steer: worktrees.LogSteer, Checkpoint: worktrees.LogCheckpoint, Refresh: worktrees.LogRefresh, Integrate: worktrees.LogIntegrate, Handoff: worktrees.LogHandoff, Recover: worktrees.LogRecover, Finalize: worktrees.LogFinalize, Sync: worktrees.LogSync, Archive: worktrees.LogArchive}
+	return cmdworktree.JournalOperations{Load: workLogLoad(worktrees.LoadWorkLogView, wbhome.Root), Show: worktrees.LogShow, Init: worktrees.LogInit, Steer: worktrees.LogSteer, Checkpoint: worktrees.LogCheckpoint, Refresh: worktrees.LogRefresh, Integrate: worktrees.LogIntegrate, Handoff: worktrees.LogHandoff, Recover: worktrees.LogRecover, Finalize: worktrees.LogFinalize, Sync: worktrees.LogSync, Archive: worktrees.LogArchive}
+}
+
+// workLogLoad lets `wb worktree log` report the newest brief a worktree was
+// given, including the task of a later `wb agent run` into the existing
+// worktree, which no Work Log claim records. Without a WB home there are no
+// runs to consult.
+func workLogLoad(load func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error), root func(string) (string, error)) func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
+	return func(ctx context.Context, options worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
+		if home, err := root(options.ProjectsRoot); err == nil {
+			options.LatestRunBrief = agents.NewStore(home).LatestWorktreeBrief
+		}
+		return load(ctx, options)
+	}
 }
 
 func newWorktreeRepairMissingRegistrationCmd(inv *invocation) *cobra.Command {

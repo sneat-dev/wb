@@ -1207,7 +1207,7 @@ func terminalizePreApplyRenameReservation(home string, candidate preApplyRenameR
 }
 
 // briefArchiveName is the run-relative private archive of the task brief.
-const briefArchiveName = "brief.md"
+const briefArchiveName = worktreeclaims.BriefArchiveName
 
 // archiveBrief stores the exact brief immutably beside the original prompt
 // archive. A second claim of the same run may record the same bytes; different
