@@ -2,6 +2,7 @@ package briefcheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -279,5 +280,27 @@ func TestArbiterPromptCarriesEachVoteAndItsFullProbability(t *testing.T) {
 	}
 	if FormatProbability(0.5) != "0.500" || FormatProbability(1) != "1.000" {
 		t.Fatal(FormatProbability(0.5), FormatProbability(1))
+	}
+}
+
+// Ruling 8: a killed arbiter still records its attempt, with every token
+// count unknown rather than zero.
+func TestAKilledArbiterRecordsItsAttemptWithUnknownUsage(t *testing.T) {
+	t.Parallel()
+	deps := DefaultArbiterDeps()
+	deps.LookPath = func(string) (string, error) { return "/fake/codex", nil }
+	deps.Run = (&fakeCodex{err: context.DeadlineExceeded}).run
+	deps.TempRoot = t.TempDir()
+	arbiter, err := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-6-luna"}, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := arbiter.Arbitrate(context.Background(), "b", nil, testCases(t))
+	if !errors.Is(err, context.DeadlineExceeded) || len(reply.Attempts) != 1 || reply.Attempts[0].Usage != (Usage{}) {
+		t.Fatalf("reply = %+v, err = %v", reply, err)
+	}
+	raw, _ := json.Marshal(reply.Attempts[0])
+	if string(raw) != `{"input_tokens":null,"cached_input_tokens":null,"output_tokens":null,"reasoning_tokens":null}` {
+		t.Fatalf("attempt = %s", raw)
 	}
 }
