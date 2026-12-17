@@ -38,6 +38,8 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 		{fault: "validate 3", want: "denied"},
 		{fault: "recovered 1", want: "denied"},
 		{fault: "remote push", want: "delete remote branch topic at abc: denied"},
+		{fault: "lane success"},
+		{fault: "lane push", want: "delete lane branch lane/topic/1 at " + strings.Repeat("d", 40) + ": denied"},
 		{fault: "persist remote_retired", want: "denied"},
 		{fault: "validate 4", want: "denied"},
 		{fault: "recovered 2", want: "denied"},
@@ -72,6 +74,11 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 			// The plain success case removes merged work: the seal must be
 			// handed the proof the recheck established, and no other case has one.
 			var wantLanded *worktreeclaims.LandedEvidence
+			if strings.HasPrefix(tc.fault, "lane ") {
+				refreshed.IntegratedAtOrigin, refreshed.AbsorbedAtOrigin, refreshed.AbsorbedBySHA = true, true, strings.Repeat("c", 40)
+				refreshed.LaneBranches = []LaneCut{{Lane: "lane/topic/1", LaneSHA: strings.Repeat("d", 40)}}
+				wantLanded = &worktreeclaims.LandedEvidence{Target: "main", LandedSHA: refreshed.AbsorbedBySHA, Proof: worktreeclaims.LandedProofAbsorbed}
+			}
 			if tc.fault == "success" {
 				refreshed.IntegratedAtOrigin, refreshed.AbsorbedAtOrigin, refreshed.AbsorbedBySHA = true, true, strings.Repeat("c", 40)
 				wantLanded = &worktreeclaims.LandedEvidence{Target: "main", LandedSHA: refreshed.AbsorbedBySHA, Proof: worktreeclaims.LandedProofAbsorbed}
@@ -245,6 +252,9 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 					if args[0] == "push" && tc.fault == "remote push" {
 						return denied
 					}
+					if args[0] == "push" && tc.fault == "lane push" && strings.Contains(strings.Join(args, " "), "lane/topic/1") {
+						return denied
+					}
 					if args[0] == "worktree" && strings.HasPrefix(tc.fault, "remove ") {
 						return denied
 					}
@@ -304,6 +314,9 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 			}
 			if tc.fault == "missing history success" && (!fenceReleased || fenceHeld) {
 				t.Fatal("cleanup did not release claim fence")
+			}
+			if tc.fault == "lane success" && strings.Join(run.outcome.Results[0].LanesDeleted, ",") != "lane/topic/1" {
+				t.Fatalf("lanes deleted = %v", run.outcome.Results[0].LanesDeleted)
 			}
 			if tc.want == "" {
 				if err != nil || !run.outcome.Results[0].Applied || pending != 0 {

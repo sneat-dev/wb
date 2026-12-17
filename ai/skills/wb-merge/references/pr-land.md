@@ -389,6 +389,8 @@ wb lane cut --integration <integration>
 - The cut is recorded in the task's Work Log. A later cut (after a fix pushed
   to the work branch) deletes the task's earlier unmerged lanes under an exact
   lease on their recorded SHAs; merged lanes are kept. Never rewrite a lane.
+  Once a lane has merged, the next cut uses that cut's work head as its merge
+  base, so a review fix to a line the merged lane added cuts without conflict.
 - Review pins the lane SHA. A pin that is not one commit on the integration
   branch refuses `batch-lane-not-single-commit`, and a review whose last
   `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses

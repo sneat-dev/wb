@@ -305,6 +305,16 @@ func TestFirstCommitSubjectFallsBackToTheMergeBase(t *testing.T) {
 	if subject, err := firstCommitSubject(ctx, git, head, "refs/remotes/origin/main"); err != nil || subject != "fix: a follow-up" {
 		t.Fatalf("no commits after base: subject = %q err = %v", subject, err)
 	}
+	for _, failure := range []struct{ base, match string }{
+		{head, "rev-parse --verify"},
+		{"", "merge-base HEAD"},
+		{"", "rev-list --reverse"},
+	} {
+		failing := batchGit{run: failOn(failure.match, 0), dir: fixture.work}
+		if _, err := firstCommitSubject(ctx, failing, failure.base, "refs/remotes/origin/main"); err == nil {
+			t.Errorf("a failing %q was swallowed", failure.match)
+		}
+	}
 }
 
 func TestLaneCutDefaultPortsAreProduction(t *testing.T) {
@@ -312,5 +322,107 @@ func TestLaneCutDefaultPortsAreProduction(t *testing.T) {
 	options := LaneCutOptions{}.resolvePorts()
 	if options.run == nil || options.resolve == nil || options.record == nil || options.recorded == nil {
 		t.Fatal("a default port is nil")
+	}
+}
+
+func TestCutLaneAfterAMergedLaneMergesFromThatCutsWorkHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newCutFixture(t)
+	first := mustCut(t)(CutLane(ctx, fixture.options()))
+	gateGit(t, fixture.work, "switch", "--quiet", "-c", "merge", "origin/integration/d")
+	gateGit(t, fixture.work, "merge", "--quiet", "--no-ff", "--no-edit", first.LaneSHA)
+	gateGit(t, fixture.work, "push", "--quiet", "origin", "HEAD:refs/heads/integration/d")
+	gateGit(t, fixture.work, "switch", "--quiet", "wb-task")
+	// A review fix to the very line the merged lane added: against the
+	// integration branch alone the squashed lane and the work branch share no
+	// history, so this would be an add/add conflict.
+	fixture.commit("b.txt", "b, fixed\n", "fix: review round")
+	fixture.push()
+	second := mustCut(t)(CutLane(ctx, fixture.options()))
+	if second.MergeBase != first.WorkHead {
+		t.Fatalf("merge base = %s, want the merged cut's work head %s", second.MergeBase, first.WorkHead)
+	}
+	if got := gateGit(t, fixture.origin, "show", second.LaneSHA+":b.txt"); got != "b, fixed" {
+		t.Fatalf("lane b.txt = %q", got)
+	}
+	if diff := gateGit(t, fixture.origin, "diff", "--name-only", "integration/d", second.LaneSHA); diff != "b.txt" {
+		t.Fatalf("the second lane changes %q, want only b.txt", diff)
+	}
+}
+
+func TestMergedCutBaseSkipsCutsThatCannotBeTheBase(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newCutFixture(t)
+	git := batchGit{run: runner.New(), dir: fixture.work}
+	integration := "refs/remotes/origin/integration/d"
+	gateGit(t, fixture.work, "fetch", "--quiet", "origin", "+refs/heads/integration/d:"+integration)
+	head := gateGit(t, fixture.work, "rev-parse", "HEAD")
+	// A side commit that is integration history but not the work head's
+	// ancestor, and a cut whose recorded work head is malformed.
+	gateGit(t, fixture.work, "switch", "--quiet", "-c", "side", fixture.base)
+	side := fixture.commit("z.txt", "z\n", "side")
+	gateGit(t, fixture.work, "push", "--quiet", "origin", "HEAD:refs/heads/integration/d")
+	gateGit(t, fixture.work, "fetch", "--quiet", "origin", "+refs/heads/integration/d:"+integration)
+	gateGit(t, fixture.work, "switch", "--quiet", "wb-task")
+	cuts := []worktrees.LaneCut{
+		{Lane: "lane/wb-task/1", LaneSHA: fixture.base, WorkHead: fixture.base},
+		{Lane: "lane/wb-task/2", LaneSHA: side, WorkHead: side},
+		{Lane: "lane/wb-task/3", LaneSHA: side, WorkHead: "not-a-sha"},
+		{Lane: "lane/wb-task/4", LaneSHA: head, WorkHead: head},
+	}
+	base, err := mergedCutBase(ctx, git, cuts, integration)
+	if err != nil || base != fixture.base {
+		t.Fatalf("base = %q err = %v, want %s", base, err, fixture.base)
+	}
+	if base, err := mergedCutBase(ctx, git, cuts[3:], integration); err != nil || base != "" {
+		t.Fatalf("an unmerged cut became the base: %q %v", base, err)
+	}
+}
+
+func TestCutLaneSurfacesEachGitFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newCutFixture(t)
+	first := mustCut(t)(CutLane(ctx, fixture.options()))
+	gateGit(t, fixture.work, "switch", "--quiet", "-c", "merge", "origin/integration/d")
+	gateGit(t, fixture.work, "merge", "--quiet", "--no-ff", "--no-edit", first.LaneSHA)
+	gateGit(t, fixture.work, "push", "--quiet", "origin", "HEAD:refs/heads/integration/d")
+	gateGit(t, fixture.work, "switch", "--quiet", "wb-task")
+	fixture.commit("b.txt", "b, fixed\n", "fix: review round")
+	fixture.push()
+	// An unmerged lane of this task no cut of this worktree recorded.
+	gateGit(t, fixture.work, "push", "--quiet", "origin", "HEAD:refs/heads/lane/wb-task/5")
+	recorded := append([]worktrees.LaneCut(nil), fixture.cuts...)
+	head := gateGit(t, fixture.work, "rev-parse", "HEAD")
+	for _, failure := range []struct {
+		match string
+		nth   int
+	}{
+		{"rev-parse HEAD", 0},
+		{"fetch --quiet origin +refs/heads/wb-task:", 0},
+		{"rev-parse --verify --quiet " + first.LaneSHA, 0},
+		{"merge-base --is-ancestor " + first.WorkHead + " HEAD", 0},
+		{"merge-tree --write-tree", 0},
+		{"^{tree}", 0},
+		{"ls-remote origin refs/heads/lane/wb-task/*", 0},
+		{"rev-parse --verify --quiet " + first.LaneSHA, 1},
+		{"log -1 --format=%s", 0},
+		{"commit-tree", 0},
+		{":refs/heads/lane/wb-task/6", 0},
+	} {
+		fixture.cuts = append([]worktrees.LaneCut(nil), recorded...)
+		options := fixture.options()
+		options.run = failOn(failure.match, failure.nth)
+		if _, err := CutLane(ctx, options); err == nil || !strings.Contains(err.Error(), "git failed") {
+			t.Errorf("a failing %q (call %d) was swallowed: %v", failure.match, failure.nth, err)
+		}
+	}
+	fixture.cuts = recorded
+	result := mustCut(t)(CutLane(ctx, fixture.options()))
+	if result.MergeBase != first.WorkHead || result.WorkHead != head || result.Lane != "lane/wb-task/6" ||
+		!strings.Contains(strings.Join(result.Kept, ","), "lane/wb-task/5 (not recorded in this worktree's Work Log)") {
+		t.Fatalf("result = %+v", result)
 	}
 }

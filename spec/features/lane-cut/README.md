@@ -55,7 +55,10 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    `origin/<branch>`, a conflict, or an empty delta;
 3. fetch `origin/<integration>` and compute the lane tree as the first line of
    `git merge-tree --write-tree origin/<integration> <work-head>`, run with
-   the integration verbs' fixed merge options;
+   the integration verbs' fixed merge options. When an earlier recorded cut's
+   lane is already in `origin/<integration>` and the work head descends from
+   that cut's work head, the newest such work head is passed as
+   `--merge-base`;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
    n = 1 + the highest number found (1 when none);
 5. write one commit with `git commit-tree <tree> -p origin/<integration>`.
@@ -69,6 +72,15 @@ it's time to merge we create a PR branch and drop the worktree branch", and
 7. print the lane name and SHA; `--format json` (or `--json`) prints one JSON
    object with `lane`, `lane_sha`, `work_head`, `tree`, `integration`,
    `task`, `replaced` and `kept`.
+
+**Decision (2026-12-17, this build): a merged cut is the merge base of the
+next.** A lane is a single squashed commit, so after it merges the
+integration branch and the work branch share no history past the base. A
+review fix to a line the merged lane changed would then be an add/add or
+content conflict, and a line the work branch later reverted would silently
+come back. The integration branch already holds the work branch as of that
+cut's work head, so that head is the true merge base; with no merged cut the
+plain merge-tree is unchanged. JSON output names it as `merge_base`.
 
 **Decision (2026-12-17, this build): record, then push.** The founder's
 comment orders it this way and it fails safe: a recorded cut that never
@@ -137,8 +149,10 @@ the merge commit on the target's history whose `Wb-Lane` trailer names the
 blamed commit or a commit containing it (or the blamed commit itself, when it
 is such a merge: a conflict resolution), and print the lane branch, the task
 (`<task>` of `lane/<task>/<n>`, else the branch), the lane SHA, the merge
-commit and the review URL. A line no recorded lane merge brought in exits `1`
-with `history-line-no-lane`.
+commit, the review URL and the reviewer (`--format json`: one object). A line
+no recorded lane merge brought in exits `1` with `history-line-no-lane`; a
+location that is not `<path>:<line>`, a line the file does not have at that
+ref, or a ref WB does not accept exits `1` with `history-line-invalid`.
 
 ## Acceptance Criteria
 
@@ -176,6 +190,16 @@ branch and one not, and separately a recorded lane that moved on origin
 **When** a new cut runs
 **Then** the unmerged lane is deleted, the merged one is kept, and the moved
 lane refuses `lane-cut-lease-mismatch` without creating a lane.
+
+### AC: cut-after-a-merged-lane-merges-from-its-work-head
+
+**Requirements:** lane-cut#req:lane-cut
+
+**Given** a task whose first lane is merged into the integration branch and a
+later work-branch commit changing a line that lane added
+**When** a new cut runs
+**Then** it uses the merged cut's work head as the merge base, cuts without a
+conflict, and the new lane changes only that line.
 
 ### AC: clean-retires-work-branch-and-lanes
 

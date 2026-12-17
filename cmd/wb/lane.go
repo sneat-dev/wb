@@ -25,7 +25,9 @@ const laneCutLong = `Cut lane/<task>/<n> from this worktree's work branch.
 The work branch is pushed as often as you like and is never reviewed, merged
 or rewritten. A cut makes one commit whose parent is origin/<integration> and
 whose tree is "git merge-tree --write-tree origin/<integration> <work-head>":
-the work branch merged onto the integration branch. Its subject is the work
+the work branch merged onto the integration branch (once an earlier lane of
+the task is merged, that cut's work head is the merge base, so a review fix
+cuts cleanly). Its subject is the work
 branch's first commit subject and its body names the work head. WB records
 {lane, lane_sha, work_head} in the task's Work Log, pushes the lane without
 force, and deletes each earlier lane of the task that is not merged into the

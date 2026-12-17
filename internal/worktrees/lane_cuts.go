@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
 // LocalEventLaneCut records one `wb lane cut` in the task's Work Log
@@ -38,19 +36,15 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 	if err != nil {
 		return LaneCutWorktree{}, err
 	}
-	home, err := wbhome.Root(projectsRoot)
-	if err != nil {
-		return LaneCutWorktree{}, err
-	}
-	claim, _, _, err := activeWorkLogClaimReadOnly(home, root)
-	if err != nil {
-		return LaneCutWorktree{}, fmt.Errorf("%s has no active Work Log claim: %w", root, err)
-	}
 	manifest, err := ReadManifest(root)
 	if err != nil {
 		return LaneCutWorktree{}, err
 	}
-	return LaneCutWorktree{Root: root, Task: claim.Task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA}, nil
+	task, active, ok, err := IdentifyManagedCheckout(projectsRoot, root)
+	if err != nil || !ok || !active {
+		return LaneCutWorktree{}, fmt.Errorf("%s has no active WB task (%v)", root, err)
+	}
+	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA}, nil
 }
 
 // RecordLaneCut appends cut to the worktree's Work Log under its claim fence.

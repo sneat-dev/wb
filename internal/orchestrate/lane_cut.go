@@ -56,9 +56,12 @@ type LaneCutResult struct {
 	LaneSHA       string      `json:"lane_sha,omitempty"`
 	WorkHead      string      `json:"work_head,omitempty"`
 	Tree          string      `json:"tree,omitempty"`
-	Conflicts     []string    `json:"conflicts,omitempty"`
-	Replaced      []string    `json:"replaced,omitempty"`
-	Kept          []string    `json:"kept,omitempty"`
+	// MergeBase is the work head of the newest earlier cut already merged
+	// into the integration branch, used as the merge base of this cut.
+	MergeBase string   `json:"merge_base,omitempty"`
+	Conflicts []string `json:"conflicts,omitempty"`
+	Replaced  []string `json:"replaced,omitempty"`
+	Kept      []string `json:"kept,omitempty"`
 }
 
 // ExitCode is 0 for a cut and 1 for every finding.
@@ -153,7 +156,14 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+options.Integration+":"+integrationRef); err != nil {
 		return result.finding(LaneCutInvalid, fmt.Sprintf("fetch origin %s: %v", options.Integration, err)), nil
 	}
-	tree, conflicts, err := laneTree(ctx, git, integrationRef, result.WorkHead)
+	cuts, err := options.recorded(worktree.Root)
+	if err != nil {
+		return result, err
+	}
+	if result.MergeBase, err = mergedCutBase(ctx, git, cuts, integrationRef); err != nil {
+		return result, err
+	}
+	tree, conflicts, err := laneTree(ctx, git, integrationRef, result.WorkHead, result.MergeBase)
 	if err != nil {
 		return result, err
 	}
@@ -172,7 +182,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if err != nil {
 		return result, err
 	}
-	replace, finding, err := options.planReplacement(ctx, git, worktree.Root, integrationRef, lanes, &result)
+	replace, finding, err := planReplacement(ctx, git, cuts, integrationRef, lanes, &result)
 	if err != nil || finding != "" {
 		return result.finding(LaneCutLeaseMismatch, finding), err
 	}
@@ -230,10 +240,45 @@ func workHeadPushed(ctx context.Context, git batchGit, branch, head string) (str
 	return fmt.Sprintf("HEAD %s is not on origin/%s; push it first (wb git push)", shortMergeRevision(head), branch), nil
 }
 
+// mergedCutBase is the work head of the newest recorded cut whose lane is
+// already in the integration branch, when the current head descends from it,
+// else "". The integration branch then holds the work branch up to that head,
+// so it is the true merge base of a later cut: without it the squashed lane
+// and the work branch share no history, a fix to a line the merged lane
+// changed would conflict, and a revert on the work branch would be lost.
+func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integrationRef string) (string, error) {
+	for index := len(cuts) - 1; index >= 0; index-- {
+		cut := cuts[index]
+		if !fullSHAPattern.MatchString(cut.WorkHead) {
+			continue
+		}
+		merged, err := laneMerged(ctx, git, cut.LaneSHA, integrationRef)
+		if err != nil {
+			return "", err
+		}
+		if !merged {
+			continue
+		}
+		descends, err := git.test(ctx, "merge-base", "--is-ancestor", cut.WorkHead, "HEAD")
+		if err != nil {
+			return "", err
+		}
+		if descends {
+			return cut.WorkHead, nil
+		}
+	}
+	return "", nil
+}
+
 // laneTree is the first line of `git merge-tree --write-tree <integration>
-// <head>`, or the conflicting paths.
-func laneTree(ctx context.Context, git batchGit, integrationRef, head string) (string, []string, error) {
-	result, err := git.exec(ctx, configArgs(batchMergeOptions, "merge-tree", "--write-tree", "--name-only", "--no-messages", integrationRef, head)...)
+// <head>` (with --merge-base base when one is given), or the conflicting
+// paths.
+func laneTree(ctx context.Context, git batchGit, integrationRef, head, base string) (string, []string, error) {
+	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}
+	if base != "" {
+		args = append(args, "--merge-base", base)
+	}
+	result, err := git.exec(ctx, configArgs(batchMergeOptions, append(args, integrationRef, head)...)...)
 	if err != nil && result.ExitCode != 1 {
 		return "", nil, fmt.Errorf("git merge-tree %s %s: %w: %s", integrationRef, head, err, strings.TrimSpace(result.Stderr))
 	}
@@ -278,11 +323,7 @@ func remoteLanes(ctx context.Context, git batchGit, task string) ([]remoteLane, 
 // planReplacement applies REQ lane-replacement before anything is created:
 // a merged earlier lane is kept, an unrecorded one is kept, a recorded one
 // at its recorded SHA is replaced, and one that moved refuses.
-func (options LaneCutOptions) planReplacement(ctx context.Context, git batchGit, root, integrationRef string, lanes []remoteLane, result *LaneCutResult) ([]remoteLane, string, error) {
-	cuts, err := options.recorded(root)
-	if err != nil {
-		return nil, "", err
-	}
+func planReplacement(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integrationRef string, lanes []remoteLane, result *LaneCutResult) ([]remoteLane, string, error) {
 	recorded := map[string]string{}
 	for _, cut := range cuts {
 		recorded[cut.Lane] = cut.LaneSHA

@@ -228,6 +228,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		groupedRootCommand(newStreamCmd(inv), rootGroupChange),
 		groupedRootCommand(newUmbrellaCmd(inv), rootGroupChange),
 		groupedRootCommand(newIntegrationCmd(inv), rootGroupChange),
+		groupedRootCommand(newHistoryCmd(), rootGroupChange),
 		groupedRootCommand(newStatusCmd(inv), rootGroupFleet),
 		groupedRootCommand(newFleetCmd(inv), rootGroupFleet),
 		groupedRootCommand(newSyncCmd(inv), rootGroupFleet),

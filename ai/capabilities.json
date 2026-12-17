@@ -7859,6 +7859,72 @@
       "notes": "Governed write-boundary push verb closing merge-receipt desync, CI-parity preflight drift, and gh run watch fallback."
     },
     {
+      "id": "wb.history.line",
+      "feature_refs": [
+        "spec/features/lane-cut/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb history line",
+              "flags": [
+                "--format",
+                "--json",
+                "--ref",
+                "--worktree"
+              ],
+              "modes": [
+                "Blames <path>:<line> at origin/<ref> and names the lane branch, task, lane commit, merge commit, review URL and reviewer from the lane merge's Wb-Lane trailers",
+                "Exits 1 with history-line-no-lane when no recorded lane merge brought the line in"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb history line --help",
+              "contains": [
+                "Wb-Lane",
+                "history-line-no-lane"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-merge/references/pr-land.md",
+              "marker": "### Cut a lane from the work branch",
+              "examples": [
+                "wb history line <path>:<line>"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/history_line_e2e_test.go",
+              "name": "TestE2EHistoryLineNamesTheLaneTaskAndReview",
+              "kind": "e2e"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "A squashed promotion leaves no lane merge on main; the line then reports history-line-no-lane."
+    },
+    {
       "id": "wb.hooks.agent.install",
       "feature_refs": [],
       "since": "existing",
