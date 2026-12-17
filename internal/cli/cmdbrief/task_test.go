@@ -247,30 +247,32 @@ func TestTaskCheckIsAnErrorWithoutItsQuorum(t *testing.T) {
 
 func TestTaskCheckRejectsUsageErrorsBeforeAskingAnything(t *testing.T) {
 	t.Parallel()
+	// A cobra argument error carries no exit code here; the root command maps
+	// it to usage.
+	const cobraArgumentError = -1
 	for name, test := range map[string]struct {
 		args   []string
 		gather func(taskcheck.Request) (taskcheck.Gathered, error)
+		code   int
 		want   string
 	}{
-		"argument":       {[]string{"extra"}, nil, "unknown command"},
-		"timeout":        {[]string{"--timeout", "0s"}, nil, "--timeout must be positive"},
-		"unknown config": {[]string{"--config", "/bad.yaml"}, nil, "unknown field"},
-		"unknown voter":  {[]string{"--profile", "nobody"}, nil, "--profile"},
-		"missing report": {[]string{"--report", "/work/none.md"}, nil, "report"},
+		"argument":       {[]string{"extra"}, nil, cobraArgumentError, "unknown command"},
+		"timeout":        {[]string{"--timeout", "0s"}, nil, shared.ExitUsage, "--timeout must be positive"},
+		"unknown config": {[]string{"--config", "/bad.yaml"}, nil, shared.ExitUsage, "unknown field"},
+		"unknown voter":  {[]string{"--profile", "nobody"}, nil, shared.ExitUsage, "--profile"},
+		"missing report": {[]string{"--report", "/work/none.md"}, nil, shared.ExitUsage, "report"},
 		"gather usage": {nil, func(taskcheck.Request) (taskcheck.Gathered, error) {
 			return taskcheck.Gathered{}, &taskcheck.UsageError{Message: "task fix-login has no active worktree"}
-		}, "task fix-login has no active worktree"},
+		}, shared.ExitUsage, "task fix-login has no active worktree"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newTaskHarness(t)
+			h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
 			h.gatherer = test.gather
 			_, _, err := h.runTask("", test.args...)
-			if name != "argument" && name != "unknown config" && exitCode(err) != shared.ExitUsage {
+			if exitCode(err) != test.code || err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("exit %d, err = %v", exitCode(err), err)
-			}
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("err = %v", err)
 			}
 			if len(h.records().Tasks) != 0 {
 				t.Fatal("a refused check was recorded")

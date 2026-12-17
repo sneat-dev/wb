@@ -32,10 +32,16 @@ func newTaskCmd(inv *invocation) *cobra.Command {
 func taskCheckDependencies() cmdbrief.Dependencies {
 	deps := briefDependencies()
 	deps.NewArbiter = func(profile wbconfig.DecisionProfile, excludeEnv []string) (briefcheck.Arbiter, error) {
-		arbiterDeps := briefcheck.DefaultArbiterDeps()
-		arbiterDeps.ExcludeEnv = excludeEnv
-		arbiterDeps.Prompt = briefcheck.WorkArbiterPrompt
-		return briefcheck.NewArbiter(profile, arbiterDeps)
+		return briefcheck.NewArbiter(profile, workArbiterDeps(excludeEnv))
 	}
+	return deps
+}
+
+// workArbiterDeps are the brief-check arbiter's effects with the prompt for
+// finished work.
+func workArbiterDeps(excludeEnv []string) briefcheck.ArbiterDeps {
+	deps := briefcheck.DefaultArbiterDeps()
+	deps.ExcludeEnv = excludeEnv
+	deps.Prompt = briefcheck.WorkArbiterPrompt
 	return deps
 }

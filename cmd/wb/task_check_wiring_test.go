@@ -21,6 +21,10 @@ func TestTaskCheckIsWiredWithAnArbiterThatJudgesWork(t *testing.T) {
 	if _, err := taskCheckDependencies().NewArbiter(briefTestProfile("codex"), []string{"JEV_API_KEY"}); err != nil {
 		t.Fatal(err)
 	}
+	deps := workArbiterDeps([]string{"JEV_API_KEY"})
+	if prompt := deps.Prompt("THE WORK", nil, nil); !strings.Contains(prompt, "<<<WORK\nTHE WORK\nWORK>>>") || strings.Contains(prompt, "<<<BRIEF") || len(deps.ExcludeEnv) != 1 {
+		t.Fatalf("the task check arbiter would judge a brief:\n%s", prompt)
+	}
 }
 
 // Not parallel: HOME points at an empty directory so no real Work Log is
