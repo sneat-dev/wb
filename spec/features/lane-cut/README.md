@@ -60,7 +60,8 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    that cut's work head, the newest such work head is passed as
    `--merge-base`;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
-   n = 1 + the highest number found (1 when none);
+   n = 1 + the highest number found there or recorded in the Work Log (1
+   when none), so a lane a cleanup already deleted is never reused;
 5. write one commit with `git commit-tree <tree> -p origin/<integration>`.
    Its subject is the subject of the work branch's first commit (the oldest
    first-parent commit after the worktree's recorded base SHA, else after the
@@ -129,7 +130,9 @@ base, normally main):
 
 Such a checkout is `landed-clean`. When a cut landed but the work head adds
 content, the row is kept and its reason says `commits after last cut
-lane/<task>/<n>`. Applying the cleanup deletes every recorded
+lane/<task>/<n>`. Lane evidence that cannot be read (origin's lane list, the
+GitHub index, a merge-tree) proves nothing: the row is kept with `lane cut
+evidence unreadable: <error>` and the sweep continues. Applying the cleanup deletes every recorded
 `lane/<task>/*` still on origin at its recorded SHA, under that exact lease,
 before the checkout (and with it the Work Log holding the records) is removed.
 
@@ -208,8 +211,9 @@ conflict, and the new lane changes only that line.
 **Given** a task whose last cut landed on main through a merged promotion
 pull request, and another whose work branch has a commit after its last cut
 **When** `wb clean --repo <r> --apply` runs
-**Then** the first task's worktree, work branch and every `lane/<task>/*` are
-gone, and the second is kept with `commits after last cut`.
+**Then** the first task's worktree, local work branch and every
+`lane/<task>/*` are gone (with `--scope all`, its work branch on origin too),
+and the second is kept with `commits after last cut`.
 
 ### AC: history-line-names-lane-and-review
 

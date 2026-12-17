@@ -186,10 +186,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if err != nil || finding != "" {
 		return result.finding(LaneCutLeaseMismatch, finding), err
 	}
-	next := 1
-	if len(lanes) > 0 {
-		next = lanes[len(lanes)-1].Number + 1
-	}
+	next := nextLaneNumber(worktree.Task, lanes, cuts)
 	result.Lane = "lane/" + worktree.Task + "/" + strconv.Itoa(next)
 	subject, err := firstCommitSubject(ctx, git, worktree.BaseSHA, integrationRef)
 	if err != nil {
@@ -318,6 +315,22 @@ func remoteLanes(ctx context.Context, git batchGit, task string) ([]remoteLane, 
 	}
 	sort.Slice(lanes, func(i, j int) bool { return lanes[i].Number < lanes[j].Number })
 	return lanes, nil
+}
+
+// nextLaneNumber is 1 + the highest lane number on origin or recorded in the
+// Work Log, so a lane a cleanup already deleted from origin is never reused.
+func nextLaneNumber(task string, lanes []remoteLane, cuts []worktrees.LaneCut) int {
+	highest := 0
+	for _, lane := range lanes {
+		highest = max(highest, lane.Number)
+	}
+	prefix := "lane/" + task + "/"
+	for _, cut := range cuts {
+		if number, err := strconv.Atoi(strings.TrimPrefix(cut.Lane, prefix)); err == nil && strings.HasPrefix(cut.Lane, prefix) {
+			highest = max(highest, number)
+		}
+	}
+	return highest + 1
 }
 
 // planReplacement applies REQ lane-replacement before anything is created:

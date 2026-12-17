@@ -426,3 +426,15 @@ func TestCutLaneSurfacesEachGitFailure(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 }
+
+func TestNextLaneNumberNeverReusesARecordedLane(t *testing.T) {
+	t.Parallel()
+	lanes := []remoteLane{{Number: 2}, {Number: 1}}
+	cuts := []worktrees.LaneCut{{Lane: "lane/t/4"}, {Lane: "lane/other/9"}, {Lane: "lane/t/x"}}
+	if next := nextLaneNumber("t", lanes, cuts); next != 5 {
+		t.Fatalf("next = %d, want 5 (after the recorded lane/t/4)", next)
+	}
+	if next := nextLaneNumber("t", nil, nil); next != 1 {
+		t.Fatalf("first lane = %d", next)
+	}
+}

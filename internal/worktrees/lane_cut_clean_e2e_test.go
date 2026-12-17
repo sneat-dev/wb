@@ -163,7 +163,9 @@ func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 		t.Fatalf("kept row = %+v", row)
 	}
 
-	options.Apply = true
+	// --scope all also retires the work branch's origin ref (the default
+	// local scope keeps it, as for every other landed branch).
+	options.Apply, options.Scope = true, CleanScopeAll
 	if _, err := Clean(ctx, options); err != nil {
 		t.Fatal(err)
 	}
@@ -173,13 +175,22 @@ func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 	if branch := gitTestOutput(t, fixture.canonical, "branch", "--list", landed.result.Branch); branch != "" {
 		t.Fatalf("the landed work branch survived locally: %q", branch)
 	}
+	if branch := gitTestOutput(t, fixture.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+landed.result.Branch); branch != "" {
+		t.Fatalf("the landed work branch survived on origin: %q", branch)
+	}
+	if branch := gitTestOutput(t, fixture.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+kept.result.Branch); branch != kept.result.Branch {
+		t.Fatalf("the kept work branch on origin = %q", branch)
+	}
 	if lanes := originLanes(t, fixture, "lane-landed"); lanes != "" {
 		t.Fatalf("lanes survived on origin: %q (last cut %s)", lanes, last.Lane)
 	}
 	if _, err := os.Stat(kept.worktree); err != nil {
 		t.Fatalf("the kept checkout was removed: %v", err)
 	}
-	if lanes := originLanes(t, fixture, "lane-kept"); lanes != keptCut.Lane {
-		t.Fatalf("the kept task's lanes = %q", lanes)
+	// The kept task's own lane landed with the promotion, so --scope all's
+	// sweep of landed origin branches may retire it; its checkout and work
+	// branch stay, and its Work Log still records the cut.
+	if cuts, err := LaneCuts(kept.worktree); err != nil || len(cuts) != 1 || cuts[0].Lane != keptCut.Lane {
+		t.Fatalf("the kept task's recorded cuts = %+v (%v)", cuts, err)
 	}
 }
