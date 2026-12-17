@@ -33,6 +33,9 @@ type Options struct {
 	Mode           string
 	LeaseExpiresAt time.Time
 	Snapshot       PromptSnapshot
+	// Brief is the exact task brief, archived privately beside the original
+	// prompt. Empty when the caller supplied none.
+	Brief []byte
 }
 type PromptMetadata struct {
 	Version         int       `json:"version"`
@@ -76,6 +79,9 @@ func (p OptionsPorts) PrepareOptions(projectsRoot, task string, options Options)
 		return Options{}, err
 	}
 	if err := p.CorroborateExistingRunPrompt(home, effort, run, options); err != nil {
+		return Options{}, err
+	}
+	if err := p.CorroborateExistingRunBrief(home, effort, run, options); err != nil {
 		return Options{}, err
 	}
 	return options, nil
@@ -207,6 +213,37 @@ func (p OptionsPorts) CorroborateExistingRunPrompt(home, effort, run string, opt
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	return nil
+}
+
+// BriefArchiveName is the run-relative private archive of the task brief.
+const BriefArchiveName = "brief.md"
+
+// CorroborateExistingRunBrief refuses, before any mutation, a brief that
+// differs from the one the run already archived: a run keeps the first brief
+// it archived. A run without a brief, or a call without one, is accepted.
+func (p OptionsPorts) CorroborateExistingRunBrief(home, effort, run string, options Options) error {
+	if len(options.Brief) == 0 {
+		return nil
+	}
+	runDir, _, err := p.OpenRun(home, effort, run, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect existing work-log run before mutation: %w", err)
+	}
+	defer func() { _ = runDir.Close() }()
+	archived, err := p.ReadBytesAt(runDir, BriefArchiveName)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect existing brief: %w", err)
+	}
+	if !bytes.Equal(archived, options.Brief) {
+		return fmt.Errorf("work-log run %s/%s is already bound to a different brief; a run keeps the first brief it archived", effort, run)
 	}
 	return nil
 }
