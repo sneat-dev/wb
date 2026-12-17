@@ -49,8 +49,9 @@ come from the brief.
 The context is built only from what WB recorded and Git holds:
 
 - **Brief.** The creation brief archived on the worktree's Work Log claim,
-  read whole and verified against its recorded sha256 (`worktrees.WorktreeBrief`,
-  see work-log#req:brief-archive). A worktree created without a brief (`wb
+  read whole and verified against its recorded sha256 by the Work Log view,
+  which returns its body only when `wb task check` asks for it
+  (work-log#req:brief-archive). A worktree created without a brief (`wb
   worktree create --original-prompt-file` only) uses its original prompt as
   the brief, verified against the prompt's recorded sha256, and the record
   says `brief.path: original-prompt`. A worktree with neither, or an archive
@@ -62,15 +63,19 @@ The context is built only from what WB recorded and Git holds:
   to a full commit SHA.
 - **Diff.** `git diff <base> <head>` with every option that changes its text
   pinned on the command line (`--no-color --no-ext-diff --no-textconv
-  --no-renames --unified=3 --full-index --diff-algorithm=myers
-  --indent-heuristic --src-prefix=a/ --dst-prefix=b/`, `core.quotepath=false`)
-  and the user's global and system Git configuration ignored. Files are sorted
-  by path. A lockfile (`go.sum`, `go.work.sum`, `package-lock.json`,
+  --no-renames --no-relative --submodule=short --unified=3
+  --inter-hunk-context=0 --full-index --diff-algorithm=myers
+  --indent-heuristic --src-prefix=a/ --dst-prefix=b/`, `-c
+  core.quotepath=false -c diff.suppressBlankEmpty=false`), so no user or
+  repository diff setting changes it. Each hunk header keeps only its line
+  ranges: the function name Git appends depends on attributes and is
+  dropped. Files are sorted by path. A lockfile (`go.sum`, `go.work.sum`, `package-lock.json`,
   `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
   `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `poetry.lock`, `uv.lock`,
   `flake.lock`) or a generated file (its head version carries Go's `// Code
-  generated ... DO NOT EDIT.` line) is summarised by name and line counts,
-  never shown.
+  generated ... DO NOT EDIT.` line, found with `git grep` at the head; a
+  failed search marks no file generated) is summarised by name and line
+  counts, never shown.
 - **Telemetry.** The `wb run` telemetry recorded at the head (see
   task-check#req:run-telemetry): for each distinct command, its latest
   finished run, with its exit code and output tail, labelled with the brief's
@@ -85,7 +90,8 @@ inputs send byte-identical request bodies. The record keeps the sha256 of
 each input (`brief`, `original_prompt`, `base`, `head`, `diff`, `telemetry`,
 `report`) and of each request body, and names the inputs that changed since
 the previous task check of the same task and repository
-(`changed_inputs`).
+(`changed_inputs`); of two earlier checks recorded at the same time, the
+later appended is the previous one.
 
 ### REQ: brief-parse
 
@@ -117,16 +123,17 @@ Before any model is asked, in this order:
    criterion;
 2. the worktree has no staged, unstaged or untracked change (ignored files
    excepted);
-3. the head commit exists (when it does not, no diff is built and the next
-   two checks are not run);
+3. the head commit and the claim's base commit exist (when either does not,
+   no diff is built and the next two checks are not run);
 4. every path changed between base and head matches a scope pattern, when the
    brief declares a scope;
 5. every check the brief names has a finished `wb run` at the head that exited
    0.
 
-Every failure is a named finding (`dirty-tree`, `head-missing`,
-`out-of-scope: <path>`, `check-missing: <command>`, `check-failed:
-<command> (exit N)`, `no-brief`, `no-criteria`). Any finding exits 1, is
+Every failure is a finding that starts with its name (`no-brief`,
+`no-criteria`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
+<path>`, `check-missing` naming the command, `check-failed` naming the command
+and its exit code). Any finding exits 1, is
 recorded as status `fix` with its findings, and no model is asked. A missing
 voter key or a store that cannot take the record also exits 1 before any
 model is asked, as in brief-check#req:parallel-voters.
@@ -151,7 +158,10 @@ READY needs no mechanical finding, the criteria request READY and, with a
 report, the report request READY. Any FIX makes FIX; too few voters on either
 request is status `error`. Exit codes mirror `wb brief check`: 0 READY, 1 FIX,
 findings or error, 2 usage. Text output lists the findings or the per-question
-table, names the changed inputs, and ends with `check: task-<24 hex>`.
+table, names the changed inputs, and ends with `check: task-<24 hex>`. JSON
+output carries the check ID, commits, findings, input and request digests,
+the changed inputs and the outcomes without the arbiter's reasoning, never
+the brief, prompt, report or telemetry text.
 
 ### REQ: large-diffs
 
@@ -253,6 +263,12 @@ them, and stats prints them in their own section.
 - The voters receive the context in the provider's brief field (`state.brief`
   or the `brief:` text input), because the decision APIs have one input.
 - Telemetry of a command run with its output on a terminal has no tail.
+- `--task` resolves a task through the active Work Log claims of this
+  machine; a task whose only worktree is on another machine has no active
+  worktree here, which is a usage error.
+- A command matches a named check only by its exact argument vector: `go test
+  ./...` run as `go test -count=1 ./...` is a different command and leaves
+  the check missing.
 
 ## Open Questions
 

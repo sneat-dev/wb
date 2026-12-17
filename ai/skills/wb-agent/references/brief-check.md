@@ -55,3 +55,30 @@ required.
 ```sh
 wb worktree create fix-login acme/app --model unknown --original-prompt-file request.txt --brief-file task.md
 ```
+
+## Task check
+
+As the last step of a task, check the finished work against its brief.
+`wb task check` builds the context itself from the worktree: the archived
+brief (else the original prompt), the base and head commits, the canonical
+diff and the latest `wb run` result of each command at the head. It first
+checks a clean tree, the head commit, the brief's `## Scope` paths and its
+`## Checks` commands (each must have passed through `wb run --` at the head);
+any finding exits 1 without asking a model. Then the same voters and arbiter
+answer one question per acceptance criterion. A report, if given, is asked
+about in its own request, never beside the criteria.
+
+```sh
+wb run -- go test ./internal/app/...
+wb task check
+wb task check --report report.md
+wb task check --task fix-login --head 1a2b3c4 --format json
+```
+
+Exit codes match `wb brief check`. Each check is stored as kind `task` with
+the sha256 of every input and request body and the inputs changed since the
+previous check of the task; `wb brief show task-<id>` prints it and `wb
+brief stats` reports task checks in their own section. Set
+`max_input_bytes` on a decision profile to the diff size it judges well
+(default 32768); a larger diff reaches it as the diffstat plus the hunks that
+fit.

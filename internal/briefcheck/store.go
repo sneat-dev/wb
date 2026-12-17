@@ -263,6 +263,9 @@ func checkOwner(info os.FileInfo, path string) error {
 // Records are every record in the store, in append order.
 type Records struct {
 	Checks []CheckRecord
+	// Tasks are task checks (spec/features/task-check), kept apart so no
+	// brief lookup or label ever reads one as a brief check.
+	Tasks  []TaskRecord
 	Labels []LabelRecord
 	// Skipped counts lines that are not a readable record, such as a line a
 	// crash cut short or one over the line limit; they are reported, never
@@ -359,6 +362,13 @@ func (records *Records) add(line []byte) {
 			return
 		}
 		records.Checks = append(records.Checks, record)
+	case KindTask:
+		var record TaskRecord
+		if json.Unmarshal(line, &record) != nil {
+			records.Skipped++
+			return
+		}
+		records.Tasks = append(records.Tasks, record)
 	case KindLabel:
 		var record LabelRecord
 		if json.Unmarshal(line, &record) != nil {

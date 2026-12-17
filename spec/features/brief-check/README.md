@@ -232,7 +232,8 @@ ends with `check: <id>`, and JSON output carries `check_id` but never the
 brief or prompt text. `wb brief show <check_id>` prints the stored record:
 brief and original prompt in full, every digest, the answers, the arbiter
 rulings and the verdict. `--format json` prints the record exactly. An
-unknown ID is a usage error. The read path is `briefcheck.Store.Find`.
+unknown ID is a usage error. The read path is `briefcheck.Store.Find`. A
+`task-` ID prints a task check instead (task-check#req:record-and-stats).
 
 ### REQ: brief-lookup
 
@@ -261,6 +262,9 @@ see work-log#req:brief-archive.
   (snapshot unknown)`, never under a snapshot seen in another call;
 - the arbiter's failure share, latency, tokens, how often it sided with each
   model, and its accuracy.
+
+Task checks are never counted among these; they follow in their own section
+(task-check#req:record-and-stats), which is absent when the store holds none.
 
 `--disputes [--question <key>]` lists arbitrated cases newest first, each with
 its question version, each voter's snapshot and probability, and the

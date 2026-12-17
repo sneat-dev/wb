@@ -85,3 +85,67 @@ func TestListActiveClaimSummariesIncludesLegacyHomeClaims(t *testing.T) {
 		t.Fatalf("expected claims from both homes, got %#v", both)
 	}
 }
+
+func TestActiveTaskWorktreesFindsEveryActiveCheckoutOfATask(t *testing.T) {
+	userHome, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", userHome)
+	projectsRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wbhome.EnvOverride, projectsRoot)
+	home := filepath.Join(projectsRoot, ".wb")
+	record := func(task, repository string) string {
+		worktree, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		gitTest(t, worktree, "init")
+		if _, err := recordWorkLogWithHooks(home, task, CreateResult{
+			Repository: repository, WorktreeDir: worktree, Branch: task, Base: "main", BaseSHA: strings.Repeat("a", 40),
+		}, WorkLogOptions{EffortID: task, RunID: "run-" + repository[len("acme/"):], AgentID: "codex-1", Model: "unknown"}, workLogPublicationHooks{}); err != nil {
+			t.Fatal(err)
+		}
+		return worktree
+	}
+	app := record("ship-it", "acme/app")
+	lib := record("ship-it", "acme/lib")
+	record("other-task", "acme/app")
+	got, err := ActiveTaskWorktrees(projectsRoot, "ship-it")
+	want := []string{app, lib}
+	if lib < app {
+		want = []string{lib, app}
+	}
+	if err != nil || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("worktrees = %v, err = %v; want %v", got, err, want)
+	}
+	if got, err := ActiveTaskWorktrees(projectsRoot, "unknown-task"); err != nil || len(got) != 0 {
+		t.Fatalf("unknown task = %v, %v", got, err)
+	}
+}
+
+func TestActiveTaskWorktreesReportsAnUnreadableWorkLog(t *testing.T) {
+	userHome, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", userHome)
+	projectsRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(wbhome.EnvOverride, projectsRoot)
+	if err := os.MkdirAll(filepath.Join(projectsRoot, ".wb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the worklogs directory belongs cannot be walked.
+	if err := os.WriteFile(filepath.Join(projectsRoot, ".wb", "worklogs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ActiveTaskWorktrees(projectsRoot, "ship-it"); err == nil {
+		t.Fatalf("worktrees = %v from an unreadable work log", got)
+	}
+}

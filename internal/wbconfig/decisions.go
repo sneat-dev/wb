@@ -78,6 +78,22 @@ type DecisionProfile struct {
 	// Timeout bounds one call to this profile; zero means the command's
 	// --timeout.
 	Timeout time.Duration
+	// MaxInputBytes bounds the diff `wb task check` sends this profile; zero
+	// means DefaultDecisionMaxInputBytes.
+	MaxInputBytes int
+}
+
+// DefaultDecisionMaxInputBytes is the diff size a decision profile receives
+// whole when max_input_bytes is unset: the size at which Jev answered
+// accurately (spec/features/task-check#req:large-diffs).
+const DefaultDecisionMaxInputBytes = 32 << 10
+
+// InputLimit is the profile's diff byte limit, the default when unset.
+func (profile DecisionProfile) InputLimit() int {
+	if profile.MaxInputBytes > 0 {
+		return profile.MaxInputBytes
+	}
+	return DefaultDecisionMaxInputBytes
 }
 
 // Votes reports whether the profile is a voter. Codex profiles only arbitrate.
@@ -89,6 +105,8 @@ type decisionProfileSection struct {
 	APIKeyEnv string `yaml:"api_key_env"`
 	Effort    string `yaml:"effort"`
 	Timeout   string `yaml:"timeout"`
+	// MaxInputBytes is a pointer so an explicit 0 is refused, not defaulted.
+	MaxInputBytes *int `yaml:"max_input_bytes"`
 }
 
 // Decisions is wb.yaml's decisions: section.
@@ -345,6 +363,12 @@ func decisionProfile(name string, section decisionProfileSection) (DecisionProfi
 			return DecisionProfile{}, fmt.Errorf("%s.timeout must be a positive Go duration such as 30s, got %q", field, timeout)
 		}
 		profile.Timeout = parsed
+	}
+	if section.MaxInputBytes != nil {
+		if *section.MaxInputBytes < 1 {
+			return DecisionProfile{}, fmt.Errorf("%s.max_input_bytes must be at least 1, got %d", field, *section.MaxInputBytes)
+		}
+		profile.MaxInputBytes = *section.MaxInputBytes
 	}
 	return profile, nil
 }

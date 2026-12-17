@@ -12,7 +12,7 @@ import (
 const fullDecisionsConfig = `
 decisions:
   profiles:
-    jev: {provider: typesafe, model: jev-latest, api_key_env: JEV_API_KEY, timeout: 30s}
+    jev: {provider: typesafe, model: jev-latest, api_key_env: JEV_API_KEY, timeout: 30s, max_input_bytes: 32768}
     d2: {provider: gemini-decisions, model: gemini-decision-2, api_key_env: GEMINI_API_KEY}
     luna: {provider: codex, model: gpt-6-luna, effort: low, timeout: 2m}
 briefs:
@@ -31,7 +31,7 @@ func TestLoadDecisionsReadsProfilesAndBriefSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]DecisionProfile{
-		"jev":  {Provider: DecisionProviderTypesafe, Model: "jev-latest", APIKeyEnv: "JEV_API_KEY", Timeout: 30 * time.Second},
+		"jev":  {Provider: DecisionProviderTypesafe, Model: "jev-latest", APIKeyEnv: "JEV_API_KEY", Timeout: 30 * time.Second, MaxInputBytes: 32768},
 		"d2":   {Provider: DecisionProviderGemini, Model: "gemini-decision-2", APIKeyEnv: "GEMINI_API_KEY"},
 		"luna": {Provider: DecisionProviderCodex, Model: "gpt-6-luna", Effort: "low", Timeout: 2 * time.Minute},
 	}
@@ -96,6 +96,7 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 		"model":               {"decisions: {profiles: {x: {provider: codex}}}", "model is required"},
 		"timeout syntax":      {"decisions: {profiles: {x: {provider: codex, model: m, timeout: soon}}}", "timeout must be a positive"},
 		"timeout negative":    {"decisions: {profiles: {x: {provider: codex, model: m, timeout: -1s}}}", "timeout must be a positive"},
+		"max input zero":      {"decisions: {profiles: {x: {provider: codex, model: m, max_input_bytes: 0}}}", "max_input_bytes must be at least 1, got 0"},
 		"relative standard":   {"briefs: {standard: questions.json}", `briefs.standard "questions.json" must be an absolute path`},
 		"relative store":      {"briefs: {check: {store: store}}", `briefs.check.store "store" must be an absolute path`},
 		"unknown voter":       {"briefs: {check: {profiles: [ghost]}}", `briefs.check.profiles: "ghost" is not a configured decision profile; configured profiles: (none)`},
@@ -184,5 +185,15 @@ func TestMinResponsesOneMustBeExplicit(t *testing.T) {
 	}
 	if !IsApprovedArbiterModel("gpt-6-luna") || IsApprovedArbiterModel("gpt-5") {
 		t.Fatal("arbiter model allowlist")
+	}
+}
+
+func TestDecisionProfileInputLimitDefaultsWhenUnset(t *testing.T) {
+	t.Parallel()
+	if got := (DecisionProfile{}).InputLimit(); got != DefaultDecisionMaxInputBytes {
+		t.Fatalf("unset limit = %d", got)
+	}
+	if got := (DecisionProfile{MaxInputBytes: 262144}).InputLimit(); got != 262144 {
+		t.Fatalf("configured limit = %d", got)
 	}
 }

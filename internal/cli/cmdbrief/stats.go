@@ -40,6 +40,9 @@ attempt, retries and failures included (unknown counts are reported as
 such); the same tokens for the arbiter, and how often it sided with each
 model.
 
+Task checks (wb task check) are reported after the brief checks, in their
+own section with the same measures; their two requests count as one check.
+
 --disputes lists every arbitrated question newest first with its version,
 each voter's probability and the arbiter's answer and reasoning, and reports
 per question version the dispute rate and the arbiter's agreement with each
@@ -131,6 +134,10 @@ func renderStats(stats briefcheck.Stats) string {
 		}
 	}
 	fmt.Fprintf(&text, "consensus accuracy: %s\n", rate(stats.ConsensusAccuracy))
+	if stats.Tasks != nil {
+		text.WriteString("\ntask checks (wb task check)\n")
+		text.WriteString(renderStats(*stats.Tasks))
+	}
 	return text.String()
 }
 
