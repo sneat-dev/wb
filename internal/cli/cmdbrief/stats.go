@@ -109,18 +109,18 @@ func renderStats(stats briefcheck.Stats) string {
 	if len(stats.Questions) > 0 {
 		text.WriteString("\n")
 		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "QUESTION\tYES\tDISPUTED\tARBITRATED")
+		_, _ = fmt.Fprintln(table, "QUESTION\tYES\tDISPUTED\tARBITRATED")
 		for _, question := range stats.Questions {
-			fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", question.Key, rate(question.Yes), rate(question.Disputed), rate(question.Arbitrated))
+			_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", question.Key, rate(question.Yes), rate(question.Disputed), rate(question.Arbitrated))
 		}
 		_ = table.Flush()
 	}
 	if len(stats.Models) > 0 {
 		text.WriteString("\n")
 		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "MODEL\tPROFILES\tAGREEMENT\tP50\tP95\tFAILED\tACCURACY\tTOKENS (in/cached/out/reasoning)")
+		_, _ = fmt.Fprintln(table, "MODEL\tPROFILES\tAGREEMENT\tP50\tP95\tFAILED\tACCURACY\tTOKENS (in/cached/out/reasoning)")
 		for _, model := range stats.Models {
-			fmt.Fprintf(table, "%s/%s\t%s\t%s\t%dms\t%dms\t%s\t%s\t%s\n", model.Provider, model.Model, strings.Join(model.Profiles, ","), rate(model.Agreement), model.LatencyP50MS, model.LatencyP95MS, rate(model.Failed), rate(model.Accuracy), tokensText(model.Tokens))
+			_, _ = fmt.Fprintf(table, "%s/%s\t%s\t%s\t%dms\t%dms\t%s\t%s\t%s\n", model.Provider, model.Model, strings.Join(model.Profiles, ","), rate(model.Agreement), model.LatencyP50MS, model.LatencyP95MS, rate(model.Failed), rate(model.Accuracy), tokensText(model.Tokens))
 		}
 		_ = table.Flush()
 	}
@@ -137,13 +137,13 @@ func renderStats(stats briefcheck.Stats) string {
 func renderDisputes(report briefcheck.DisputeReport) string {
 	var text strings.Builder
 	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "QUESTION\tVERSION\tDISPUTED\tARBITER AGREES WITH")
+	_, _ = fmt.Fprintln(table, "QUESTION\tVERSION\tDISPUTED\tARBITER AGREES WITH")
 	for _, version := range report.Versions {
 		var agreement []string
 		for _, name := range sortedKeys(version.ArbiterAgreement) {
 			agreement = append(agreement, name+" "+rate(version.ArbiterAgreement[name]))
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", version.Question, shortVersion(version.Version), rate(version.Disputed), strings.Join(agreement, ", "))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", version.Question, shortVersion(version.Version), rate(version.Disputed), strings.Join(agreement, ", "))
 	}
 	_ = table.Flush()
 	for _, item := range report.Cases {
