@@ -52,8 +52,10 @@ A prompt-injected task, or a model that misreads its brief, has all of that
 within reach. Until a contained path exists on cup1ai, no unattended native
 lane may run there (sneat-dev/wb#1122).
 
-The container runtime that closes this gap is implemented on WB's candidate
-branch (see the [plan](../../plans/linux-container-execution-policy/README.md)).
+The container runtime that closes this gap is in this repository's
+`internal/agents/container_*.go` (see the
+[plan](../../plans/linux-container-execution-policy/README.md) for its delivery
+state).
 It still needs an image, and the only image in existence is the hand-built one
 described in [What the existing image contains](#what-the-existing-image-contains).
 The plan left open which host prepares the image and how its immutable ID
@@ -250,8 +252,10 @@ The recipe MUST live in `images/agent/` in this repository. It contains:
   precedent of `ai/embed.go`.
 
 Because the recipe ships inside the binary, any host with an installed `wb`
-can build. cup1ai runs an installed sneat-dev/wb 0.228.0 binary and has no
-checkout, and that is enough.
+can build without a checkout, and the image always matches the binary that will
+admit it. cup1ai runs an installed sneat-dev/wb 0.228.0 binary at
+`~/.local/bin/wb`; the build MUST NOT read its clone at
+`~/projects/github.com/sneat-dev/wb`.
 
 #### REQ: recipe-pinned-inputs
 Every input MUST be pinned:
@@ -386,6 +390,12 @@ The credential check MUST be a closed, mechanical list. Any hit makes the image
 A finding names the check, the layer digest and the path or field. It never
 names the value.
 
+**Build and verify are the credential gate.** Admission (REQ:
+admission-checks-recipe) proves only that an image carries this binary's recipe
+identity. Labels can be copied onto a hand-built image, so admission does not
+prove that an image is free of secrets; the docs MUST say to run
+`wb agent image verify` on any image not produced by `wb agent image build`.
+
 #### REQ: command-surface
 Both leaves MUST have a row in `ai/capabilities.json` whose flags exactly match
 the implementation, a line in `docs/cli-flag-matrix.md`, and help text that
@@ -446,13 +456,9 @@ runs no host `dsh` probe.
 A test MUST put a fake `dsh` first on the host `PATH` and show that it is never
 executed.
 
-#### REQ: native-dsh-identity
-When no `agents.execution` policy is set and a profile uses `harness: dsh`
-natively, preflight MUST establish the harness's identity before it passes a
-task. A `dsh` whose `--dump-config` does not produce a `dsh` configuration MUST
-be treated as `harness-missing`, naming the resolved path. The task MUST never be
-passed to it, because a task passed to Debian's `dsh` would be read as a
-command to run.
+A native, uncontained `dsh` profile on cup1ai would resolve Debian's `dsh`.
+That hazard belongs to the native `dsh` adapter, not to the image, and is out of
+scope here.
 
 ### Docs and website
 
@@ -517,7 +523,7 @@ every command on it is a real command of that release.
 
 **Requirements:** agent-container-image#req:build-command, agent-container-image#req:recipe-multi-arch, agent-container-image#req:per-host-id, agent-container-image#req:recipe-location, agent-container-image#req:image-dsh-only
 
-**Given** cup1ai (Debian 13, Docker Engine 26.1.5 with `docker-buildx` 0.13.1, x86_64), with an installed `wb` binary and no sneat-dev/wb checkout, with `/usr/bin/dsh` being Debian's Distributed Shell, and with `agents.execution` naming the `deepseek-official` provider and the `dsh-flash` profile
+**Given** cup1ai (Debian 13, Docker Engine 26.1.5 with `docker-buildx` 0.13.1, x86_64), with an installed `wb` binary whose build reads no sneat-dev/wb checkout, with `/usr/bin/dsh` being Debian's Distributed Shell, and with `agents.execution` naming the `deepseek-official` provider and the `dsh-flash` profile
 **When** the operator runs `wb agent image build`, sets the printed ID in cup1ai's own `wb.yaml`, and runs `wb agent run --task-type coding` on a small real task
 **Then** the image is linux/amd64 with an ID different from the Mac's; the run completes contained, with `DEEPSEEK_API_KEY` passed by name only; `/usr/bin/dsh` is never executed; and `/opt/wb-image/manifest.json` lists the same pinned versions as the Mac's image except for the platform.
 
@@ -525,7 +531,7 @@ every command on it is a real command of that release.
 
 **Requirements:** agent-container-image#req:credential-scan, agent-container-image#req:contract-no-credential, agent-container-image#req:verify-command
 
-**Given** test images derived from a recipe-built image, each adding one of: a configured provider's real credential value in a file; a `.dsh/.credentials.yaml` that a later layer deletes; an `ENV DEEPSEEK_API_KEY=…`; and an `.npmrc` with `_authToken`
+**Given** a test-only provider credential configured in the test host's `wb.yaml`, and test images derived from a recipe-built image, each adding one of: that credential's value in a file; a `.dsh/.credentials.yaml` that a later layer deletes; an `ENV DEEPSEEK_API_KEY=…`; and an `.npmrc` with `_authToken`
 **When** `wb agent image verify <id>` runs on each
 **Then** each reports `invalid` and exits `1`, naming the check, the layer digest and the path or field; no output, log or record contains the credential value; and `wb agent image build` on a recipe that produces such an image prints no usable ID.
 
@@ -558,14 +564,6 @@ and the two builds produce byte-identical `/opt/wb-image/manifest.json` files.
 **Given** a recipe-built image, and test images that each break one rule: no `timeout -k`, an unreadable `/opt/agent/node_modules`, a worker-writable `/opt/wb-dsh-profile`, `dsh` off the fixed `PATH`, a declared `VOLUME`, and a missing contract label
 **When** `wb agent image verify` runs on each
 **Then** the recipe-built image is `current`, with the probes run as a UID that has no passwd entry, under `--network none`; each broken image is `invalid`, with a finding naming the rule; and no probe container remains.
-
-### AC: native-dsh-collision-is-refused
-
-**Requirements:** agent-container-image#req:native-dsh-identity, agent-container-image#req:image-dsh-only
-
-**Given** a host with no `agents.execution` policy, a profile with `harness: dsh`, and a non-DeepSeek `dsh` first on `PATH`
-**When** `wb agent run` uses that profile
-**Then** preflight fails as `harness-missing`, naming the resolved path; the task text is never passed to that executable; and no worktree work starts.
 
 ### AC: docs-and-website-match-the-release
 
@@ -605,7 +603,8 @@ and the two builds produce byte-identical `/opt/wb-image/manifest.json` files.
    --frozen-lockfile` returns `401` on cup1ai, and the build stops.
    *Recommended:* install from the public registry. If a token turns out to be
    required, pass it only as a BuildKit secret mount, never as `ARG` or `ENV`,
-   and let the layer scan prove it never reached a layer.
+   and let the layer scan prove it never reached a layer. A yes to that fallback
+   amends REQ: recipe-keyless-inputs, which today forbids `--secret`.
 3. **Should `wb agent image build` write the ID into `wb.yaml`?** As specified,
    it only prints the line. *Example:* after a recipe change the operator runs
    the build on four hosts and edits four YAML files by hand. *Recommended:*
