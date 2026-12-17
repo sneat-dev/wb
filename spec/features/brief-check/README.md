@@ -258,12 +258,13 @@ or shown by `wb worktree log`; see work-log#req:brief-archive.
   arbitration rates over outcomes at least two voters answered; error checks
   never enter these rates;
 - per voting model, grouped by provider and the snapshot it reported (with
-  the profiles that used it); a call that reported none is grouped under
-  `<requested model> (snapshot unknown)`, never under a snapshot seen in
-  another call; a voter dropped as a `duplicate` is not a failure; agreement with a shared consensus (a lone voter
-  never agrees with itself), p50/p95 latency, failure share, accuracy against
-  labels, and the input, cached-input, output and reasoning tokens of every
-  attempt with the count of attempts that did not report each;
+  the profiles that used it): agreement with a shared consensus (a lone
+  voter never agrees with itself), p50/p95 latency, failure share, accuracy
+  against labels, and the input, cached-input, output and reasoning tokens
+  of every attempt with the count of attempts that did not report each. A
+  call that reported no snapshot is grouped under `<requested model>
+  (snapshot unknown)`, never under a snapshot seen in another call, and a
+  voter dropped as a `duplicate` is not a failure;
 - the arbiter's failure share, latency, tokens, how often it sided with each
   model, and its accuracy.
 
