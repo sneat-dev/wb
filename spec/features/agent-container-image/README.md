@@ -468,14 +468,19 @@ The credential check is a closed, mechanical list:
 1. **Exact values.** The value of every credential configured on the host
    (each provider's `credential_env` or `credential_file`) MUST NOT appear:
    - in the image configuration JSON or any history entry, compared both
-     against the raw bytes and against every JSON string value after decoding
-     its escapes (so `\u0041`-style or `\/` escaping cannot hide a value). This
+     against the raw bytes and against every JSON object key and every JSON
+     string value after decoding its escapes (so `\u0041`-style or `\/`
+     escaping cannot hide a value, in a label name or anywhere else). This
      covers all fields, including `Env`, `Cmd`, `Entrypoint`, `Healthcheck` and
      `Labels`;
    - in any layer tar, compared against each entry's **name** (its path and
      any link target) as well as each file's **content**.
 
-   Values are resolved and compared in memory only.
+   Values are resolved and compared in memory only. Verify resolves the
+   credential set **once** per run into a single in-memory snapshot, and both
+   this scan and the receipt's credential fingerprint use that snapshot, so a
+   credential rotated during verify can never yield a passing receipt for
+   values the scan did not check.
 2. **Configuration names.** No `Env` entry whose name is a configured
    credential name, or ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, may
    have a non-empty value.
@@ -869,30 +874,23 @@ wb agent status <run-id> --json
 
 ## Open Questions
 
-1. **Which toolchains beyond the contract minimum go into the image?** The
-   existing image is 4.81 GB. Its 2.06 GB layer appears to be Playwright
-   browsers (`/ms-playwright`), and a 1.13 GB layer of unknown content may hold
-   Go. *Example:* a contained validation that runs `go test ./...` fails
-   without Go, and an Angular e2e check fails without Chromium. *Recommended:*
-   Node.js, pnpm, Git and a pinned Go toolchain, plus Playwright's Chromium
-   only (no Firefox or WebKit). That keeps the image near today's capability
-   while cutting about 1 GB. Browsers are downloaded prebuilt, so they do not
-   endanger the reproducibility check.
-2. **Where do the `@deepseek-ai` packages come from?** It is not verified
-   whether `@deepseek-ai/dsh` 0.1.1-rc.2 and its 276-package tree install from
-   the public npm registry without a token. *Example:* `pnpm install
-   --frozen-lockfile` returns `401` on cup1ai, and the build stops.
-   *Recommended:* install from the public registry. If a token turns out to be
-   required, the fallback is a BuildKit secret mount. A yes to that fallback
-   amends REQ: recipe-keyless-inputs, which today forbids secret mounts, and the
-   token must join the exact-value set of REQ: credential-scan so the scan
-   proves it reached no layer.
-3. **Should `wb agent image build` write the ID into `wb.yaml`?** As specified,
-   it only prints the line. *Example:* after a recipe change the operator runs
-   the build on four hosts and edits four YAML files by hand. *Recommended:*
-   add `--apply`. After verification passes and the receipt is written, it
-   rewrites only `agents.execution.image` in the user's `wb.yaml` and keeps a
-   timestamped backup. Without the flag, behaviour stays print-only.
+None open. Each question below was resolved by its recommended answer, under
+the founder's standing pre-approval of recommended, reversible options
+(recorded in this session on 2026-12-17). The founder may overturn any of them.
+
+1. **Toolchains beyond the contract minimum:** Node.js, pnpm, Git and a pinned
+   Go toolchain, plus Playwright's Chromium only (no Firefox or WebKit). This
+   keeps today's capability and cuts about 1 GB. *Example:* a contained
+   `go test ./...` and an Angular e2e check both work.
+2. **Source of the `@deepseek-ai` packages:** the public npm registry, with no
+   token. If the build shows a token is required, the build stops and the
+   question goes back to the founder: a token is a new secret, and the
+   BuildKit secret-mount fallback would amend REQ: recipe-keyless-inputs.
+   Neither is pre-approved here.
+3. **Writing the ID into `wb.yaml`:** `wb agent image build --apply` is added.
+   After verification passes and the receipt is written, it rewrites only
+   `agents.execution.image` in the user's `wb.yaml` and keeps a timestamped
+   backup. Without the flag, the build only prints the line.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
