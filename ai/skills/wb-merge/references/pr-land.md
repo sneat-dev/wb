@@ -373,6 +373,34 @@ The receipt records each waived check's name, head conclusion, target tip SHA, b
 
 ## Merge reviewed lanes into an integration branch
 
+### Cut a lane from the work branch
+
+The worktree's own branch is the **work branch**: push it as often as you like
+(`wb git push`); it is never reviewed, merged or rewritten. When it is ready,
+cut a **lane**, `lane/<task>/<n>`, one commit on the integration branch whose
+tree is the work branch merged onto it:
+
+```sh
+wb lane cut --integration <integration>
+```
+
+- It refuses a dirty tree, an unpushed head, a conflict with the integration
+  branch (files listed) and an empty delta, creating no ref (exit 1).
+- The cut is recorded in the task's Work Log. A later cut (after a fix pushed
+  to the work branch) deletes the task's earlier unmerged lanes under an exact
+  lease on their recorded SHAs; merged lanes are kept. Never rewrite a lane.
+- Review pins the lane SHA. A pin that is not one commit on the integration
+  branch refuses `batch-lane-not-single-commit`, and a review whose last
+  `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses
+  `batch-source-not-landable`.
+- After the promotion pull request merges into main, `wb clean --repo
+  <owner/repository> --apply` retires the work branch, its worktree and every
+  `lane/<task>/*`; a work branch with commits after its last cut is kept.
+- `wb history line <path>:<line>` names the lane, task and review that last
+  changed a line on main.
+
+### Merge the reviewed lanes
+
 Lanes that target an integration branch (for example `public-demo`) push their
 branch and open **no** pull request. A reviewer posts the review as a commit
 comment on the lane SHA, ending `Reviewed-Head: <sha>`:

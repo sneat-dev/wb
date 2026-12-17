@@ -279,8 +279,8 @@ func sideEffectFreeCommand(id string) bool {
 // silently ignoring it is unsafe for scripts and agents.
 var persistentFlagSupport = map[string]map[string]bool{
 	"projects-root": {
-		"lane release": true,
-		"sync":         true, "run": true, "migrate": true,
+		"lane release": true, "lane cut": true,
+		"sync": true, "run": true, "migrate": true,
 		"sync-report publish": true,
 		"dashboard":           true,
 		"cockpit":             true,

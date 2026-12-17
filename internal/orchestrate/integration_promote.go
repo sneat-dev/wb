@@ -437,6 +437,19 @@ func overlapParts(ctx context.Context, git batchGit, verdict provenance) ([]Batc
 	return parts, nil
 }
 
+// laneSubjects fills in each lane commit's subject, which the promotion body
+// lists next to its SHA.
+func laneSubjects(ctx context.Context, git batchGit, lanes []LaneMerge) error {
+	for i := range lanes {
+		subject, err := git.out(ctx, "log", "-1", "--format=%s", lanes[i].SHA, "--")
+		if err != nil {
+			return err
+		}
+		lanes[i].Subject = subject
+	}
+	return nil
+}
+
 // promoteBody is the promotion pull request's body: the marker, every
 // recorded lane, and the commands to run next.
 func promoteBody(options PromoteOptions, verdict provenance) string {
@@ -447,9 +460,9 @@ func promoteBody(options PromoteOptions, verdict provenance) string {
 		body.WriteString(legacyInventoryPrefix + legacyJSON(verdict.LegacyBindings) + " -->\n")
 		fmt.Fprintf(&body, "Legacy provenance is not historical review approval. All legacy merge diffs remain visible. Independent current-head review must also end `Reviewed-Legacy-Provenance: %s`.\n\n", legacyInventoryDigest(verdict.LegacyBindings))
 	}
-	body.WriteString("| Lane | Commit | Review | Reviewer |\n|---|---|---|---|\n")
+	body.WriteString("| Lane | Commit | Subject | Review | Reviewer |\n|---|---|---|---|---|\n")
 	for _, lane := range verdict.Lanes {
-		fmt.Fprintf(&body, "| `%s` | `%s` | %s | %s |\n", lane.Branch, lane.SHA, lane.Review, lane.Reviewer)
+		fmt.Fprintf(&body, "| `%s` | `%s` | %s | %s | %s |\n", lane.Branch, lane.SHA, strings.ReplaceAll(lane.Subject, "|", "\\|"), lane.Review, lane.Reviewer)
 	}
 	fmt.Fprintf(&body, "\nReview the integration delta of this pull request's head, even when it is empty:\n\n```sh\n%s --overlap\n```\n\n", options.deltaCommand())
 	body.WriteString("Then land it with a review comment on this pull request ending `Reviewed-Head: <head>`:\n\n```sh\nwb pr land " + options.Repository + "#<number> --approved-by <review-comment-url>\n```\n")
@@ -492,6 +505,9 @@ func PromoteIntegration(ctx context.Context, options PromoteOptions) (PromoteRes
 		result.Unrecorded = verdict.Unrecorded
 		return result.refuse(BatchRefusalUnrecordedMerge,
 			fmt.Sprintf("merge %s brings in commits no still-valid review covers", shortMergeRevision(verdict.Unrecorded[0])), options.deltaCommand()), nil
+	}
+	if err := laneSubjects(ctx, git, verdict.Lanes); err != nil {
+		return result, err
 	}
 	body := promoteBody(options, verdict)
 	number, existing, err := github.OpenPullRequest(ctx, options.Repository, options.Integration, options.To)

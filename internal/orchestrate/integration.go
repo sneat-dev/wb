@@ -54,6 +54,12 @@ const (
 	// its second parent to a still-valid review, and which brings in no
 	// target history.
 	BatchRefusalUnrecordedMerge = "batch-unrecorded-merge"
+	// BatchRefusalLaneNotSingleCommit: the pinned commit is not one commit
+	// whose only parent is integration history (REQ batch-lane-gates).
+	BatchRefusalLaneNotSingleCommit = "batch-lane-not-single-commit"
+	// BatchRefusalSourceNotLandable: the review's last VERDICT: line does not
+	// say blockers=0 majors=0 land=yes.
+	BatchRefusalSourceNotLandable = "batch-source-not-landable"
 )
 
 // Lane merge states.
@@ -129,6 +135,7 @@ func ParseLanePin(repository, raw string) (LanePin, error) {
 type LaneMerge struct {
 	Branch        string   `json:"branch"`
 	SHA           string   `json:"sha"`
+	Subject       string   `json:"subject,omitempty"`
 	Review        string   `json:"review"`
 	ReviewDigest  string   `json:"review_digest,omitempty"`
 	Reviewer      string   `json:"reviewer,omitempty"`
@@ -509,6 +516,12 @@ func (options IntegrationOptions) verifyPins(ctx context.Context, git batchGit, 
 			lanes = append(lanes, lane)
 			continue
 		}
+		if reason, err := options.laneShapeRefusal(ctx, git, full); err != nil {
+			return nil, nil, err
+		} else if reason != "" {
+			issue(BatchRefusalLaneNotSingleCommit, reason)
+			continue
+		}
 		comment, err := github.CommitComment(ctx, options.Repository, pin.ReviewCommentID)
 		if err != nil {
 			issue(BatchRefusalSourceUnreviewed, err.Error())
@@ -530,10 +543,52 @@ func (options IntegrationOptions) verifyPins(ctx context.Context, git batchGit, 
 			issue(BatchRefusalSourceSelfReview, fmt.Sprintf("review identity %q is incomplete, the lane author's, or the operator's", reviewer.String()))
 			continue
 		}
+		if !landableVerdict(comment.Body) {
+			issue(BatchRefusalSourceNotLandable, fmt.Sprintf("review %s does not end with a VERDICT: line saying blockers=0 majors=0 land=yes", pin.ReviewURL))
+			continue
+		}
 		lane.ReviewDigest, lane.Reviewer = ReviewDigest(comment.Body), reviewer.String()
 		lanes = append(lanes, lane)
 	}
 	return lanes, issues, nil
+}
+
+// laneShapeRefusal applies REQ batch-lane-gates' shape rule: the pinned commit
+// has exactly one parent, and that parent is history of origin/<integration>.
+// It returns why not, or "".
+func (options IntegrationOptions) laneShapeRefusal(ctx context.Context, git batchGit, sha string) (string, error) {
+	parents, err := git.out(ctx, "rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(parents)[1:]
+	if len(fields) != 1 {
+		return fmt.Sprintf("%s has %d parents; a lane is one commit (cut it with wb lane cut --integration %s)", shortMergeRevision(sha), len(fields), options.Integration), nil
+	}
+	if onIntegration, err := git.test(ctx, "merge-base", "--is-ancestor", fields[0], options.remoteRef()); err != nil || onIntegration {
+		return "", err
+	}
+	return fmt.Sprintf("the parent %s of %s is not on origin/%s; a lane is one commit on the integration branch (cut it with wb lane cut --integration %s)",
+		shortMergeRevision(fields[0]), shortMergeRevision(sha), options.Integration, options.Integration), nil
+}
+
+var (
+	verdictLinePattern  = regexp.MustCompile(`(?mi)^VERDICT:(.*)$`)
+	verdictTokenPattern = regexp.MustCompile(`([A-Za-z]+)\s*=\s*([A-Za-z0-9]+)`)
+)
+
+// landableVerdict reports whether the last VERDICT: line of a review says
+// blockers=0, majors=0 and land=yes (REQ batch-lane-gates).
+func landableVerdict(body string) bool {
+	lines := verdictLinePattern.FindAllStringSubmatch(body, -1)
+	if len(lines) == 0 {
+		return false
+	}
+	values := map[string]string{}
+	for _, token := range verdictTokenPattern.FindAllStringSubmatch(lines[len(lines)-1][1], -1) {
+		values[strings.ToLower(token[1])] = strings.ToLower(token[2])
+	}
+	return values["blockers"] == "0" && values["majors"] == "0" && values["land"] == "yes"
 }
 
 // mergedThroughRecord reports whether sha, already in HEAD, is either on

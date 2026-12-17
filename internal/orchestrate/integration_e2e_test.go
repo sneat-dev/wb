@@ -143,7 +143,7 @@ func (fixture *integrationFixture) lane(from, file, contents, reviewerSession st
 	igit(t, dir, "push", "--quiet", "origin", "HEAD:"+branch)
 	sha := igit(t, dir, "rev-parse", "HEAD")
 	id := int64(100 + fixture.nextLane)
-	fixture.gh.comments[id] = CommitComment{CommitID: sha, Body: fmt.Sprintf("**Review by opus@codex@%s**\n\nLGTM\n\nReviewed-Head: %s\n", reviewerSession, sha)}
+	fixture.gh.comments[id] = CommitComment{CommitID: sha, Body: fmt.Sprintf("**Review by opus@codex@%s**\n\nLGTM\n\nVERDICT: blockers=0 majors=0 minors=0 land=yes\nReviewed-Head: %s\n", reviewerSession, sha)}
 	return pinFor(branch, sha, id), sha
 }
 
@@ -215,8 +215,12 @@ func TestE2EIntegrationMergeChecksAndPushesReviewedLanes(t *testing.T) {
 func TestE2EBatchAddGivesAPinUnderAnEarlierPinNoMergeOfItsOwn(t *testing.T) {
 	t.Parallel()
 	fixture := newIntegrationFixture(t)
-	lower, lowerSHA := fixture.lane(fixture.base, "b.go", "package a\n", "reviewer")
-	upper, upperSHA := fixture.lane(lowerSHA, "c.go", "package a\n", "reviewer")
+	upper, upperSHA := fixture.lane(fixture.base, "b.go", "package a\n", "reviewer")
+	// The same one-commit lane pushed under a second branch: the earlier pin
+	// already brings it in.
+	igit(t, fixture.work, "fetch", "--quiet", "origin", "lane-1")
+	igit(t, fixture.work, "push", "--quiet", "origin", upperSHA+":refs/heads/lane-copy")
+	lower := pinFor("lane-copy", upperSHA, 101)
 	result := mustIntegration(t, LandSuccess)(AddToBatch(context.Background(), fixture.options(upper, lower)))
 	if result.Lanes[0].State != LaneStateMerged || result.Lanes[0].SHA != upperSHA || result.Lanes[1].State != LaneStateAlreadyMerged {
 		t.Fatalf("lanes = %+v", result.Lanes)
