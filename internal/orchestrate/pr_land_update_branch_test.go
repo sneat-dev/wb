@@ -453,16 +453,20 @@ func TestLandRefusesAnAdoptedHeadWhoseDiffListingIsIncomplete(t *testing.T) {
 }
 
 // #1107: the adopted head's diff cannot be read, so it cannot be classified:
-// the landing stops with the error and merges nothing.
+// the landing refuses review-unverified and merges nothing.
 //
 //nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
-func TestLandStopsWhenTheAdoptedHeadsDiffCannotBeRead(t *testing.T) {
+func TestLandRefusesWhenTheAdoptedHeadsDiffCannotBeRead(t *testing.T) {
 	fixture := newLandFixture(t, "feature", "package.json")
 	advanceLandTarget(t, fixture)
 	fixture.writeState(t, "files-after-update", "not json")
 
-	if _, err := LandPullRequest(context.Background(), landOptions(fixture)); err == nil {
-		t.Fatal("an unreadable diff on the adopted head did not stop the landing")
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RefusalCode != LandRefusalReviewUnverified || !strings.Contains(result.Reason, "could not read the complete diff") {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
 	}
 	if fixture.readState(t, "merged") != "false" {
 		t.Fatal("an unclassified head merged")

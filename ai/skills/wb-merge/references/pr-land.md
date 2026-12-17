@@ -243,11 +243,12 @@ the one it classified (it adopted a push made during an update-branch race),
 the diff is classified again, from a complete listing (GitHub's changed-file
 count for that head must match the files listed, below the 3000-file cap, or it
 refuses `review-unverified`), and the receipt's file list is refreshed. A fresh
-verdict of application code needs a review, full stop. The one exception: a
-dependency bot's pull request whose diff is still mechanical and fails only the
-bot-authorship check, on a head WB proves is only its own update-branch merges
-of the classified one (that merge commit is WB's, not the bot's). Anything else
-refuses `unapproved-patch-set`.
+verdict of application code needs a review, full stop, and so does any other
+non-mechanical verdict: a dependency bot's workflow-pin or fixture bump needs a
+review once WB has updated it from main, because WB's merge commit is not the
+bot's (founder decision 2026-12-16). Every listed file must be served at that
+head too, and a listing that cannot be read refuses `review-unverified`.
+A fresh non-mechanical verdict refuses `unapproved-patch-set`.
 
 ### Binding a review to the commit it reviewed (`Reviewed-Head:`)
 

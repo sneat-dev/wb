@@ -374,6 +374,6 @@ func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestL
 		reason: note + "; wb pr land merges only the Reviewed-Head or a head WB proves is only update-branch merges of it. " +
 			"Rerun where a local checkout of " + options.Repository + " exists and GitHub reads succeed, or review the current head (" +
 			currentHead + ") and rerun with that review",
-		command: pullRequestLandResumeCommand(options, number, ""),
+		command: pullRequestLandRerunCommand(options, number),
 	}
 }

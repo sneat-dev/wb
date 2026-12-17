@@ -332,7 +332,11 @@ case "$*" in
     if [ -f "$S/check-runs" ]; then
       cat "$S/check-runs"
     else
-      printf '{"total_count":1,"check_runs":[{"name":"CI","status":"completed","conclusion":"%s","app":{"id":42}}]}\n' "$(cat "$S/check-conclusion")"
+      if [ -f "$S/check-pending" ]; then
+        printf '%s\n' '{"total_count":1,"check_runs":[{"name":"CI","status":"in_progress","conclusion":null,"app":{"id":42}}]}'
+      else
+        printf '{"total_count":1,"check_runs":[{"name":"CI","status":"completed","conclusion":"%s","app":{"id":42}}]}\n' "$(cat "$S/check-conclusion")"
+      fi
     fi ;;
   'api --method PUT repos/acme/app/pulls/7/merge')
     echo "merge called with no arguments" >&2; exit 2 ;;

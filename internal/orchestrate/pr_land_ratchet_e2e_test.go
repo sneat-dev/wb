@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/gitcli"
 	"github.com/sneat-dev/wb/internal/githubchecks"
@@ -64,5 +65,46 @@ func TestE2ELandKeepCommitsRefusesFailedRewrittenHeadChecks(t *testing.T) { //no
 	}
 	if log := fixture.ghLog(t); strings.Contains(log, "--method PUT") && strings.Contains(log, "/merge") {
 		t.Fatalf("failed rewritten checks attempted merge: %s", log)
+	}
+}
+
+// #1106: a rewritten head whose checks had not settled when the budget ran
+// out has no resume command and no resume wording: the receipt names the new
+// SHA and asks for a fresh review of it.
+func TestE2ELandKeepCommitsAsksForAFreshReviewWhenRewrittenChecksArePending(t *testing.T) { //nolint:paralleltest // newLandFixture owns provider environment with t.Setenv.
+	fixture := newLandFixture(t, "feature/keep-pending-checks", "a.go", "b.go")
+	if _, err := worktrees.Create(context.Background(), []string{"acme/app"}, worktrees.CreateOptions{
+		ProjectsRoot: fixture.projects, Operation: "keep-pending-checks", Branch: "feature/keep-pending-checks", BranchChosen: true, Resume: true,
+		WorkLog: worktrees.WorkLogOptions{Model: "test-model"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeState(t, "head-from-remote", "true")
+	options := landOptions(fixture)
+	options.Slice = 2 * time.Second
+	options.MergeMethod = "squash"
+	options.MergeMethodExplicit = true
+	options.KeepCommits = []string{fixture.commitSHAs[0]}
+	options.Reason = "retain the independently bisectable first commit"
+	options.BuildCommand = []string{"sh", "-c", "exit 0"}
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
+	observed := &engineStageObservedRunner{Runner: defaultRunner, after: func(_ string, name string, args []string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			fixture.writeState(t, "check-pending", "1")
+		}
+		return nil
+	}}
+	options.git = gitcli.New(observed)
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RefusalCode != LandRefusalChecksPending || result.HeadSHA == fixture.headSHA {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if result.SanctionedCommand != "" || strings.Contains(strings.ToLower(result.Reason), "resume") ||
+		!strings.Contains(result.Reason, "had not settled") || !strings.Contains(result.Reason, "Reviewed-Head: "+result.HeadSHA) {
+		t.Fatalf("command=%q reason=%q", result.SanctionedCommand, result.Reason)
 	}
 }

@@ -117,12 +117,14 @@ or WB's own proven update-branch merge of it). A review file or comment URL
 must name a Reviewed-Head: one naming none refuses review-unbound, and a binding
 WB cannot prove (no local checkout to check the update merges, or a failed
 GitHub read) refuses review-unverified. A head adopted mid-landing is
-classified again from its complete diff: application code there needs a review. A push during the wait, a red check, a
-conflicting update, or a head the review no longer covers refuses and merges
-nothing. The wait blocks until the checks settle or --timeout (default
-45m) runs out; run it in the background when CI takes longer than the
-harness's foreground limit. When the budget runs out wb arms nothing and
-merges nothing: run the printed resume command. An auto-merge wb armed
+classified again from its complete diff: application code there needs a
+review. A push during the wait, a red check, a conflicting update, or a head
+the review no longer covers refuses and merges nothing. The wait blocks until
+the checks settle or --timeout (default 45m) runs out; run it in the
+background when CI takes longer than the harness's foreground limit. When the
+budget runs out wb arms nothing and merges nothing: run the printed resume
+command (after a --keep-commits rewrite there is none: the new head needs a
+fresh review). An auto-merge wb armed
 earlier (enabled by the account wb acts as) is turned off; anyone else's is
 reported and left as it is, and can still merge without wb. --no-auto-merge is deprecated and has no
 effect.
