@@ -261,3 +261,59 @@ func TestCreateAdapterWriterFailuresKeepCompletedLifecycleAndExactIdentity(t *te
 		t.Fatalf("empty results=%q/%v", out.String(), err)
 	}
 }
+
+func TestCreateArchivesTheBriefFileWithTheWorkLog(t *testing.T) {
+	t.Parallel()
+	deps := recordingCreate()
+	var got worktrees.WorkLogOptions
+	deps.Run = func(_ context.Context, _ []string, options worktrees.CreateOptions) ([]worktrees.CreateResult, error) {
+		got = options.WorkLog
+		return nil, nil
+	}
+	deps.ReadFile = func(path string) ([]byte, error) {
+		if path != "/briefs/fix.md" {
+			return nil, errors.New("unexpected path")
+		}
+		return []byte("# Fix the 403\n"), nil
+	}
+	err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("request"), io.Discard, io.Discard,
+		"task", "acme/app", "--mode", "manual", "--initiator", "human", "--model", "unknown",
+		"--original-prompt-file", "-", "--brief-file", "/briefs/fix.md")
+	if err != nil || string(got.Brief) != "# Fix the 403\n" {
+		t.Fatalf("brief = %q, err = %v", got.Brief, err)
+	}
+	withoutBrief := recordingCreate()
+	withoutBrief.Run = deps.Run
+	got = worktrees.WorkLogOptions{Brief: []byte("stale")}
+	if err := createExecute(NewCreate(createRuntime(), withoutBrief), strings.NewReader("request"), io.Discard, io.Discard,
+		"task", "acme/app", "--mode", "manual", "--initiator", "human", "--model", "unknown", "--original-prompt-file", "-"); err != nil || got.Brief != nil {
+		t.Fatalf("brief without the flag = %q, err = %v", got.Brief, err)
+	}
+}
+
+func TestCreateRefusesAnUnusableBriefFileBeforeAnyMutation(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		read func(string) ([]byte, error)
+		want string
+	}{
+		"unreadable": {func(string) ([]byte, error) { return nil, errors.New("permission denied") }, "read --brief-file: permission denied"},
+		"empty":      {func(string) ([]byte, error) { return []byte(" \n"), nil }, "is empty"},
+		"too large":  {func(string) ([]byte, error) { return make([]byte, maxBriefBytes+1), nil }, "is larger than"},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			deps := recordingCreate()
+			deps.ReadFile = test.read
+			mutated := false
+			deps.BeforeCreate = func(string, []string) error { mutated = true; return nil }
+			err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("request"), io.Discard, io.Discard,
+				"task", "acme/app", "--mode", "manual", "--initiator", "human", "--model", "unknown",
+				"--original-prompt-file", "-", "--brief-file", "/b.md")
+			if err == nil || !strings.Contains(err.Error(), test.want) || mutated {
+				t.Fatalf("err = %v, mutated = %v", err, mutated)
+			}
+		})
+	}
+}
