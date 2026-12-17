@@ -76,7 +76,7 @@ func renderRecord(record briefcheck.CheckRecord) string {
 	writeText(&text, "Brief", &record.Brief)
 	writeText(&text, "Original prompt", record.OriginalPrompt)
 	text.WriteString("\n## Check\n")
-	text.WriteString(renderCheck(record))
+	text.WriteString(renderOutcome(record, true))
 	return text.String()
 }
 

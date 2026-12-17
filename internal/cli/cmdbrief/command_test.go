@@ -238,7 +238,7 @@ func TestCheckRecordsTheBriefInFullWithEveryDigest(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view["check_id"] != record.CheckID || view["brief_sha256"] != record.Brief.SHA256 || view["original_prompt_sha256"] != record.OriginalPrompt.SHA256 || strings.Contains(stdout, "Fix the 403") {
+	if view["check_id"] != record.CheckID || view["brief_sha256"] != record.Brief.SHA256 || view["original_prompt_sha256"] != record.OriginalPrompt.SHA256 || strings.Contains(stdout, "Fix the 403") || strings.Contains(stdout, "the brief names the target") {
 		t.Fatalf("json = %s", stdout)
 	}
 	if info, err := os.Stat(filepath.Join(h.store, "checks.jsonl")); err != nil || info.Mode().Perm() != 0o600 {
@@ -255,12 +255,12 @@ func TestCheckFixAndErrorExitWithFindings(t *testing.T) {
 		t.Fatalf("fix: err = %v\n%s", err, stdout)
 	}
 	h.decision.Profiles["d2"] = wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderGemini, Model: "broken"}
-	_, _, err = h.run("", "check", "/work/brief.md", "--no-arbiter", "--min-responses", "1", "--profile", "jev")
+	_, _, err = h.run("", "check", "/work/brief.md", "--arbitrate", "never", "--min-responses", "1", "--profile", "jev")
 	if exitCode(err) != shared.ExitFindings {
 		t.Fatalf("single fix: err = %v", err)
 	}
 	h.answers["jev"] = yesTo("P_goal", "P_ac")
-	stdout, _, err = h.run("", "check", "/work/brief.md", "--no-arbiter", "--profile", "jev", "--profile", "jev", "--min-responses", "1", "--timeout", "5s")
+	stdout, _, err = h.run("", "check", "/work/brief.md", "--arbitrate", "never", "--profile", "jev", "--profile", "jev", "--min-responses", "1", "--timeout", "5s")
 	if exitCode(err) != 0 || !strings.Contains(stdout, "READY  1 responses (minimum 1)") {
 		t.Fatalf("lone ready: err = %v\n%s", err, stdout)
 	}
@@ -279,17 +279,17 @@ func TestCheckReportsTheArbiterRulingOnADispute(t *testing.T) {
 	h.answers["d2"] = yesTo("P_goal")
 	h.prompts["/work"] = "the worktree's original prompt"
 	stdout, _, err := h.run("", "check", "/work/brief.md")
-	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac") || !strings.Contains(stdout, "Arbiter on P_ac: yes. the brief names the target") {
+	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac") || !strings.Contains(stdout, "Arbiter on P_ac: yes (reasoning: wb brief show brief-000000000000000000000001)") || strings.Contains(stdout, "the brief names the target") {
 		t.Fatalf("err = %v\n%s", err, stdout)
 	}
 	if record := h.records().Checks[0]; record.OriginalPrompt == nil || record.OriginalPrompt.Path != "worktree:/work" || record.OriginalPrompt.Text != "the worktree's original prompt" {
 		t.Fatalf("original prompt = %+v", record.OriginalPrompt)
 	}
-	_, _, err = h.run("", "check", "/work/brief.md", "--no-arbiter")
+	_, _, err = h.run("", "check", "/work/brief.md", "--arbitrate", "never")
 	if exitCode(err) != shared.ExitFindings {
 		t.Fatalf("disputed without arbiter: err = %v", err)
 	}
-	stdout, _, _ = h.run("", "check", "/work/brief.md", "--no-arbiter")
+	stdout, _, _ = h.run("", "check", "/work/brief.md", "--arbitrate", "never")
 	if !strings.Contains(stdout, "Disputed: P_ac (d2 0.10, jev 0.90)") {
 		t.Fatalf("stdout =\n%s", stdout)
 	}
@@ -345,8 +345,8 @@ func TestCheckRejectsUsageErrorsBeforeAskingAnyModel(t *testing.T) {
 		"unknown voter":     {nil, "", []string{"check", "/work/brief.md", "--profile", "jev,ghost"}, "--profile"},
 		"broken provider":   {func(h *harness) { h.deps.NewProvider = failingProvider }, "", []string{"check", "/work/brief.md"}, "decision profile"},
 		"broken arbiter":    {func(h *harness) { h.deps.NewArbiter = failingArbiter }, "", []string{"check", "/work/brief.md"}, `arbiter "luna"`},
-		"unreachable min":   {nil, "", []string{"check", "/work/brief.md", "--min-responses", "4"}, "can never be met by 2 voter(s) and the arbiter"},
-		"unreachable alone": {nil, "", []string{"check", "/work/brief.md", "--min-responses", "2", "--no-arbiter", "--profile", "jev"}, "can never be met by 1 voter(s);"},
+		"unreachable min":   {nil, "", []string{"check", "/work/brief.md", "--min-responses", "4"}, "can never be met by 2 distinct voter(s)"},
+		"unreachable alone": {nil, "", []string{"check", "/work/brief.md", "--min-responses", "2", "--arbitrate", "never", "--profile", "jev"}, "can never be met by 1 distinct voter(s);"},
 		"brief missing":     {nil, "", []string{"check", "/absent.md"}, "read brief /absent.md"},
 		"brief empty":       {nil, "  \n", []string{"check", "-"}, "brief stdin is empty"},
 		"brief too large":   {nil, strings.Repeat("x", maxInputBytes+1), []string{"check", "-"}, "is larger than"},
@@ -423,7 +423,7 @@ func TestShowPrintsTheStoredRecord(t *testing.T) {
 	}
 	id := "brief-000000000000000000000001"
 	stdout, _, err := h.run("", "show", id)
-	for _, want := range []string{"check_id: " + id, "source: orchestrator", "tags: pilot", "standard: /q.json sha256 ", "request jev: sha256 request-sha", "arbiter prompt: sha256 arbiter-prompt-sha", "## Brief (/work/brief.md, 21 bytes, sha256 ", "Fix the 403.", "## Original prompt (/prompt.txt", "please fix the 403\n", "## Check", "check: " + id} {
+	for _, want := range []string{"check_id: " + id, "source: orchestrator", "tags: pilot", "standard: /q.json sha256 ", "request jev: sha256 request-sha", "arbiter prompt: sha256 arbiter-prompt-sha", "## Brief (/work/brief.md, 21 bytes, sha256 ", "Fix the 403.", "## Original prompt (/prompt.txt", "please fix the 403\n", "## Check", "check: " + id, "Arbiter on P_ac: yes. the brief names the target"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("show lacks %q (err %v):\n%s", want, err, stdout)
 		}

@@ -9,8 +9,9 @@ import (
 	"github.com/sneat-dev/wb/internal/briefcheck"
 )
 
-// checkView is the JSON a check prints: the record without the brief and
-// original prompt text, which stay in the private store.
+// checkView is the JSON a check prints: the record without the brief, the
+// original prompt and the arbiter's free-form reasoning (which may quote
+// either), all of which stay in the private store for wb brief show.
 type checkView struct {
 	CheckID              string  `json:"check_id"`
 	BriefSHA256          string  `json:"brief_sha256"`
@@ -21,7 +22,7 @@ type checkView struct {
 
 func writeCheck(out io.Writer, jsonOut bool, record briefcheck.CheckRecord) error {
 	if jsonOut {
-		view := checkView{CheckID: record.CheckID, BriefSHA256: record.Brief.SHA256, StandardSHA256: record.StandardSHA256, Outcome: record.Outcome}
+		view := checkView{CheckID: record.CheckID, BriefSHA256: record.Brief.SHA256, StandardSHA256: record.StandardSHA256, Outcome: withoutReasoning(record.Outcome)}
 		if record.OriginalPrompt != nil {
 			view.OriginalPromptSHA256 = &record.OriginalPrompt.SHA256
 		}
@@ -31,9 +32,30 @@ func writeCheck(out io.Writer, jsonOut bool, record briefcheck.CheckRecord) erro
 	return err
 }
 
+// withoutReasoning copies an outcome without the arbiter's reasoning.
+func withoutReasoning(outcome briefcheck.Outcome) briefcheck.Outcome {
+	questions := make([]briefcheck.QuestionOutcome, len(outcome.Questions))
+	for index, question := range outcome.Questions {
+		question.ArbiterWhy = ""
+		questions[index] = question
+	}
+	outcome.Questions = questions
+	if outcome.Arbiter != nil {
+		arbiter := *outcome.Arbiter
+		arbiter.Answers = nil
+		outcome.Arbiter = &arbiter
+	}
+	return outcome
+}
+
 // renderCheck is the text report: a table of questions by voters with the
-// consensus column, then the verdict and what to fix.
+// consensus column, then the verdict and what to fix. The arbiter's reasoning
+// is left to wb brief show, because it may quote the brief.
 func renderCheck(record briefcheck.CheckRecord) string {
+	return renderOutcome(record, false)
+}
+
+func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
 	outcome := record.Outcome
 	var text strings.Builder
 	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
@@ -67,6 +89,9 @@ func renderCheck(record briefcheck.CheckRecord) string {
 			fmt.Fprintf(&text, "arbiter %s failed (%s): %s\n", arbiter.Profile, arbiter.ErrorClass, arbiter.Error)
 		}
 	}
+	if outcome.ArbiterSkipped != "" {
+		fmt.Fprintf(&text, "arbiter: skipped(%s)\n", outcome.ArbiterSkipped)
+	}
 	if outcome.Error != "" {
 		fmt.Fprintf(&text, "error: %s\n", outcome.Error)
 	}
@@ -79,8 +104,13 @@ func renderCheck(record briefcheck.CheckRecord) string {
 		}
 	}
 	for _, question := range outcome.Questions {
-		if question.ArbiterYes != nil {
+		if question.ArbiterYes == nil {
+			continue
+		}
+		if withReasoning {
 			fmt.Fprintf(&text, "Arbiter on %s: %s. %s\n", question.Key, yesNo(*question.ArbiterYes), question.ArbiterWhy)
+		} else {
+			fmt.Fprintf(&text, "Arbiter on %s: %s (reasoning: wb brief show %s)\n", question.Key, yesNo(*question.ArbiterYes), record.CheckID)
 		}
 	}
 	fmt.Fprintf(&text, "check: %s\n", record.CheckID)

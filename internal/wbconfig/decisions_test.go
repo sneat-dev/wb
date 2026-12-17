@@ -19,7 +19,8 @@ briefs:
   standard: ~/briefs/questions.json
   check:
     profiles: [jev, d2]
-    min_responses: 3
+    min_responses: 2
+    arbitrate: always
     store: /var/wb/briefs
 `
 
@@ -37,7 +38,7 @@ func TestLoadDecisionsReadsProfilesAndBriefSettings(t *testing.T) {
 	if !reflect.DeepEqual(decisions.Profiles, want) {
 		t.Fatalf("profiles = %#v", decisions.Profiles)
 	}
-	wantBriefs := Briefs{Standard: "/home/me/briefs/questions.json", CheckProfiles: []string{"jev", "d2"}, MinResponses: 3, Arbiter: "luna", Store: "/var/wb/briefs"}
+	wantBriefs := Briefs{Standard: "/home/me/briefs/questions.json", CheckProfiles: []string{"jev", "d2"}, MinResponses: 2, MinResponsesSet: true, Arbiter: "luna", Arbitrate: BriefArbitrateAlways, Store: "/var/wb/briefs"}
 	if !reflect.DeepEqual(briefs, wantBriefs) {
 		t.Fatalf("briefs = %#v", briefs)
 	}
@@ -52,7 +53,7 @@ func TestLoadDecisionsReadsProfilesAndBriefSettings(t *testing.T) {
 func TestLoadDecisionsDefaultsWhenTheFileOrSectionsAreAbsent(t *testing.T) {
 	t.Parallel()
 	decisions, briefs, err := LoadDecisions(filepath.Join(t.TempDir(), "missing.yaml"))
-	if err != nil || len(decisions.Profiles) != 0 || !reflect.DeepEqual(briefs, Briefs{MinResponses: DefaultBriefMinResponses}) {
+	if err != nil || len(decisions.Profiles) != 0 || !reflect.DeepEqual(briefs, Briefs{MinResponses: DefaultBriefMinResponses, Arbitrate: BriefArbitrateDecisive}) {
 		t.Fatalf("missing file = %#v %#v %v", decisions, briefs, err)
 	}
 	path := filepath.Join(t.TempDir(), "wb.yaml")
@@ -103,6 +104,11 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 		"min responses":       {"briefs: {check: {min_responses: 0}}", "min_responses must be at least 1, got 0"},
 		"unknown arbiter":     {"briefs: {check: {arbiter: ghost}}", `briefs.check.arbiter "ghost" must name a configured codex decision profile`},
 		"voting arbiter":      {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}}}\nbriefs: {check: {arbiter: jev}}", "must name a configured codex"},
+		"arbitrate mode":      {"briefs: {check: {arbitrate: sometimes}}", `briefs.check.arbitrate "sometimes" must be one of decisive, always, never`},
+		"lone profile":        {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}}}\nbriefs: {check: {profiles: [jev]}}", "briefs.check.min_responses 2 can never be met by 1 distinct voter"},
+		"aliased profiles":    {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}, jev2: {provider: typesafe, model: m, api_key_env: K2}}}\nbriefs: {check: {profiles: [jev, jev2]}}", "can never be met by 1 distinct voter"},
+		"arbiter model":       {"decisions: {profiles: {luna: {provider: codex, model: gpt-5}}}", `arbiter profile "luna" model "gpt-5" is not an approved arbiter model; approved: gpt-6-luna`},
+		"explicit arbiter":    {"decisions: {profiles: {sol: {provider: codex, model: gpt-5}}}\nbriefs: {check: {arbiter: sol}}", "is not an approved arbiter model"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -117,11 +123,11 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 func TestBriefArbiterDefaultsToAConfiguredLunaAndCanBeDisabled(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ yaml, want string }{
-		"absent with luna":       {"decisions: {profiles: {luna: {provider: codex, model: m}}}", "luna"},
-		"absent without luna":    {"decisions: {profiles: {other: {provider: codex, model: m}}}", ""},
+		"absent with luna":       {"decisions: {profiles: {luna: {provider: codex, model: gpt-6-luna}}}", "luna"},
+		"absent without luna":    {"decisions: {profiles: {other: {provider: codex, model: gpt-6-luna}}}", ""},
 		"absent, luna votes":     {"decisions: {profiles: {luna: {provider: typesafe, model: m, api_key_env: K}}}", ""},
-		"explicitly disabled":    {"decisions: {profiles: {luna: {provider: codex, model: m}}}\nbriefs: {check: {arbiter: ''}}", ""},
-		"explicit other arbiter": {"decisions: {profiles: {sol: {provider: codex, model: m}}}\nbriefs: {check: {arbiter: sol}}", "sol"},
+		"explicitly disabled":    {"decisions: {profiles: {luna: {provider: codex, model: gpt-5}}}\nbriefs: {check: {arbiter: ''}}", ""},
+		"explicit other arbiter": {"decisions: {profiles: {sol: {provider: codex, model: gpt-6-luna}}}\nbriefs: {check: {arbiter: sol}}", "sol"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -138,5 +144,32 @@ func TestBriefStandardTildeNeedsAHomeDirectory(t *testing.T) {
 	t.Parallel()
 	if _, _, err := parseDecisions([]byte("briefs: {standard: ~/q.json}"), ""); err == nil || !strings.Contains(err.Error(), "must be an absolute path") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// Ruling 2: two aliases of one provider and model are one voter.
+func TestDistinctVotersCollapseAliasesOfOneModel(t *testing.T) {
+	t.Parallel()
+	decisions := Decisions{Profiles: map[string]DecisionProfile{
+		"jev":  {Provider: DecisionProviderTypesafe, Model: "jev-latest", APIKeyEnv: "A"},
+		"jev2": {Provider: DecisionProviderTypesafe, Model: "jev-latest", APIKeyEnv: "B", Timeout: time.Second},
+		"d2":   {Provider: DecisionProviderGemini, Model: "jev-latest", APIKeyEnv: "C"},
+	}}
+	kept, aliases := decisions.DistinctVoters([]string{"jev", "jev2", "d2", "jev"})
+	if !reflect.DeepEqual(kept, []string{"jev", "d2"}) || !reflect.DeepEqual(aliases, map[string]string{"jev2": "jev"}) {
+		t.Fatalf("kept = %v, aliases = %v", kept, aliases)
+	}
+}
+
+// Ruling 1: an explicit min_responses of 1 is allowed and remembered, so the
+// command can warn; the default never is 1.
+func TestMinResponsesOneMustBeExplicit(t *testing.T) {
+	t.Parallel()
+	_, briefs, err := parseDecisions([]byte("briefs: {check: {min_responses: 1}}"), "/home/me")
+	if err != nil || briefs.MinResponses != 1 || !briefs.MinResponsesSet {
+		t.Fatalf("briefs = %+v, %v", briefs, err)
+	}
+	if !IsApprovedArbiterModel("gpt-6-luna") || IsApprovedArbiterModel("gpt-5") {
+		t.Fatal("arbiter model allowlist")
 	}
 }

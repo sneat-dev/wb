@@ -35,6 +35,20 @@ const (
 	ResolvedByArbiter = "arbiter"
 )
 
+// Arbitration modes: when the arbiter is asked about disputed questions.
+const (
+	// ArbitrateDecisive asks it only when its answers could turn the verdict
+	// into READY: no question is agreed no and the voter quorum is met.
+	ArbitrateDecisive = wbconfig.BriefArbitrateDecisive
+	// ArbitrateAlways asks it about every dispute, to collect its reasoning.
+	ArbitrateAlways = wbconfig.BriefArbitrateAlways
+	// ArbitrateNever never asks it.
+	ArbitrateNever = wbconfig.BriefArbitrateNever
+
+	// SkippedNonDecisive records a dispute decisive mode did not pay for.
+	SkippedNonDecisive = "non-decisive"
+)
+
 // Voter is one parallel decision call.
 type Voter struct {
 	Name     string
@@ -58,8 +72,11 @@ type Plan struct {
 	Questions      Questions
 	Voters         []Voter
 	// Arbiter is nil when arbitration is disabled.
-	Arbiter      *ArbiterSpec
-	Rule         string
+	Arbiter *ArbiterSpec
+	// Arbitrate is the arbitration mode; empty means ArbitrateDecisive.
+	Arbitrate string
+	Rule      string
+	// MinResponses is how many voters must answer; the arbiter never counts.
 	MinResponses int
 }
 
@@ -143,45 +160,70 @@ type QuestionOutcome struct {
 
 // Outcome is one whole check.
 type Outcome struct {
-	Status       string            `json:"status"`
-	Verdict      string            `json:"verdict,omitempty"`
-	Rule         string            `json:"consensus_rule"`
-	MinResponses int               `json:"min_responses"`
-	Responses    int               `json:"responses"`
-	Voters       []VoterResult     `json:"voters"`
-	Arbiter      *ArbiterResult    `json:"arbiter,omitempty"`
-	Questions    []QuestionOutcome `json:"questions"`
-	AgreedNo     []string          `json:"agreed_no"`
-	Disputed     []string          `json:"disputed"`
-	WallTimeMS   int64             `json:"wall_time_ms"`
-	Error        string            `json:"error,omitempty"`
+	Status       string `json:"status"`
+	Verdict      string `json:"verdict,omitempty"`
+	Rule         string `json:"consensus_rule"`
+	MinResponses int    `json:"min_responses"`
+	// Responses counts the voters that answered; the arbiter never counts.
+	Responses int           `json:"responses"`
+	Voters    []VoterResult `json:"voters"`
+	// Arbitrate is the arbitration mode the check ran with.
+	Arbitrate string         `json:"arbitrate"`
+	Arbiter   *ArbiterResult `json:"arbiter,omitempty"`
+	// ArbiterSkipped is SkippedNonDecisive when a dispute was left to stand
+	// because no arbiter answer could have made the brief READY.
+	ArbiterSkipped string            `json:"arbiter_skipped,omitempty"`
+	Questions      []QuestionOutcome `json:"questions"`
+	AgreedNo       []string          `json:"agreed_no"`
+	Disputed       []string          `json:"disputed"`
+	WallTimeMS     int64             `json:"wall_time_ms"`
+	Error          string            `json:"error,omitempty"`
 }
 
 // Run asks every voter in parallel, settles disputes with the arbiter, and
 // reduces the answers to a verdict. It never returns StatusReady unless at
-// least MinResponses providers answered and every noul question ended yes.
+// least MinResponses voters answered and every noul question ended yes. The
+// arbiter never stands in for a missing voter: a lone voter is never
+// arbitrated, and a failed arbiter leaves the check FIX.
 func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 	started := now()
-	outcome := Outcome{Rule: plan.Rule, MinResponses: plan.MinResponses, AgreedNo: []string{}, Disputed: []string{}}
+	mode := plan.Arbitrate
+	if mode == "" {
+		mode = ArbitrateDecisive
+	}
+	outcome := Outcome{Rule: plan.Rule, MinResponses: plan.MinResponses, Arbitrate: mode, AgreedNo: []string{}, Disputed: []string{}}
 	outcome.Voters = askVoters(ctx, plan, now)
-	ok := 0
 	for _, voter := range outcome.Voters {
 		if voter.OK {
-			ok++
+			outcome.Responses++
 		}
 	}
 	outcome.Questions = voterConsensus(plan, outcome.Voters)
-	if cases := arbiterCases(plan, outcome.Questions, ok); len(cases) > 0 && plan.Arbiter != nil {
-		outcome.Arbiter = arbitrate(ctx, plan, cases, now)
-		applyArbiter(outcome.Questions, outcome.Arbiter)
+	if cases := arbiterCases(plan, outcome.Questions); len(cases) > 0 && plan.Arbiter != nil && mode != ArbitrateNever {
+		if mode == ArbitrateDecisive && !decisive(outcome.Questions, outcome.Responses, plan.MinResponses) {
+			outcome.ArbiterSkipped = SkippedNonDecisive
+		} else {
+			outcome.Arbiter = arbitrate(ctx, plan, cases, now)
+			applyArbiter(outcome.Questions, outcome.Arbiter)
+		}
 	}
-	outcome.Responses = ok
-	if outcome.Arbiter != nil && outcome.Arbiter.OK {
-		outcome.Responses++
-	}
-	finish(&outcome, ok)
+	finish(&outcome)
 	outcome.WallTimeMS = now().Sub(started).Milliseconds()
 	return outcome
+}
+
+// decisive reports whether arbiter answers could turn the verdict into READY:
+// the voter quorum is met and no question is already agreed no.
+func decisive(outcomes []QuestionOutcome, responding, minResponses int) bool {
+	if responding < minResponses {
+		return false
+	}
+	for _, outcome := range outcomes {
+		if outcome.VoterConsensus == ConsensusNo {
+			return false
+		}
+	}
+	return true
 }
 
 func askVoters(ctx context.Context, plan Plan, now func() time.Time) []VoterResult {
@@ -269,8 +311,8 @@ func voterConsensus(plan Plan, voters []VoterResult) []QuestionOutcome {
 }
 
 // decide applies the rule to the votes of at least one responding voter. A
-// single voter's vote is recorded as single and counts as its answer unless
-// an arbiter overrules it.
+// single voter's vote is recorded as single: it is never arbitrated, and it
+// counts as the answer only when min_responses allows one voter.
 func decide(rule string, votes []QuestionVote) string {
 	yes := 0
 	for _, vote := range votes {
@@ -307,15 +349,13 @@ func meanScore(scores []ScoreVote) *float64 {
 	return &mean
 }
 
-// arbiterCases are the questions the arbiter must decide: every disputed one,
-// or every noul question when only one voter answered.
-func arbiterCases(plan Plan, outcomes []QuestionOutcome, responding int) []ArbiterCase {
+// arbiterCases are the questions the arbiter may decide: the disputed ones.
+// A lone voter's answer is never arbitrated, so the arbiter can never stand in
+// for a missing voter.
+func arbiterCases(plan Plan, outcomes []QuestionOutcome) []ArbiterCase {
 	var cases []ArbiterCase
 	for index, outcome := range outcomes {
-		if outcome.Type != TypeNoul || responding == 0 {
-			continue
-		}
-		if outcome.VoterConsensus == ConsensusDisputed || outcome.VoterConsensus == ConsensusSingle {
+		if outcome.VoterConsensus == ConsensusDisputed {
 			cases = append(cases, ArbiterCase{Question: plan.Questions.List[index], Votes: outcome.Votes})
 		}
 	}
@@ -365,10 +405,11 @@ func applyArbiter(outcomes []QuestionOutcome, arbiter *ArbiterResult) {
 }
 
 // finish sets status, verdict and the FIX lists.
-func finish(outcome *Outcome, responding int) {
+func finish(outcome *Outcome) {
 	for index, question := range outcome.Questions {
 		if question.Consensus == ConsensusSingle {
-			// A lone voter nobody overruled stands as the answer.
+			// A lone voter's answer stands; it is reachable only when
+			// min_responses is explicitly 1.
 			outcome.Questions[index].Consensus = ConsensusNo
 			if question.Votes[0].Yes() {
 				outcome.Questions[index].Consensus = ConsensusYes
@@ -383,11 +424,14 @@ func finish(outcome *Outcome, responding int) {
 	}
 	if outcome.Responses < outcome.MinResponses {
 		outcome.Status = StatusError
-		outcome.Error = fmt.Sprintf("%d of the required %d decision providers answered (%d voter(s) responded); no verdict", outcome.Responses, outcome.MinResponses, responding)
+		outcome.Error = fmt.Sprintf("%d of the required %d voters answered; no verdict", outcome.Responses, outcome.MinResponses)
 		return
 	}
 	outcome.Status, outcome.Verdict = StatusReady, VerdictReady
-	if len(outcome.AgreedNo)+len(outcome.Disputed) > 0 {
+	// A failed arbiter leaves its disputes disputed; the explicit check keeps
+	// that true whatever the lists say.
+	failedArbiter := outcome.Arbiter != nil && !outcome.Arbiter.OK
+	if failedArbiter || len(outcome.AgreedNo)+len(outcome.Disputed) > 0 {
 		outcome.Status, outcome.Verdict = StatusFix, VerdictFix
 	}
 }

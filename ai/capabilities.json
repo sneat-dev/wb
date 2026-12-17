@@ -1509,12 +1509,13 @@
             {
               "path": "wb brief check",
               "flags": [
+                "--arbiter-timeout",
+                "--arbitrate",
                 "--config",
                 "--consensus",
                 "--format",
                 "--json",
                 "--min-responses",
-                "--no-arbiter",
                 "--original-prompt",
                 "--profile",
                 "--source",
@@ -1525,8 +1526,9 @@
               ],
               "modes": [
                 "Asks every voting decision profile (typesafe, gemini-decisions) the standard's typed questions in parallel, each under its own timeout",
-                "READY only when every noul question ends yes under the unanimous or majority rule and at least min_responses providers answered; score questions never decide",
-                "A disputed question, or a lone voter, goes to one read-only codex arbiter call that sees the brief, the original prompt and only those questions",
+                "READY only when every noul question ends yes under the unanimous or majority rule and at least min_responses distinct voters (default 2) answered; profiles naming one provider and model are asked once, the arbiter never counts, and too few voters is an error; score questions never decide",
+                "Disputed questions go to one read-only codex arbiter call (model gpt-6-luna only, shell and tools disabled, minimal environment) that sees the brief, the original prompt and only those questions with each vote and probability; --arbitrate decisive (default) calls it only when it could make the brief READY, always records its reasoning for every dispute, never skips it; a lone voter is never arbitrated and a failed arbiter leaves FIX",
+                "--timeout bounds each voter call and --arbiter-timeout the arbiter call",
                 "Keys are read from the named environment variables and never logged, echoed or stored",
                 "Appends one private 0600 JSONL record per check: the brief and original prompt in full plus the standard, question, request and arbiter-prompt sha256",
                 "Text output ends with check: <check_id>; exit 0 READY, 1 FIX or error, 2 usage"
@@ -1542,7 +1544,8 @@
               "command": "wb brief check --help",
               "contains": [
                 "--consensus",
-                "--no-arbiter",
+                "--arbitrate",
+                "--arbiter-timeout",
                 "--original-prompt",
                 "api_key_env",
                 "read-only",
@@ -1579,6 +1582,21 @@
               "path": "internal/briefcheck/check_test.go",
               "name": "TestUnanimousAndMajorityRulesSettleDisputesDifferently",
               "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/check_quorum_test.go",
+              "name": "TestAMissingVoterIsAnErrorEvenWhenTheArbiterSaysYes",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/briefcheck/check_quorum_test.go",
+              "name": "TestDecisiveArbitrationSkipsADisputeThatCannotChangeTheVerdict",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdbrief/check_plan_test.go",
+              "name": "TestCheckCountsAliasesOfOneModelAsOneVoter",
+              "kind": "integration"
             },
             {
               "path": "internal/briefcheck/http_test.go",

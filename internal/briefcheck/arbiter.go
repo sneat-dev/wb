@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,10 +250,27 @@ Reply with JSON only, matching the provided schema: {"answers":{"<key>":{"yes":t
 			fmt.Fprintf(&prompt, "Answer no when: %s\n", item.Question.WhenFalse)
 		}
 		for _, vote := range item.Votes {
-			fmt.Fprintf(&prompt, "Reviewer %s gave probability %.2f that the answer is yes.\n", vote.ModelID(), vote.P)
+			fmt.Fprintf(&prompt, "Reviewer %s voted %s, with probability %s that the answer is yes.\n", vote.ModelID(), yesNoWord(vote.Yes()), FormatProbability(vote.P))
 		}
 	}
 	return prompt.String()
+}
+
+func yesNoWord(yes bool) string {
+	if yes {
+		return "yes"
+	}
+	return "no"
+}
+
+// FormatProbability prints a probability in full, with at least three
+// decimals, so two votes on either side of one half never read alike.
+func FormatProbability(p float64) string {
+	text := strconv.FormatFloat(p, 'f', -1, 64)
+	if dot := strings.IndexByte(text, '.'); dot < 0 || len(text)-dot-1 < 3 {
+		return strconv.FormatFloat(p, 'f', 3, 64)
+	}
+	return text
 }
 
 // arbiterSchema closes the answer to exactly the questions sent.

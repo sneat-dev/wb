@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,13 +20,18 @@ import (
 // profile's timeout says otherwise.
 const DefaultTimeout = 60 * time.Second
 
+// DefaultArbiterTimeout bounds the arbiter call when neither
+// --arbiter-timeout nor the arbiter profile's timeout says otherwise.
+const DefaultArbiterTimeout = 2 * time.Minute
+
 type checkOptions struct {
 	standard       string
 	profiles       []string
 	consensus      string
 	minResponses   int
-	noArbiter      bool
+	arbitrate      string
 	timeout        time.Duration
+	arbiterTimeout time.Duration
 	configPath     string
 	originalPrompt string
 	worktree       string
@@ -54,15 +60,23 @@ A noul question is answered with a probability of yes; a model votes yes
 above 0.5. A question is agreed when every responding voter votes the same
 way (--consensus unanimous, the default) or most do (majority; a tie is
 disputed). READY needs every noul question to end yes and at least
-min_responses providers to answer. Score questions are reported, never
+min_responses distinct voters (default 2) to answer; profiles naming the
+same provider and model are asked once, and the arbiter never counts. Fewer
+voters is an error, never READY. Score questions are reported, never
 decisive.
 
-When a question is disputed, or only one voter answered, one arbiter call
-(briefs.check.arbiter, default the codex profile named luna when configured)
+When questions are disputed, one arbiter call (briefs.check.arbiter, default
+the codex profile named luna when configured; its model must be gpt-6-luna)
 sees the brief, the original prompt when known, and only those questions
-with each voter's probability, and decides them. The codex arbiter runs on
-the host only as: codex exec -s read-only --skip-git-repo-check -C <fresh
-empty private dir>, the prompt on stdin, --output-schema and a timeout.
+with each voter's vote and probability, and decides them. --arbitrate
+decisive (the default) asks it only when its answers could make the brief
+READY: the voter quorum is met and no question is agreed no. always asks it
+about every dispute, to collect its reasoning; never does not ask it. A lone
+voter is never arbitrated, and a failed arbiter leaves FIX. The codex arbiter
+runs on the host only as: codex exec -s read-only --skip-git-repo-check -C
+<fresh empty private dir>, its shell and other tools disabled, a minimal
+environment without the voters' keys, the prompt on stdin, --output-schema
+and --arbiter-timeout.
 
   decisions:
     profiles:
@@ -71,7 +85,7 @@ empty private dir>, the prompt on stdin, --output-schema and a timeout.
       luna: {provider: codex, model: gpt-6-luna, effort: low, timeout: 2m}
   briefs:
     standard: ~/briefs/questions.json
-    check: {min_responses: 2, arbiter: luna}
+    check: {min_responses: 2, arbiter: luna, arbitrate: decisive}
 
 Keys are read from the named environment variables and never logged. Every
 check is appended to a private store (briefs.check.store, default
@@ -90,9 +104,10 @@ Exit codes: 0 READY, 1 FIX or error, 2 usage.
 	flags.StringVar(&options.standard, "standard", "", "questions file (default: briefs.standard in wb.yaml)")
 	flags.StringSliceVar(&options.profiles, "profile", nil, "voting decision profiles, comma-separated (default: briefs.check.profiles, else every voting profile)")
 	flags.StringVar(&options.consensus, "consensus", briefcheck.RuleUnanimous, "consensus rule: unanimous or majority")
-	flags.IntVar(&options.minResponses, "min-responses", 0, "providers that must answer before READY (default: briefs.check.min_responses, else 2)")
-	flags.BoolVar(&options.noArbiter, "no-arbiter", false, "never call the arbiter")
-	flags.DurationVar(&options.timeout, "timeout", DefaultTimeout, "bound on each provider call (default: the profile's timeout, else 1m)")
+	flags.IntVar(&options.minResponses, "min-responses", 0, "distinct voters that must answer before READY; the arbiter never counts (default: briefs.check.min_responses, else 2)")
+	flags.StringVar(&options.arbitrate, "arbitrate", "", "when to call the arbiter: decisive, always or never (default: briefs.check.arbitrate, else decisive)")
+	flags.DurationVar(&options.timeout, "timeout", DefaultTimeout, "bound on each voter call (default: the profile's timeout, else 1m)")
+	flags.DurationVar(&options.arbiterTimeout, "arbiter-timeout", 0, "bound on the arbiter call (default: the arbiter profile's timeout, else 2m)")
 	flags.StringVar(&options.configPath, "config", "", "path to wb.yaml (default: ~/.config/wb/wb.yaml)")
 	flags.StringVar(&options.originalPrompt, "original-prompt", "", "file (or -) holding the request the brief was written from (default: the brief's WB worktree's original prompt)")
 	flags.StringVar(&options.worktree, "worktree", "", "WB worktree whose original prompt to record (default: the one containing the brief)")
@@ -108,6 +123,12 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	}
 	if options.timeout <= 0 {
 		return usage("--timeout must be positive, got %s", options.timeout)
+	}
+	if cmd.Flags().Changed("arbiter-timeout") && options.arbiterTimeout <= 0 {
+		return usage("--arbiter-timeout must be positive, got %s", options.arbiterTimeout)
+	}
+	if options.arbitrate != "" && !slices.Contains(wbconfig.BriefArbitrateModes(), options.arbitrate) {
+		return usage("--arbitrate must be one of %s, got %q", strings.Join(wbconfig.BriefArbitrateModes(), ", "), options.arbitrate)
 	}
 	if options.consensus != briefcheck.RuleUnanimous && options.consensus != briefcheck.RuleMajority {
 		return usage("--consensus must be unanimous or majority, got %q", options.consensus)
@@ -200,47 +221,65 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 	if len(names) == 0 {
 		return briefcheck.Plan{}, standardFile{}, fmt.Errorf("no voting decision profile is configured in %s; configured profiles: %s", state.configPath, describe(state.decisions.ProfileNames()))
 	}
-	timeout := func(profile wbconfig.DecisionProfile) time.Duration {
+	voterTimeout := func(profile wbconfig.DecisionProfile) time.Duration {
 		if profile.Timeout > 0 && !cmd.Flags().Changed("timeout") {
 			return profile.Timeout
 		}
 		return options.timeout
 	}
-	plan := briefcheck.Plan{Questions: questions, Rule: options.consensus, MinResponses: state.briefs.MinResponses}
-	seen := map[string]bool{}
+	plan := briefcheck.Plan{Questions: questions, Rule: options.consensus, MinResponses: state.briefs.MinResponses, Arbitrate: state.briefs.Arbitrate}
+	switch {
+	case options.arbitrate != "":
+		plan.Arbitrate = options.arbitrate
+	case plan.Arbitrate == "":
+		plan.Arbitrate = briefcheck.ArbitrateDecisive
+	}
+	trimmed := make([]string, 0, len(names))
 	for _, name := range names {
 		name = strings.TrimSpace(name)
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
 		if err := wbconfig.RequireVoter(state.decisions, name); err != nil {
 			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("--profile: %w", err)
 		}
+		trimmed = append(trimmed, name)
+	}
+	distinct, aliases := state.decisions.DistinctVoters(trimmed)
+	for _, name := range trimmed {
+		if first, ok := aliases[name]; ok {
+			_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("wb brief check: note: profile %q is the same model as %q; asked once", name, first))
+		}
+	}
+	for _, name := range distinct {
 		profile := state.decisions.Profiles[name]
 		provider, err := deps.NewProvider(profile)
 		if err != nil {
 			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("decision profile %q: %w", name, err)
 		}
-		plan.Voters = append(plan.Voters, briefcheck.Voter{Name: name, Profile: profile, Provider: provider, Timeout: timeout(profile)})
+		plan.Voters = append(plan.Voters, briefcheck.Voter{Name: name, Profile: profile, Provider: provider, Timeout: voterTimeout(profile)})
 	}
-	if name := state.briefs.Arbiter; name != "" && !options.noArbiter {
+	if name := state.briefs.Arbiter; name != "" && plan.Arbitrate != briefcheck.ArbitrateNever {
 		profile := state.decisions.Profiles[name]
 		arbiter, err := deps.NewArbiter(profile)
 		if err != nil {
 			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("arbiter %q: %w", name, err)
 		}
-		plan.Arbiter = &briefcheck.ArbiterSpec{Name: name, Profile: profile, Arbiter: arbiter, Timeout: timeout(profile)}
+		timeout := DefaultArbiterTimeout
+		switch {
+		case cmd.Flags().Changed("arbiter-timeout"):
+			timeout = options.arbiterTimeout
+		case profile.Timeout > 0:
+			timeout = profile.Timeout
+		}
+		plan.Arbiter = &briefcheck.ArbiterSpec{Name: name, Profile: profile, Arbiter: arbiter, Timeout: timeout}
 	}
+	explicitMin := state.briefs.MinResponsesSet
 	if cmd.Flags().Changed("min-responses") {
-		plan.MinResponses = options.minResponses
+		plan.MinResponses, explicitMin = options.minResponses, true
 	}
-	reachable := len(plan.Voters)
-	if plan.Arbiter != nil {
-		reachable++
+	if plan.MinResponses > len(plan.Voters) {
+		return briefcheck.Plan{}, standardFile{}, fmt.Errorf("min_responses %d can never be met by %d distinct voter(s); the arbiter never counts. Lower --min-responses or add a profile", plan.MinResponses, len(plan.Voters))
 	}
-	if plan.MinResponses > reachable {
-		return briefcheck.Plan{}, standardFile{}, fmt.Errorf("min_responses %d can never be met by %d voter(s)%s; lower --min-responses or add a profile", plan.MinResponses, len(plan.Voters), map[bool]string{true: " and the arbiter", false: ""}[plan.Arbiter != nil])
+	if plan.MinResponses == 1 && explicitMin {
+		_ = shared.WriteLine(cmd.ErrOrStderr(), "wb brief check: warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
 	}
 	return plan, standard, nil
 }

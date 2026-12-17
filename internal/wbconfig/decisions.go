@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,6 +36,28 @@ const DefaultBriefMinResponses = 2
 // DefaultBriefArbiter is the profile name used as arbiter when
 // briefs.check.arbiter is absent, provided such a profile is configured.
 const DefaultBriefArbiter = "luna"
+
+// Arbitration modes for briefs.check.arbitrate and --arbitrate.
+const (
+	BriefArbitrateDecisive = "decisive"
+	BriefArbitrateAlways   = "always"
+	BriefArbitrateNever    = "never"
+)
+
+// BriefArbitrateModes lists the arbitration modes in a stable order.
+func BriefArbitrateModes() []string {
+	return []string{BriefArbitrateDecisive, BriefArbitrateAlways, BriefArbitrateNever}
+}
+
+// approvedArbiterModels is the code-level allowlist of models the host codex
+// arbiter may run. The founder approved the host exception for Luna only, so
+// configuration can never widen it.
+var approvedArbiterModels = []string{"gpt-6-luna"}
+
+// IsApprovedArbiterModel reports whether model may run as the host arbiter.
+func IsApprovedArbiterModel(model string) bool {
+	return slices.Contains(approvedArbiterModels, model)
+}
 
 // SupportedDecisionProviders lists the closed provider set in a stable order.
 func SupportedDecisionProviders() []string {
@@ -83,6 +106,30 @@ func (decisions Decisions) ProfileNames() []string {
 	return names
 }
 
+// DistinctVoters keeps the first profile of each provider and model, so two
+// aliases of one model never give two votes. aliases maps each dropped name to
+// the kept one; a repeated name is dropped silently.
+func (decisions Decisions) DistinctVoters(names []string) (kept []string, aliases map[string]string) {
+	aliases = map[string]string{}
+	byModel := map[[2]string]string{}
+	seen := map[string]bool{}
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		profile := decisions.Profiles[name]
+		identity := [2]string{profile.Provider, profile.Model}
+		if first, ok := byModel[identity]; ok {
+			aliases[name] = first
+			continue
+		}
+		byModel[identity] = name
+		kept = append(kept, name)
+	}
+	return kept, aliases
+}
+
 // VoterNames lists the configured voting profiles in a stable order.
 func (decisions Decisions) VoterNames() []string {
 	var names []string
@@ -102,11 +149,18 @@ type Briefs struct {
 	// CheckProfiles are the voting profiles asked in parallel; empty means
 	// every configured voting profile.
 	CheckProfiles []string
-	// MinResponses is how many providers must answer before READY is allowed.
+	// MinResponses is how many distinct voters must answer before READY is
+	// allowed; the arbiter never counts.
 	MinResponses int
+	// MinResponsesSet records an explicit min_responses, the only way to get
+	// 1 (which the command warns about).
+	MinResponsesSet bool
 	// Arbiter is the codex profile asked to settle disputed questions; empty
 	// means no arbiter.
 	Arbiter string
+	// Arbitrate is the arbitration mode: decisive (the default), always or
+	// never.
+	Arbitrate string
 	// Store is the directory holding the check records; empty means
 	// <WB home>/briefs.
 	Store string
@@ -118,6 +172,7 @@ type briefsSection struct {
 		Profiles     []string `yaml:"profiles"`
 		MinResponses *int     `yaml:"min_responses"`
 		Arbiter      *string  `yaml:"arbiter"`
+		Arbitrate    string   `yaml:"arbitrate"`
 		Store        string   `yaml:"store"`
 	} `yaml:"check"`
 }
@@ -185,7 +240,7 @@ func parseBriefs(raw briefsSection, decisions Decisions, home string) (Briefs, e
 	if err != nil {
 		return Briefs{}, err
 	}
-	briefs := Briefs{Standard: standard, MinResponses: DefaultBriefMinResponses, Store: store}
+	briefs := Briefs{Standard: standard, MinResponses: DefaultBriefMinResponses, Arbitrate: BriefArbitrateDecisive, Store: store}
 	for _, name := range raw.Check.Profiles {
 		if err := RequireVoter(decisions, name); err != nil {
 			return Briefs{}, fmt.Errorf("briefs.check.profiles: %w", err)
@@ -197,6 +252,21 @@ func parseBriefs(raw briefsSection, decisions Decisions, home string) (Briefs, e
 			return Briefs{}, fmt.Errorf("briefs.check.min_responses must be at least 1, got %d", *raw.Check.MinResponses)
 		}
 		briefs.MinResponses = *raw.Check.MinResponses
+		briefs.MinResponsesSet = true
+	}
+	// Only an explicit voter list is checked here, so a configuration without
+	// one still serves stats, show and label; the command checks the voters
+	// it actually resolves.
+	if len(briefs.CheckProfiles) > 0 {
+		if distinct, _ := decisions.DistinctVoters(briefs.CheckProfiles); briefs.MinResponses > len(distinct) {
+			return Briefs{}, fmt.Errorf("briefs.check.min_responses %d can never be met by %d distinct voter(s) in briefs.check.profiles; the arbiter never counts", briefs.MinResponses, len(distinct))
+		}
+	}
+	if mode := strings.TrimSpace(raw.Check.Arbitrate); mode != "" {
+		if !slices.Contains(BriefArbitrateModes(), mode) {
+			return Briefs{}, fmt.Errorf("briefs.check.arbitrate %q must be one of %s", mode, strings.Join(BriefArbitrateModes(), ", "))
+		}
+		briefs.Arbitrate = mode
 	}
 	switch {
 	case raw.Check.Arbiter == nil:
@@ -211,6 +281,11 @@ func parseBriefs(raw briefsSection, decisions Decisions, home string) (Briefs, e
 			return Briefs{}, fmt.Errorf("briefs.check.arbiter %q must name a configured codex decision profile", name)
 		}
 		briefs.Arbiter = name
+	}
+	if briefs.Arbiter != "" {
+		if model := decisions.Profiles[briefs.Arbiter].Model; !IsApprovedArbiterModel(model) {
+			return Briefs{}, fmt.Errorf("arbiter profile %q model %q is not an approved arbiter model; approved: %s", briefs.Arbiter, model, strings.Join(approvedArbiterModels, ", "))
+		}
 	}
 	return briefs, nil
 }

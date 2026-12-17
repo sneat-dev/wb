@@ -130,7 +130,7 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	if call.Path != "/fake/codex" || call.Args[len(call.Args)-1] != "-" || strings.Contains(strings.Join(call.Args, " "), "THE BRIEF TEXT") {
 		t.Fatalf("command = %+v", call)
 	}
-	for _, fragment := range []string{"THE BRIEF TEXT", "please fix the 403", "The requester's own words", "## P_goal", "Is the goal concrete?", "Answer yes when: symptom and target named", "Answer no when: only an issue number", "Reviewer jev-1.14.0 gave probability 0.62", "Reviewer gemini-decision-2 gave probability 0.41"} {
+	for _, fragment := range []string{"THE BRIEF TEXT", "please fix the 403", "The requester's own words", "## P_goal", "Is the goal concrete?", "Answer yes when: symptom and target named", "Answer no when: only an issue number", "Reviewer jev-1.14.0 voted yes, with probability 0.620 that", "Reviewer gemini-decision-2 voted no, with probability 0.410 that"} {
 		if !strings.Contains(call.Stdin, fragment) {
 			t.Fatalf("prompt lacks %q:\n%s", fragment, call.Stdin)
 		}
@@ -231,5 +231,20 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 	_, _ = buffer.Write([]byte("abc"))
 	if n, err := buffer.Write([]byte("defg")); n != 4 || err != nil || string(buffer.data) != "defg" {
 		t.Fatalf("buffer = %q", buffer.data)
+	}
+}
+
+// Ruling 7: votes on either side of one half reach the arbiter distinct.
+func TestArbiterPromptCarriesEachVoteAndItsFullProbability(t *testing.T) {
+	t.Parallel()
+	cases := []ArbiterCase{{Question: Question{Key: "P_goal", Type: TypeNoul, Instructions: "Q?"}, Votes: []QuestionVote{{Model: "a", P: 0.499}, {Model: "b", P: 0.501}, {Model: "c", P: 0.123456}}}}
+	prompt := ArbiterPrompt("brief", nil, cases)
+	for _, fragment := range []string{"Reviewer a voted no, with probability 0.499 ", "Reviewer b voted yes, with probability 0.501 ", "Reviewer c voted no, with probability 0.123456 "} {
+		if !strings.Contains(prompt, fragment) {
+			t.Fatalf("prompt lacks %q:\n%s", fragment, prompt)
+		}
+	}
+	if FormatProbability(0.5) != "0.500" || FormatProbability(1) != "1.000" {
+		t.Fatal(FormatProbability(0.5), FormatProbability(1))
 	}
 }

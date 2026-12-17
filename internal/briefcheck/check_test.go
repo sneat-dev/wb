@@ -168,7 +168,7 @@ func TestArbiterSettlesOnlyDisputedQuestions(t *testing.T) {
 		if ac.VoterConsensus != ConsensusDisputed || ac.ResolvedBy != ResolvedByArbiter || *ac.ArbiterYes != ruling || ac.ArbiterWhy != "because P_ac" {
 			t.Fatalf("ac = %+v", ac)
 		}
-		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 3 {
+		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 2 {
 			t.Fatalf("arbiter = %+v", outcome.Arbiter)
 		}
 		want := map[bool]string{true: StatusReady, false: StatusFix}[ruling]
@@ -198,23 +198,6 @@ func TestFailedArbiterLeavesDisputesDisputed(t *testing.T) {
 	}
 }
 
-func TestArbiterBreaksTheTieWhenOneVoterIsDown(t *testing.T) {
-	t.Parallel()
-	arbiter := &recordingArbiter{answers: map[string]bool{"P_goal": true, "P_ac": false}}
-	outcome := Run(context.Background(), planWith(t, RuleUnanimous, arbiter,
-		voter("jev", scriptedProvider{p: yes()}),
-		voter("d2", scriptedProvider{err: &ProviderError{Class: ClassHTTPStatus, Message: "HTTP 529"}, attempts: 2})), time.Now)
-	if len(arbiter.cases) != 1 || len(arbiter.cases[0]) != 2 {
-		t.Fatalf("cases = %+v", arbiter.cases)
-	}
-	if outcome.Status != StatusFix || outcome.Responses != 2 || !reflect.DeepEqual(outcome.AgreedNo, []string{"P_ac"}) || question(outcome, "P_goal").VoterConsensus != ConsensusSingle {
-		t.Fatalf("outcome = %+v", outcome)
-	}
-	if failed := outcome.Voters[1]; failed.OK || failed.ErrorClass != ClassHTTPStatus || failed.Retries != 1 || failed.Error != "HTTP 529" {
-		t.Fatalf("failed voter = %+v", failed)
-	}
-}
-
 func TestTooFewResponsesIsAnErrorNeverReady(t *testing.T) {
 	t.Parallel()
 	down := scriptedProvider{err: errors.New("connection refused")}
@@ -227,9 +210,13 @@ func TestTooFewResponsesIsAnErrorNeverReady(t *testing.T) {
 	if none.Status != StatusError || len(arbiter.cases) != 0 || none.Responses != 0 {
 		t.Fatalf("none = %+v", none)
 	}
-	failedArbiter := Run(context.Background(), planWith(t, RuleUnanimous, &recordingArbiter{err: errors.New("quota")}, voter("jev", scriptedProvider{p: yes()}), voter("d2", down)), time.Now)
-	if failedArbiter.Status != StatusError || failedArbiter.Arbiter.ErrorClass != "failed" {
+	split := map[string]float64{"P_goal": 0.9, "P_ac": 0.3}
+	failedArbiter := Run(context.Background(), planWith(t, RuleUnanimous, &recordingArbiter{err: errors.New("quota")}, voter("jev", scriptedProvider{p: yes()}), voter("d2", scriptedProvider{p: split})), time.Now)
+	if failedArbiter.Status != StatusFix || failedArbiter.Arbiter.ErrorClass != "failed" {
 		t.Fatalf("failed arbiter = %+v", failedArbiter)
+	}
+	if failed := Run(context.Background(), planWith(t, RuleUnanimous, nil, voter("jev", scriptedProvider{p: yes()}), voter("d2", scriptedProvider{err: &ProviderError{Class: ClassHTTPStatus, Message: "HTTP 529"}, attempts: 2})), time.Now).Voters[1]; failed.OK || failed.ErrorClass != ClassHTTPStatus || failed.Retries != 1 || failed.Error != "HTTP 529" {
+		t.Fatalf("failed voter = %+v", failed)
 	}
 }
 
