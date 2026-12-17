@@ -508,7 +508,7 @@ func withPullRequestLandResumeGuidance(err error, options PullRequestLandOptions
 // reviewCommentFilePlaceholder stands in for a review's literal text in a
 // printed resume command, when there is no file path to carry instead — see
 // withPullRequestLandResumeGuidance and pullRequestLandResumeCommand.
-const reviewCommentFilePlaceholder = "--review-comment-file <review.md>"
+const reviewCommentFilePlaceholder = "--review-comment-file '<review.md>'"
 
 // shellSingleQuote wraps a free-text argument in POSIX single quotes so a
 // shell that copy-runs a printed command treats it as one literal argument.
@@ -590,9 +590,10 @@ func pullRequestLandResumeCommand(options PullRequestLandOptions, number, timeou
 // pullRequestLandRerunCommand is the full invocation to run again after a
 // refusal: every landing flag the original used, including its own
 // --timeout and --poll-interval when they differ from the defaults and a
-// landing-lane takeover, so a copied command never widens what the original
-// allowed. --projects-root and --format are not landing flags: the first is
-// the caller's environment (WB_PROJECTS_ROOT), the second only shapes output.
+// landing-lane takeover and the projects root it resolved (which selects
+// the session registry, landing lane and checkouts), so a copied command
+// never widens what the original allowed. --format only shapes output and
+// is not repeated.
 func pullRequestLandRerunCommand(options PullRequestLandOptions, number string) string {
 	timeout := ""
 	if options.Slice > 0 && options.Slice != recommendedPRLandResumeTimeout {
@@ -604,6 +605,9 @@ func pullRequestLandRerunCommand(options PullRequestLandOptions, number string) 
 	}
 	if options.Lane.TakeOver {
 		command += " --take-over-lane --lane-reason " + shellSingleQuote(options.Lane.TakeoverReason)
+	}
+	if options.ProjectsRoot != "" {
+		command += " --projects-root " + shellSingleQuote(options.ProjectsRoot)
 	}
 	return command
 }
@@ -1369,6 +1373,14 @@ func reclassifyAdoptedHead(ctx context.Context, options PullRequestLandOptions, 
 		}
 	}
 	const rerun = "Rerun once GitHub serves the full listing"
+	if view.ChangedFiles >= maxListedPullRequestFiles {
+		// The same read that reported the head already shows the listing
+		// cannot be complete: no rerun can change that, so no command.
+		refusal := unverified(fmt.Sprintf("GitHub lists at most %d changed files and this head changes %d", maxListedPullRequestFiles, view.ChangedFiles),
+			"Narrow the pull request below the cap before landing it")
+		refusal.command = ""
+		return refusal
+	}
 	files, err := adoptedHeadChangedFiles(ctx, options.Repository, number)
 	if err != nil {
 		return unverified(err.Error(), rerun)
@@ -1377,10 +1389,6 @@ func reclassifyAdoptedHead(ctx context.Context, options PullRequestLandOptions, 
 	result.ChangedFiles = result.ChangedFiles[:0]
 	for _, file := range files {
 		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
-	}
-	if view.ChangedFiles >= maxListedPullRequestFiles {
-		return unverified(fmt.Sprintf("GitHub lists at most %d changed files and this head changes %d", maxListedPullRequestFiles, view.ChangedFiles),
-			"Rerunning cannot change that: narrow the pull request below the cap")
 	}
 	if view.ChangedFiles <= 0 || len(files) != view.ChangedFiles {
 		return unverified(fmt.Sprintf("GitHub listed %d of the %d changed files it reports", len(files), view.ChangedFiles), rerun)

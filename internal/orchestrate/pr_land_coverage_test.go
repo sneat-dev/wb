@@ -1066,6 +1066,8 @@ func TestPullRequestLandRerunCommandRepeatsTheOriginalWaitFlags(t *testing.T) {
 			want: "wb pr land acme/app#7 --timeout 90m --no-update-branch --poll-interval 5s"},
 		{name: "a lane takeover", options: PullRequestLandOptions{Repository: "acme/app", Lane: LaneGuardRequest{TakeOver: true, TakeoverReason: "the owner's session ended"}},
 			want: "wb pr land acme/app#7 --take-over-lane --lane-reason 'the owner'\\''s session ended'"},
+		{name: "a projects root", options: PullRequestLandOptions{Repository: "acme/app", ProjectsRoot: "/work/projects"},
+			want: "wb pr land acme/app#7 --projects-root '/work/projects'"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

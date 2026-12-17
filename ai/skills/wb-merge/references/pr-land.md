@@ -231,7 +231,7 @@ a resume command on **any** path, including one where a transient GitHub
 read failure exhausts its retries before the comment is ever posted (round
 4): a file-backed review carries its file's path instead, and an inline
 review with no file gets a placeholder (`--review-comment-file
-<review.md>`) that the accompanying message explains — never the review's
+'<review.md>'`) that the accompanying message explains — never the review's
 own literal text, which may contain a backtick or `$(...)` that would run on
 copy-paste (issue #619's B4).
 
@@ -430,7 +430,7 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
 | `review-stale` (`--keep-commits`) | the rewrite would change the approved content (#1106); nothing was published | land without `--keep-commits`, or fix the kept-commit plan and rerun |
 | `review-unbound` | a review file or comment URL names no `Reviewed-Head:` | add `Reviewed-Head: <the full SHA you reviewed>` to the review, then rerun `wb pr land …` |
-| `review-unverified` | WB could not show what it would merge: the review names a different head and the update-merge proof could not run (no local checkout, a failed read or step); the review file or comment could not be read; a `--keep-commits` rewrite's tree could not be read; or an adopted head's diff listing could not be read, was incomplete, reached GitHub's 3000-file cap (narrow the pull request; rerunning cannot help), or listed a file for another commit | fix the cause and rerun the printed command (the full invocation), or review the current head and rerun with that review |
+| `review-unverified` | WB could not show what it would merge: the review names a different head and the update-merge proof could not run (no local checkout, a failed read or step); the review file or comment could not be read; a `--keep-commits` rewrite's tree could not be read; or an adopted head's diff listing could not be read, was incomplete, reached GitHub's 3000-file cap (narrow the pull request; rerunning cannot help), or listed a file for another commit | fix the cause and rerun the printed command (the full invocation). For a review binding WB could not prove, a fresh review of the current head also works; for an adopted head's listing it does not (the listing is needed either way), and at the cap there is no command: narrow the pull request |
 | `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line to the full 40-character SHA |
 | `review-comment-cross-repo` | the `--approved-by` comment URL names a different repository or pull request than the one being landed | pass the comment URL for this repository/pull request |
 | `draft-pull-request` | landing a draft would bypass the review it is waiting for | `gh pr ready <n> --repo <repo>` |
