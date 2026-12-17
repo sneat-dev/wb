@@ -78,6 +78,11 @@ func startChild(ctx context.Context, request ExecuteRequest, environment []strin
 	}
 	return func() childResult {
 		result := childResult{Err: child.Wait()}
+		if errors.Is(result.Err, exec.ErrWaitDelay) {
+			// The child exited 0, but a process it left running still holds
+			// the output pipe the tail is copied through: the run succeeded.
+			result.Err = nil
+		}
 		if result.Err != nil {
 			result.ExitCode = 1
 			var exited *exec.ExitError

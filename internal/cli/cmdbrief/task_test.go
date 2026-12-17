@@ -98,7 +98,6 @@ func TestMechanicalFindingsExitOneWithoutAskingAModel(t *testing.T) {
 			t.Parallel()
 			h := newTaskHarness(t)
 			h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
-			h.missingKey = "JEV_API_KEY"
 			h.gathered.Findings = findings
 			stdout, _, err := h.runTask("")
 			if exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "mechanical finding(s); no model was asked") {

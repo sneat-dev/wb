@@ -93,3 +93,22 @@ func TestExecuteLeavesATerminalRunsOutputUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAChildThatLeavesABackgroundProcessStillSucceedsPromptly(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	var stdout bytes.Buffer
+	tail := &runlog.OutputTail{}
+	request := ExecuteRequest{Argv: []string{"sh", "-c", "sleep 5 & echo started"}, Stdout: teeTail(&stdout, tail), Stderr: io.Discard}
+	started := time.Now()
+	wait, err := startChild(context.Background(), request, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := wait()
+	if result.Err != nil || result.ExitCode != 0 || time.Since(started) > 3*time.Second || !strings.Contains(tail.String(), "started") {
+		t.Fatalf("result = %+v after %s, tail %q", result, time.Since(started), tail.String())
+	}
+}

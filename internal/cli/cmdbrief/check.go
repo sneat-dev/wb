@@ -330,7 +330,7 @@ func buildDecisions(cmd *cobra.Command, deps Dependencies, state session, option
 		return briefcheck.Plan{}, fmt.Errorf("min_responses %d can never be met by %d distinct voter(s); the arbiter never counts. Lower --min-responses or add a profile", plan.MinResponses, len(plan.Voters))
 	}
 	if plan.MinResponses == 1 && explicitMin {
-		_ = shared.WriteLine(cmd.ErrOrStderr(), "wb brief check: warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
+		_ = shared.WriteLine(cmd.ErrOrStderr(), cmd.CommandPath()+": warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
 	}
 	return plan, nil
 }

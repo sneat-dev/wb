@@ -104,8 +104,10 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if request.Dir, err = task.Getwd(); err != nil {
 		return runtime.ExitError(shared.ExitFindings, "read the current directory: "+err.Error())
 	}
-	for _, voter := range plan.Voters {
-		request.Secrets = append(request.Secrets, deps.Getenv(voter.Profile.APIKeyEnv))
+	// Every configured key is redacted from the output tails, not only the
+	// voters' keys.
+	for _, name := range voterKeyNames(state.decisions) {
+		request.Secrets = append(request.Secrets, deps.Getenv(name))
 	}
 	gathered, err := task.Gather(cmd.Context(), request)
 	if taskcheck.IsUsage(err) {

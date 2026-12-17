@@ -23,10 +23,12 @@ func TestTaskCheckIsWiredWithAnArbiterThatJudgesWork(t *testing.T) {
 	}
 }
 
+// Not parallel: HOME points at an empty directory so no real Work Log is
+// read, and the key variables named in the config do not exist.
 func TestTaskCheckRefusesATaskWithoutAnActiveWorktreeAsUsage(t *testing.T) {
-	t.Parallel()
+	t.Setenv("HOME", t.TempDir())
 	config := filepath.Join(t.TempDir(), "wb.yaml")
-	if err := os.WriteFile(config, []byte("decisions:\n  profiles:\n    jev: {provider: typesafe, model: jev-latest, api_key_env: JEV_API_KEY}\n    d2: {provider: gemini-decisions, model: gemini-decision-2, api_key_env: GEMINI_API_KEY}\n"), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("decisions:\n  profiles:\n    jev: {provider: typesafe, model: jev-latest, api_key_env: WB_TEST_NO_SUCH_KEY_A}\n    d2: {provider: gemini-decisions, model: gemini-decision-2, api_key_env: WB_TEST_NO_SUCH_KEY_B}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	root := newRootCmdFor(&invocation{})
