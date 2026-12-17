@@ -242,18 +242,43 @@ func requireOutputFormat(value string, allowed ...string) error {
 }
 
 func worktreeJournalOperations() cmdworktree.JournalOperations {
-	return cmdworktree.JournalOperations{Load: workLogLoad(worktrees.LoadWorkLogView, wbhome.Root), Show: worktrees.LogShow, Init: worktrees.LogInit, Steer: worktrees.LogSteer, Checkpoint: worktrees.LogCheckpoint, Refresh: worktrees.LogRefresh, Integrate: worktrees.LogIntegrate, Handoff: worktrees.LogHandoff, Recover: worktrees.LogRecover, Finalize: worktrees.LogFinalize, Sync: worktrees.LogSync, Archive: worktrees.LogArchive}
+	return cmdworktree.JournalOperations{Load: workLogLoad(worktrees.LoadWorkLogView, agentRunBriefs(wbhome.Root)), Show: workLogShow(worktrees.LogShow, agentRunBriefs(wbhome.Root)), Init: worktrees.LogInit, Steer: worktrees.LogSteer, Checkpoint: worktrees.LogCheckpoint, Refresh: worktrees.LogRefresh, Integrate: worktrees.LogIntegrate, Handoff: worktrees.LogHandoff, Recover: worktrees.LogRecover, Finalize: worktrees.LogFinalize, Sync: worktrees.LogSync, Archive: worktrees.LogArchive}
 }
 
-// workLogLoad lets `wb worktree log` report the newest brief a worktree was
-// given, including the task of a later `wb agent run` into the existing
-// worktree, which no Work Log claim records. Without a WB home there are no
-// runs to consult.
-func workLogLoad(load func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error), root func(string) (string, error)) func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
-	return func(ctx context.Context, options worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
-		if home, err := root(options.ProjectsRoot); err == nil {
-			options.LatestRunBrief = agents.NewStore(home).LatestWorktreeBrief
+// agentRunBriefs finds the agent runs of a projects root's WB home, so `wb
+// worktree log` and `log show` report the newest brief a worktree was given,
+// including the task of a later `wb agent run` into the existing worktree,
+// which no Work Log claim records. Without a WB home there are no runs.
+func agentRunBriefs(root func(string) (string, error)) worktrees.RunBriefSource {
+	return func(projectsRoot string) func(string) (worktrees.RunBrief, bool, error) {
+		home, err := root(projectsRoot)
+		if err != nil {
+			return nil
 		}
+		return agents.NewStore(home).LatestWorktreeBrief
+	}
+}
+
+// workLogShow is `wb worktree log show` consulting those runs. The redacted
+// view carries no brief body, so the run's body is dropped.
+func workLogShow(show func(context.Context, string, string) (worktrees.WorkLogView, worktrees.LocalWorkLogProjection, error), source worktrees.RunBriefSource) func(context.Context, string, string) (worktrees.WorkLogView, worktrees.LocalWorkLogProjection, error) {
+	return func(ctx context.Context, projectsRoot, worktree string) (worktrees.WorkLogView, worktrees.LocalWorkLogProjection, error) {
+		view, projection, err := show(ctx, projectsRoot, worktree)
+		if err != nil {
+			return view, projection, err
+		}
+		view = worktrees.WithRunBrief(view, source(projectsRoot))
+		if view.Brief != nil {
+			view.Brief.Body = ""
+		}
+		return view, projection, nil
+	}
+}
+
+// workLogLoad is the bare `wb worktree log` loader consulting those runs.
+func workLogLoad(load func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error), source worktrees.RunBriefSource) func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
+	return func(ctx context.Context, options worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error) {
+		options.LatestRunBrief = source(options.ProjectsRoot)
 		return load(ctx, options)
 	}
 }

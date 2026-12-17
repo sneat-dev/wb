@@ -172,10 +172,14 @@ func TestProviderFailuresAreClassifiedAndNeverCarryTheKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeHTTP{replies: []fakeReply{test.reply}}
-			_, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
+			response, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
 			var providerErr *ProviderError
 			if !errors.As(err, &providerErr) || providerErr.Class != test.class || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), testKey) {
 				t.Fatalf("error = %#v, want class %s containing %q", err, test.class, test.want)
+			}
+			// Ruling 8: a failed call is still an attempt that is accounted.
+			if len(response.Attempts) == 0 {
+				t.Fatalf("a failed call recorded no attempt: %+v", response)
 			}
 		})
 	}

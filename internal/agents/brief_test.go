@@ -85,3 +85,16 @@ func TestLatestWorktreeBriefMatchesTheDirectoryInEveryModeAndRefusesATamperedTas
 		t.Fatal("an unreadable store had no error")
 	}
 }
+
+func TestWorktreeBriefHoldersAreTheNewestRunsOfExistingWorktrees(t *testing.T) {
+	t.Parallel()
+	live := t.TempDir()
+	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	older := briefRecord("a", ModeNew, live, "first", at)
+	newest := briefRecord("b", ModeExisting, live, "second", at.Add(time.Hour))
+	gone := briefRecord("c", ModeNew, filepath.Join(live, "removed"), "gone", at)
+	holders := WorktreeBriefHolders([]Record{newest, older, gone})
+	if len(holders) != 1 || !holders[newest.AgentID] {
+		t.Fatalf("holders = %v", holders)
+	}
+}

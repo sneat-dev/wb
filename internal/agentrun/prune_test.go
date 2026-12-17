@@ -136,3 +136,38 @@ func TestPruneNeverRemovesARunWhoseWorktreeIsStillLeased(t *testing.T) {
 		t.Fatalf("entries = %#v", plan.Entries)
 	}
 }
+
+// Ruling 12: the run holding a live worktree's newest brief is kept, so the
+// worktree never falls back to an older brief; an older run into it, and the
+// newest run of a removed worktree, are not.
+func TestPruneKeepsTheRunHoldingALiveWorktreesNewestBrief(t *testing.T) {
+	t.Parallel()
+	fixture := newServiceFixture(t)
+	service := fixture.service()
+	store := agents.NewStore(fixture.home)
+	old := fixture.now.Add(-90 * 24 * time.Hour)
+	live := t.TempDir()
+	gone := filepath.Join(t.TempDir(), "removed")
+	run := func(dir, task string, at time.Time) string {
+		id, _ := agents.NewID()
+		digest, size := agents.TaskIdentity(task)
+		if err := store.Create(agents.Record{AgentID: id, State: agents.StateCompleted, ExecutionStatus: agents.StatusCompleted, StartedAt: at, FinishedAt: at.Add(time.Minute), WorktreeDir: dir, Task: task, TaskSHA256: digest, TaskBytes: size}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	older := run(live, "first brief", old)
+	newest := run(live, "second brief", old.Add(time.Hour))
+	removed := run(gone, "brief of a removed worktree", old)
+	plan, err := service.Prune(context.Background(), PruneRequest{ProjectsRoot: fixture.root, OlderThan: 30 * 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]PruneEntry{}
+	for _, entry := range plan.Entries {
+		entries[entry.AgentID] = entry
+	}
+	if entries[newest].Action != "keep" || !strings.Contains(entries[newest].Reason, "newest brief") || entries[older].Action != "remove" || entries[removed].Action != "remove" {
+		t.Fatalf("plan = %#v", plan.Entries)
+	}
+}

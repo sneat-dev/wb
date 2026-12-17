@@ -473,6 +473,10 @@ worktree never reports a previous brief, and a run older than the current
 claim never leaks into a worktree recreated at the same path. The brief body
 stays private like the prompt: `wb worktree log`, its `--format json` agent
 dump included, prints only the brief's source and sha256, never the body.
+In the view, `brief.sha256` is the worktree's current brief; the claim's
+`brief_sha256` stays what that claim archived when it was published. `wb
+agent prune` keeps the run that holds the newest brief of a worktree that
+still exists.
 `worktrees.WorktreeBrief` returns a worktree's brief text and sha256 and
 refuses an archive whose bytes no longer match, and `wb brief checks <sha256>`
 lists that brief's checks. The sha256 is the key

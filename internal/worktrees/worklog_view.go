@@ -118,6 +118,10 @@ const (
 	BriefSourceAgentRun = "agent_run"
 )
 
+// RunBriefSource gives the agent-run brief lookup for a projects root, or
+// nil when there are no runs to consult.
+type RunBriefSource func(projectsRoot string) func(worktreeDir string) (RunBrief, bool, error)
+
 // RunBrief is the task of the newest `wb agent run` into one worktree, as
 // LoadWorkLogOptions.LatestRunBrief reports it.
 type RunBrief struct {
@@ -312,15 +316,7 @@ func (p workLogViewPorts) loadWorkLogView(ctx context.Context, options LoadWorkL
 			view.Notes = append(view.Notes, fmt.Sprintf("brief unavailable: %v", briefErr))
 		}
 	}
-	if options.LatestRunBrief != nil {
-		run, found, runErr := options.LatestRunBrief(root)
-		switch {
-		case runErr != nil:
-			view.Notes = append(view.Notes, fmt.Sprintf("agent run brief unavailable: %v", runErr))
-		case found && (view.Claim == nil || run.RecordedAt.After(view.Claim.RecordedAt)):
-			view.Brief = &BriefView{Source: BriefSourceAgentRun, Archive: run.Archive, SHA256: run.SHA256, Body: run.Body}
-		}
-	}
+	view = WithRunBrief(view, options.LatestRunBrief)
 	if view.Brief != nil && !options.IncludeBriefBody {
 		view.Brief.Body = ""
 	}
@@ -696,6 +692,24 @@ func loadBrief(home string, claim *WorkLogClaimView) (*BriefView, error) {
 		return nil, fmt.Errorf("brief archive does not match its recorded sha256 %s", claim.BriefDigest)
 	}
 	return &BriefView{Source: BriefSourceClaim, Archive: claim.BriefArchive, SHA256: claim.BriefDigest, Body: string(contents)}, nil
+}
+
+// WithRunBrief replaces the view's brief with the newest agent run's task
+// for its worktree when that run is newer than the claim (or there is no
+// claim). A nil lookup changes nothing; a failing one adds a note. The run's
+// body is kept only when the view already carries brief bodies.
+func WithRunBrief(view WorkLogView, latestRunBrief func(string) (RunBrief, bool, error)) WorkLogView {
+	if latestRunBrief == nil {
+		return view
+	}
+	run, found, err := latestRunBrief(view.Worktree)
+	switch {
+	case err != nil:
+		view.Notes = append(view.Notes, fmt.Sprintf("agent run brief unavailable: %v", err))
+	case found && (view.Claim == nil || run.RecordedAt.After(view.Claim.RecordedAt)):
+		view.Brief = &BriefView{Source: BriefSourceAgentRun, Archive: run.Archive, SHA256: run.SHA256, Body: run.Body}
+	}
+	return view
 }
 
 // WorktreeBrief returns the newest task brief the worktree was given — `wb

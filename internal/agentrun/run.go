@@ -322,7 +322,8 @@ func (s *Service) Review(_ context.Context, r ReviewRequest) (agents.ReviewRecor
 }
 
 // Prune plans or applies retention. It never touches a running, leased,
-// unaccepted-required or accepted run.
+// unaccepted-required or accepted run, or the run that holds the newest brief
+// of a worktree that still exists.
 func (s *Service) Prune(_ context.Context, r PruneRequest) (PrunePlan, error) {
 	if r.OlderThan <= 0 {
 		return PrunePlan{}, agents.NewRequestError("--older-than must be positive")
@@ -335,6 +336,7 @@ func (s *Service) Prune(_ context.Context, r PruneRequest) (PrunePlan, error) {
 	if err != nil {
 		return PrunePlan{}, err
 	}
+	briefHolders := agents.WorktreeBriefHolders(records)
 	now := s.deps.Now()
 	plan := PrunePlan{OlderThanMS: r.OlderThan.Milliseconds(), Applied: r.Apply}
 	for _, record := range records {
@@ -352,6 +354,8 @@ func (s *Service) Prune(_ context.Context, r PruneRequest) (PrunePlan, error) {
 			entry.Reason = "acceptance is required and the run has not been reviewed"
 		case leasedWorktree(store, record):
 			entry.Reason = "the worktree is still claimed by a live execution"
+		case briefHolders[record.AgentID]:
+			entry.Reason = "the run holds the newest brief of a worktree that still exists"
 		default:
 			entry.Action = "remove"
 			if r.Apply {
