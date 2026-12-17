@@ -201,8 +201,16 @@ case "$*" in
     if [ -f "$S/body" ]; then body=$(cat "$S/body"); fi
     base_sha=""
     if [ -f "$S/base-sha" ]; then base_sha=$(cat "$S/base-sha"); fi
-    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
-      "$state" "$body" "$merged" "$merge_sha" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
+    # auto_merge mirrors GitHub: null while off, the request once armed. A
+    # test may plant a request enabled before the landing (auto-merge-request).
+    auto_merge=null
+    if [ -f "$S/auto-merge-request" ]; then
+      auto_merge=$(cat "$S/auto-merge-request")
+    elif [ "$(cat "$S/auto-merge" 2>/dev/null)" = armed ]; then
+      auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"feat: the change (#7)","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
+    fi
+    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"changed_files":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
+      "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$(cat "$S/changed-files" 2>/dev/null || grep -o '"filename"' "$S/files" | wc -l | tr -d ' ')" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
     # M3: a force push that landed in the exact window between the
     # update-branch write and this read must be visible on the NEXT read,
     # never THIS one - the response above already used the head captured at
@@ -215,6 +223,11 @@ case "$*" in
       rm -f "$S/pending-force-push"
       printf '%s' "$raced" >"$S/head"
     fi ;;
+  'api user')
+    # The account WB acts as; a test may name another.
+    login=wb-operator
+    if [ -f "$S/viewer-login" ]; then login=$(cat "$S/viewer-login"); fi
+    printf '{"login":"%s"}\n' "$login" ;;
   'api repos/acme/app/pulls/7/files?per_page=100 --include'|'api repos/acme/app/pulls/7/files?per_page=100') sed "s#{\"filename\"#{\"contents_url\":\"https://api.github.com/repos/acme/app/contents/f?ref=$head\",\"filename\"#g" "$S/files" ;;
   'api repos/acme/app/pulls/7/commits?per_page=100 --include'|'api repos/acme/app/pulls/7/commits?per_page=100') cat "$S/commits" ;;
   'api repos/acme/app/pulls?state=all&per_page=1&base='*|'api repos/acme/app/pulls?state=all&per_page=1&base='*' --include')
@@ -284,6 +297,20 @@ case "$*" in
       next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$tip^{tree}")" -p "$tip" -m "landed mid-wait")
       git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
     fi
+    if [ -f "$S/foreign-push-on-checks" ]; then
+      # A commit nobody reviewed is pushed to the pull request's branch
+      # while its checks run.
+      rm -f "$S/foreign-push-on-checks"
+      next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$head^{tree}")" -p "$head" -m "fix pushed mid-wait, not reviewed")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
+      printf '%s' "$next" >"$S/head"
+      if [ -f "$S/github-merges-foreign-push" ]; then
+        # An auto-merge someone else enabled lands that push once green.
+        git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
+        printf 'true' >"$S/merged"
+        printf 'closed' >"$S/pr-state"
+      fi
+    fi
     if [ -f "$S/auto-merge-lands-on-checks" ]; then
       # GitHub's own armed auto-merge lands the exact candidate head right
       # between the wait's own stable-terminal decision (reached after the
@@ -305,7 +332,11 @@ case "$*" in
     if [ -f "$S/check-runs" ]; then
       cat "$S/check-runs"
     else
-      printf '{"total_count":1,"check_runs":[{"name":"CI","status":"completed","conclusion":"%s","app":{"id":42}}]}\n' "$(cat "$S/check-conclusion")"
+      if [ -f "$S/check-pending" ]; then
+        printf '%s\n' '{"total_count":1,"check_runs":[{"name":"CI","status":"in_progress","conclusion":null,"app":{"id":42}}]}'
+      else
+        printf '{"total_count":1,"check_runs":[{"name":"CI","status":"completed","conclusion":"%s","app":{"id":42}}]}\n' "$(cat "$S/check-conclusion")"
+      fi
     fi ;;
   'api --method PUT repos/acme/app/pulls/7/merge')
     echo "merge called with no arguments" >&2; exit 2 ;;
@@ -314,6 +345,9 @@ case "$*" in
   'api repos/acme/app/commits/'*' --include'|'api repos/acme/app/commits/'*)
     # A singular commit lookup (#586's parent-shape check), never a
     # /check-runs or /status suffix — those match the patterns above first.
+    if [ -f "$S/commit-read-fails" ]; then
+      echo 'gh: Server Error (HTTP 502)' >&2; exit 1
+    fi
     sha="${2#*commits/}"
     sha="${sha% --include}"
     parents=$(git --git-dir="$WB_LAND_REMOTE" show -s --format=%P "$sha" 2>/dev/null)
@@ -351,6 +385,21 @@ case "$*" in
     printf '{"status":"%s","base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' \
       "$status" "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$left")" "$(git --git-dir="$WB_LAND_REMOTE" merge-base "$left" "$right" 2>/dev/null || git --git-dir="$WB_LAND_REMOTE" rev-parse "$left")" ;;
   'api --method PUT repos/acme/app/pulls/7/merge'*)
+    if [ -f "$S/merge-forbidden" ]; then
+      echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1
+    fi
+    if [ -f "$S/github-merges-foreign-push-at-merge" ]; then
+      # After the wait passed, someone pushed and an auto-merge someone else
+      # enabled merged that push before WB's own merge write arrived.
+      rm -f "$S/github-merges-foreign-push-at-merge"
+      head=$(cat "$S/head")
+      next=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$head^{tree}")" -p "$head" -m "fix pushed after the wait, not reviewed")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$WB_LAND_BRANCH" "$next"
+      git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$next"
+      printf '%s' "$next" >"$S/head"
+      printf 'true' >"$S/merged"
+      printf 'closed' >"$S/pr-state"
+    fi
     if [ "$(cat "$S/merged")" = true ]; then
       printf '{"message":"Pull Request is not mergeable"}\n'; exit 1
     fi
@@ -391,14 +440,16 @@ case "$*" in
         fi
         printf 'armed' >"$S/auto-merge"
         printf '%s' "$*" >"$S/auto-merge-args"
-        if [ -f "$S/github-merges-on-arm" ]; then
-          # GitHub merging the moment it is armed on an already-green head:
-          # the race a real auto-merge wins against WB's confirming poll.
-          git --git-dir="$WB_LAND_REMOTE" update-ref refs/heads/main "$(cat "$S/head")"
-          printf 'true' >"$S/merged"
-          printf 'closed' >"$S/pr-state"
-        fi
         printf '{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-09-18T00:00:00Z"}}}}}\n' ;;
+      *disablePullRequestAutoMerge*)
+        printf '%s\n' "$*" >>"$S/auto-merge-disable-calls"
+        if [ -f "$S/disable-auto-merge-fails" ]; then
+          printf '{"errors":[{"message":"Resource not accessible by integration"}]}\n' >&2
+          exit 1
+        fi
+        printf 'disabled' >"$S/auto-merge"
+        rm -f "$S/auto-merge-request"
+        printf '{"data":{"disablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":null}}}}\n' ;;
       *enqueuePullRequest*)
         # GitHub's merge queue: the fixture records the pinned head and
         # queues the pull request; queue-outcome decides what the queue does
@@ -433,6 +484,18 @@ case "$*" in
     if [ -f "$S/update-conflict" ]; then
       printf '{"message":"merge conflict between base and head"}\n' >&2; exit 1
     fi
+    # #1107: someone pushes application code between WB's read and its
+    # update-branch write, so the compare-and-swap fails and WB adopts the
+    # pushed head (one parent, never an update merge) on its re-read.
+    if [ -f "$S/foreign-push-before-update" ]; then
+      rm -f "$S/foreign-push-before-update"
+      tip=$(cat "$S/head")
+      blob=$(printf 'package app\n\nfunc injected() {}\n' | git --git-dir="$WB_LAND_REMOTE" hash-object -w --stdin)
+      tree=$( (git --git-dir="$WB_LAND_REMOTE" ls-tree "$tip"; printf '100644 blob %s\tinjected.go\n' "$blob") | git --git-dir="$WB_LAND_REMOTE" mktree)
+      pushed=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$tree" -p "$tip" -m "foreign push adding application code")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$(cat "$S/head-ref" 2>/dev/null || echo feature)" "$pushed"
+      printf '%s' "$pushed" >"$S/head"
+    fi
     expected=""
     for arg in "$@"; do
       case "$arg" in expected_head_sha=*) expected="${arg#expected_head_sha=}" ;; esac
@@ -448,6 +511,8 @@ case "$*" in
     git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$(cat "$S/head-ref" 2>/dev/null || echo feature)" "$merged"
     printf '%s' "$merged" >"$S/head"
     printf 'updated' >"$S/update-branch"
+    # The pull request's diff as GitHub serves it once the update lands.
+    if [ -f "$S/files-after-update" ]; then mv "$S/files-after-update" "$S/files"; fi
     if [ -f "$S/fail-compare-after-update" ]; then
       rm -f "$S/fail-compare-after-update"
       printf '1' >"$S/fail-compare-once"
@@ -655,6 +720,8 @@ func TestLandRefusesABumpWhoseDiffTouchesCode(t *testing.T) {
 
 	approved := landOptions(fixture)
 	approved.ApprovedBy = "https://github.com/acme/app/pull/7#issuecomment-1"
+	// #1105: the review comment names the head it reviewed.
+	fixture.writeState(t, "comment-body", "Approved.\\nReviewed-Head: "+fixture.headSHA)
 	landed, err := LandPullRequest(context.Background(), approved)
 	if err != nil {
 		t.Fatal(err)
@@ -806,9 +873,38 @@ func TestLandRefusesKeepCommitsWithoutAReason(t *testing.T) {
 	}
 }
 
-func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
-	fixture := newLandFixture(t, "feature/keep-unknown", "go.mod")
+// #1106: a mechanical bump lands without a review, so --keep-commits (which
+// rewrites its commits) is refused before anything is rewritten, naming the
+// same landing without it.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesKeepCommitsOnAMechanicalBump(t *testing.T) {
+	fixture := newLandFixture(t, "feature/keep-bump", "go.mod")
 	options := landOptions(fixture)
+	options.MergeMethod = "squash"
+	options.MergeMethodExplicit = true
+	options.KeepCommits = []string{fixture.commitSHAs[0]}
+	options.Reason = "it is worth its own commit"
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalKeepCommitsMechanical {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if strings.Contains(result.SanctionedCommand, "--keep-commits") || !strings.Contains(result.SanctionedCommand, "--merge-method squash") {
+		t.Fatalf("command = %q, want the same landing without --keep-commits", result.SanctionedCommand)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("a refused landing merged")
+	}
+}
+
+func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
+	fixture := newLandFixture(t, "feature/keep-unknown", "main.go")
+	options := landOptions(fixture)
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
 	options.MergeMethod = "squash"
 	options.MergeMethodExplicit = true
 	options.KeepCommits = []string{strings.Repeat("b", 40)}
@@ -824,7 +920,7 @@ func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
 }
 
 func TestLandKeepCommitsRetiresTheRewrittenRemoteHead(t *testing.T) {
-	fixture := newLandFixture(t, "feature/keep-success", "go.mod", "go.sum")
+	fixture := newLandFixture(t, "feature/keep-success", "a.go", "b.go")
 	if _, err := worktrees.Create(context.Background(), []string{"acme/app"}, worktrees.CreateOptions{
 		ProjectsRoot: fixture.projects, Operation: "keep-success",
 		Branch: "feature/keep-success", BranchChosen: true, Resume: true,
@@ -839,6 +935,7 @@ func TestLandKeepCommitsRetiresTheRewrittenRemoteHead(t *testing.T) {
 	options.KeepCommits = []string{fixture.commitSHAs[0]}
 	options.Reason = "the first commit must remain independently bisectable"
 	options.BuildCommand = []string{"sh", "-c", "exit 0"}
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
 
 	result, err := LandPullRequest(context.Background(), options)
 	if err != nil {
@@ -988,7 +1085,11 @@ func TestEveryLandingLeavesOneEventAndARefusalSavesNothing(t *testing.T) {
 
 	// The same is true of a success, and of --keep.
 	approved := options
-	approved.ApprovedBy = "review.md"
+	// #1105: the review names the head it reviewed.
+	approved.ApprovedBy = filepath.Join(t.TempDir(), "review.md")
+	if err := os.WriteFile(approved.ApprovedBy, []byte("Reviewed-Head: "+fixture.headSHA+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	landed, err := LandPullRequest(context.Background(), approved)
 	if err != nil {
 		t.Fatal(err)
@@ -1000,7 +1101,7 @@ func TestEveryLandingLeavesOneEventAndARefusalSavesNothing(t *testing.T) {
 		t.Fatalf("events = %d, want one per invocation", len(recorder.events))
 	}
 	success := recorder.events[1]
-	if success.Outcome != "success" || success.Evidence["approved_by"] != "review.md" || success.Evidence["kept"] != "true" {
+	if success.Outcome != "success" || success.Evidence["approved_by"] != approved.ApprovedBy || success.Evidence["kept"] != "true" {
 		t.Fatalf("success event = %#v", success)
 	}
 	if success.Evidence["merge_commit"] == "" {

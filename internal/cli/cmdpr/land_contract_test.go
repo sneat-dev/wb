@@ -3,6 +3,7 @@ package cmdpr
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
 
@@ -18,14 +19,19 @@ func TestPRLandDefaultsToAUsableBoundedWait(t *testing.T) {
 	deps := testDependencies()
 	_ = deps
 	command := NewLand(testRuntime(), deps)
-	if got := command.Flags().Lookup("timeout").DefValue; got != shared.DefaultCIWaitSlice.String() {
-		t.Fatalf("--timeout default = %s, want %s", got, shared.DefaultCIWaitSlice)
+	// wb pr land merges only while a run is alive, so the default must
+	// outlast ordinary CI.
+	if shared.DefaultPRLandTimeout != 45*time.Minute {
+		t.Fatalf("DefaultPRLandTimeout = %s, want 45m", shared.DefaultPRLandTimeout)
+	}
+	if got := command.Flags().Lookup("timeout").DefValue; got != shared.DefaultPRLandTimeout.String() {
+		t.Fatalf("--timeout default = %s, want %s", got, shared.DefaultPRLandTimeout)
 	}
 	if got := command.Flags().Lookup("poll-interval").DefValue; got != githubchecks.DefaultCheckPollInterval.String() {
 		t.Fatalf("--poll-interval default = %s, want %s", got, githubchecks.DefaultCheckPollInterval)
 	}
-	if shared.DefaultCIWaitSlice <= githubchecks.DefaultCheckPollInterval {
-		t.Fatalf("default timeout %s must outlive poll interval %s", shared.DefaultCIWaitSlice, githubchecks.DefaultCheckPollInterval)
+	if shared.DefaultPRLandTimeout <= githubchecks.DefaultCheckPollInterval {
+		t.Fatalf("default timeout %s must outlive poll interval %s", shared.DefaultPRLandTimeout, githubchecks.DefaultCheckPollInterval)
 	}
 }
 
@@ -43,6 +49,8 @@ func TestPRLandHelpStatesItsDefaultsAndItsRefusals(t *testing.T) {
 		"--keep-commits",
 		"--reason",
 		"made from the diff",
+		"WAIT, THEN MERGE",
+		"never arms GitHub",
 		"gh api",
 		"Exit codes",
 	} {

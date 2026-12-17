@@ -496,13 +496,13 @@ func TestOrchCovPullRequestLandResumeCommandCarriesEveryOption(t *testing.T) {
 	options := PullRequestLandOptions{
 		Repository: "acme/app", PullRequest: "acme/app#7",
 		MergeMethod: "squash", MergeMethodExplicit: true,
-		Keep: true, AllowUnfenced: true,
+		Keep: true, AllowUnfenced: true, NoUpdateBranch: true,
 		KeepCommits: []string{"aaa111", "bbb222"},
 		Reason:      `has "quotes"`, Subject: "the subject",
 		ApprovedBy: "reviewer@example.test",
 	}
 	got := pullRequestLandResumeCommand(options, "7", "")
-	want := `wb pr land acme/app#7 --merge-method squash --keep --allow-unfenced ` +
+	want := `wb pr land acme/app#7 --merge-method squash --keep --allow-unfenced --no-update-branch ` +
 		`--keep-commits aaa111,bbb222 --reason 'has "quotes"' --subject 'the subject' ` +
 		`--approved-by 'reviewer@example.test'`
 	if got != want {
@@ -1046,5 +1046,34 @@ func TestClassifyPullRequestChangeRefusesAnUnknownHeadAndFilesReadAtAnotherCommi
 	files[0].ContentsURL = "https://api.github.com/repos/acme/app/contents/go.sum?ref=eeee"
 	if verdict := classifyPullRequestChange(context.Background(), "acme/app", "7", classifyTestView("alex", "bump", 1), files); verdict.Mechanical {
 		t.Fatal("files read at another commit than the head were accepted")
+	}
+}
+
+// A refusal's rerun command repeats the original invocation: its own
+// --timeout and --poll-interval when they differ from the defaults, and
+// nothing extra when they do not (#925: no flag of the original is dropped).
+func TestPullRequestLandRerunCommandRepeatsTheOriginalWaitFlags(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name    string
+		options PullRequestLandOptions
+		want    string
+	}{
+		{name: "defaults", options: PullRequestLandOptions{Repository: "acme/app", Slice: recommendedPRLandResumeTimeout, CheckPollInterval: githubchecks.DefaultCheckPollInterval},
+			want: "wb pr land acme/app#7"},
+		{name: "unset", options: PullRequestLandOptions{Repository: "acme/app"}, want: "wb pr land acme/app#7"},
+		{name: "explicit wait flags", options: PullRequestLandOptions{Repository: "acme/app", Slice: 90 * time.Minute, CheckPollInterval: 5 * time.Second, NoUpdateBranch: true},
+			want: "wb pr land acme/app#7 --timeout 90m --no-update-branch --poll-interval 5s"},
+		{name: "a lane takeover", options: PullRequestLandOptions{Repository: "acme/app", Lane: LaneGuardRequest{TakeOver: true, TakeoverReason: "the owner's session ended"}},
+			want: "wb pr land acme/app#7 --take-over-lane --lane-reason 'the owner'\\''s session ended'"},
+		{name: "a projects root", options: PullRequestLandOptions{Repository: "acme/app", ProjectsRoot: "/work/projects"},
+			want: "wb pr land acme/app#7 --projects-root '/work/projects'"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			if got := pullRequestLandRerunCommand(row.options, "7"); got != row.want {
+				t.Fatalf("rerun command = %q, want %q", got, row.want)
+			}
+		})
 	}
 }

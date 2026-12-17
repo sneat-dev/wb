@@ -70,7 +70,9 @@ func TestPostReviewCommentRequiresAUsableReturnedURL(t *testing.T) {
 	}
 }
 
-func TestReviewCommentFetchFailureRemainsUnbound(t *testing.T) {
+// #1105: a comment WB could not fetch is unreadable (review-unverified), not a
+// review naming no head.
+func TestReviewCommentFetchFailureIsUnreadableNotUnbound(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
 		name     string
@@ -96,7 +98,8 @@ func TestReviewCommentFetchFailureRemainsUnbound(t *testing.T) {
 			if body != row.want || ok != row.ok || cross || calls != 1 {
 				t.Fatalf("fetch=%q/%v/%v calls=%d", body, ok, cross, calls)
 			}
-			if head, err := namedReviewedHead(ctx, "https://github.com/acme/app/issues/7#issuecomment-42", approvalKindURL, "acme/app", "7"); head != "" || err != nil || calls != 2 {
+			head, err := namedReviewedHead(ctx, "https://github.com/acme/app/issues/7#issuecomment-42", approvalKindURL, "acme/app", "7")
+			if head != "" || calls != 2 || errors.Is(err, errReviewUnreadable) == row.ok {
 				t.Fatalf("head binding=%q/%v calls=%d", head, err, calls)
 			}
 		})
@@ -109,10 +112,13 @@ func TestReviewCommentFetchFailureRemainsUnbound(t *testing.T) {
 	if body, ok, cross := fetchIssueCommentBody(ctx, "https://github.com/other/app/issues/7#issuecomment-42", "acme/app", "7"); body != "" || ok || !cross {
 		t.Fatalf("cross repository=%q/%v/%v", body, ok, cross)
 	}
+	if body, ok, cross := fetchIssueCommentBody(ctx, "https://example.test/review", "acme/app", "7"); body != "" || ok || cross {
+		t.Fatalf("non-comment URL=%q/%v/%v", body, ok, cross)
+	}
 	if head, err := namedReviewedHead(ctx, "https://example.test/review", approvalKindURL, "acme/app", "7"); head != "" || err != nil {
 		t.Fatalf("unsupported comment URL=%q/%v", head, err)
 	}
-	if head, err := namedReviewedHead(ctx, filepath.Join(t.TempDir(), "absent-review.md"), approvalKindFile, "acme/app", "7"); head != "" || err != nil {
+	if head, err := namedReviewedHead(ctx, filepath.Join(t.TempDir(), "absent-review.md"), approvalKindFile, "acme/app", "7"); head != "" || !errors.Is(err, errReviewUnreadable) {
 		t.Fatalf("absent approval file=%q/%v", head, err)
 	}
 	for _, kind := range []approvalKind{approvalKindEmpty, approvalKindCI, approvalKindIdentity} {
@@ -139,6 +145,28 @@ func TestResolveReviewProofCheckoutRefusesAbsentOrNonDirectoryCanonical(t *testi
 		view.Head.Ref, view.Base.Ref = "feature", "main"
 		if path, branch, found := resolveReviewProofCheckout(t.Context(), PullRequestLandOptions{ProjectsRoot: root, Repository: "acme/app"}, view); path != "" || branch != "" || found {
 			t.Fatalf("unavailable canonical file=%v: %q/%q/%v", makeFile, path, branch, found)
+		}
+	}
+}
+
+// A present Reviewed-Head line is judged even when its value is not hex, and
+// a CRLF-terminated line is read like any other.
+func TestParseReviewedHeadLineJudgesAnyPresentValue(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("ab", 20)
+	for _, row := range []struct {
+		text, want string
+		malformed  bool
+	}{
+		{text: "looks good\r\nReviewed-Head: " + strings.ToUpper(sha) + "\r\n", want: sha},
+		{text: "Reviewed-Head: invalid\n", malformed: true},
+		{text: "Reviewed-Head: " + sha[:12] + "\n", malformed: true},
+		{text: "Reviewed-Head:\n", malformed: true},
+		{text: "no head line here\n"},
+	} {
+		got, err := parseReviewedHeadLine(row.text)
+		if got != row.want || errors.Is(err, errReviewedHeadMalformed) != row.malformed {
+			t.Fatalf("parseReviewedHeadLine(%q) = %q, %v", row.text, got, err)
 		}
 	}
 }

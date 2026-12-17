@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -473,16 +474,36 @@ func updateBranchMergeTargetParent(parents []string, previous string) (string, e
 // satisfying IsTransientReadFailure, so a caller can tell "ask again" apart
 // from "refuse" instead of both collapsing into the same false.
 func verifyUpdateBranchMergeProof(ctx context.Context, git Git, run runner.Runner, worktree, branch, target, repository, candidateSHA, targetParent, headSHA string) (bool, error) {
+	proved, err := updateBranchMergeProof(ctx, git, run, worktree, branch, target, repository, candidateSHA, targetParent, headSHA)
+	if err != nil && errors.Is(err, errUpdateMergeProofStep) && !githubobserver.IsTransientReadFailure(err) {
+		return false, nil
+	}
+	return proved, err
+}
+
+// errUpdateMergeProofStep marks a proof step that could not run (as opposed
+// to one that ran and showed a difference). verifyUpdateBranchMergeProof
+// folds these into "not proved" for its best-effort callers; the review
+// binding (#1105) refuses them as unverifiable instead.
+var errUpdateMergeProofStep = errors.New("the update-merge proof could not complete")
+
+// updateBranchMergeProof is verifyUpdateBranchMergeProof's strict core:
+// (false, nil) only when every step ran and the head is shown NOT to be an
+// update-branch merge (its target parent is not on the target, or its tree
+// is not the merge's tree). Every step that could not run returns an error.
+func updateBranchMergeProof(ctx context.Context, git Git, run runner.Runner, worktree, branch, target, repository, candidateSHA, targetParent, headSHA string) (bool, error) {
+	stepFailed := func(step string, cause error) error {
+		return fmt.Errorf("%w: %s: %w", errUpdateMergeProofStep, step, cause)
+	}
 	worktree = strings.TrimSpace(worktree)
 	if worktree == "" {
-		return false, nil
+		return false, stepFailed("no local checkout", errors.New("none was found"))
 	}
 	// B5: commitExistsLocally's own error return (added spec/plans/
 	// coverage-to-100 task-17's review round) is a real command failure --
 	// including a guarded runner refusing to start the process at all -- not
-	// "the commit is absent". It is surfaced here rather than folded into
-	// headLocal=false, the same way this function already tells a transient
-	// commitTreeSHA read failure below apart from a genuine mismatch.
+	// "the commit is absent". It is surfaced as an error, never folded into
+	// headLocal=false.
 	headLocal, headLocalErr := commitExistsLocally(ctx, git, worktree, headSHA)
 	if headLocalErr != nil {
 		return false, headLocalErr
@@ -502,30 +523,30 @@ func verifyUpdateBranchMergeProof(ctx context.Context, git Git, run runner.Runne
 	}
 	remoteTarget, fetchErr := fetchExactMergeTargetWithRunner(ctx, run, worktree, target)
 	if fetchErr != nil {
-		return false, nil
+		return false, stepFailed("fetch the target", fetchErr)
 	}
 	targetAncestor, ancestorErr := isMergeAncestorWithRunner(ctx, run, worktree, targetParent, remoteTarget)
-	if ancestorErr != nil || !targetAncestor {
+	if ancestorErr != nil {
+		return false, stepFailed("check the target parent's ancestry", ancestorErr)
+	}
+	if !targetAncestor {
 		return false, nil
 	}
 	writtenTree, treeErr := git.MergeTreeWriteTree(ctx, worktree, candidateSHA, targetParent)
 	if treeErr != nil {
-		return false, nil
+		return false, stepFailed("recompute the merge", treeErr)
 	}
 	var headTree string
 	if headLocal {
 		tree, headTreeErr := git.ShowTreeFormat(ctx, worktree, headSHA)
 		if headTreeErr != nil {
-			return false, nil
+			return false, stepFailed("read the head's tree", headTreeErr)
 		}
 		headTree = tree
 	} else {
 		tree, treeErr := commitTreeSHA(ctx, repository, headSHA)
 		if treeErr != nil {
-			if githubobserver.IsTransientReadFailure(treeErr) {
-				return false, treeErr
-			}
-			return false, nil
+			return false, stepFailed("read the head's tree from GitHub", treeErr)
 		}
 		headTree = tree
 	}

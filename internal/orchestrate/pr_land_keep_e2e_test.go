@@ -13,6 +13,7 @@ package orchestrate
 
 import (
 	"context"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,7 +202,10 @@ func TestE2ERewriteBranchForKeptCommitsRefusesAStaleLease(t *testing.T) {
 	}
 	view := githubchecks.PullRequestView{Number: 7, Title: "feat: the change"}
 	view.Head.Ref, view.Base.Ref = "candidate", "main"
-	view.Head.SHA = strings.Repeat("b", 40)
+	// A head with the same content as the branch but a different SHA: the
+	// #1106 content proof passes, so the lease on it is what refuses.
+	view.Head.SHA = strings.TrimSpace(runEngineGit(t, fixture.canonical, "commit-tree",
+		fixture.headSHA+"^{tree}", "-p", fixture.baseSHA, "-m", "someone else's head"))
 
 	_, _, refusal, err := rewriteBranchForKeptCommits(context.Background(), defaultGit, defaultRunner, fixture.canonical,
 		"acme/app", "candidate", fixture.baseSHA, plan, view, commits, "", "", []string{"sh", "-c", "exit 0"})
@@ -357,5 +361,78 @@ func TestE2ELandKeepingCommitsRewritesThePublishedBranch(t *testing.T) {
 	// must still be where the agent left it.
 	if still := strings.TrimSpace(runEngineGit(t, source.WorktreeDir, "rev-parse", "HEAD")); still != head {
 		t.Fatalf("the source worktree moved to %q, want %q", still, head)
+	}
+}
+
+// commitAddingFile writes a commit on parent that adds one file, without
+// touching any branch or the work tree.
+func commitAddingFile(t *testing.T, dir, parent, name string) string {
+	t.Helper()
+	script := "blob=$(printf '%s' " + shellQuote(name) + " | git hash-object -w --stdin) && " +
+		"tree=$( (git ls-tree " + parent + "; printf '100644 blob %s\\t%s\\n' \"$blob\" " + shellQuote(name) + ") | git mktree) && " +
+		"git commit-tree \"$tree\" -p " + parent + " -m 'add " + name + "'"
+	command := exec.Command("sh", "-c", script)
+	command.Dir = dir
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("commit adding %s: %v\n%s", name, err, output)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+// #1106: a rewrite onto a base the head is behind carries the base's change
+// too; a clean merge of the base into the head writes the same tree, so the
+// rewrite is proven and published.
+//
+//nolint:paralleltest // calls a fixture helper (newLandFixture/newEngineFixture/createMergeSource) that calls t.Setenv, which Go's testing package forbids combined with t.Parallel
+func TestE2ERewriteBranchForKeptCommitsPublishesARewriteOfABehindHead(t *testing.T) {
+	fixture := newLandFixture(t, "candidate", "a.txt", "b.txt")
+	commits := orchCovSourceCommits(t, fixture.canonical, fixture.baseSHA, fixture.headSHA)
+	plan, refusal := planKeptCommits(commits, []string{commits[0].SHA})
+	if refusal != nil {
+		t.Fatal(refusal.reason)
+	}
+	movedBase := commitAddingFile(t, fixture.canonical, fixture.baseSHA, "landed-meanwhile.txt")
+	view := githubchecks.PullRequestView{Number: 7, Title: "feat: the change"}
+	view.Head.Ref, view.Head.SHA, view.Base.Ref = "candidate", fixture.headSHA, "main"
+
+	_, head, refusal, err := rewriteBranchForKeptCommits(context.Background(), defaultGit, defaultRunner, fixture.canonical,
+		"acme/app", "candidate", movedBase, plan, view, commits, "reviewer@example.test", "stands alone", []string{"sh", "-c", "exit 0"})
+	if err != nil || refusal != nil {
+		t.Fatalf("rewrite of a behind head: err=%v refusal=%+v", err, refusal)
+	}
+	published := strings.TrimSpace(runEngineGit(t, fixture.root, "--git-dir="+fixture.remote, "rev-parse", "refs/heads/candidate"))
+	if published != head {
+		t.Fatalf("published head = %q, want %q", published, head)
+	}
+}
+
+// #1106: the landed head carries content the rewrite does not (here, a file
+// no source commit adds): the rewrite is refused review-stale and the pull
+// request's branch is left exactly as it was.
+//
+//nolint:paralleltest // calls a fixture helper (newLandFixture/newEngineFixture/createMergeSource) that calls t.Setenv, which Go's testing package forbids combined with t.Parallel
+func TestE2ERewriteBranchForKeptCommitsRefusesARewriteThatDropsContent(t *testing.T) {
+	fixture := newLandFixture(t, "candidate", "a.txt", "b.txt")
+	commits := orchCovSourceCommits(t, fixture.canonical, fixture.baseSHA, fixture.headSHA)
+	plan, refusal := planKeptCommits(commits, []string{commits[0].SHA})
+	if refusal != nil {
+		t.Fatal(refusal.reason)
+	}
+	view := githubchecks.PullRequestView{Number: 7, Title: "feat: the change"}
+	view.Head.Ref, view.Base.Ref = "candidate", "main"
+	view.Head.SHA = commitAddingFile(t, fixture.canonical, fixture.headSHA, "reviewed-only.txt")
+
+	_, _, refusal, err := rewriteBranchForKeptCommits(context.Background(), defaultGit, defaultRunner, fixture.canonical,
+		"acme/app", "candidate", fixture.baseSHA, plan, view, commits, "reviewer@example.test", "stands alone", []string{"sh", "-c", "exit 0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refusal == nil || refusal.code != LandRefusalReviewStale {
+		t.Fatalf("refusal = %+v, want %s", refusal, LandRefusalReviewStale)
+	}
+	published := strings.TrimSpace(runEngineGit(t, fixture.root, "--git-dir="+fixture.remote, "rev-parse", "refs/heads/candidate"))
+	if published != fixture.headSHA {
+		t.Fatalf("a refused rewrite was published: %q", published)
 	}
 }

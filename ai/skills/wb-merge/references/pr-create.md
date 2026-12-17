@@ -73,9 +73,10 @@ before any push.
 ## `--land` fuses commit, push, open, wait, and merge
 
 `--land` goes further than opening the pull request: it lands it in-process
-through the same `wb pr land`, in one command. It implies arming auto-merge
-the way `wb pr land` itself does, so `--auto-merge` alongside it is redundant
-rather than an error. With `--commit-staged --land`, unstaged or untracked
+through the same `wb pr land`, in one command, so it blocks until the checks
+settle or `--timeout` (default 45m) runs out. Like `wb pr land` it never arms
+GitHub auto-merge: it waits and merges the reviewed head itself, so
+`--auto-merge` alongside it is ignored rather than an error. With `--commit-staged --land`, unstaged or untracked
 changes that would remain are refused before anything is committed; with
 `--add --land`, any change outside `--add`'s own paths is refused before
 anything is committed — either way because landing retires the worktree and

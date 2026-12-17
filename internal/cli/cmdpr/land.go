@@ -104,25 +104,41 @@ requires --merge-method squash plus --reason "<text>". wb rebuilds the branch so
 those commits land as their own commits, in order, with the rest squashed into
 one aggregated commit that records the reason. Each kept commit must build on
 its own; one that does not is refused, naming a smaller set, because a commit
-that does not build is not a place anyone can bisect to.
+that does not build is not a place anyone can bisect to. The rewrite is
+published only if its content equals the approved head's (or a clean merge of
+the base into it); a mechanical bump, which needs no review, refuses
+--keep-commits. A rewritten head whose checks are not green needs a fresh
+review of that new head.
 
-AUTO-MERGE IS ARMED FIRST. Before waiting on anything, wb arms GitHub
-auto-merge with the chosen merge method and WB's own commit message, pinned to
-the head it observed, so the pull request lands even if this process, its
-session or its host dies while the checks run — provided the target does not
-move again first: GitHub does not bring a behind branch up to date by itself,
-so a pull request left behind waits for the next 'wb pr land'. CI is the gate: a
-failed check refuses this invocation but auto-merge stays armed, so whoever
-pushes the fix gets it landed as soon as the required checks pass. Put any gate
-that must hold (an AI review, say) in the CI workflow. --no-auto-merge opts out.
+WAIT, THEN MERGE. wb never arms GitHub auto-merge. It waits for the required
+checks itself and then merges with the head SHA as a lease, so the merge
+happens only if the head is still the one the review covers (the Reviewed-Head,
+or WB's own proven update-branch merge of it). A review file or comment URL
+must name a Reviewed-Head: one naming none refuses review-unbound, and a binding
+WB cannot prove (no local checkout to check the update merges, or a failed
+GitHub read) refuses review-unverified. A head adopted mid-landing is
+classified again from its complete diff, bound to that head: a listing that
+cannot be read, is incomplete, or names another commit refuses
+review-unverified, and anything but a mechanical dependency bump there
+(application code, or a bot's workflow-pin or fixture bump after wb's own
+update merge) needs a review. A push during the wait, a red check, a conflicting update, or a head
+the review no longer covers refuses and merges nothing. The wait blocks until
+the checks settle or --timeout (default 45m) runs out; run it in the
+background when CI takes longer than the harness's foreground limit. When the
+budget runs out wb arms nothing and merges nothing: run the printed resume
+command (after a --keep-commits rewrite there is none: the new head needs a
+fresh review). An auto-merge wb armed
+earlier (enabled by the account wb acts as) is turned off; anyone else's is
+reported and left as it is, and can still merge without wb. --no-auto-merge is deprecated and has no
+effect.
 
 BEHIND IS NOT A REFUSAL. On a target that requires branches to be up to date, a
 candidate behind the target is brought up to date through GitHub's
 update-branch (with the observed head as a compare-and-swap), and the checks are
 waited on again, inside one --timeout budget. A target that moves again while
-the checks run is caught up again. Auto-merge is not armed where it would skip
-one of this verb's guards: with --keep-commits, or on a target without a strict
-up-to-date policy unless --allow-unfenced is explicit. A conflicting update refuses with
+the checks run is caught up again. An update changes the head, so the review
+must cover the new one: WB accepts its own proven update-branch merge of the
+reviewed head and nothing else. A conflicting update refuses with
 update-branch-conflict. --no-update-branch refuses a behind candidate instead.
 
 MERGE QUEUE TARGETS ARE ENQUEUED, NEVER MERGED. When the target's active rules
@@ -169,7 +185,7 @@ ancestor (within 20 commits) that failed the same way; pass it as
 --waive-baseline <sha>. --waive-aggregate <name> waives an aggregator job whose
 needs: are all green or waived. A required check is never waived. A target with
 no server-enforced required checks accepts waivers only with --allow-unfenced,
-and WB then merges itself after the verdict instead of arming auto-merge.
+and WB merges after the verdict.
 
 PROMOTION PULL REQUESTS. A pull request opened by wb integration promote (its
 body carries the promotion marker) lands only with --approved-by naming a
@@ -235,6 +251,11 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 			progress.Start(repository, number, "", "")
 			// Land resolves the authoritative PR head before checking its source
 			// worktrees. Other branches of this repository are independent work.
+			if command.Flags().Changed("no-auto-merge") {
+				if _, err := fmt.Fprintln(command.ErrOrStderr(), "wb pr land: --no-auto-merge is deprecated and has no effect; wb pr land never arms GitHub auto-merge"); err != nil {
+					return err
+				}
+			}
 			events, streamName := deps.Events(runtime.Flags().ProjectsRoot, repository)
 			result, err := deps.Land(command.Context(), orchestrate.PullRequestLandOptions{
 				Repository:          repository,
@@ -311,7 +332,11 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&reason, "reason", "", "why the kept commits stand alone; required with --keep-commits")
 	command.Flags().StringVar(&mergeMethod, "merge-method", "merge", "merge (default), squash, or rebase")
 	command.Flags().BoolVar(&noUpdateBranch, "no-update-branch", false, "refuse a candidate that is behind the target instead of bringing it up to date")
-	command.Flags().BoolVar(&noAutoMerge, "no-auto-merge", false, "do not arm GitHub auto-merge; a wait that runs out of budget leaves the pull request for someone to land later")
+	command.Flags().BoolVar(&noAutoMerge, "no-auto-merge", false, "deprecated, no effect: wb pr land never arms GitHub auto-merge")
+	// Hidden rather than cobra-deprecated: cobra writes its deprecation
+	// note to stdout, which would corrupt --format json. The note goes to
+	// stderr instead, before the landing starts.
+	_ = command.Flags().MarkHidden("no-auto-merge")
 	command.Flags().BoolVar(&requeue, "requeue", false, "on a merge-queue target, enqueue again a head the queue already removed")
 	command.Flags().BoolVar(&allowUnfenced, "allow-unfenced", false, "land on observed checks where the target has no server-enforced strict up-to-date policy")
 	command.Flags().StringSliceVar(&waiveChecks, "waive-check", nil, "GitHub check name whose failure to waive when it is not required by target policy and fails on target tip with the same conclusion (repeatable)")
@@ -319,7 +344,7 @@ wb pr land sneat-co/sneat-go#1041 --format json`,
 	command.Flags().StringVar(&waiveBaseline, "waive-baseline", "", "first-parent ancestor of the target tip (within 20 commits) to judge waived checks against when the tip has no concluded run of them")
 	command.Flags().StringSliceVar(&waiveAggregates, "waive-aggregate", nil, "aggregator check to waive when every input in its workflow job's needs: passed or is waived (repeatable)")
 	command.Flags().DurationVar(&pollInterval, "poll-interval", githubchecks.DefaultCheckPollInterval, "interval between check observations")
-	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultCIWaitSlice, "total foreground wait budget; WB uses bounded resumable CI observation slices internally")
+	command.Flags().DurationVar(&totalTimeout, "timeout", shared.DefaultPRLandTimeout, "total wait budget for the checks; when it runs out WB stops waiting and makes no merge write of its own (WB uses bounded resumable CI observation slices internally)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&nonInteractive, "non-interactive", false, "never use a terminal UI, and suppress the savings footer")
 	command.Flags().BoolVar(&takeOverLane, "take-over-lane", false, "override a refused landing lane held by a different WB session; requires --lane-reason <text>, which is recorded on the lane and the receipt")
@@ -421,6 +446,14 @@ func printPullRequestLand(command *cobra.Command, result orchestrate.PullRequest
 			if _, err := fmt.Fprintf(out, "resume with: %s\n", result.ResumeCommand); err != nil {
 				return err
 			}
+		}
+	}
+	// An auto-merge that was on when the run started is reported on every
+	// outcome: wb pr land does not rely on it, and one someone else enabled
+	// can still merge without wb.
+	if note := result.Evidence["auto_merge"]; note != "" {
+		if _, err := fmt.Fprintf(out, "auto-merge: %s\n", note); err != nil {
+			return err
 		}
 	}
 	return nil

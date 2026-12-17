@@ -44,18 +44,33 @@ wb pr land sneat-co/sneat-go#1041 --format json
 Exit codes: `0` landed · `1` the work is not ready (checks red or pending, or
 the landing could not be verified) · `2` a guard refused.
 
-## Auto-merge is armed first; behind is not a refusal
+## Wait, then merge; behind is not a refusal
 
-Before waiting on anything, `wb pr land` arms GitHub auto-merge (pinned to the
-observed head, carrying WB's commit message), so the pull request lands even if
-the process, session or host dies while checks run — unless the target moves
-again first: GitHub does not update a behind branch by itself, so rerun
-`wb pr land` for a pull request left behind. When GitHub wins the race to merge
-the green head, the verb still verifies, syncs and cleans up, and records
-`merged_by: github auto-merge`. CI is
-the gate: a red check ends the invocation with exit 1 but **auto-merge stays
-armed**, so whoever pushes the fix gets it landed when the required checks pass.
-Anything that must hold — an AI review, say — belongs in the CI workflow.
+`wb pr land` never arms GitHub auto-merge. GitHub would merge whatever head
+next passes the required checks — a CI fix or a conflict resolution nobody
+reviewed — and its `expectedHeadOid` is checked only when auto-merge is
+enabled. So WB waits for the required checks itself, then merges with the head
+SHA as a lease (`sha` on the merge API), and only when the review covers that
+head: the `Reviewed-Head`, or WB's own proven update-branch merge of it. A push
+during the wait, a red check, a conflicting update, or a head the review no
+longer covers refuses and merges nothing.
+
+WB makes no merge write unless a `wb pr land` run is alive when the checks go
+green (an auto-merge someone else enabled, or a merge-queue entry, can still
+merge without it). The
+run blocks until they settle or `--timeout` (default 45m) runs out, so **run it
+in the background** when CI may outlast the harness's ~10-minute foreground
+ceiling. A run that runs out of budget ends `checks-pending` with nothing armed;
+run the printed resume command.
+
+Auto-merge already on when the run starts: one wb armed earlier (WB's commit
+message for this pull request, enabled by the account WB acts as)
+is turned off, and the landing refuses with `auto-merge-still-on` if that
+fails; anyone else's is reported (an `auto-merge:` line in text output,
+`evidence.auto_merge` in JSON) and left as it is.
+WB does not rely on it, but when it merges the pull request during the wait WB
+still verifies, syncs and cleans up, records `merged_by: github auto-merge`,
+and judges the review binding on the head GitHub merged.
 
 On a target that requires branches to be up to date, a candidate behind the
 target is updated through GitHub's update-branch (observed head as
@@ -67,11 +82,8 @@ to the new head, best effort: a clean worktree ends up there with `LocalSync`
 recording it, and a dirty or diverged one is left untouched with a note
 explaining why, so a follow-up commit is not rejected as non-fast-forward.
 
-Auto-merge is **not** armed when doing so would skip one of this verb's guards:
-with `--keep-commits` (WB merges a rebuilt branch), or on a target without a
-strict up-to-date policy unless `--allow-unfenced` is explicit. `--no-auto-merge`
-and `--no-update-branch` opt out. A pending result with auto-merge armed lands
-without WB; retire the worktree afterwards with `wb worktree retire <task> --apply`.
+`--no-update-branch` refuses a behind candidate instead of updating it.
+`--no-auto-merge` is deprecated and has no effect.
 
 ## Merge-queue targets are enqueued, never merged
 
@@ -161,6 +173,17 @@ pairing is the only way back to the originals.
 - **Each kept commit must build on its own.** One that does not is refused,
   naming a smaller `--keep-commits` set — a commit that does not build is not a
   place anyone can bisect to, so promoting it is worse than aggregating it.
+- **The rewrite changes history, never content** (#1106). Before publishing it,
+  WB proves the rewritten head's tree is the approved head's tree, or the tree
+  a clean merge of the base into that head writes. Different content refuses
+  `review-stale`, an unreadable tree refuses `review-unverified`, and the pull
+  request's branch is left untouched.
+- **Only a reviewed landing keeps commits.** A mechanical bump lands without a
+  review, so `--keep-commits` on one refuses `keep-commits-on-mechanical-bump`;
+  land it as one commit.
+- **A rewritten head is a new head.** If its own checks are not green, there is
+  no resume command: the receipt names the new SHA, and landing it needs a fresh
+  review naming that `Reviewed-Head`.
 
 ## Review: what needs one, decided from the diff
 
@@ -171,8 +194,9 @@ verification with no review ledger entry.
 Anything else needs `--approved-by <value>`, which is recorded on the receipt
 and in the aggregated commit body. The value is one of:
 
-- an existing **review file path** or a pull-request **comment URL** —
-  unchanged, back-compatible;
+- an existing **review file path** or a pull-request **comment URL** whose
+  text carries a `Reviewed-Head: <full sha>` line (without one it refuses
+  `review-unbound`; an unreadable file or comment refuses `review-unverified`);
 - a **reviewer identity** `{model}[@{harness}[@{session}]]` (e.g.
   `opus@codex@run-42`), which needs a non-empty `--review-comment <text>` or
   `--review-comment-file <path>`. WB posts that text as a PR comment whose
@@ -207,13 +231,24 @@ a resume command on **any** path, including one where a transient GitHub
 read failure exhausts its retries before the comment is ever posted (round
 4): a file-backed review carries its file's path instead, and an inline
 review with no file gets a placeholder (`--review-comment-file
-<review.md>`) that the accompanying message explains — never the review's
+'<review.md>'`) that the accompanying message explains — never the review's
 own literal text, which may contain a backtick or `$(...)` that would run on
 copy-paste (issue #619's B4).
 
 **The approval never bypasses the mechanical classifier.** The diff is still
 classified from its own content whether or not `--approved-by` is given; a
-mechanical bump needs no approval and none of the above runs for it.
+mechanical bump needs no approval and none of the above runs for it. No verdict
+carries across a head change (#1107): when the head WB is about to merge is not
+the one it classified (it adopted a push made during an update-branch race),
+the diff is classified again, from a complete listing (GitHub's changed-file
+count for that head must match the files listed, below the 3000-file cap, or it
+refuses `review-unverified`), and the receipt's file list is refreshed. A fresh
+verdict of application code needs a review, full stop, and so does any other
+non-mechanical verdict: a dependency bot's workflow-pin or fixture bump needs a
+review once WB has updated it from main, because WB's merge commit is not the
+bot's (founder decision 2026-12-16). Every listed file must be served at that
+head too, and a listing that cannot be read refuses `review-unverified`.
+A fresh non-mechanical verdict refuses `unapproved-patch-set`.
 
 ### Binding a review to the commit it reviewed (`Reviewed-Head:`)
 
@@ -247,18 +282,13 @@ happened to observe.
 Each update-branch hop in between is proved, not assumed: its target-side
 parent must be an ancestor of the current remote target, and its tree must
 exactly match `git merge-tree --write-tree`. A foreign push, a "fix lint"
-commit, or a force-push in between fails that proof and is refused. **WB
-never disarms auto-merge**, so a `review-stale` refusal with auto-merge
-armed says so explicitly: the pull request can still merge on green without
-you.
+commit, or a force-push in between fails that proof and is refused; wb arms
+nothing and merges nothing.
 
-**Round 3 (issue #619's blockers): this check runs before auto-merge is ever
-armed**, not after, whenever the review names a head different from the one
-currently observed — arming first and only checking staleness afterward
-would let an already-armed auto-merge land a foreign head GitHub itself
-happened to merge before the staleness check ran. The wait loop still
-rechecks after `checks-pending` resolves, for a push that lands during the
-wait itself. And when GitHub's own auto-merge is what lands the pull request
+This check runs before the wait whenever the review names a head different
+from the one currently observed, and again after the wait, immediately
+before the merge write, for a push that lands during the wait itself. And when
+an auto-merge someone else enabled is what lands the pull request
 (`mergedByGitHub`), WB verifies the merged head equals the reviewed head, or
 is a proven update-branch descendant of it — never assumes it, since
 GitHub's own merge is not gated on WB's staleness check at all. On a mismatch
@@ -268,19 +298,19 @@ explanatory finding instead.
 **"Provably stale" is not the same as "unverifiable."** Proving the
 update-branch chain needs a real local checkout of the branch to walk; when
 none exists anywhere WB can find (no worktree, no canonical clone), the check
-cannot run at all. That case never refuses as `review-stale` — it downgrades
-to an honest `review_bound: false` finding and the landing proceeds. A
-transient GitHub read failure while proving a hop gets the same treatment,
-never a false refusal.
+cannot run at all. Any failed GitHub read while proving a hop (transient or
+not), or a proof step that cannot run, is the same. Neither is reported as `review-stale`: both refuse with
+`review-unverified` (founder decision 2026-12-16, #1105), naming the cause,
+and nothing merges. WB merges only the `Reviewed-Head` or a head it proves is
+only update-branch merges of it.
 
-**When a review names no head at all — founder decision 2026-09-18, "warn,
-still land"** — `wb pr land` does not refuse. It lands, and records an
-informational finding `review-unbound` (in text and JSON) saying the review
-does not name the commit it reviewed and suggesting `Reviewed-Head: <sha>`
-be added. `reviewed_head` is `omitempty` on the receipt: it appears only
-when a review named a head at all, and is omitted — not present as an
-empty string — both when the review was unbound and when no review
-applied in the first place (e.g. a mechanical bump).
+**When a review names no head at all** — a review file or comment URL with no
+`Reviewed-Head:` line — `wb pr land` refuses with `review-unbound` (founder
+decision 2026-12-16, #1105, replacing 2026-09-18's "warn, still land"): a
+review that names no head covers none. Add `Reviewed-Head: <sha>` and rerun.
+`reviewed_head` is `omitempty` on the receipt: it appears only when a review
+named a head, and is omitted when no review applied (e.g. a mechanical
+bump).
 `review_bound` is tri-state (round 3, minor 7): omitted entirely on a
 landing no review ever applied to (e.g. a mechanical bump), and otherwise
 `true` or `false`.
@@ -337,7 +367,7 @@ If any named check is required by target policy, passed on target tip, had a dif
 - **Still running.** A waived check that has not concluded is waited for, never judged: the result is `waived-check-pending` with a resume command. A real failure of a non-waived check wins over it (`checks_failed`), and once GitHub auto-merge merged the PR the waivers are recorded as moot.
 - **No concluded run on the target tip.** WB refuses `waived-check-absent-on-target` (no run) or `waived-check-hung-on-target` (still running) and names the nearest first-parent ancestor within 20 commits that failed the same way; rerun with `--waive-baseline <sha>`. A tip that ran the check green always wins, and a baseline older than a green run is refused (`waived-check-baseline-invalid`).
 - **Aggregators.** `--waive-aggregate deploy-gate` waives an aggregator job when every input in its workflow job's `needs:` (read at the run's own head) passed or is waived, at least one is waived, and neither it nor any input is required; otherwise `waived-aggregate-unproven`.
-- **Unfenced target.** With no server-enforced required checks, waivers need `--allow-unfenced`; WB then does not arm auto-merge and merges itself after the verdict. Without it: `waived-check-target-unfenced`.
+- **Unfenced target.** With no server-enforced required checks, waivers need `--allow-unfenced`; WB merges after the verdict. Without it: `waived-check-target-unfenced`.
 
 The receipt records each waived check's name, head conclusion, target tip SHA, baseline SHA (and whether it was the tip), authority, and reason; an aggregator also records its inputs and workflow file.
 
@@ -395,10 +425,13 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 
 | Refusal code | What it means | Sanctioned next step |
 | --- | --- | --- |
-| `unapproved-patch-set` | the diff is not a mechanical bump | `wb pr land … --approved-by <review-file-or-comment-url-or-reviewer-identity>` |
+| `unapproved-patch-set` | the diff is not a mechanical bump, including a head adopted mid-landing that is no longer one (#1107): application code, or a bot's workflow-pin or fixture bump after WB's own update merge | the printed command: the full invocation with a quoted `--approved-by '<a review naming Reviewed-Head: <sha>>'` placeholder to replace |
 | `review-comment-empty` | a reviewer-identity `--approved-by` with no (or empty) review text | add `--review-comment "<the review>"` or `--review-comment-file <path>` |
 | `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
-| `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line, or omit it to land unbound |
+| `review-stale` (`--keep-commits`) | the rewrite would change the approved content (#1106); nothing was published | land without `--keep-commits`, or fix the kept-commit plan and rerun |
+| `review-unbound` | a review file or comment URL names no `Reviewed-Head:` | add `Reviewed-Head: <the full SHA you reviewed>` to the review, then rerun `wb pr land …` |
+| `review-unverified` | WB could not show what it would merge: the review names a different head and the update-merge proof could not run (no local checkout, a failed read or step); the review file or comment could not be read; a `--keep-commits` rewrite's tree could not be read; or an adopted head's diff listing could not be read, was incomplete, reached GitHub's 3000-file cap (narrow the pull request; rerunning cannot help), or listed a file for another commit | fix the cause and rerun the printed command (the full invocation). For a review binding WB could not prove, a fresh review of the current head also works; for an adopted head's listing it does not (the listing is needed either way), and at the cap there is no command: narrow the pull request |
+| `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line to the full 40-character SHA |
 | `review-comment-cross-repo` | the `--approved-by` comment URL names a different repository or pull request than the one being landed | pass the comment URL for this repository/pull request |
 | `draft-pull-request` | landing a draft would bypass the review it is waiting for | `gh pr ready <n> --repo <repo>` |
 | `pull-request-not-open` | already merged, or closed | `wb clean --apply` when it is merged; open it in the browser otherwise |
@@ -419,14 +452,16 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | `keep-commits-without-reason` | `--keep-commits` with no justification | add `--reason "<why these commits stand alone>"` |
 | `keep-commit-not-on-branch` | a named commit is not on this branch | name a commit of the branch being landed |
 | `kept-commit-does-not-build` | a kept commit does not build on its own | `--keep-commits` with a smaller set |
-| `update-branch-conflict` | the candidate is behind and updating it conflicts; auto-merge stays armed | resolve the conflict on the branch, push, rerun `wb pr land …` |
+| `keep-commits-on-mechanical-bump` | `--keep-commits` on a mechanical bump, which lands without a review (#1106) | rerun the printed command, which drops `--keep-commits` |
+| `update-branch-conflict` | the candidate is behind and updating it conflicts; wb arms nothing and merges nothing | resolve the conflict on the branch, push, get the new head reviewed, rerun `wb pr land …` |
+| `auto-merge-still-on` | an auto-merge wb armed earlier (its own commit message, enabled by the account wb acts as) could not be turned off; it would merge the next green head, reviewed or not | run the printed `gh api graphql … disablePullRequestAutoMerge …` command (WB's agent guard refuses `gh pr merge --disable-auto`), then rerun `wb pr land …` |
 | `merge-queue-option-conflict` | the target's merge queue overrides `--merge-method`, `--subject` or `--keep-commits` | rerun the printed command, which drops the overridden flags |
 | `merge-queue-enqueue-rejected` | GitHub refused to add the pull request to the merge queue | open the pull request, fix what GitHub names, rerun `wb pr land …` |
 | `merge-group-failed` | exit 1: the queue removed the pull request because its merge group's checks failed or timed out; the finding names the failing checks | push a fix (a newer head is enqueued again automatically), or run the printed command, which adds `--requeue`, to retry the same head |
 | `merge-queue-dequeued` | exit 1: the pull request left the queue unmerged for another reason (a manual removal, say) | run the printed command, which adds `--requeue`, once a retry is intended |
 | `merge-queue-pending` | exit 1: still queued when the budget ran out; GitHub merges it without WB if the merge group passes | run the printed resume command in the background; it finds the pull request already queued and only observes, verifies and cleans up. If the queue removed it meanwhile, the resume reports that removal instead of enqueuing the same head again |
-| `checks-pending` | exit 1, not a refusal: the work is not ready | run the printed resume command in the background, not in the foreground - it carries a `--timeout` budget (at least 45 minutes) above the harness's ~10-minute foreground ceiling, and every flag the original invocation used (`--no-auto-merge`, `--allow-unfenced`, `--approved-by`, `--keep-commits`/`--reason`) |
-| `checks-failed` | exit 1, not a refusal: a check is red | the finding names the failing check(s) and their first error line; the sanctioned command opens the failing job (or its log) directly, not the PR page |
+| `checks-pending` | exit 1, not a refusal: the budget ran out before the checks settled; wb arms nothing and merges nothing (an auto-merge someone else enabled is reported and can still merge) | run the printed resume command in the background, not in the foreground - it carries a `--timeout` budget (at least 45 minutes) above the harness's ~10-minute foreground ceiling, and every landing flag the original invocation used (`--allow-unfenced`, `--no-update-branch`, `--approved-by`, `--keep-commits`/`--reason`). After a `--keep-commits` rewrite there is no resume command: the new head needs a fresh review naming it |
+| `checks-failed` | exit 1, not a refusal: a check is red | the finding names the failing check(s) and their first error line; the sanctioned command opens the failing job (or its log) directly, not the PR page. After a `--keep-commits` rewrite there is no command: fix the checks, then land the new head with a fresh review naming it |
 | `cleanup-blocked-dirty` | the worktree that produced the branch has uncommitted changes, so landing would merge the work and then be unable to retire the checkout | `wb worktree end <task>`, or land with `--keep` |
 | `cleanup-blocked-live-link` | a worktree still holds a live local dependency link | `wb deps propagate local … --undo`, or land with `--keep` |
 

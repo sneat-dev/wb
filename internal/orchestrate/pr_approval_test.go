@@ -224,8 +224,8 @@ func TestReviewedHeadAdvanceChain(t *testing.T) {
 
 	// Round 3, minors 4/5: a transient GitHub read failure while proving a
 	// hop is "could not verify", never "stale" — the walk must say so
-	// distinctly so the caller records a finding and lands instead of
-	// false-refusing on a blip it never actually observed as a mismatch.
+	// distinctly, so the caller refuses review-unverified (#1105) naming the
+	// cause, rather than claiming a mismatch it never observed.
 	t.Run("a transient read failure while proving a hop is unverifiable, not stale", func(t *testing.T) {
 		reviewCommitParents = func(ctx context.Context, repository, sha string) ([]string, error) {
 			return []string{"reviewed", "target1"}, nil
@@ -238,14 +238,16 @@ func TestReviewedHeadAdvanceChain(t *testing.T) {
 		}
 	})
 
-	// Fault rows share the existing serial hook lifetime; neither grants proof.
+	// Fault rows share the existing serial hook lifetime; none grants proof,
+	// and none is a stale verdict either (#1105): a check that failed to run
+	// is unverifiable, naming why.
 	for _, row := range []struct {
 		parentsError, proofError error
-		wantUnverifiable         bool
+		wantCause                string
 	}{
-		{parentsError: errors.New("authoritative parent refusal")},
-		{proofError: errors.New("authoritative proof refusal")},
-		{parentsError: githubobserver.ErrTransientRetriesExhausted, wantUnverifiable: true},
+		{parentsError: errors.New("authoritative parent refusal"), wantCause: "GitHub could not be read"},
+		{proofError: errors.New("authoritative proof refusal"), wantCause: "proof could not run"},
+		{parentsError: githubobserver.ErrTransientRetriesExhausted, wantCause: "transient"},
 	} {
 		parentCalls, proofCalls := 0, 0
 		reviewCommitParents = func(context.Context, string, string) ([]string, error) {
@@ -261,11 +263,11 @@ func TestReviewedHeadAdvanceChain(t *testing.T) {
 		if row.parentsError != nil {
 			expectedProofCalls = 0
 		}
-		if advanced || unverifiable != row.wantUnverifiable || parentCalls != 1 || proofCalls != expectedProofCalls {
+		if advanced || !unverifiable || parentCalls != 1 || proofCalls != expectedProofCalls {
 			t.Fatalf("fault classification=%v/%v/%q reads=%d proof=%d", advanced, unverifiable, cause, parentCalls, proofCalls)
 		}
-		if row.wantUnverifiable && !strings.Contains(cause, "transient") || !row.wantUnverifiable && cause != "" {
-			t.Fatalf("fault cause=%q", cause)
+		if !strings.Contains(cause, row.wantCause) {
+			t.Fatalf("fault cause=%q, want it to contain %q", cause, row.wantCause)
 		}
 	}
 

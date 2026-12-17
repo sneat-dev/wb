@@ -31,12 +31,12 @@ type landOwnerProtocol struct {
 	files, commits                             []byte
 	draft, required, policyUnavailable, merged bool
 	failEndpoint                               string
-	allowPriorReviewChecks                     bool
 	failure                                    error
 	beforeGet                                  func(githubobserver.GetRequest)
 	parentBody                                 func(string) []byte
 	compareBody                                func(string) []byte
 	mutation                                   func([]string) githubobserver.CommandResponse
+	autoMerge                                  map[string]any
 	calls                                      []string
 	comments, merges, arms, checkReads         int
 }
@@ -71,7 +71,7 @@ func (p *landOwnerProtocol) get(_ context.Context, request githubobserver.GetReq
 	var body []byte
 	switch request.Endpoint {
 	case "repos/acme/app/pulls/7":
-		raw, err := json.Marshal(map[string]any{"number": 7, "node_id": "PR_owned", "state": "open", "draft": p.draft, "mergeable": true, "mergeable_state": "clean", "title": "Owned change", "html_url": "https://github.com/acme/app/pull/7", "merged": p.merged, "merge_commit_sha": p.head, "head": map[string]any{"ref": p.branch, "sha": p.head, "repo": map[string]string{"full_name": "acme/app"}}, "base": map[string]any{"ref": "main", "repo": map[string]string{"full_name": "acme/app"}}})
+		raw, err := json.Marshal(map[string]any{"number": 7, "node_id": "PR_owned", "state": "open", "draft": p.draft, "mergeable": true, "mergeable_state": "clean", "title": "Owned change", "html_url": "https://github.com/acme/app/pull/7", "merged": p.merged, "merge_commit_sha": p.head, "auto_merge": p.autoMerge, "head": map[string]any{"ref": p.branch, "sha": p.head, "repo": map[string]string{"full_name": "acme/app"}}, "base": map[string]any{"ref": "main", "repo": map[string]string{"full_name": "acme/app"}}})
 		if err != nil {
 			p.t.Fatal(err)
 		}
@@ -108,7 +108,7 @@ func (p *landOwnerProtocol) get(_ context.Context, request githubobserver.GetReq
 				body = []byte(fmt.Sprintf(`{"status":"ahead","base_commit":{"sha":%q},"merge_base_commit":{"sha":%q}}`, p.target, p.target))
 			}
 		case strings.HasSuffix(request.Endpoint, "/check-runs?per_page=100"):
-			if request.Head != p.head && (!p.allowPriorReviewChecks || request.Head != landOwnerBase) {
+			if request.Head != p.head {
 				p.t.Fatalf("check identity %+v, head=%s", request, p.head)
 			}
 			p.checkReads++
@@ -172,7 +172,8 @@ func TestLandOwnedLaneAndReviewStageRefusalsPreserveOrdering(t *testing.T) {
 		{name: "review post fail", errorText: "post review comment on acme/app#7", nonmechanical: true},
 		{name: "commits fail", errorText: "owned provider failure", failEndpoint: "repos/acme/app/pulls/7/commits?per_page=100"},
 		{name: "review source commits fail", errorText: "owned provider failure", failEndpoint: "repos/acme/app/pulls/7/commits?per_page=100", nonmechanical: true},
-		{name: "prearm unverifiable review", code: LandRefusalChecksFailed, failEndpoint: "repos/acme/app/commits/" + landOwnerHead + "/check-runs?per_page=100", nonmechanical: true},
+		// #1105: a binding WB cannot prove refuses before any wait or merge.
+		{name: "prearm unverifiable review", code: LandRefusalReviewUnverified, nonmechanical: true},
 	}
 	for _, row := range tests {
 		t.Run(row.name, func(t *testing.T) {
@@ -183,7 +184,6 @@ func TestLandOwnedLaneAndReviewStageRefusalsPreserveOrdering(t *testing.T) {
 			options.NoUpdateBranch = true
 			p := newLandOwnerProtocol(t)
 			p.failEndpoint = row.failEndpoint
-			p.allowPriorReviewChecks = row.name == "prearm unverifiable review"
 			if row.nonmechanical {
 				p.files = []byte(`[{"filename":"app.go","status":"modified","patch":"@@ -1 +1 @@\n-old\n+new\n"}]`)
 			}
@@ -260,21 +260,13 @@ func TestLandOwnedLaneAndReviewStageRefusalsPreserveOrdering(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), row.errorText) {
 					t.Fatalf("partial result %+v, error %v", result, err)
 				}
-			} else if row.name == "prearm unverifiable review" {
-				if err != nil || result.Outcome != LandFindings || result.RefusalCode != row.code || result.Reason != p.failure.Error() {
-					t.Fatalf("later checks refusal %+v err=%v", result, err)
-				}
 			} else if err != nil || result.Outcome != LandRefused || result.RefusalCode != row.code {
 				t.Fatalf("refusal %+v, err %v", result, err)
 			}
 			if result.HeadSHA != landOwnerHead || result.Repository != "acme/app" || result.PullRequest != 7 {
 				t.Fatalf("partial identity %+v", result)
 			}
-			wantCheckReads := 0
-			if row.name == "prearm unverifiable review" {
-				wantCheckReads = 1
-			}
-			if p.merges != 0 || p.arms != 0 || p.checkReads != wantCheckReads {
+			if p.merges != 0 || p.arms != 0 || p.checkReads != 0 {
 				t.Fatalf("early refusal crossed publication/wait: %v", p.calls)
 			}
 			wantComments := 0
@@ -313,17 +305,13 @@ func TestLandOwnedLaneAndReviewStageRefusalsPreserveOrdering(t *testing.T) {
 				}
 			}
 			if row.name == "prearm unverifiable review" {
-				commits, failed := -1, -1
-				for i, endpoint := range p.calls {
-					if endpoint == "repos/acme/app/pulls/7/commits?per_page=100" {
-						commits = i
-					}
-					if endpoint == row.failEndpoint {
-						failed = i
+				for _, endpoint := range p.calls {
+					if strings.Contains(endpoint, "/check-runs") {
+						t.Fatalf("an unverifiable review waited for checks before refusing: %v", p.calls)
 					}
 				}
-				if commits < 0 || failed <= commits || result.Checks == nil {
-					t.Fatalf("later review/checks stage not reached: %+v calls=%v", result, p.calls)
+				if result.Checks != nil || p.merges != 0 {
+					t.Fatalf("an unverifiable review reached the wait or the merge: %+v merges=%d", result, p.merges)
 				}
 			}
 			// Hosted reads must stop at the failing stage; each row's last observation
@@ -337,7 +325,7 @@ func TestLandOwnedLaneAndReviewStageRefusalsPreserveOrdering(t *testing.T) {
 
 func TestLandPassedChecksKeepPolicyAndReviewEvidenceOnLeasedMergeRefusal(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"exact merge lease", "unverifiable review both stages", "unavailable policy"} {
+	for _, kind := range []string{"exact merge lease", "unavailable policy"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -349,14 +337,6 @@ func TestLandPassedChecksKeepPolicyAndReviewEvidenceOnLeasedMergeRefusal(t *test
 				p.policyUnavailable = true
 				options.AllowUnfenced = true
 			}
-			if kind == "unverifiable review both stages" {
-				p.files = []byte(`[{"filename":"app.go","patch":"@@ -1 +1 @@\n-old\n+new\n"}]`)
-				review := filepath.Join(root, "review.txt")
-				if err := os.WriteFile(review, []byte("Reviewed-Head: "+landOwnerBase+"\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				options.ApprovedBy = review
-			}
 			result, err := landPullRequest(p.context(), options)
 			if err != nil || result.Outcome != LandRefused || result.RefusalCode != LandRefusalHeadMoved || result.HeadSHA != p.head || p.merges != 1 || p.checkReads < 2 || p.comments != 0 || p.arms != 0 || result.BranchDeleted || len(result.CleanedTasks) > 0 {
 				t.Fatalf("leased refusal %+v err %v calls %v", result, err, p.calls)
@@ -367,9 +347,6 @@ func TestLandPassedChecksKeepPolicyAndReviewEvidenceOnLeasedMergeRefusal(t *test
 			if kind == "unavailable policy" && (!strings.Contains(result.Evidence["required_check_policy"], "HTTP 403") || result.Evidence["allow_unfenced"] != "true") {
 				t.Fatalf("authority gap hidden %+v", result)
 			}
-			if kind == "unverifiable review both stages" && (result.ReviewBound == nil || *result.ReviewBound || !strings.Contains(result.Evidence["review"], "no local checkout")) {
-				t.Fatalf("postwait unverified binding %+v", result)
-			}
 		})
 	}
 }
@@ -379,7 +356,7 @@ func TestLandReviewBindingLeavesProvenSameHeadEvidenceUntouched(t *testing.T) {
 	result := PullRequestLandResult{ReviewBound: boolPtr(true), Evidence: map[string]string{"review": "already bound", "other": "retained"}}
 	options := PullRequestLandOptions{Repository: "acme/app", ProjectsRoot: t.TempDir()}
 	before := map[string]string{"review": "already bound", "other": "retained"}
-	if refusal := applyPullRequestLandReviewBinding(context.Background(), options, githubchecks.PullRequestView{}, landOwnerHead, landOwnerHead, false, "7", &result); refusal != nil || result.ReviewBound == nil || !*result.ReviewBound || !reflect.DeepEqual(result.Evidence, before) {
+	if refusal := applyPullRequestLandReviewBinding(context.Background(), options, githubchecks.PullRequestView{}, landOwnerHead, landOwnerHead, "7", &result); refusal != nil || result.ReviewBound == nil || !*result.ReviewBound || !reflect.DeepEqual(result.Evidence, before) {
 		t.Fatalf("same-head binding mutated %+v refusal %+v", result, refusal)
 	}
 }

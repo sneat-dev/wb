@@ -176,17 +176,12 @@ type PullRequestLandOptions struct {
 	// candidate behind whenever anything else lands, and refusing then costs a
 	// manual merge plus a full fresh CI cycle.
 	NoUpdateBranch bool
-	// NoAutoMerge keeps the historical behaviour of returning checks-pending
-	// when the wait budget runs out. The default arms GitHub auto-merge
-	// instead, so a complete change is not left stranded on whoever remembers
-	// it next.
-	//
-	// The arming is deliberately not withdrawn when checks fail. CI is the
-	// gate: whoever pushes a fix is responsible for it, the required checks
-	// re-run against exactly what they pushed, and the merge happens only if
-	// those pass. A review that must not be skippable belongs in the workflow,
-	// where it runs on every push and nobody can decline to re-request it —
-	// not in an approval recorded once against a head that no longer exists.
+	// NoAutoMerge stops the shared landing engine arming GitHub auto-merge.
+	// wb pr land always sets it: it never hands the merge to GitHub, because
+	// GitHub would merge whatever head next passes the required checks — a
+	// fix or a conflict resolution nobody reviewed. It waits for the checks
+	// and merges the reviewed head itself, with the head SHA as a lease. The
+	// worktree-merge PR route still arms unless it is set.
 	NoAutoMerge bool
 	WaiveChecks []string
 	WaiveReason string
@@ -218,6 +213,12 @@ type PullRequestLandOptions struct {
 	CheckoutUpdated func(context.Context, CheckoutUpdate)
 	// mergeAttempted is a test seam recording that the merge write was issued.
 	beforeMerge func()
+	// observeForeignMerge is set by wb pr land, which never arms auto-merge:
+	// a wait that does not pass re-reads the pull request, because an
+	// auto-merge someone else enabled (at any time) may have merged it, and
+	// the engine then returns the merged view so the receipt names the head
+	// GitHub merged. The worktree-merge route leaves it unset.
+	observeForeignMerge bool
 	// headUpdated is called by the shared awaitLandablePullRequest engine
 	// after every successful update-branch and re-read, with the previous
 	// and the updated head SHA. A non-nil error aborts the wait and is
@@ -292,10 +293,10 @@ type PullRequestLandResult struct {
 	// fired. A refusal an agent cannot resolve becomes a hand-written
 	// workaround, which is how the cleanup path was bypassed in the first place.
 	SanctionedCommand string `json:"sanctioned_command,omitempty"`
-	// AutoMergeArmed records that this invocation armed GitHub auto-merge. It
-	// says nothing about who performed the merge: evidence "merged_by" is set
-	// when GitHub did. When the invocation ends before the merge, GitHub lands
-	// the change without WB, and the worktree is still the caller's to retire.
+	// AutoMergeArmed records that this invocation armed GitHub auto-merge.
+	// wb pr land never arms it (see NoAutoMerge), so it stays false; the
+	// field remains for the JSON contract. Evidence "merged_by" says when an
+	// auto-merge someone else enabled performed the merge.
 	AutoMergeArmed bool   `json:"auto_merge_armed,omitempty"`
 	Reason         string `json:"reason,omitempty"`
 
@@ -507,7 +508,7 @@ func withPullRequestLandResumeGuidance(err error, options PullRequestLandOptions
 // reviewCommentFilePlaceholder stands in for a review's literal text in a
 // printed resume command, when there is no file path to carry instead — see
 // withPullRequestLandResumeGuidance and pullRequestLandResumeCommand.
-const reviewCommentFilePlaceholder = "--review-comment-file <review.md>"
+const reviewCommentFilePlaceholder = "--review-comment-file '<review.md>'"
 
 // shellSingleQuote wraps a free-text argument in POSIX single quotes so a
 // shell that copy-runs a printed command treats it as one literal argument.
@@ -545,14 +546,14 @@ func pullRequestLandResumeCommand(options PullRequestLandOptions, number, timeou
 	if options.SourceWorktree != "" {
 		parts = append(parts, "--source-worktree", shellSingleQuote(options.SourceWorktree))
 	}
-	if options.NoAutoMerge {
-		parts = append(parts, "--no-auto-merge")
-	}
 	if options.Requeue {
 		parts = append(parts, "--requeue")
 	}
 	if options.AllowUnfenced {
 		parts = append(parts, "--allow-unfenced")
+	}
+	if options.NoUpdateBranch {
+		parts = append(parts, "--no-update-branch")
 	}
 	for _, waive := range options.WaiveChecks {
 		parts = append(parts, "--waive-check", shellSingleQuote(waive))
@@ -586,6 +587,31 @@ func pullRequestLandResumeCommand(options PullRequestLandOptions, number, timeou
 	return strings.Join(parts, " ")
 }
 
+// pullRequestLandRerunCommand is the full invocation to run again after a
+// refusal: every landing flag the original used, including its own
+// --timeout and --poll-interval when they differ from the defaults and a
+// landing-lane takeover and the projects root it resolved (which selects
+// the session registry, landing lane and checkouts), so a copied command
+// never widens what the original allowed. --format only shapes output and
+// is not repeated.
+func pullRequestLandRerunCommand(options PullRequestLandOptions, number string) string {
+	timeout := ""
+	if options.Slice > 0 && options.Slice != recommendedPRLandResumeTimeout {
+		timeout = formatPRLandTimeoutFlag(options.Slice)
+	}
+	command := pullRequestLandResumeCommand(options, number, timeout)
+	if options.CheckPollInterval > 0 && options.CheckPollInterval != githubchecks.DefaultCheckPollInterval {
+		command += " --poll-interval " + options.CheckPollInterval.String()
+	}
+	if options.Lane.TakeOver {
+		command += " --take-over-lane --lane-reason " + shellSingleQuote(options.Lane.TakeoverReason)
+	}
+	if options.ProjectsRoot != "" {
+		command += " --projects-root " + shellSingleQuote(options.ProjectsRoot)
+	}
+	return command
+}
+
 func pullRequestLandWaiveCommand(options PullRequestLandOptions, number string, waivableChecks []string, targetBranch, targetSHA string) string {
 	opts := options
 	merged := append([]string(nil), opts.WaiveChecks...)
@@ -610,6 +636,10 @@ func pullRequestLandWaiveCommand(options PullRequestLandOptions, number string, 
 }
 
 func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullRequestLandResult, error) {
+	// wb pr land waits and merges the reviewed head itself; it never arms
+	// GitHub auto-merge (see NoAutoMerge).
+	options.NoAutoMerge = true
+	options.observeForeignMerge = true
 	number, err := githubchecks.PullRequestNumber(options.PullRequest)
 	if err != nil {
 		return PullRequestLandResult{}, err
@@ -728,6 +758,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.Evidence["recovery"] = "pull request was already merged when landing resumed"
 		return finalizeLandedPullRequest(ctx, options, result, view, view.Head.SHA, number)
 	}
+	autoMergeEvidence, foreignAutoMerge, autoMergeRefusal := retireEarlierAutoMerge(ctx, options.Repository, number, view)
+	if autoMergeEvidence != "" {
+		result.Evidence["auto_merge"] = autoMergeEvidence
+	}
+	if autoMergeRefusal != nil {
+		return mergeRefusal(result, *autoMergeRefusal), nil
+	}
 
 	if refusal := landPreflightRefusal(view, options.Repository, number); refusal != nil {
 		return mergeRefusal(result, *refusal), nil
@@ -788,10 +825,24 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
 	}
 	verdict := classifyPullRequestChange(ctx, options.Repository, number, view, files)
+	classifiedHead := view.Head.SHA
 	result.Mechanical, result.NonManifest = verdict.Mechanical, verdict.NonManifest
 	result.Evidence["classification"] = "from-diff-content"
 	if !verdict.Mechanical {
 		result.Evidence["not_mechanical_because"] = verdict.Summary()
+	}
+	// A --keep-commits rewrite authors new commits, so a mechanical verdict
+	// that depends on the original commits (a verified bot's) cannot carry to
+	// it, and a bump needs no history kept apart. Refuse rather than prove.
+	if verdict.Mechanical && len(options.KeepCommits) > 0 {
+		plain := options
+		plain.KeepCommits, plain.Reason = nil, ""
+		return mergeRefusal(result, landRefusal{
+			code: LandRefusalKeepCommitsMechanical,
+			reason: "this is a mechanical dependency bump landing without a review, and --keep-commits would rewrite its commits; " +
+				"land it as one commit without --keep-commits",
+			command: pullRequestLandRerunCommand(plain, number),
+		}), nil
 	}
 
 	result.ApprovedBy = strings.TrimSpace(options.ApprovedBy)
@@ -863,13 +914,12 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			pendingIdentity = &identity
 			pendingComment = comment
 		case approvalKindFile, approvalKindURL:
-			// #586 (founder-decided 2026-09-18: warn, still land): a file or
-			// comment review binds to whatever commit its own
+			// #586: a file or comment review binds to whatever commit its own
 			// "Reviewed-Head: <sha>" line names — read now, from the review
 			// artifact itself, so a foreign push that happened between when
 			// the review was written and this invocation is still caught.
-			// A review that names no head is never refused for it; it lands,
-			// with the gap surfaced as the "review-unbound" finding. A
+			// A review that names no head is refused with review-unbound
+			// (#1105, founder-decided 2026-12-16): it covers no head. A
 			// malformed line, or (URL kind) a comment naming a different
 			// repository or pull request, IS refused (round 3, minors 1/2):
 			// those are cases where the review artifact plainly asserts
@@ -877,6 +927,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			// to "unbound".
 			named, namedErr := namedReviewedHead(ctx, result.ApprovedBy, kind, options.Repository, number)
 			if namedErr != nil {
+				if errors.Is(namedErr, errReviewUnreadable) {
+					return mergeRefusal(result, landRefusal{
+						code:    LandRefusalReviewUnverified,
+						reason:  namedErr.Error() + "; wb pr land merges only a head a review it has read names. Make the review readable, then rerun",
+						command: pullRequestLandRerunCommand(options, number),
+					}), nil
+				}
 				if errors.Is(namedErr, errReviewedHeadCrossRepository) {
 					return mergeRefusal(result, landRefusal{
 						code: LandRefusalReviewCommentCrossRepo,
@@ -897,15 +954,19 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 				result.ReviewedHeadSHA = named
 				result.ReviewBound = boolPtr(true)
 			} else {
-				result.ReviewBound = boolPtr(false)
-				result.Evidence["review"] = "review-unbound: the review does not name the commit it reviewed; add \"Reviewed-Head: <sha>\""
+				return mergeRefusal(result, landRefusal{
+					code: LandRefusalReviewUnbound,
+					reason: "the review named by --approved-by " + result.ApprovedBy +
+						" does not name the commit it reviewed, so it covers no head; wb pr land merges only a head a review names. " +
+						"Add a \"Reviewed-Head: <the full SHA you reviewed>\" line to the review, then rerun",
+					command: pullRequestLandRerunCommand(options, number),
+				}), nil
 			}
 		}
 	}
 
-	// Pre-flight the cleanup now, while refusing is still free, and BEFORE
-	// arming auto-merge: once armed, GitHub merges on green whatever this
-	// process later decides, so a guard that runs after arming guards nothing.
+	// Pre-flight the cleanup now, while refusing is still free, and before the
+	// wait: a guard that runs only after the merge guards nothing.
 	// Discovering after the merge that the worktree cannot be retired leaves the
 	// landing done and the tidy-up impossible, which is the shape that produced
 	// sixty abandoned checkouts in the first place.
@@ -957,25 +1018,22 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		options.ReviewCommentFile = ""
 	}
 
-	// #586/round 3 (B3): a named review must be checked BEFORE auto-merge is
-	// armed, not after — once armed, GitHub can merge on green at any time
-	// this process does not control, so a staleness check that runs only
-	// after arming can lose the race to GitHub's own merge. reviewedHead
+	// #586/round 3 (B3): a named review is checked before the wait as well as
+	// after it, so a review that is already stale refuses before any
+	// update-branch or CI wait is spent on it. reviewedHead
 	// still equals view.Head.SHA here for the identity form (it was just
 	// posted against this exact head) and for a mechanical/no-review
 	// landing (reviewedHead == "" or unset); it can differ for a back-compat
 	// file/URL review naming an older head, which is exactly the case this
-	// guards. autoMergeArmed is always false here — arming has not happened
-	// yet — so the refusal never claims an armed state it has not reached.
+	// guards.
 	if !result.Mechanical && reviewedHead != "" && reviewedHead != view.Head.SHA {
-		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, false, number, &result); refusal != nil {
+		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, number, &result); refusal != nil {
 			return mergeRefusal(result, *refusal), nil
 		}
 	}
 
-	// The commit message is settled before arming too, because when GitHub
-	// performs the merge it uses the message it was armed with. It is also read
-	// before any update-branch, so GitHub's own "Merge main into …" commit never
+	// The commit message is settled before the wait. It is read before any
+	// update-branch, so GitHub's own "Merge main into …" commit never
 	// becomes part of the aggregated body.
 	subject := strings.TrimSpace(options.Subject)
 	if subject == "" {
@@ -993,11 +1051,11 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	options.sourceCommits = sourceCommits
 	body := appendPullRequestUmbrellaTrailer(options.ProjectsRoot, options.Repository, view.Number, pullRequestHeadRepository(view), view.Head.Ref, aggregatedCommitMessage(view, sourceCommits, result.ApprovedBy, options.Reason))
 
-	// Arm auto-merge before waiting and then wait, bringing the candidate up
-	// to date whenever the target moves under it — the shared engine both
-	// this verb and the worktree-merge PR route drive. See
-	// awaitLandablePullRequest for why arming happens first and why this is
-	// a loop rather than one check before one wait.
+	// Wait, bringing the candidate up to date whenever the target moves under
+	// it — the shared engine both this verb and the worktree-merge PR route
+	// drive (only the route arms auto-merge; NoAutoMerge is set here). See
+	// awaitLandablePullRequest for why this is a loop rather than one check
+	// before one wait.
 	var (
 		waited         githubchecks.PullRequestWaitResult
 		mergedByGitHub bool
@@ -1030,8 +1088,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	result.Checks = &waited
 	result.AbsorbedPolls = waited.StableObservations
 	if mergedByGitHub {
+		// The receipt keeps the checks exactly as WB observed them, on the
+		// head it waited for; the landing itself is the head GitHub merged.
+		observed := waited
+		result.Checks = &observed
 		waited.Status = githubchecks.PullRequestWaitPassed
 		result.Evidence["merged_by"] = "github auto-merge"
+		result.Evidence["head"] = shortMergeRevision(view.Head.SHA)
 	}
 	if options.hasWaivers() {
 		var stop bool
@@ -1046,30 +1109,13 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.RefusalCode = LandRefusalChecksPending
 		result.Reason = waited.Reason + "; run the resume command in the background - it carries a budget above the foreground harness ceiling"
 		result.SanctionedCommand = pullRequestLandResumeCommand(options, number, prLandResumeTimeoutFlag(options.Slice))
-		// Auto-merge was armed before the wait, so a pending result is not a
-		// stranded change: GitHub lands it when the checks pass. Say so, and
-		// name the one part GitHub cannot do.
-		if result.AutoMergeArmed {
-			result.Reason = waited.Reason + "; auto-merge is armed, so this lands without WB once checks pass"
-			result.SanctionedCommand = "wb clean --apply  (after GitHub merges it)"
-			if options.Keep {
-				result.SanctionedCommand = "none: GitHub merges it when the checks pass"
-			}
-		}
+		// Nothing is armed: nothing merges until a wb pr land run sees the
+		// reviewed head go green and merges it.
 		return withSavings(result), nil
 	default:
 		result.Outcome = LandFindings
 		result.RefusalCode = LandRefusalChecksFailed
 		result.Reason = waited.Reason
-		// Auto-merge stays armed through a red result. CI is the gate: whoever
-		// pushes a fix is responsible for it, the required checks re-run
-		// against what they pushed, and the merge happens only if they pass.
-		// A review that must not be skippable belongs in the workflow, where
-		// it runs on every push, rather than in an approval recorded once
-		// against a head that no longer exists.
-		if result.AutoMergeArmed {
-			result.Reason = waited.Reason + "; auto-merge stays armed, so a pushed fix lands once the required checks pass"
-		}
 		if strings.Contains(waited.Reason, "strict up-to-date fence") {
 			// This is a policy gap, not a red check: say which, and name the
 			// widening rather than leaving the operator to guess that green
@@ -1171,22 +1217,32 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		}
 	}
 
+	// #1107: no verdict carries across a head change. The verdict was
+	// judged on classifiedHead; the head this process is about to merge may
+	// be one it adopted after an update-branch race (a push between its read
+	// and its update) or WB's own update merge, so it is classified again
+	// here, from a complete diff listing, and the receipt's file list is
+	// refreshed. A reviewed landing also re-runs its binding just below.
+	if !mergedByGitHub && view.Head.SHA != classifiedHead {
+		if refusal := reclassifyAdoptedHead(ctx, options, view, classifiedHead, number, &result); refusal != nil {
+			return mergeRefusal(result, *refusal), nil
+		}
+	}
+
 	// #586: a review — identity, file, or URL — authorizes landing exactly
 	// the head it was recorded against. WB's own update-branch merges are
 	// the one exception (proved by reviewedHeadStillCurrent); a foreign
 	// push, a fix commit, or a force-push in between is not. This is the
-	// post-wait half of the check (round 3, B3): the pre-arm check above
-	// already covers everything up to the moment auto-merge was armed; this
-	// one catches a foreign push that landed DURING the wait, while
-	// !mergedByGitHub still means this process, not GitHub's armed
-	// auto-merge, performs the merge write below — so refusing here still
-	// prevents it.
+	// post-wait half of the check (round 3, B3): the pre-wait check above
+	// covers everything up to the wait; this one catches a foreign push that
+	// landed DURING the wait, while !mergedByGitHub still means this process
+	// performs the merge write below — so refusing here prevents it.
 	if !result.Mechanical && !mergedByGitHub && reviewedHead != "" {
-		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, result.AutoMergeArmed, number, &result); refusal != nil {
+		if refusal := applyPullRequestLandReviewBinding(ctx, options, view, reviewedHead, view.Head.SHA, number, &result); refusal != nil {
 			return mergeRefusal(result, *refusal), nil
 		}
 	}
-	// mergedByGitHub means GitHub's armed auto-merge already landed the
+	// mergedByGitHub means an auto-merge someone else enabled already landed the
 	// current head before this process's own check could run — the merge
 	// cannot be undone, so this is never a refusal (round 3, B3's third
 	// bullet). recordMergedByGitHubReviewBinding verifies the merge is
@@ -1252,19 +1308,38 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 			if reobserved.Status == githubchecks.PullRequestWaitFailed {
 				result.RefusalCode = LandRefusalChecksFailed
 			}
-			result.Reason = "the rewritten branch's own checks are not green: " + reobserved.Reason
-			result.SanctionedCommand = "wb pr land " + options.Repository + "#" + number +
-				" --keep-commits " + strings.Join(options.KeepCommits, ",") + " --reason " + shellSingleQuote(options.Reason)
+			// The rewrite is a new head the review never saw, so no resume
+			// command can land it (#1106): it needs a fresh review.
+			// The waiter's own reason ends in resume guidance for a pending
+			// wait, which does not apply to a head the review never saw.
+			status := "had not settled when the wait budget ran out"
+			if reobserved.Status == githubchecks.PullRequestWaitFailed {
+				status = "are not green: " + reobserved.Reason
+			} else {
+				reobserved.Reason = "the rewritten head's checks had not settled when the wait budget ran out"
+			}
+			result.Reason = "the rewritten branch's own checks " + status +
+				"; the rewrite published a new head, " + keptHead + ", and landing it needs a fresh review of that head " +
+				"(a review naming \"Reviewed-Head: " + keptHead + "\"), then wb pr land with that review"
+			result.SanctionedCommand = ""
 			return withSavings(result), nil
 		}
 	}
 
 	result.ManualEquivalent[3] = manualPullRequestMergeCommand(options.Repository, number, mergeMethod)
-	mergeSHA, mergeCallRefusal, mergeErr := mergeOrAdoptAutoMerge(ctx, options, number, head, mergeMethod, subject, body, result.AutoMergeArmed, mergedByGitHub, result.Evidence)
+	mergeSHA, mergeCallRefusal, mergeErr := mergeOrAdoptAutoMerge(ctx, options, number, head, mergeMethod, subject, body, foreignAutoMerge, mergedByGitHub, result.Evidence)
 	if mergeErr != nil {
 		return result, mergeErr
 	}
 	if mergeCallRefusal != nil {
+		// GitHub refuses the merge write once the pull request is merged:
+		// wb pr land never arms auto-merge, so that is an auto-merge someone
+		// else enabled (possibly after WB's first read), on this head or a
+		// later push. That is a landing WB did not make and cannot undo, so
+		// the receipt names the merged head and judges the review on it.
+		if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
+			return landMergedByForeignAutoMerge(ctx, options, result, merged, reviewedHead, number)
+		}
 		return mergeRefusal(result, *mergeCallRefusal), nil
 	}
 	if mergeSHA != "" {
@@ -1272,6 +1347,104 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	}
 
 	return finalizeLandedPullRequest(ctx, options, result, view, head, number)
+}
+
+// maxListedPullRequestFiles is GitHub's cap on a pull request's file
+// listing; a pull request at the cap may change files the listing omits.
+const maxListedPullRequestFiles = 3000
+
+// reclassifyAdoptedHead re-runs the classification on a head adopted after
+// the first one was classified (#1107), and refreshes the receipt's file
+// list. The listing must be complete and bound to that head: every listed
+// file served at that SHA, and GitHub's changed-file count for it (read with
+// the head) matching the files listed, below the listing cap. Anything less,
+// or a listing that cannot be read, refuses review-unverified. A reviewed
+// landing keeps needing its review (its binding re-runs next). A mechanical
+// one keeps its verdict only if the adopted head is mechanical too, judged
+// afresh; anything else needs a review (founder decision 2026-12-16: no
+// exception for a bot's pull request after WB's own update merge).
+func reclassifyAdoptedHead(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, classifiedHead, number string, result *PullRequestLandResult) *landRefusal {
+	head := shortMergeRevision(view.Head.SHA)
+	unverified := func(why, remedy string) *landRefusal {
+		return &landRefusal{
+			code:    LandRefusalReviewUnverified,
+			reason:  "WB could not read the complete diff of the head it would merge (" + head + "): " + why + ", so the head cannot be classified; nothing was merged. " + remedy,
+			command: pullRequestLandRerunCommand(options, number),
+		}
+	}
+	const rerun = "Rerun once GitHub serves the full listing"
+	if view.ChangedFiles >= maxListedPullRequestFiles {
+		// The same read that reported the head already shows the listing
+		// cannot be complete: no rerun can change that, so no command.
+		refusal := unverified(fmt.Sprintf("GitHub lists at most %d changed files and this head changes %d", maxListedPullRequestFiles, view.ChangedFiles),
+			"Narrow the pull request below the cap before landing it")
+		refusal.command = ""
+		return refusal
+	}
+	files, err := adoptedHeadChangedFiles(ctx, options.Repository, number)
+	if err != nil {
+		return unverified(err.Error(), rerun)
+	}
+	result.Evidence["reclassified_at"] = head
+	result.ChangedFiles = result.ChangedFiles[:0]
+	for _, file := range files {
+		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
+	}
+	if view.ChangedFiles <= 0 || len(files) != view.ChangedFiles {
+		return unverified(fmt.Sprintf("GitHub listed %d of the %d changed files it reports", len(files), view.ChangedFiles), rerun)
+	}
+	for _, file := range files {
+		if !servedAtHead(file, view.Head.SHA) {
+			return unverified(file.Filename+" was listed for a different commit than that head", rerun)
+		}
+	}
+	verdict := adoptedHeadVerdict(ctx, options.Repository, number, view, files)
+	result.NonManifest = verdict.NonManifest
+	delete(result.Evidence, "not_mechanical_because")
+	if !verdict.Mechanical {
+		result.Evidence["not_mechanical_because"] = verdict.Summary()
+	}
+	if !result.Mechanical || verdict.Mechanical {
+		return nil
+	}
+	result.Mechanical = false
+	approval := options
+	approval.ApprovedBy = "<a review naming Reviewed-Head: " + view.Head.SHA + ">"
+	return &landRefusal{
+		code: LandRefusalUnapprovedPatch,
+		reason: "the head moved from " + shortMergeRevision(classifiedHead) + " to " + head +
+			" during this landing, and the head it would merge is not a mechanical dependency bump (" + verdict.Summary() +
+			"), so it needs a recorded review approval before it can land",
+		command: pullRequestLandRerunCommand(approval, number),
+	}
+}
+
+// servedAtHead reports whether GitHub listed file at sha: its contents_url
+// names that commit as its ref.
+func servedAtHead(file mechanicalchange.ChangedFile, sha string) bool {
+	parsed, err := url.Parse(file.ContentsURL)
+	return err == nil && sha != "" && parsed.Query().Get("ref") == sha
+}
+
+// adoptedHeadChangedFiles and adoptedHeadVerdict are reclassifyAdoptedHead's
+// GitHub reads, seams so its decision table is tested without a fake gh.
+var (
+	adoptedHeadChangedFiles = pullRequestChangedFiles
+	adoptedHeadVerdict      = classifyPullRequestChange
+)
+
+// landMergedByForeignAutoMerge finishes a landing GitHub made through an
+// auto-merge someone else enabled, on a head other than the one WB tried to
+// merge: the receipt names the merged head, never the one WB waited for, and
+// claims the review binding only if it provably covers what was merged.
+func landMergedByForeignAutoMerge(ctx context.Context, options PullRequestLandOptions, result PullRequestLandResult, merged githubchecks.PullRequestView, reviewedHead, number string) (PullRequestLandResult, error) {
+	result.HeadSHA = merged.Head.SHA
+	result.Evidence["head"] = shortMergeRevision(merged.Head.SHA)
+	result.Evidence["merged_by"] = "github auto-merge"
+	if !result.Mechanical && reviewedHead != "" {
+		recordMergedByGitHubReviewBinding(ctx, options, merged, reviewedHead, &result)
+	}
+	return finalizeLandedPullRequest(ctx, options, result, merged, merged.Head.SHA, number)
 }
 
 // resumeCommand is the exact command that finishes the tail of a landing whose

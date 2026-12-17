@@ -166,6 +166,13 @@ func TestE2ELandKeptRewritePreservesNativePublicationOnFailure(t *testing.T) {
 			options.KeepCommits = []string{commits[0].SHA}
 			options.Reason = "keep independently bisectable source"
 			options.BuildCommand = []string{"sh", "-c", "exit 0"}
+			// Only a reviewed landing keeps commits (#1106).
+			p.files = []byte(`[{"filename":"app.go","status":"modified","patch":"@@ -1 +1 @@\n-old\n+new\n"}]`)
+			review := filepath.Join(t.TempDir(), "review.txt")
+			if err := os.WriteFile(review, []byte("Reviewed-Head: "+p.head+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			options.ApprovedBy = review
 			sentinel := errors.New("owned native " + kind)
 			var failedFetch *landOwnerFetchFailure
 			if kind == "keep fetch failure" {
@@ -226,7 +233,10 @@ func TestE2ELandKeptRewritePreservesNativePublicationOnFailure(t *testing.T) {
 	}
 }
 
-func TestE2ELandPostWaitReviewRefusalUsesRestoredNativeForeignHistory(t *testing.T) {
+// #1105: with no proof checkout at admission the binding cannot be proved, so
+// the landing refuses review-unverified before any wait; it never reaches the
+// post-wait proof that the restored checkout would have run.
+func TestE2ELandRefusesAnUnprovableReviewBeforeWaitingOnNativeForeignHistory(t *testing.T) {
 	t.Parallel()
 	fixture, source, p := nativeLandOwnerProtocol(t)
 	reviewed := p.target
@@ -270,11 +280,8 @@ func TestE2ELandPostWaitReviewRefusalUsesRestoredNativeForeignHistory(t *testing
 	options.ApprovedBy = review
 	p.files = []byte(`[{"filename":"first.txt","status":"modified","patch":"@@ -1 +1 @@\n-old\n+first\n"}]`)
 	result, err := landPullRequest(nativeLandOwnerContext(t, p), options)
-	if err != nil || result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewStale || !restored || p.merges != 0 || p.arms != 0 || result.AutoMergeArmed || result.HeadSHA != head || !strings.Contains(result.Evidence["review"], "review-unverified:") {
-		t.Fatalf("postwait native review refusal %+v err %v reads %v", result, err, p.calls)
-	}
-	if !strings.Contains(strings.Join(p.calls, "\n"), "repos/acme/app/commits/"+head) {
-		t.Fatalf("postwait never read real foreign DAG parents %v", p.calls)
+	if err != nil || result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewUnverified || restored || p.merges != 0 || p.arms != 0 || result.AutoMergeArmed || result.HeadSHA != head || !strings.Contains(result.Evidence["review"], "review-unverified:") {
+		t.Fatalf("unprovable native review refusal %+v err %v reads %v", result, err, p.calls)
 	}
 	if current := strings.TrimSpace(runEngineGit(t, source.WorktreeDir, "rev-parse", "HEAD")); current != head {
 		t.Fatalf("proof refused but source moved %s", current)
@@ -293,17 +300,11 @@ func TestE2ELandGitHubAutoMergeReviewBindingAdoptsNativeTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.files = []byte(`[{"filename":"first.txt","status":"modified","patch":"@@ -1 +1 @@\n-old\n+first\n"}]`)
+	// wb pr land never arms auto-merge; this one someone else enabled.
+	p.autoMerge = map[string]any{"enabled_by": map[string]string{"login": "maintainer"}, "merge_method": "merge", "commit_title": "feat", "commit_message": "theirs"}
 	p.mutation = func(args []string) githubobserver.CommandResponse {
-		if len(args) < 2 || args[0] != "api" || args[1] != "graphql" {
-			t.Fatalf("GitHub won race but WB attempted write %q", args)
-		}
-		values := strings.Join(args, "\x00")
-		for _, bound := range []string{"expectedHeadOid:$head", "id=PR_owned", "head=" + originalHead, "method=MERGE"} {
-			if !strings.Contains(values, bound) {
-				t.Fatalf("arming lost binding %s argv %q", bound, args)
-			}
-		}
-		return githubobserver.CommandResponse{Stdout: []byte(`{"data":{"enablePullRequestAutoMerge":{"pullRequest":{"autoMergeRequest":{"enabledAt":"2026-10-06T00:00:00Z"}}}}}`)}
+		t.Fatalf("GitHub won race but WB attempted write %q", args)
+		return githubobserver.CommandResponse{}
 	}
 	merged := false
 	p.beforeGet = func(req githubobserver.GetRequest) {
@@ -320,7 +321,7 @@ func TestE2ELandGitHubAutoMergeReviewBindingAdoptsNativeTarget(t *testing.T) {
 	options.NoUpdateBranch = true
 	options.ApprovedBy = review
 	result, err := landPullRequest(nativeLandOwnerContext(t, p), options)
-	if err != nil || result.Outcome != LandSuccess || !merged || !result.AutoMergeArmed || p.arms != 1 || p.merges != 0 || result.Evidence["merged_by"] != "github auto-merge" || result.ReviewBound == nil || !*result.ReviewBound || result.ReviewedHeadSHA != originalHead {
+	if err != nil || result.Outcome != LandSuccess || !merged || result.AutoMergeArmed || p.arms != 0 || p.merges != 0 || result.Evidence["merged_by"] != "github auto-merge" || result.ReviewBound == nil || !*result.ReviewBound || result.ReviewedHeadSHA != originalHead {
 		t.Fatalf("native auto-merge review adoption %+v err %v calls %v", result, err, p.calls)
 	}
 	if target := strings.TrimSpace(runEngineGit(t, fixture.repository.CloneURL, "rev-parse", "refs/heads/main")); target != originalHead {

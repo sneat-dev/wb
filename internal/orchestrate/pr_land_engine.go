@@ -50,10 +50,12 @@ func awaitLandablePullRequest(
 	// in the original `wb pr land` call site (pr_land.go) for why: everything
 	// below can end without landing, and arming first means none of those
 	// endings strand a complete change.
-	if options.mergeQueue != nil {
+	if options.mergeQueue != nil && evidence["auto_merge"] == "" {
 		// On a merge-queue target GitHub's auto-merge means "enqueue when
 		// ready", an authorization WB would hand over before the pull request's
-		// own checks were observed. WB enqueues itself once they pass.
+		// own checks were observed. WB enqueues itself once they pass. A
+		// report the caller already recorded (an auto-merge that was on when
+		// wb pr land started) is kept, not overwritten.
 		evidence["auto_merge"] = "not armed: " + updatedView.Base.Ref + " merges through its merge queue, which WB enqueues once the pull request's own checks pass"
 	} else if !options.NoAutoMerge {
 		reportPullRequestLandProgress(options.OperationProgress, "arm_auto_merge", progress.Started, options.Repository+"#"+number, 0, 0)
@@ -208,10 +210,19 @@ func awaitLandablePullRequest(
 		// auto-merge afterwards is exactly what produced
 		// "candidate checks: 10/10: failed" on a pull request every one of
 		// whose checks was green and that GitHub had already merged.
-		if autoMergeArmed {
+		// An auto-merge someone else enabled can merge too: wb pr land does
+		// not rely on it, but must not report its merge as a red check.
+		if autoMergeArmed || options.observeForeignMerge {
 			if merged, readErr := githubchecks.ReadPullRequest(ctx, options.Repository, number); readErr == nil && merged.Merged {
 				reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, mergedByGitHubAutoMergeDetail, len(waited.Checks), len(waited.Checks))
-				return updatedView, waited, autoMergeArmed, true, nil, nil
+				landed := updatedView
+				if options.observeForeignMerge {
+					// wb pr land reports the head GitHub merged, which a
+					// push during the wait can have replaced, so the
+					// receipt and the review binding judge what landed.
+					landed = merged
+				}
+				return landed, waited, autoMergeArmed, true, nil, nil
 			}
 		}
 		reportPullRequestLandProgress(options.OperationProgress, "candidate_checks", progress.Completed, string(waited.Status), len(waited.Checks), len(waited.Checks))
