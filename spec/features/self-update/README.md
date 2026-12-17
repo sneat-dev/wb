@@ -149,6 +149,43 @@ is a known version that sorts below its release, not an undetermined one. The
 post-swap version probe MUST use `version --json`, wb's machine-readable
 spelling.
 
+#### REQ: authenticated-release-lookup
+
+wb MUST supply the library's `HTTPClient` so that requests to
+`https://api.github.com` carry a bearer token from the first available source:
+`GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token --hostname github.com`.
+With no token the request goes out unauthenticated. The token MUST be resolved
+on the first API request, never when the command tree is built; MUST NOT be
+sent to any other host or over plain HTTP, including a redirect hop away from
+`api.github.com` and the release-asset download from `github.com`; and MUST
+NOT appear in any message. A redirect whose target is still exactly
+`https://api.github.com` (GitHub uses these for renamed repositories) keeps the
+token; it is never sent to any other host on any hop. A GitHub rate-limit
+response MUST be reported as saying whether the request was authenticated and
+naming the token's source, and, when it was not, how to authenticate
+(sneat-dev/wb#1094). With `X-RateLimit-Remaining: 0` and a `Retry-After`
+header, the earliest retry is the later of `Retry-After` and the reset, and the
+message reports that one. A `Retry-After` in seconds is reported as given; one
+too large for a duration (above about 292 years) is treated as unparseable and
+falls back to the reset. For a secondary limit (`X-RateLimit-Remaining` not `0`)
+or a `Retry-After` that is the later deadline, the message MUST NOT print the
+primary `X-RateLimit-Reset` time: it gives the wait from `Retry-After` (seconds
+or an HTTP date), otherwise says to wait at least one minute. No rate-limit
+message ever advises a higher-limit token: it says only whether the request was
+authenticated (and the token's source), the deadline, and, for an
+unauthenticated request, how to authenticate. When wb has
+no token it MUST NOT send an `Authorization` header with a blank credential
+(for example `Bearer `) on an `api.github.com` request, and when it has one it
+sets its own; a non-blank header someone else set is left alone. A rate-limit
+response is a 403 or 429 with no requests
+remaining (`X-RateLimit-Remaining: 0`), or marked as a secondary limit: with a
+`Retry-After` header, or with a body (at most the first 4 KiB is read; the body
+is restored for any response that is not a limit) containing "secondary rate
+limit", case-insensitively. `wb self-update` and `wb upgrade wb` MUST both use
+this authenticated config. With Go's `GODEBUG=http2debug=1` or `=2` debug switch the
+standard library logs request headers including `Authorization`; that
+operator-enabled debug mode is out of scope.
+
 ### Exit codes
 
 #### REQ: exit-code-mapping
@@ -191,11 +228,19 @@ for a wb user specifically.
 
 ### AC: behavior-comes-from-the-library
 
-**Requirements:** self-update#req:library-provided-behavior, self-update#req:wb-release-identity, self-update#req:wb-version-identity
+**Requirements:** self-update#req:library-provided-behavior, self-update#req:wb-release-identity, self-update#req:wb-version-identity, self-update#req:authenticated-release-lookup
 
 **Given** the wb source tree
 **When** the self-update command is built
-**Then** detection, release resolution, verification, and replacement come from `github.com/strongo/cli-helpers/selfupdate`, wb supplies only its release identity, version and undetermined placeholder, and no copy of that logic exists in wb's own tree.
+**Then** detection, release resolution, verification, and replacement come from `github.com/strongo/cli-helpers/selfupdate`, wb supplies only its release identity, version, undetermined placeholder and the authenticated HTTP client, and no copy of that logic exists in wb's own tree.
+
+### AC: release-lookup-authenticated-when-a-token-exists
+
+**Requirements:** self-update#req:authenticated-release-lookup
+
+**Given** `GH_TOKEN`, `GITHUB_TOKEN` or a signed-in `gh`, and separately none of them
+**When** the user runs `wb self-update --check` and GitHub answers with a rate limit
+**Then** the release lookup to api.github.com carries the token when one exists and no other host ever receives it, and the error says whether the lookup was authenticated and how to authenticate, without printing the token.
 
 ### AC: homebrew-updates-through-manager-never-overwritten
 

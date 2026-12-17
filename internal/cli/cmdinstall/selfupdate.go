@@ -65,6 +65,13 @@ func (e selfUpdateErrors) Failure(err error) error {
 			"self-update: permission denied writing %s: %v; re-run with elevated permissions, or install the supported way: %s",
 			path, failure.Err, wbupdate.HomebrewInstallCommand))
 	}
+	// A GitHub rate limit is reported on its own, without the request URL
+	// the HTTP client wraps it in: whether the lookup was authenticated and
+	// how to authenticate is the whole remedy (sneat-dev/wb#1094).
+	var rateLimit *wbupdate.RateLimitError
+	if errors.As(err, &rateLimit) {
+		return e.runtime.ExitError(shared.ExitFindings, "self-update: "+rateLimit.Error())
+	}
 	return e.runtime.ExitError(shared.ExitFindings, fmt.Sprintf("self-update: %v", err))
 }
 
