@@ -240,8 +240,8 @@ unknown ID is a usage error. The read path is `briefcheck.Store.Find`.
 with that sha256, newest first. An empty result means the brief was never
 checked. `wb brief checks <brief-file|sha256> [--format json]` lists them:
 check ID, time, verdict, agreed-no and disputed questions, never the brief
-text or reasoning. A worktree's creation brief is read with `worktrees.WorktreeBrief`
-or shown by `wb worktree log`; see work-log#req:brief-archive.
+text or reasoning. A worktree's creation brief digest is shown by `wb worktree log`;
+see work-log#req:brief-archive.
 
 ### REQ: stats
 

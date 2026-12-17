@@ -391,7 +391,7 @@ func (store Store) Find(checkID string) (CheckRecord, error) {
 
 // ChecksForBrief returns every recorded check of the brief with this sha256,
 // newest first: empty means the brief was never checked. It is the lookup from
-// a worktree's brief (worktrees.WorktreeBrief) to its verdicts.
+// a worktree's brief (its creation_brief_sha256 in `wb worktree log`) to its verdicts.
 func (store Store) ChecksForBrief(briefSHA256 string) ([]CheckRecord, error) {
 	records, err := store.Read()
 	if err != nil {

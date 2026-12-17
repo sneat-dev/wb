@@ -446,7 +446,7 @@ are never rewritten.
 
 `wb worktree create --brief-file` and `wb agent run` archive the exact brief
 immutably as `brief.md` in the run directory and record its sha256 on each
-claim. `worktrees.WorktreeBrief` reads it back and verifies it, so a worktree
+claim. `wb worktree log` verifies it and shows its digest, so a worktree
 leads to its brief and the brief's sha256 leads to its `wb brief check`
 records (brief-check#req:brief-lookup).
 
