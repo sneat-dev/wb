@@ -373,8 +373,12 @@ WB refuses what it can observe:
 
 #### REQ: build-command
 `wb agent image build` takes the shared `--format text|json` and `--json`
-output flags and no others. It builds the recipe for the Docker Engine's native
-platform:
+output flags and one more, `--apply`, and no others. Without `--apply` it only
+prints the `agents.execution.image` line. With `--apply`, and only after
+verification passes and the receipt is written, it rewrites that one key in the
+user's `wb.yaml`, after copying the file to a timestamped backup beside it; any
+failure leaves `wb.yaml` untouched. It builds the recipe for the Docker
+Engine's native platform:
 
 1. It refuses, with a finding, an engine whose platform is not linux/arm64 or
    linux/amd64, or an engine without BuildKit. Debian's `docker.io` needs the
