@@ -62,7 +62,7 @@ Exit codes: 0 success, 1 the store cannot be read, 2 usage.
 			}
 			records, err := state.store.Read()
 			if err != nil {
-				return err
+				return runtime.ExitError(shared.ExitFindings, err.Error())
 			}
 			var since time.Time
 			if options.since > 0 {

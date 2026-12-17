@@ -33,6 +33,8 @@ prompt in full, every digest, every answer and the verdict.
 
 ```sh
 wb brief show brief-0123456789abcdef01234567
+wb brief checks task.md
+wb brief checks task.md --format json
 wb brief stats --since 168h
 wb brief stats --disputes --question P_verify
 wb brief label brief-0123456789abcdef01234567 P_verify no --note untested-AC5

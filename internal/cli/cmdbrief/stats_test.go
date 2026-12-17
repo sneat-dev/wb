@@ -132,8 +132,8 @@ func TestStatsRejectsUsageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.store = blocker
-	if _, _, err := h.run("", "stats"); err == nil {
-		t.Fatal("an unreadable store reported stats")
+	if _, _, err := h.run("", "stats"); exitCode(err) != shared.ExitFindings {
+		t.Fatalf("an unreadable store: err = %v", err)
 	}
 }
 

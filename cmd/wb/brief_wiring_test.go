@@ -19,7 +19,7 @@ func TestBriefWiringRegistersEveryVerbWithRealDependencies(t *testing.T) {
 	for _, sub := range command.Commands() {
 		names = append(names, sub.Name())
 	}
-	if strings.Join(names, ",") != "check,label,show,stats" {
+	if strings.Join(names, ",") != "check,checks,label,show,stats" {
 		t.Fatalf("brief verbs = %v", names)
 	}
 	deps := briefDependencies()

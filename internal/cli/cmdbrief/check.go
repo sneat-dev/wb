@@ -92,7 +92,8 @@ check is appended to a private store (briefs.check.store, default
 <WB home>/briefs): the brief and the original prompt in full, the digest of
 every request, every answer and the verdict, for wb brief stats.
 
-Exit codes: 0 READY, 1 FIX or error, 2 usage.
+Exit codes: 0 READY, 1 FIX, error (too few voters) or the store could not be
+opened, 2 usage.
 `),
 		Example: "  wb brief check task.md\n  wb brief check - --profile jev,d2 --consensus majority --format json < task.md",
 		Args:    cobra.ExactArgs(1),
@@ -317,6 +318,9 @@ func resolveOriginalPrompt(cmd *cobra.Command, deps Dependencies, options checkO
 	body, ok := deps.OriginalPrompt(cmd.Context(), projectsRoot, dir)
 	if !ok {
 		return nil, nil
+	}
+	if len(body) > maxInputBytes {
+		return nil, fmt.Errorf("the original prompt recorded for %s is larger than %d bytes; pass a shorter one with --original-prompt", dir, maxInputBytes)
 	}
 	text := briefcheck.NewText("worktree:"+dir, body)
 	return &text, nil

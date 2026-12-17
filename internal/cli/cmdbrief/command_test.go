@@ -355,7 +355,6 @@ func TestCheckRejectsUsageErrorsBeforeAskingAnyModel(t *testing.T) {
 		"brief empty":       {nil, "  \n", []string{"check", "-"}, "brief stdin is empty"},
 		"brief too large":   {nil, strings.Repeat("x", maxInputBytes+1), []string{"check", "-"}, "is larger than"},
 		"prompt missing":    {nil, "", []string{"check", "/work/brief.md", "--original-prompt", "/absent.txt"}, "read original prompt /absent.txt"},
-		"store":             {func(h *harness) { h.deps.LoadConfig = noStoreConfig(h); h.deps.StoreDir = failingStoreDir }, "", []string{"check", "/work/brief.md"}, "resolve the brief store: no home"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {

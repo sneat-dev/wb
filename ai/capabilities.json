@@ -1531,7 +1531,7 @@
                 "--timeout bounds each voter call and --arbiter-timeout the arbiter call",
                 "Keys are read from the named environment variables and never logged, echoed or stored",
                 "Appends one private 0600 JSONL record per check: the brief and original prompt in full plus the standard, question, request and arbiter-prompt sha256",
-                "Text output ends with check: <check_id>; exit 0 READY, 1 FIX or error, 2 usage"
+                "Text output ends with check: <check_id>; exit 0 READY, 1 FIX, error or an unusable store, 2 usage"
               ]
             }
           ],
@@ -1549,7 +1549,7 @@
                 "--original-prompt",
                 "api_key_env",
                 "read-only",
-                "Exit codes: 0 READY, 1 FIX or error, 2 usage."
+                "Exit codes: 0 READY, 1 FIX, error (too few voters) or the store"
               ]
             }
           ],
@@ -1617,6 +1617,79 @@
               "path": "internal/cli/cmdbrief/command_test.go",
               "name": "TestCheckRejectsUsageErrorsBeforeAskingAnyModel",
               "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": null
+    },
+    {
+      "id": "wb.brief.checks",
+      "feature_refs": [
+        "spec/features/brief-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb brief checks",
+              "flags": [
+                "--config",
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Lists every recorded check of one brief newest first, by brief file (or - for stdin) or by its sha256, through briefcheck.Store.ChecksForBrief",
+                "Prints check ID, time, verdict and the agreed-no and disputed questions, never the brief text or arbiter reasoning; an unchecked brief is an empty list",
+                "Exit 0 listed, 1 unreadable store, 2 usage"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb brief checks --help",
+              "contains": [
+                "newest first",
+                "sha256",
+                "No brief text or arbiter reasoning is printed."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "# Brief check",
+              "examples": [
+                "wb brief checks task.md",
+                "wb brief checks task.md --format json"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdbrief/checks_test.go",
+              "name": "TestChecksListsEveryCheckOfOneBriefNewestFirst",
+              "kind": "integration"
+            },
+            {
+              "path": "internal/briefcheck/store_test.go",
+              "name": "TestChecksForBriefFindsEveryCheckOfThatBriefNewestFirst",
+              "kind": "unit"
             }
           ],
           "limitation": null

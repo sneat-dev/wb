@@ -1,4 +1,4 @@
-// Package cmdbrief binds `wb brief check`, `show`, `stats` and `label` to the
+// Package cmdbrief binds `wb brief check`, `checks`, `show`, `stats` and `label` to the
 // brief-check operation (spec/features/brief-check).
 package cmdbrief
 
@@ -44,7 +44,7 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 		Short: "Check agent task briefs with decision models, and analyse past checks",
 		Args:  cobra.NoArgs,
 	}
-	command.AddCommand(newCheckCmd(runtime, deps), newStatsCmd(runtime, deps), newLabelCmd(runtime, deps), newShowCmd(runtime, deps))
+	command.AddCommand(newCheckCmd(runtime, deps), newStatsCmd(runtime, deps), newLabelCmd(runtime, deps), newShowCmd(runtime, deps), newChecksCmd(runtime, deps))
 	return command
 }
 
@@ -69,7 +69,9 @@ func openSession(runtime shared.Runtime, deps Dependencies, configPath string) (
 	if dir == "" {
 		dir, err = deps.StoreDir(runtime.Flags().ProjectsRoot)
 		if err != nil {
-			return session{}, runtime.ExitError(shared.ExitUsage, "resolve the brief store: "+err.Error())
+			// The invocation was valid; the machine could not provide the
+			// store, which is an operational failure.
+			return session{}, runtime.ExitError(shared.ExitFindings, "resolve the brief store: "+err.Error())
 		}
 	}
 	return session{configPath: configPath, decisions: decisions, briefs: briefs, store: briefcheck.Store{Dir: dir}}, nil

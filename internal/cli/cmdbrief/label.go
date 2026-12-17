@@ -21,7 +21,7 @@ wb brief stats can report each model's, the arbiter's and the consensus'
 accuracy. Past records are never rewritten: a later label for the same check
 and question supersedes an earlier one.
 
-Exit codes: 0 recorded, 1 the store could not be written, 2 usage.
+Exit codes: 0 recorded, 1 the store could not be read or written, 2 usage.
 `),
 		Example: "  wb brief label brief-0123456789abcdef01234567 P_verify no --note \"AC5 has no test\"",
 		Args:    cobra.ExactArgs(3),
@@ -36,7 +36,7 @@ Exit codes: 0 recorded, 1 the store could not be written, 2 usage.
 			}
 			records, err := state.store.Read()
 			if err != nil {
-				return err
+				return runtime.ExitError(shared.ExitFindings, err.Error())
 			}
 			if err := requireQuestion(records, checkID, question); err != nil {
 				return runtime.ExitError(shared.ExitUsage, err.Error())
