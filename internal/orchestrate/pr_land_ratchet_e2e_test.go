@@ -14,7 +14,7 @@ import (
 )
 
 func TestE2ELandKeepCommitsRefusesFailedRewrittenHeadChecks(t *testing.T) { //nolint:paralleltest // newLandFixture owns provider environment with t.Setenv.
-	fixture := newLandFixture(t, "feature/keep-failed-checks", "go.mod", "go.sum")
+	fixture := newLandFixture(t, "feature/keep-failed-checks", "a.go", "b.go")
 	if _, err := worktrees.Create(context.Background(), []string{"acme/app"}, worktrees.CreateOptions{
 		ProjectsRoot: fixture.projects, Operation: "keep-failed-checks", Branch: "feature/keep-failed-checks", BranchChosen: true, Resume: true,
 		WorkLog: worktrees.WorkLogOptions{Model: "test-model"},
@@ -30,6 +30,7 @@ func TestE2ELandKeepCommitsRefusesFailedRewrittenHeadChecks(t *testing.T) { //no
 	options.KeepCommits = []string{fixture.commitSHAs[0]}
 	options.Reason = "retain the independently bisectable first commit"
 	options.BuildCommand = []string{"sh", "-c", "exit 0"}
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
 	pushes := 0
 	observed := &engineStageObservedRunner{Runner: defaultRunner, after: func(_ string, name string, args []string) error {
 		want := []string{"push", "--force-with-lease=refs/heads/feature/keep-failed-checks:" + fixture.headSHA, "origin", "HEAD:refs/heads/feature/keep-failed-checks"}
@@ -50,11 +51,10 @@ func TestE2ELandKeepCommitsRefusesFailedRewrittenHeadChecks(t *testing.T) { //no
 	if result.Checks == nil || result.Checks.Status != githubchecks.PullRequestWaitFailed || result.Checks.Head != result.HeadSHA || !strings.HasPrefix(result.Reason, "the rewritten branch's own checks are not green: ") {
 		t.Fatalf("wrong rewritten-head failure: %+v", result)
 	}
-	// #1106: the resume carries every flag, including the squash method
-	// --keep-commits requires.
-	if !strings.Contains(result.SanctionedCommand, "--keep-commits") || !strings.Contains(result.SanctionedCommand, "--reason") ||
-		!strings.Contains(result.SanctionedCommand, "--merge-method squash") {
-		t.Fatalf("retry command=%q", result.SanctionedCommand)
+	// #1106: the rewrite is a new head the review never saw, so there is no
+	// resume command; the receipt asks for a fresh review naming it.
+	if result.SanctionedCommand != "" || !strings.Contains(result.Reason, "fresh review") || !strings.Contains(result.Reason, "Reviewed-Head: "+result.HeadSHA) {
+		t.Fatalf("retry command=%q reason=%q", result.SanctionedCommand, result.Reason)
 	}
 	if got := strings.TrimSpace(runEngineGit(t, fixture.canonical, "ls-remote", "origin", "refs/heads/feature/keep-failed-checks")); !strings.HasPrefix(got, result.HeadSHA+"\t") {
 		t.Fatalf("rewritten branch not retained: %q", got)

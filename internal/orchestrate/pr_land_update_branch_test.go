@@ -355,12 +355,13 @@ func TestLandRefusesAfterItsOwnUpdateWhenItCannotProveTheReviewStillCovers(t *te
 	}
 }
 
-// appCodeFiles is the pull request diff after someone adds application code.
+// appCodeFiles is the pull request diff after someone adds application code
+// (injected.go, the file the fake's foreign push adds to the pushed tree).
 func appCodeFiles(t *testing.T) string {
 	t.Helper()
 	encoded, err := json.Marshal([]map[string]string{
 		{"filename": "package.json", "status": "modified", "patch": "@@ -1,3 +1,3 @@\n \"dependencies\": {\n-    \"@acme/lib\": \"1.0.0\"\n+    \"@acme/lib\": \"2.0.0\"\n }"},
-		{"filename": "main.go", "status": "modified", "patch": "@@ -1,2 +1,3 @@\n package app\n+// changed\n"},
+		{"filename": "injected.go", "status": "added", "patch": "@@ -0,0 +1,3 @@\n+package app\n+\n+func injected() {}\n"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +392,7 @@ func TestLandReclassifiesAHeadAdoptedAfterAnUpdateBranchRace(t *testing.T) {
 	if result.RefusalCode != LandRefusalUnapprovedPatch || result.Mechanical {
 		t.Fatalf("outcome = %s (%s), mechanical = %v: %s", result.Outcome, result.RefusalCode, result.Mechanical, result.Reason)
 	}
-	if !strings.Contains(result.Reason, "main.go") || !strings.Contains(result.SanctionedCommand, "--approved-by") {
+	if !strings.Contains(result.Reason, "injected.go") || !strings.Contains(result.SanctionedCommand, "--approved-by") {
 		t.Fatalf("reason = %q command = %q", result.Reason, result.SanctionedCommand)
 	}
 	if fixture.readState(t, "merged") != "false" {
@@ -399,18 +400,16 @@ func TestLandReclassifiesAHeadAdoptedAfterAnUpdateBranchRace(t *testing.T) {
 	}
 }
 
-// #1107: WB's own update merge changes the head but not the pull request's
-// diff. Even when the fresh classification disagrees (here the served diff
-// changes under it), a head WB proves is only its update-branch merges of
-// the classified head keeps the verdict and lands.
+// #1107 (refuse instead of prove): a fresh classification that finds
+// application code needs a review, even on a head WB proves is only its own
+// update-branch merge of the classified one. A merge can carry a manifest
+// edit into a file main renamed, so a proven merge does not prove the diff.
 //
 //nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
-func TestLandKeepsTheVerdictAcrossItsOwnProvenUpdateMerge(t *testing.T) {
+func TestLandRefusesFreshApplicationCodeEvenOnItsOwnProvenUpdateMerge(t *testing.T) {
 	fixture := newLandFixture(t, "feature", "package.json")
 	advanceLandTarget(t, fixture)
 	fixture.writeState(t, "files-after-update", appCodeFiles(t))
-	// The proof's git plumbing is real git, which this tier does not run;
-	// its own tests live with it. Here it stands for "WB's own update merge".
 	previousProof := reviewHeadAdvanceProof
 	t.Cleanup(func() { reviewHeadAdvanceProof = previousProof })
 	reviewHeadAdvanceProof = func(context.Context, Git, runner.Runner, string, string, string, string, string, string, string) (bool, error) {
@@ -421,11 +420,35 @@ func TestLandKeepsTheVerdictAcrossItsOwnProvenUpdateMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != LandSuccess || !result.Mechanical {
+	if result.RefusalCode != LandRefusalUnapprovedPatch || result.Mechanical {
 		t.Fatalf("outcome = %s (%s), mechanical = %v: %s", result.Outcome, result.RefusalCode, result.Mechanical, result.Reason)
 	}
-	if !strings.Contains(result.Evidence["classification"], "carried across") || result.Evidence["reclassified_at"] == "" {
-		t.Fatalf("evidence = %+v", result.Evidence)
+	if len(result.ChangedFiles) != 2 || result.Evidence["reclassified_at"] == "" {
+		t.Fatalf("the receipt kept the first head's files: %v %+v", result.ChangedFiles, result.Evidence)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("fresh application code merged without a review")
+	}
+}
+
+// #1107: GitHub reports more changed files for the adopted head than it
+// listed, so the listing is not complete and the head is not classified.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesAnAdoptedHeadWhoseDiffListingIsIncomplete(t *testing.T) {
+	fixture := newLandFixture(t, "feature", "package.json")
+	advanceLandTarget(t, fixture)
+	fixture.writeState(t, "changed-files", "2")
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RefusalCode != LandRefusalReviewUnverified || !strings.Contains(result.Reason, "listed 1 of the 2") {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("a head classified from a partial listing merged")
 	}
 }
 

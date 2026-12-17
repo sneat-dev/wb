@@ -166,6 +166,13 @@ func TestE2ELandKeptRewritePreservesNativePublicationOnFailure(t *testing.T) {
 			options.KeepCommits = []string{commits[0].SHA}
 			options.Reason = "keep independently bisectable source"
 			options.BuildCommand = []string{"sh", "-c", "exit 0"}
+			// Only a reviewed landing keeps commits (#1106).
+			p.files = []byte(`[{"filename":"app.go","status":"modified","patch":"@@ -1 +1 @@\n-old\n+new\n"}]`)
+			review := filepath.Join(t.TempDir(), "review.txt")
+			if err := os.WriteFile(review, []byte("Reviewed-Head: "+p.head+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			options.ApprovedBy = review
 			sentinel := errors.New("owned native " + kind)
 			var failedFetch *landOwnerFetchFailure
 			if kind == "keep fetch failure" {

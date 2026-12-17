@@ -178,6 +178,12 @@ pairing is the only way back to the originals.
   a clean merge of the base into that head writes. Different content refuses
   `review-stale`, an unreadable tree refuses `review-unverified`, and the pull
   request's branch is left untouched.
+- **Only a reviewed landing keeps commits.** A mechanical bump lands without a
+  review, so `--keep-commits` on one refuses `keep-commits-on-mechanical-bump`;
+  land it as one commit.
+- **A rewritten head is a new head.** If its own checks are not green, there is
+  no resume command: the receipt names the new SHA, and landing it needs a fresh
+  review naming that `Reviewed-Head`.
 
 ## Review: what needs one, decided from the diff
 
@@ -234,9 +240,14 @@ classified from its own content whether or not `--approved-by` is given; a
 mechanical bump needs no approval and none of the above runs for it. No verdict
 carries across a head change (#1107): when the head WB is about to merge is not
 the one it classified (it adopted a push made during an update-branch race),
-the diff is classified again. It keeps the mechanical verdict only if the new
-head is still mechanical, or WB proves it is only its own update-branch merges
-of the classified head; otherwise it refuses `unapproved-patch-set`.
+the diff is classified again, from a complete listing (GitHub's changed-file
+count for that head must match the files listed, below the 3000-file cap, or it
+refuses `review-unverified`), and the receipt's file list is refreshed. A fresh
+verdict of application code needs a review, full stop. The one exception: a
+dependency bot's pull request whose diff is still mechanical and fails only the
+bot-authorship check, on a head WB proves is only its own update-branch merges
+of the classified one (that merge commit is WB's, not the bot's). Anything else
+refuses `unapproved-patch-set`.
 
 ### Binding a review to the commit it reviewed (`Reviewed-Head:`)
 
@@ -415,9 +426,10 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | --- | --- | --- |
 | `unapproved-patch-set` | the diff is not a mechanical bump, including a head adopted mid-landing that is no longer one (#1107) | `wb pr land … --approved-by <review-file-or-comment-url-or-reviewer-identity>` |
 | `review-comment-empty` | a reviewer-identity `--approved-by` with no (or empty) review text | add `--review-comment "<the review>"` or `--review-comment-file <path>` |
-| `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges; or a `--keep-commits` rewrite would change the approved content (#1106) | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
+| `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
+| `review-stale` (`--keep-commits`) | the rewrite would change the approved content (#1106); nothing was published | land without `--keep-commits`, or fix the kept-commit plan and rerun |
 | `review-unbound` | a review file or comment URL names no `Reviewed-Head:` | add `Reviewed-Head: <the full SHA you reviewed>` to the review, then rerun `wb pr land …` |
-| `review-unverified` | the review names a different head and WB could not prove the difference is only update-branch merges (no local checkout, or a GitHub read failed) | rerun where a local checkout exists once GitHub reads succeed, or review the current head and rerun with a fresh `--approved-by` |
+| `review-unverified` | WB could not show what it would merge: the review names a different head and the update-merge proof could not run (no local checkout, a failed read or step); the review file or comment could not be read; a `--keep-commits` rewrite's tree could not be read; or an adopted head's diff listing was incomplete | fix the cause and rerun the printed command (the full invocation), or review the current head and rerun with that review |
 | `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line to the full 40-character SHA |
 | `review-comment-cross-repo` | the `--approved-by` comment URL names a different repository or pull request than the one being landed | pass the comment URL for this repository/pull request |
 | `draft-pull-request` | landing a draft would bypass the review it is waiting for | `gh pr ready <n> --repo <repo>` |
@@ -439,6 +451,7 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 | `keep-commits-without-reason` | `--keep-commits` with no justification | add `--reason "<why these commits stand alone>"` |
 | `keep-commit-not-on-branch` | a named commit is not on this branch | name a commit of the branch being landed |
 | `kept-commit-does-not-build` | a kept commit does not build on its own | `--keep-commits` with a smaller set |
+| `keep-commits-on-mechanical-bump` | `--keep-commits` on a mechanical bump, which lands without a review (#1106) | rerun the printed command, which drops `--keep-commits` |
 | `update-branch-conflict` | the candidate is behind and updating it conflicts; wb arms nothing and merges nothing | resolve the conflict on the branch, push, get the new head reviewed, rerun `wb pr land …` |
 | `auto-merge-still-on` | an auto-merge wb armed earlier (its own commit message, enabled by the account wb acts as) could not be turned off; it would merge the next green head, reviewed or not | run the printed `gh api graphql … disablePullRequestAutoMerge …` command (WB's agent guard refuses `gh pr merge --disable-auto`), then rerun `wb pr land …` |
 | `merge-queue-option-conflict` | the target's merge queue overrides `--merge-method`, `--subject` or `--keep-commits` | rerun the printed command, which drops the overridden flags |

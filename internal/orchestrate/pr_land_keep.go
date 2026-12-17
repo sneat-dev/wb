@@ -36,6 +36,9 @@ const (
 	LandRefusalKeepUnknownCommit = "keep-commit-not-on-branch"
 	LandRefusalKeepDoesNotBuild  = "kept-commit-does-not-build"
 	LandRefusalKeepNeedsCheckout = "keep-commits-needs-local-checkout"
+	// LandRefusalKeepCommitsMechanical: a mechanical bump lands without a
+	// review, so its commits are never rewritten (#1106).
+	LandRefusalKeepCommitsMechanical = "keep-commits-on-mechanical-bump"
 )
 
 // LandedCommit pairs a source commit with the commit that carried it onto the

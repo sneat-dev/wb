@@ -37,7 +37,11 @@ type PullRequestView struct {
 	Locked  bool   `json:"locked"`
 	Title   string `json:"title"`
 	Commits int    `json:"commits"`
-	User    struct {
+	// ChangedFiles is GitHub's count of the files the pull request changes at
+	// Head.SHA, read in the same response: the total a complete diff listing
+	// must match.
+	ChangedFiles int `json:"changed_files"`
+	User         struct {
 		Login string `json:"login"`
 	} `json:"user"`
 	Body           string     `json:"body"`

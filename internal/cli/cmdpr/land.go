@@ -104,7 +104,11 @@ requires --merge-method squash plus --reason "<text>". wb rebuilds the branch so
 those commits land as their own commits, in order, with the rest squashed into
 one aggregated commit that records the reason. Each kept commit must build on
 its own; one that does not is refused, naming a smaller set, because a commit
-that does not build is not a place anyone can bisect to.
+that does not build is not a place anyone can bisect to. The rewrite is
+published only if its content equals the approved head's (or a clean merge of
+the base into it); a mechanical bump, which needs no review, refuses
+--keep-commits. A rewritten head whose checks are not green needs a fresh
+review of that new head.
 
 WAIT, THEN MERGE. wb never arms GitHub auto-merge. It waits for the required
 checks itself and then merges with the head SHA as a lease, so the merge
@@ -112,7 +116,8 @@ happens only if the head is still the one the review covers (the Reviewed-Head,
 or WB's own proven update-branch merge of it). A review file or comment URL
 must name a Reviewed-Head: one naming none refuses review-unbound, and a binding
 WB cannot prove (no local checkout to check the update merges, or a failed
-GitHub read) refuses review-unverified. A push during the wait, a red check, a
+GitHub read) refuses review-unverified. A head adopted mid-landing is
+classified again from its complete diff: application code there needs a review. A push during the wait, a red check, a
 conflicting update, or a head the review no longer covers refuses and merges
 nothing. The wait blocks until the checks settle or --timeout (default
 45m) runs out; run it in the background when CI takes longer than the

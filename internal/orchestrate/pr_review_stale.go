@@ -58,7 +58,10 @@ const LandRefusalReviewCommentCrossRepo = "review-comment-cross-repo"
 const maxReviewAdvanceHops = 25
 
 // reviewHeadAdvanceProof is the pluggable core of the head-binding check. It
-// delegates to verifyUpdateBranchMergeProof (worktree_merge_pr_land.go) —
+// is updateBranchMergeProof, verifyUpdateBranchMergeProof's strict core
+// (worktree_merge_pr_land.go): every step that cannot run is an error, which
+// the walk refuses as review-unverified (#1105), and only a shown difference
+// is "not proved". It shares —
 // the same primitives adoptServerUpdatedWorktreeMergeHead uses to prove a
 // server-side update-branch advance — rather than duplicating that git/API
 // plumbing a second time (round 3, minor 4: this was a stale, weaker copy
@@ -66,7 +69,7 @@ const maxReviewAdvanceHops = 25
 // deleted-branch commit-tree API fallback, and telling a transient GitHub
 // read failure apart from a genuine mismatch). Tests substitute a fake so
 // the walk is exercised without a live git checkout or GitHub.
-var reviewHeadAdvanceProof = verifyUpdateBranchMergeProof
+var reviewHeadAdvanceProof = updateBranchMergeProof
 
 // reviewCommitParents is the pluggable lookup reviewedHeadAdvanceChain uses
 // for a commit's parent SHAs. Tests substitute a fake alongside
@@ -176,7 +179,10 @@ func reviewedHeadAdvanceChain(ctx context.Context, git Git, run runner.Runner, w
 		}
 		head = parents[0]
 	}
-	return false, false, ""
+	// Every hop proved an update merge but the walk ran out before reaching
+	// the reviewed head: nothing showed a difference, so this is unproven,
+	// not stale (#1105).
+	return false, true, fmt.Sprintf("the head is more than %d proven update-branch merges from the reviewed one, past the walk's bound", maxReviewAdvanceHops)
 }
 
 // reviewedHeadLinePattern matches the machine-readable "Reviewed-Head: <sha>"
@@ -364,10 +370,10 @@ func applyPullRequestLandReviewBinding(ctx context.Context, options PullRequestL
 	result.ReviewBound = boolPtr(false)
 	result.Evidence["review"] = "review-unverified: " + note
 	return &landRefusal{
-		code:   LandRefusalReviewUnverified,
-		reason: note + "; wb pr land merges only the Reviewed-Head or a head WB proves is only update-branch merges of it",
-		command: "rerun the same wb pr land invocation where a local checkout of " + options.Repository +
-			" exists and GitHub reads succeed, or review the current head and rerun with that review: wb pr land " +
-			options.Repository + "#" + number + " --approved-by " + shellSingleQuote(result.ApprovedBy),
+		code: LandRefusalReviewUnverified,
+		reason: note + "; wb pr land merges only the Reviewed-Head or a head WB proves is only update-branch merges of it. " +
+			"Rerun where a local checkout of " + options.Repository + " exists and GitHub reads succeed, or review the current head (" +
+			currentHead + ") and rerun with that review",
+		command: pullRequestLandResumeCommand(options, number, ""),
 	}
 }

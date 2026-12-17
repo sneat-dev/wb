@@ -121,7 +121,9 @@ func TestE2EReviewHeadAdvanceChainBoundsNativeProvenMerges(t *testing.T) {
 		return proven, err
 	}
 	advanced, unverifiable, cause := reviewedHeadAdvanceChain(t.Context(), defaultGit, defaultRunner, fixture.canonical, "feature", "acme/app", "main", reviewed, head)
-	if advanced || unverifiable || cause != "" || parentsRead != maxReviewAdvanceHops || proofs != maxReviewAdvanceHops {
+	// The bound is not a shown difference: past it the binding is unproven
+	// (review-unverified), never stale (#1105).
+	if advanced || !unverifiable || !strings.Contains(cause, "past the walk's bound") || parentsRead != maxReviewAdvanceHops || proofs != maxReviewAdvanceHops {
 		t.Fatalf("bounded proof=%v/%v/%q reads=%d proofs=%d", advanced, unverifiable, cause, parentsRead, proofs)
 	}
 }

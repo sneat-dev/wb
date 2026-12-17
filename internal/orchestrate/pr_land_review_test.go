@@ -404,8 +404,9 @@ func TestLandRefusesAFileReviewThatNamesNoReviewedHead(t *testing.T) {
 	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalReviewUnbound {
 		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
 	}
-	if !strings.Contains(result.SanctionedCommand, "Reviewed-Head:") {
-		t.Fatalf("sanctioned command = %q, want it to say to add a Reviewed-Head line", result.SanctionedCommand)
+	if !strings.Contains(result.Reason, "Reviewed-Head:") || !strings.HasPrefix(result.SanctionedCommand, "wb pr land acme/app#7 ") ||
+		!strings.Contains(result.SanctionedCommand, "--approved-by") {
+		t.Fatalf("reason = %q command = %q, want the Reviewed-Head fix named and the full invocation to rerun", result.Reason, result.SanctionedCommand)
 	}
 	if reviewBound(result) {
 		t.Fatal("a review naming no head must not be recorded as bound")

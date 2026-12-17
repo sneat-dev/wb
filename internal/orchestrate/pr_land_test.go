@@ -209,8 +209,8 @@ case "$*" in
     elif [ "$(cat "$S/auto-merge" 2>/dev/null)" = armed ]; then
       auto_merge='{"enabled_by":{"login":"wb-operator"},"merge_method":"merge","commit_title":"feat: the change (#7)","commit_message":"Pull request: acme/app#7\nReview: test\n"}'
     fi
-    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
-      "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
+    printf '{"number":7,"node_id":"PR_kwDOtest7","state":"%s","draft":false,"locked":false,"title":"feat: the change","body":"%s","merged":%s,"merge_commit_sha":"%s","mergeable":true,"mergeable_state":"clean","auto_merge":%s,"changed_files":%s,"head":{"ref":"%s","sha":"%s","repo":{"full_name":"%s"}},"base":{"ref":"main","sha":"%s"}}\n' \
+      "$state" "$body" "$merged" "$merge_sha" "$auto_merge" "$(cat "$S/changed-files" 2>/dev/null || grep -o '"filename"' "$S/files" | wc -l | tr -d ' ')" "$WB_LAND_BRANCH" "$head" "$(cat "$S/head-repository")" "$base_sha"
     # M3: a force push that landed in the exact window between the
     # update-branch write and this read must be visible on the NEXT read,
     # never THIS one - the response above already used the head captured at
@@ -486,7 +486,9 @@ case "$*" in
     if [ -f "$S/foreign-push-before-update" ]; then
       rm -f "$S/foreign-push-before-update"
       tip=$(cat "$S/head")
-      pushed=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$tip^{tree}")" -p "$tip" -m "foreign push")
+      blob=$(printf 'package app\n\nfunc injected() {}\n' | git --git-dir="$WB_LAND_REMOTE" hash-object -w --stdin)
+      tree=$( (git --git-dir="$WB_LAND_REMOTE" ls-tree "$tip"; printf '100644 blob %s\tinjected.go\n' "$blob") | git --git-dir="$WB_LAND_REMOTE" mktree)
+      pushed=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$tree" -p "$tip" -m "foreign push adding application code")
       git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$(cat "$S/head-ref" 2>/dev/null || echo feature)" "$pushed"
       printf '%s' "$pushed" >"$S/head"
     fi
@@ -867,9 +869,38 @@ func TestLandRefusesKeepCommitsWithoutAReason(t *testing.T) {
 	}
 }
 
-func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
-	fixture := newLandFixture(t, "feature/keep-unknown", "go.mod")
+// #1106: a mechanical bump lands without a review, so --keep-commits (which
+// rewrites its commits) is refused before anything is rewritten, naming the
+// same landing without it.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandRefusesKeepCommitsOnAMechanicalBump(t *testing.T) {
+	fixture := newLandFixture(t, "feature/keep-bump", "go.mod")
 	options := landOptions(fixture)
+	options.MergeMethod = "squash"
+	options.MergeMethodExplicit = true
+	options.KeepCommits = []string{fixture.commitSHAs[0]}
+	options.Reason = "it is worth its own commit"
+
+	result, err := LandPullRequest(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalKeepCommitsMechanical {
+		t.Fatalf("outcome = %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if strings.Contains(result.SanctionedCommand, "--keep-commits") || !strings.Contains(result.SanctionedCommand, "--merge-method squash") {
+		t.Fatalf("command = %q, want the same landing without --keep-commits", result.SanctionedCommand)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("a refused landing merged")
+	}
+}
+
+func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
+	fixture := newLandFixture(t, "feature/keep-unknown", "main.go")
+	options := landOptions(fixture)
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
 	options.MergeMethod = "squash"
 	options.MergeMethodExplicit = true
 	options.KeepCommits = []string{strings.Repeat("b", 40)}
@@ -885,7 +916,7 @@ func TestLandRefusesAKeptCommitThatIsNotOnTheBranch(t *testing.T) {
 }
 
 func TestLandKeepCommitsRetiresTheRewrittenRemoteHead(t *testing.T) {
-	fixture := newLandFixture(t, "feature/keep-success", "go.mod", "go.sum")
+	fixture := newLandFixture(t, "feature/keep-success", "a.go", "b.go")
 	if _, err := worktrees.Create(context.Background(), []string{"acme/app"}, worktrees.CreateOptions{
 		ProjectsRoot: fixture.projects, Operation: "keep-success",
 		Branch: "feature/keep-success", BranchChosen: true, Resume: true,
@@ -900,6 +931,7 @@ func TestLandKeepCommitsRetiresTheRewrittenRemoteHead(t *testing.T) {
 	options.KeepCommits = []string{fixture.commitSHAs[0]}
 	options.Reason = "the first commit must remain independently bisectable"
 	options.BuildCommand = []string{"sh", "-c", "exit 0"}
+	options.ApprovedBy = reviewFileFor(t, fixture.headSHA)
 
 	result, err := LandPullRequest(context.Background(), options)
 	if err != nil {
