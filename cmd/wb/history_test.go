@@ -52,12 +52,12 @@ func TestHistoryLineCommandRendersAndMapsExitCodes(t *testing.T) {
 			command.SetErr(io.Discard)
 			command.SetArgs(append([]string{"line"}, test.args...))
 			err := command.Execute()
-			switch {
-			case test.code == -1:
+			switch test.code {
+			case -1:
 				if err == nil || !strings.Contains(err.Error(), "git broke") {
 					t.Fatalf("err = %v", err)
 				}
-			case test.code == exitUsage:
+			case exitUsage:
 				if err == nil {
 					t.Fatal("a bad format was accepted")
 				}

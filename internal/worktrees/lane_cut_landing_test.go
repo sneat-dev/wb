@@ -29,14 +29,13 @@ func landingGit(t *testing.T, dir string, args ...string) string {
 // landingRepo is an origin, a canonical clone on main, a work clone on the
 // pushed work branch, and a journal directory standing in for the worktree.
 type landingRepo struct {
-	t                         *testing.T
-	origin, canonical, work   string
-	journal                   string
-	base, workHead, laneSHA   string
-	laneTree                  string
-	pullRequests              []byte
-	pullRequestsErr           error
-	pullRequestsForOtherHeads []byte
+	t                       *testing.T
+	origin, canonical, work string
+	journal                 string
+	base, workHead, laneSHA string
+	laneTree                string
+	pullRequests            []byte
+	pullRequestsErr         error
 }
 
 func newLandingRepo(t *testing.T) *landingRepo {
