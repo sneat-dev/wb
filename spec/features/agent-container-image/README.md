@@ -366,8 +366,8 @@ WB refuses what it can observe:
   worker or probe command starts, WB inspects the container's real
   `Config.Env` and refuses the run when it holds any name outside the image's
   recipe-declared names. The worker's exec environment is WB's fixed list plus
-  the one credential name. The refusal names the unexpected variable and never
-  its value.
+  the one credential name. The refusal reports the SHA-256 of each unexpected
+  variable name (REQ: safe-diagnostics), never the name or its value.
 
 ### Build and verify commands
 
@@ -393,14 +393,16 @@ image: sha256:<64 hex>
 ```
 
 JSON output is an object with `image_id`, `platform`, `recipe_digest`,
-`contract`, `wb_revision`, `manifest` and `verification`.
+`contract`, `wb_revision`, `manifest_sha256` and `findings` (a list of rule
+identifiers). The manifest's contents are image-controlled and are not
+printed.
 
 If verification fails, the command removes the built image by its ID, reports
 whether that removal succeeded, and prints the findings and no usable ID.
 
-Build progress output reaches the terminal only through WB's existing
-redacting writer, loaded with the value of every credential configured on the
-host.
+Build progress shows only the recipe's own step names, taken from the embedded
+`Dockerfile`, and each step's status. BuildKit's raw output, which includes
+text from package install scripts, is neither printed nor stored.
 
 Exit codes follow this repository's contract:
 
@@ -421,12 +423,16 @@ order:
 1. `missing` — this host's engine does not have the image;
 2. `stale` — the image has a passing receipt, but for a recipe digest or
    contract revision other than this binary's. Verify does not re-run the
-   checks; the operator rebuilds;
+   checks; the operator rebuilds. A receipt whose only difference is the
+   credential fingerprint (REQ: verification-receipt) is not `stale`: verify
+   re-runs every check against the current credentials;
 3. `current` — every check below passed; verify writes or refreshes the
    receipt;
 4. `invalid` — any check failed, or verification could not complete. An image
    built from an older recipe that has no receipt fails the pin checks and is
-   `invalid`, not `stale`.
+   `invalid`, not `stale`. An `invalid` result deletes any passing receipt for
+   that image on this engine before verify reports, so a failed re-verification
+   always revokes an earlier pass.
 
 Exit codes: `0` for `current`; `1` for `stale`, `missing` or `invalid`; `2` for
 usage.
@@ -449,8 +455,8 @@ The checks, in order:
    runs WB's own prepare script, then `dsh --version`, `node --version` and
    `git --version`, and compares each with the pins.
 
-Probe output is never printed; a failed probe is reported by step name and exit
-status. The probe container is removed on every path, including cancellation,
+Probe output is never printed; a failed probe is reported by its fixed step
+identifier only. The probe container is removed on every path, including cancellation,
 and verify confirms it is absent before it returns.
 
 The probe does not repeat contained preflight's model and provider proof; that
@@ -460,10 +466,16 @@ still runs on every contained run.
 The credential check is a closed, mechanical list:
 
 1. **Exact values.** The value of every credential configured on the host
-   (each provider's `credential_env` or `credential_file`) MUST NOT appear in
-   any byte of the image configuration JSON (all fields, including `Env`,
-   `Cmd`, `Entrypoint`, `Healthcheck` and `Labels`), any history entry, or any
-   file in any layer tar. Values are resolved and compared in memory only.
+   (each provider's `credential_env` or `credential_file`) MUST NOT appear:
+   - in the image configuration JSON or any history entry, compared both
+     against the raw bytes and against every JSON string value after decoding
+     its escapes (so `\u0041`-style or `\/` escaping cannot hide a value). This
+     covers all fields, including `Env`, `Cmd`, `Entrypoint`, `Healthcheck` and
+     `Labels`;
+   - in any layer tar, compared against each entry's **name** (its path and
+     any link target) as well as each file's **content**.
+
+   Values are resolved and compared in memory only.
 2. **Configuration names.** No `Env` entry whose name is a configured
    credential name, or ends in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD`, may
    have a non-empty value.
@@ -486,18 +498,22 @@ layer cannot be read to its end.
 No output, log, JSON field, error message, run record or receipt of this
 feature may contain a credential value or a fragment of one:
 
-- A credential found by the exact-value check is reported by its **variable
-  name** (or provider name for a file-sourced credential) and the **layer
-  digest** or configuration field name only.
-- A forbidden-path hit is reported by the rule that matched and the layer
-  digest. The path itself is not printed, because a file name can carry a
-  secret; a SHA-256 of the path is printed so the operator can locate it.
-- An unexpected container variable is reported by name only.
-- Probe stdout and stderr are never printed.
-- A value read from the image (a label, an environment value, a manifest field)
-  is printed only when it matches a strict syntax: a `sha256:<64 hex>` digest,
-  `linux/arm64` or `linux/amd64`, or a version string of the form
-  `[0-9A-Za-z.+-]{1,64}`. Anything else is reported as "withheld".
+**No string the image controls is ever printed or stored**, whatever it looks
+like: no label, environment name or value, path, file name, manifest field,
+version string or probe output. A diagnostic may contain only:
+
+- fixed rule and step identifiers defined by WB (for example
+  `credential.exact-value`, `path.git-credentials`, `pin.dsh-version`);
+- credential variable names and provider names that WB itself configured;
+- layer digests and image IDs as reported by the engine;
+- SHA-256 values that WB computes (of a path, a variable name or the manifest),
+  so the operator can locate the item without WB printing it.
+
+So a credential found by the exact-value check is reported by its configured
+variable name (or provider name) and the layer digest or the fixed field
+identifier. A forbidden-path hit is reported by its rule, the layer digest and
+the SHA-256 of the path. An unexpected container variable is reported by the
+SHA-256 of its name.
 
 #### REQ: command-surface
 Both leaves MUST have a row in `ai/capabilities.json` whose flags exactly match
@@ -523,7 +539,21 @@ A receipt records:
 - the verifying binary's sneat-dev/wb revision;
 - the result (`pass`) and the time.
 
-It holds no credential name or value.
+- the **credential fingerprint**: HMAC-SHA-256, keyed with a random 32-byte
+  per-host key, over the canonical sorted list of every configured credential
+  name and its value. The key lives at
+  `~/.config/wb/linux-execution/image-receipts/fingerprint.key`, mode `0600`,
+  created on first use. A plain hash of a secret is never stored.
+
+The architecture is stored only after it equals the engine's, as one of the
+fixed values `arm64` or `amd64`. The receipt holds no credential value and no
+image-controlled string.
+
+**Founder approval of the receipt path, 2026-12-17.** Asked whether to approve
+`~/.config/wb/linux-execution/image-receipts/<engine-id>/<image-hex>.json`
+(mode `0600`), one per verified image, private to the user and never shared,
+the founder answered: "Approve (Recommended)". The fingerprint field and the
+key file beside the receipts belong to that same approved location.
 
 A receipt is host-local state written only by WB. It protects against running
 an image that was never verified or that a later recipe replaced. It does not
@@ -538,12 +568,15 @@ check that:
 - its result is `pass`;
 - its recipe digest and contract revision equal this binary's;
 - its architecture equals the engine's architecture, and also the image's real
-  `Architecture` as inspected now.
+  `Architecture` as inspected now;
+- its credential fingerprint equals the fingerprint of the credentials
+  configured now. A mismatch, or a configured credential that cannot be
+  resolved, is refused with "stale: credentials changed, run verify".
 
 Any failure is a preflight refusal that names the expected and found digests
-(digests only, per REQ: safe-diagnostics) and the next command:
-`wb agent image verify` when there is no receipt, `wb agent image build` when
-the receipt is stale. Admission reads no label and does not repeat the layer
+(per REQ: safe-diagnostics) and the next command:
+`wb agent image verify` when there is no receipt or the credentials changed,
+`wb agent image build` when the recipe is stale. Admission reads no label and does not repeat the layer
 scan.
 
 #### REQ: per-host-id
@@ -724,18 +757,31 @@ wb agent status <run-id> --json
 
 **Given** a test-only provider credential configured in the test host's `wb.yaml` (one `credential_env` and one `credential_file` variant), and test images derived from a recipe-built image, each adding one of:
 - that credential's value in a file, in `Cmd`, and in a label;
+- that credential's value in a label, written with JSON `\u` escapes so the raw configuration bytes never contain it;
 - a `.dsh/.credentials.yaml` that a later layer deletes, once by a plain whiteout and once by an opaque whiteout;
 - an `ENV DEEPSEEK_API_KEY=…`;
 - an `.npmrc` with `_authToken`;
-- a file whose **name** contains the test credential value;
+- a file whose **name** is the test credential value, and a symlink whose target is;
+- a label, an environment name and a file name that each look like a valid digest or version string;
 
 **When** `wb agent image verify <id>` runs on each
 **Then**:
 - each reports `invalid`, exits `1` and writes no receipt;
 - each finding names the variable or rule, and the layer digest or field;
-- no output, JSON field, log or record contains the credential value or any fragment of it;
+- no output, JSON field, log or record contains the credential value or any fragment of it, nor any label, environment name or file name from the image, including the ones shaped like a digest or version;
 - verifying with the credential file removed, or with a truncated `docker image save` stream, reports `invalid`;
 - a build whose result fails verification prints no usable ID and removes the rejected image.
+
+### AC: credential-change-revokes-a-receipt
+
+**Requirements:** agent-container-image#req:verification-receipt, agent-container-image#req:admission-requires-receipt, agent-container-image#req:verify-command
+
+**Given** a recipe-built image with a file holding a test value, verified `current` while no configured credential has that value
+**When** a provider whose test credential has that value is added to `wb.yaml`, and then a contained `wb agent run` is attempted, and then `wb agent image verify` runs
+**Then**:
+- the run is refused at preflight with "stale: credentials changed, run verify", before a container reservation is written;
+- verify reports `invalid` and the earlier passing receipt for that image no longer exists;
+- the receipt file and the key file contain no credential value, and the key file is mode `0600`.
 
 ### AC: stale-missing-and-mismatched-images-are-refused
 
@@ -762,7 +808,7 @@ wb agent status <run-id> --json
 **Then**:
 - no build argument, image `Config.Env` entry or container variable carries the proxy from the client configuration;
 - no credential helper is invoked;
-- the variable the engine wrapper adds is detected after `create`, and the probe or run is refused by variable name, before any probe or worker command starts;
+- the variable the engine wrapper adds is detected after `create`, and the probe or run is refused, reporting the SHA-256 of the variable name and not the name, before any probe or worker command starts;
 - the test secret appears in no output.
 
 ### AC: recipe-is-pinned-keyless-and-reproducible
