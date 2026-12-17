@@ -21,5 +21,5 @@ func agentDependencies() cmdagent.Dependencies {
 		return agents.ResolveRemoteTarget(wbconfig.DefaultPath(), machine)
 	}, CallRemote: func(ctx context.Context, target agents.RemoteTarget, request agents.RemoteRequest) (agents.RemoteResponse, error) {
 		return agents.CallRemote(ctx, target, request, agents.DefaultRemoteDeps())
-	}, ReadTaskFile: os.ReadFile, Discovery: setDiscoveryTerms}
+	}, ReadTaskFile: os.ReadFile, Discovery: setDiscoveryTerms, Image: agents.NewImageService()}
 }

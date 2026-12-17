@@ -19,6 +19,7 @@ type Dependencies struct {
 	ResolveRemote func(string) (agents.RemoteTarget, error)
 	CallRemote    func(context.Context, agents.RemoteTarget, agents.RemoteRequest) (agents.RemoteResponse, error)
 	ReadTaskFile  func(string) ([]byte, error)
+	Image         ImageOperations
 	Discovery     func(*cobra.Command, string)
 }
 
@@ -73,6 +74,7 @@ the machine that owns them.`,
 	command.AddCommand(NewStats(runtime, deps))
 	command.AddCommand(newAgentLogsCmd(runtime, deps))
 	command.AddCommand(newAgentStopCmd(runtime, deps))
+	command.AddCommand(NewImage(runtime, deps))
 	return command
 }
 

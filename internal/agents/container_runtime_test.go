@@ -75,7 +75,14 @@ func (fake *fakeContainerDocker) run(_ context.Context, args []string) ([]byte, 
 	case "context":
 		output, failure := fake.contextName, fake.contextErr
 		fake.mutex.Unlock()
-		return []byte(output + "\n"), failure
+		if failure != nil {
+			return nil, failure
+		}
+		host := "unix:///var/run/" + output + ".sock"
+		if output == "badhost" {
+			host = "ssh://user@example.invalid"
+		}
+		return []byte(fmt.Sprintf(`[{"Name":%q,"Endpoints":{"docker":{"Host":%q}},"Storage":{}}]`, output, host)), nil
 	case "info":
 		hook := fake.onInfo
 		if hook != nil {
@@ -84,6 +91,9 @@ func (fake *fakeContainerDocker) run(_ context.Context, args []string) ([]byte, 
 			fake.mutex.Lock()
 		}
 		output, failure := fake.daemonID, fake.daemonErr
+		if len(args) > 2 && args[2] == "{{.Architecture}}" {
+			output = "aarch64"
+		}
 		fake.mutex.Unlock()
 		return []byte(output + "\n"), failure
 	case "image":
@@ -342,6 +352,9 @@ func testContainerRuntimeOptions(stateDir string, fake *fakeContainerDocker) Con
 		Lifetime: time.Hour,
 		stateDir: stateDir,
 		commands: fake.commands(),
+		// These runtime tests are about the container lifecycle; the receipt
+		// gate has its own tests, which clear this seam.
+		admission: func(context.Context, imageAdmissionFacts) error { return nil },
 		host: &containerHost{
 			dockerPath:  func() (string, error) { return "/test/docker", nil },
 			currentUser: func() (int, int) { return 501, 20 },
@@ -364,7 +377,9 @@ func testContainerRuntimeDocument(t *testing.T, containerID, name, runID, nonce,
 		"Id":   containerID,
 		"Name": "/" + name,
 		"Config": map[string]any{
-			"User": "0:0",
+			"User":        "0:0",
+			"Env":         []string{"PATH=/usr/bin"},
+			"Healthcheck": map[string]any{"Test": []string{"NONE"}},
 			"Labels": map[string]string{
 				containerLabelRunID: runID,
 				containerLabelNonce: nonce,
@@ -697,8 +712,15 @@ func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T
 	if err != nil {
 		t.Fatalf("WorkerCommand: %v", err)
 	}
-	if got := environmentMap(command.Env)["DOCKER_CONTEXT"]; got != "pinned-profile" {
-		t.Fatalf("worker DOCKER_CONTEXT = %q, want the pinned %q", got, "pinned-profile")
+	environment := environmentMap(command.Env)
+	if got := environment["DOCKER_HOST"]; got != "unix:///var/run/pinned-profile.sock" {
+		t.Fatalf("worker DOCKER_HOST = %q, want the endpoint pinned from the resolved context", got)
+	}
+	if _, present := environment["DOCKER_CONTEXT"]; present {
+		t.Fatalf("the isolated client must not carry the user's context name: %#v", command.Env)
+	}
+	if !strings.Contains(environment["DOCKER_CONFIG"], dockerConfigDirPrefix) {
+		t.Fatalf("worker DOCKER_CONFIG = %q, want the private isolated directory", environment["DOCKER_CONFIG"])
 	}
 	if err := runtime.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -764,8 +786,8 @@ func TestContainerRuntimeRefusesAnUnresolvableDockerContext(t *testing.T) {
 		"context command fails": func(fake *fakeContainerDocker) {
 			fake.contextErr = errors.New("docker context transport failed")
 		},
-		"invalid context name": func(fake *fakeContainerDocker) {
-			fake.contextName = "--host"
+		"unusable context endpoint": func(fake *fakeContainerDocker) {
+			fake.contextName = "badhost"
 		},
 	}
 	for name, configure := range cases {

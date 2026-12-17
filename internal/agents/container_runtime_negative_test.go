@@ -976,7 +976,7 @@ func TestContainerRuntimeBoundedOutputExactErrorsAndCgroupParsing(t *testing.T) 
 		}
 		t.Cleanup(func() { _ = runtime.slot.Close() })
 		fake.imageErr = errors.New("image inspect dropped")
-		if _, err := runtime.inspectImage(context.Background()); err == nil {
+		if _, _, err := runtime.inspectImage(context.Background()); err == nil {
 			t.Fatal("a failed image inspect must be reported")
 		}
 	})
