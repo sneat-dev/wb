@@ -295,23 +295,44 @@ func arbiterSchema(cases []ArbiterCase) []byte {
 	return encoded
 }
 
+// parseArbiterAnswers holds the answer to the schema it was sent, whatever
+// codex enforced: exactly one JSON value with no repeated key, no field
+// beyond answers, yes and why, an answer for every question sent and for no
+// other, each with a yes/no and a non-blank reason.
 func parseArbiterAnswers(raw []byte, cases []ArbiterCase) (map[string]ArbiterAnswer, error) {
-	var decoded struct {
-		Answers map[string]struct {
-			Yes *bool  `json:"yes"`
-			Why string `json:"why"`
-		} `json:"answers"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(raw), &decoded); err != nil {
+	raw = bytes.TrimSpace(raw)
+	if err := checkStrictJSON(raw); err != nil {
 		return nil, fmt.Errorf("not the answer JSON: %v", err)
 	}
+	var decoded struct {
+		Answers map[string]struct {
+			Yes *bool   `json:"yes"`
+			Why *string `json:"why"`
+		} `json:"answers"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("not the answer JSON: %v", err)
+	}
+	sent := map[string]bool{}
 	answers := map[string]ArbiterAnswer{}
 	for _, item := range cases {
-		answer, ok := decoded.Answers[item.Question.Key]
+		key := item.Question.Key
+		sent[key] = true
+		answer, ok := decoded.Answers[key]
 		if !ok || answer.Yes == nil {
-			return nil, fmt.Errorf("no yes/no answer for %s", item.Question.Key)
+			return nil, fmt.Errorf("no yes/no answer for %s", key)
 		}
-		answers[item.Question.Key] = ArbiterAnswer{Yes: *answer.Yes, Why: answer.Why}
+		if answer.Why == nil || strings.TrimSpace(*answer.Why) == "" {
+			return nil, fmt.Errorf("no reasoning for %s", key)
+		}
+		answers[key] = ArbiterAnswer{Yes: *answer.Yes, Why: *answer.Why}
+	}
+	for key := range decoded.Answers {
+		if !sent[key] {
+			return nil, fmt.Errorf("answer to a question it was not sent: %q", key)
+		}
 	}
 	return answers, nil
 }

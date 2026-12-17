@@ -247,13 +247,13 @@ func TestValidateAnswersRequiresEveryQuestionInRange(t *testing.T) {
 	t.Parallel()
 	questions := mustQuestions(t, testStandard)
 	p, out, score := 0.5, 1.5, 2.0
-	full := map[string]Answer{"P_goal": {P: &p}, "P_ac": {P: &p}, "overall": {Score: &score}}
+	full := map[string]Answer{"P_goal": {Type: TypeNoul, P: &p}, "P_ac": {Type: TypeNoul, P: &p}, "overall": {Type: TypeScore, Score: &score}}
 	if err := validateAnswers(questions, full); err != nil {
 		t.Fatal(err)
 	}
 	for name, answers := range map[string]map[string]Answer{
-		"out of range": {"P_goal": {P: &out}, "P_ac": {P: &p}, "overall": {Score: &score}},
-		"no score":     {"P_goal": {P: &p}, "P_ac": {P: &p}, "overall": {}},
+		"out of range": {"P_goal": {Type: TypeNoul, P: &out}, "P_ac": {Type: TypeNoul, P: &p}, "overall": {Type: TypeScore, Score: &score}},
+		"no score":     {"P_goal": {Type: TypeNoul, P: &p}, "P_ac": {Type: TypeNoul, P: &p}, "overall": {Type: TypeScore}},
 	} {
 		if err := validateAnswers(questions, answers); err == nil {
 			t.Fatalf("%s accepted", name)

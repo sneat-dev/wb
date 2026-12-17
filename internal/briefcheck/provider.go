@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 
 	"github.com/sneat-dev/wb/internal/wbconfig"
 )
@@ -71,9 +72,15 @@ type ProviderDeps struct {
 	Getenv func(string) string
 }
 
-// DefaultProviderDeps are the production effects.
+// DefaultProviderDeps are the production effects. The client refuses every
+// redirect: Go replays most request headers (Gemini's x-goog-api-key among
+// them) to a redirect target, and no decision API needs one.
 func DefaultProviderDeps() ProviderDeps {
-	return ProviderDeps{HTTP: http.DefaultClient, Getenv: os.Getenv}
+	return ProviderDeps{HTTP: &http.Client{CheckRedirect: refuseRedirect}, Getenv: os.Getenv}
+}
+
+func refuseRedirect(request *http.Request, _ []*http.Request) error {
+	return fmt.Errorf("redirect refused to %s", request.URL.Host)
 }
 
 // NewProvider selects the adapter for a profile's provider.
@@ -90,19 +97,39 @@ func NewProvider(profile wbconfig.DecisionProfile, deps ProviderDeps) (Provider,
 	return &httpProvider{kind: kind, model: profile.Model, keyEnv: profile.APIKeyEnv, client: deps.HTTP, getenv: deps.Getenv}, nil
 }
 
-// validateAnswers requires an in-range answer of the right type for every
-// question, so a partial reply is a failed provider, never a silent vote.
+// validateAnswers holds a reply to the standard exactly: an answer for every
+// question and for nothing else, each of the question's type, a noul answer
+// a probability in range and no score, a score answer a score and no
+// probability. A violation is a failed voter, never a silent vote.
 func validateAnswers(questions Questions, answers map[string]Answer) error {
+	asked := map[string]bool{}
 	for _, question := range questions.List {
+		asked[question.Key] = true
 		answer, ok := answers[question.Key]
 		switch {
 		case !ok:
 			return fmt.Errorf("no answer for %s", question.Key)
+		case answer.Type != question.Type:
+			return fmt.Errorf("answer for %s has type %q, not %q", question.Key, answer.Type, question.Type)
 		case question.Type == TypeNoul && (answer.P == nil || *answer.P < 0 || *answer.P > 1):
 			return fmt.Errorf("answer for %s has no probability between 0 and 1", question.Key)
+		case question.Type == TypeNoul && (answer.Score != nil || answer.Probabilities != nil):
+			return fmt.Errorf("answer for %s carries a score", question.Key)
 		case question.Type == TypeScore && answer.Score == nil:
 			return fmt.Errorf("answer for %s has no score", question.Key)
+		case question.Type == TypeScore && answer.P != nil:
+			return fmt.Errorf("answer for %s carries a probability", question.Key)
 		}
+	}
+	extra := make([]string, 0)
+	for key := range answers {
+		if !asked[key] {
+			extra = append(extra, key)
+		}
+	}
+	if len(extra) > 0 {
+		sort.Strings(extra)
+		return fmt.Errorf("answer for a question that was not asked: %q", extra[0])
 	}
 	return nil
 }

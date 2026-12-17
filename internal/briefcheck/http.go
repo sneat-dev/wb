@@ -23,6 +23,25 @@ const statusOverloaded = 529
 // maxResponseBytes bounds a provider reply held in memory.
 const maxResponseBytes = 4 << 20
 
+// maxSnapshotBytes bounds the model snapshot a reply reports.
+const maxSnapshotBytes = 200
+
+// redacted replaces the key wherever a provider-returned string carries it.
+const redacted = "[redacted]"
+
+// redact removes every occurrence of key from text. It runs before any
+// truncation, so a cut can never leave a fragment of the key.
+func redact(text, key string) string { return strings.ReplaceAll(text, key, redacted) }
+
+// bounded redacts, then cuts text to limit bytes.
+func bounded(text, key string, limit int) string {
+	text = redact(text, key)
+	if len(text) > limit {
+		return text[:limit] + "..."
+	}
+	return text
+}
+
 // httpKind is everything that differs between the HTTP providers: the
 // request body, the auth header and where the reply reports input tokens.
 type httpKind struct {
@@ -91,7 +110,7 @@ func (provider *httpProvider) Ask(ctx context.Context, brief string, questions Q
 	}
 	response, err := provider.ask(ctx, key, brief, questions)
 	if err != nil {
-		err.Message = strings.ReplaceAll(err.Message, key, "[redacted]")
+		err.Message = redact(err.Message, key)
 		return response, err
 	}
 	return response, nil
@@ -114,10 +133,13 @@ func (provider *httpProvider) ask(ctx context.Context, key, brief string, questi
 			continue
 		}
 		if status != http.StatusOK {
-			return response, &ProviderError{Class: ClassHTTPStatus, Message: fmt.Sprintf("HTTP %d%s", status, providerMessage(reply))}
+			return response, &ProviderError{Class: ClassHTTPStatus, Message: fmt.Sprintf("HTTP %d%s", status, providerMessage(reply, key))}
 		}
 		raw = reply
 		break
+	}
+	if err := checkStrictJSON(raw); err != nil {
+		return response, &ProviderError{Class: ClassMalformed, Message: "unreadable reply: " + err.Error()}
 	}
 	var decoded httpReply
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -125,12 +147,21 @@ func (provider *httpProvider) ask(ctx context.Context, key, brief string, questi
 	if err := decoder.Decode(&decoded); err != nil {
 		return response, &ProviderError{Class: ClassMalformed, Message: "unreadable reply: " + err.Error()}
 	}
+	// Every string the provider returned is redacted before it can reach
+	// output, an error message or the store.
 	answers := map[string]Answer{}
 	for name, answer := range decoded.Answers {
-		answers[name] = Answer{Type: answer.Type, P: answer.Noul, Score: answer.Score, Probabilities: answer.Probabilities}
+		var levels map[string]float64
+		if answer.Probabilities != nil {
+			levels = map[string]float64{}
+			for level, p := range answer.Probabilities {
+				levels[redact(level, key)] = p
+			}
+		}
+		answers[redact(name, key)] = Answer{Type: redact(answer.Type, key), P: answer.Noul, Score: answer.Score, Probabilities: levels}
 	}
 	response.Answers = answers
-	response.Snapshot = decoded.Model
+	response.Snapshot = bounded(decoded.Model, key, maxSnapshotBytes)
 	if number, ok := decoded.Usage[provider.kind.tokenField].(json.Number); ok {
 		if tokens, err := number.Int64(); err == nil {
 			count := int(tokens)
@@ -164,8 +195,9 @@ func (provider *httpProvider) post(ctx context.Context, key string, body []byte)
 }
 
 // providerMessage extracts a short error message from an error reply. The
-// raw body is never echoed: a validation error may quote the request.
-func providerMessage(reply []byte) string {
+// raw body is never echoed: a validation error may quote the request. The key
+// is redacted before the message is cut.
+func providerMessage(reply []byte, key string) string {
 	var shapes struct {
 		Error any `json:"error"`
 	}
@@ -183,8 +215,5 @@ func providerMessage(reply []byte) string {
 	if message == "" {
 		return ""
 	}
-	if len(message) > 200 {
-		message = message[:200] + "..."
-	}
-	return ": " + message
+	return ": " + bounded(message, key, 200)
 }

@@ -59,11 +59,11 @@ func TestParseQuestionsRejectsMalformedStandards(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ raw, want string }{
 		"not an object":     {`["a"]`, "must be a JSON object of named questions"},
-		"empty":             {``, "must be a JSON object of named questions"},
+		"empty":             {``, "parse the standard: EOF"},
 		"bad key":           {`{1: 2}`, "parse the standard"},
-		"bad value":         {`{"a": }`, `question "a"`},
+		"bad value":         {`{"a": }`, "parse the standard"},
 		"empty key":         {`{" ": {"type": "noul", "instructions": "x"}}`, "empty or repeated"},
-		"repeated key":      {`{"a": {"type": "noul", "instructions": "x"}, "a": {"type": "noul", "instructions": "y"}}`, "empty or repeated"},
+		"repeated key":      {`{"a": {"type": "noul", "instructions": "x"}, "a": {"type": "noul", "instructions": "y"}}`, `repeated key "a"`},
 		"question not obj":  {`{"a": 1}`, `question "a" must be a JSON object`},
 		"question null":     {`{"a": null}`, `question "a" must be a JSON object`},
 		"wrong field type":  {`{"a": {"type": 1, "instructions": "x"}}`, `question "a"`},
@@ -75,7 +75,12 @@ func TestParseQuestionsRejectsMalformedStandards(t *testing.T) {
 		"type":              {`{"a": {"type": "rank", "instructions": "x"}}`, `unsupported type "rank"`},
 		"unterminated":      {`{"a": {"type": "noul", "instructions": "x"}`, "parse the standard"},
 		"mismatched close":  {`{"a": {"type": "noul", "instructions": "x"}]`, "parse the standard"},
-		"trailing data":     {`{"a": {"type": "noul", "instructions": "x"}} {}`, "data after its JSON object"},
+		"trailing data":     {`{"a": {"type": "noul", "instructions": "x"}} {}`, "trailing data"},
+		"extra close":       {`{"a": {"type": "noul", "instructions": "x"}}}`, "trailing data"},
+		"null criteria":     {`{"a": {"type": "noul", "instructions": "x", "criteria": null}}`, `criteria must be {"true"`},
+		"empty criterion":   {`{"a": {"type": "noul", "instructions": "x", "criteria": {"true": " "}}}`, `criteria "true" is empty`},
+		"empty level":       {`{"a": {"type": "noul", "instructions": "x"}, "s": {"type": "score", "instructions": "x", "criteria": ["one", ""]}}`, "has an empty level"},
+		"nested repeat":     {`{"a": {"type": "noul", "type": "score", "instructions": "x"}}`, `repeated key "type"`},
 		"no noul":           {`{"s": {"type": "score", "instructions": "x", "criteria": ["a", "b"]}}`, "no noul"},
 	}
 	for name, test := range cases {

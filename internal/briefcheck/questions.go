@@ -67,6 +67,9 @@ func (questions Questions) Noul() []Question {
 // levels. At least one noul question is required, because the verdict is
 // decided by noul questions alone.
 func ParseQuestions(raw []byte) (Questions, error) {
+	if err := checkStrictJSON(raw); err != nil {
+		return Questions{}, fmt.Errorf("parse the standard: %w", err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return Questions{}, errors.New("the standard must be a JSON object of named questions")
@@ -74,16 +77,13 @@ func ParseQuestions(raw []byte) (Questions, error) {
 	var questions Questions
 	seen := map[string]bool{}
 	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return Questions{}, fmt.Errorf("parse the standard: %w", err)
-		}
-		// Inside an object every key token is a string.
+		// checkStrictJSON proved the document is one valid object, so its
+		// key and value tokens decode without error; inside an object every
+		// key token is a string.
+		token, _ := decoder.Token()
 		key, _ := token.(string)
 		var definition json.RawMessage
-		if err := decoder.Decode(&definition); err != nil {
-			return Questions{}, fmt.Errorf("question %q: %w", key, err)
-		}
+		_ = decoder.Decode(&definition)
 		if strings.TrimSpace(key) == "" || seen[key] {
 			return Questions{}, fmt.Errorf("question key %q is empty or repeated", key)
 		}
@@ -93,12 +93,6 @@ func ParseQuestions(raw []byte) (Questions, error) {
 			return Questions{}, err
 		}
 		questions.List = append(questions.List, question)
-	}
-	if _, err := decoder.Token(); err != nil {
-		return Questions{}, fmt.Errorf("parse the standard: %w", err)
-	}
-	if decoder.More() {
-		return Questions{}, errors.New("the standard has data after its JSON object")
 	}
 	if len(questions.Noul()) == 0 {
 		return Questions{}, errors.New("the standard has no noul (yes/no) question, so no verdict could be reached")
@@ -131,12 +125,15 @@ func parseQuestion(key string, definition json.RawMessage) (Question, error) {
 	case TypeNoul:
 		if hasCriteria {
 			var when map[string]string
-			if err := json.Unmarshal(criteria, &when); err != nil {
+			if err := json.Unmarshal(criteria, &when); err != nil || when == nil {
 				return Question{}, fmt.Errorf("noul question %q: criteria must be {\"true\": ..., \"false\": ...}", key)
 			}
 			for name := range when {
 				if name != "true" && name != "false" {
 					return Question{}, fmt.Errorf("noul question %q: criteria has unknown key %q; use true and false", key, name)
+				}
+				if strings.TrimSpace(when[name]) == "" {
+					return Question{}, fmt.Errorf("noul question %q: criteria %q is empty", key, name)
 				}
 			}
 			question.WhenTrue, question.WhenFalse = when["true"], when["false"]
@@ -144,6 +141,11 @@ func parseQuestion(key string, definition json.RawMessage) (Question, error) {
 	case TypeScore:
 		if err := json.Unmarshal(criteria, &question.Levels); err != nil || len(question.Levels) < 2 {
 			return Question{}, fmt.Errorf("score question %q needs criteria: a list of at least two levels", key)
+		}
+		for _, level := range question.Levels {
+			if strings.TrimSpace(level) == "" {
+				return Question{}, fmt.Errorf("score question %q has an empty level", key)
+			}
 		}
 	default:
 		return Question{}, fmt.Errorf("question %q has unsupported type %q; use noul or score", key, shape.Type)
