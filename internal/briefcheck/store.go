@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"time"
 )
 
@@ -169,10 +168,7 @@ func (store Store) openFile(flag int) (privateFile, error) {
 	if store.open != nil {
 		return store.open(store.Path(), flag)
 	}
-	file, err := os.OpenFile(store.Path(), flag|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
-	if errors.Is(err, syscall.ELOOP) {
-		return nil, fmt.Errorf("%s is a symlink; refusing it", store.Path())
-	}
+	file, err := openNoFollow(store.Path(), flag)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +229,7 @@ func ensurePrivateFile(file privateFile, path string) (os.FileInfo, error) {
 
 // checkOwner refuses a path another user owns.
 func checkOwner(info os.FileInfo, path string) error {
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
+	if uid, ok := ownerUID(info); ok && uid != os.Getuid() {
 		return fmt.Errorf("%s belongs to another user; refusing it", path)
 	}
 	return nil

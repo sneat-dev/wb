@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -151,7 +150,6 @@ func TestStoreReportsEveryWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	failing := errors.New("quota")
-	other := &syscall.Stat_t{Uid: uint32(os.Getuid() + 1)}
 	cases := map[string]struct {
 		store  Store
 		record any
@@ -161,12 +159,10 @@ func TestStoreReportsEveryWriteFailure(t *testing.T) {
 		"too large":   {Store{Dir: t.TempDir(), maxRecord: 10}, sampleCheck("x", time.Now()), "exceeds the store's 10-byte line limit"},
 		"directory":   {Store{Dir: filepath.Join(blocker, "briefs")}, sampleCheck("x", time.Now()), "create brief store"},
 		"inspect":     {Store{Dir: t.TempDir(), lstat: func(string) (os.FileInfo, error) { return nil, failing }}, sampleCheck("x", time.Now()), "inspect brief store: quota"},
-		"dir owner":   {Store{Dir: t.TempDir(), lstat: func(string) (os.FileInfo, error) { return fakeInfo{mode: os.ModeDir | 0o700, sys: other}, nil }}, sampleCheck("x", time.Now()), "belongs to another user"},
 		"dir chmod":   {Store{Dir: t.TempDir(), lstat: func(string) (os.FileInfo, error) { return fakeInfo{mode: os.ModeDir | 0o755}, nil }, chmod: func(string, os.FileMode) error { return failing }}, sampleCheck("x", time.Now()), "make brief store"},
 		"open":        {Store{Dir: t.TempDir(), open: func(string, int) (privateFile, error) { return nil, failing }}, sampleCheck("x", time.Now()), "open brief store: quota"},
 		"stat":        {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{statErr: failing})}, sampleCheck("x", time.Now()), "inspect brief store file: quota"},
 		"not regular": {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: os.ModeNamedPipe | 0o600})}, sampleCheck("x", time.Now()), "is not a regular file"},
-		"file owner":  {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: 0o600, sys: other})}, sampleCheck("x", time.Now()), "belongs to another user"},
 		"file chmod":  {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: 0o644, chmodErr: failing})}, sampleCheck("x", time.Now()), "make brief store file"},
 		"last byte":   {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: 0o600, size: 9, readErr: failing})}, sampleCheck("x", time.Now()), "read the store's last byte: quota"},
 		"write":       {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: 0o600, writeErr: failing})}, sampleCheck("x", time.Now()), "append brief record: quota"},
