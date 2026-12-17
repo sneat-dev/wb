@@ -57,7 +57,9 @@ argument, mount or security escape can be smuggled through configuration.
   profile *contents* at `/opt/wb-dsh-profile`, the tool tree at
   `/opt/agent/node_modules`, and `dsh`, Node and coreutils on the worker `PATH`,
   with an unprivileged worker UID/GID and root PID1 watchdog. No image is
-  published and WB contains no image-build or registry steps.
+  published and WB contains no registry steps. The recipe, the per-host build
+  command and contract verification are specified in
+  [Agent Container Image](../../features/agent-container-image/README.md).
 - **Bounded lifetime, total above the stage budgets.** The container's PID1
   kernel timeout is the complete validated total: an explicit setup pool
   (runtime open, worker home, read-only probes), the harness bound, every
@@ -222,8 +224,10 @@ exact remote/main result, confirm required CI is green (never
 - How is the single global execution slot coordinated across machines, if at
   all? This plan assumes one owner at a time.
 - Which host prepares and stores the keyless image, and how is its immutable ID
-  distributed to the machines that run contained work? The image contract is
-  fixed; the distribution runbook is not.
+  distributed to the machines that run contained work? Proposed answer in
+  [Agent Container Image](../../features/agent-container-image/README.md)
+  (Draft): every host builds its own image from the recipe embedded in `wb`
+  and names its own ID in its own `wb.yaml`; no registry.
 - How should an operator be guided to restore the exact Docker Engine that owns
   a stale reservation, so a blocked slot can be recovered without deleting the
   durable reservation by hand?
