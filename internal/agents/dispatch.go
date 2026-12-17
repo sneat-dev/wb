@@ -508,8 +508,11 @@ func createWorktree(ctx context.Context, request DispatchRequest, operation stri
 		}
 	}
 	// The task is the exact originating request, so it is archived as the
-	// private original prompt rather than invented or left blank.
+	// private original prompt rather than invented or left blank. It is also
+	// the worker's brief, archived the same way `wb worktree create
+	// --brief-file` archives one, so both paths answer worktrees.WorktreeBrief.
 	workLog, _ := (worktrees.WorkLogOptions{
+		Brief:                 []byte(request.Task),
 		Model:                 resolved.Model,
 		Provider:              resolved.Provider,
 		CLI:                   resolved.Harness,

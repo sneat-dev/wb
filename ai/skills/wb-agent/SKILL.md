@@ -177,5 +177,7 @@ Read [profiles.md](references/profiles.md) when configuring profiles, providers
 or effort; [task-types.md](references/task-types.md) for task-type policy and
 validation suites; [worktrees.md](references/worktrees.md) for the three modes
 and the writer lease; [compare.md](references/compare.md) for experiment
-semantics; and [dispatch.md](references/dispatch.md) for the low-level
-`dispatch`/`status`/`await`/`logs`/`stop` reference this skill replaces.
+semantics; [dispatch.md](references/dispatch.md) for the low-level
+`dispatch`/`status`/`await`/`logs`/`stop` reference this skill replaces; and
+[brief-check.md](references/brief-check.md) to check a brief with decision
+models before you dispatch it.

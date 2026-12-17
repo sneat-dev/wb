@@ -22,6 +22,8 @@ type CreateDependencies struct {
 	Claim              func(*cobra.Command, bool, string, string) worktreerun.RemoteClaimOutcome
 	AfterCreate        func(*cobra.Command, string, []worktrees.CreateResult)
 	ResolveUmbrella    func(context.Context, string, []string, string) (umbrella.Ref, error)
+	// ReadFile reads --brief-file.
+	ReadFile func(string) ([]byte, error)
 }
 
 // NewCreate constructs the managed worktree creation command.
@@ -29,7 +31,7 @@ func NewCreate(environment shared.Runtime, dependencies CreateDependencies) *cob
 	var branch, branchPrefix, base, format string
 	var mode string
 	var resume, noClaim bool
-	var effortID, runID, initiator, agentID, agentRuntime, model, cli, provider, taskSummary, umbrellaFlag, originalPrompt string
+	var effortID, runID, initiator, agentID, agentRuntime, model, cli, provider, taskSummary, umbrellaFlag, originalPrompt, briefFile string
 	command := &cobra.Command{
 		Use:   "create <task> [owner/repository...]",
 		Short: "Create isolated feature branches in the selected checkout root",
@@ -97,6 +99,11 @@ invocations cannot archive each other's prompt by racing on a shared path.
 Empty or whitespace-only stdin is refused, and the bytes are never echoed
 back to stdout, stderr, or argv.
 
+Optionally pass --brief-file with the task brief the worker receives. WB
+archives its exact bytes privately beside the original prompt and records
+their sha256 on the claim, so the worktree leads to its brief and the brief's
+sha256 leads to every 'wb brief check' of it. No check is required.
+
 When the worktree is ready to merge and no conflict or behavioral judgment is
 needed, use 'wb worktree merge <worktree...> --route auto --cleanup'. It is the
 normal completion counterpart to create: WB selects a permitted direct or PR
@@ -141,6 +148,9 @@ wb worktree create improve-login owner/repository --resume \
 			}
 			workLog, err := readCreatePrompt(command.InOrStdin(), workLog)
 			if err != nil {
+				return err
+			}
+			if workLog.Brief, err = readBriefFile(dependencies.ReadFile, briefFile); err != nil {
 				return err
 			}
 			repositories := args[1:]
@@ -239,8 +249,30 @@ wb worktree create improve-login owner/repository --resume \
 	command.Flags().StringVar(&taskSummary, "summary", "", "optional short non-sensitive task summary for overlap checks; never prompt text or credentials")
 	command.Flags().StringVar(&umbrellaFlag, "umbrella", "", "optional umbrella reference indexing a cross-repo task (e.g. owner/repo#N or github:owner/repo#N)")
 	command.Flags().StringVar(&originalPrompt, "original-prompt-file", "", "required readable non-empty file containing the exact original prompt, or - to read it from stdin; archived under the WB state directory only")
+	command.Flags().StringVar(&briefFile, "brief-file", "", "optional task brief; its exact text and sha256 are archived beside the original prompt so wb brief checks of that brief can be found from the worktree")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	return command
+}
+
+// maxBriefBytes matches the largest brief `wb brief check` accepts.
+const maxBriefBytes = 1 << 20
+
+// readBriefFile reads the optional --brief-file: absent means no brief.
+func readBriefFile(readFile func(string) ([]byte, error), path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	content, err := readFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read --brief-file: %w", err)
+	}
+	if len(content) > maxBriefBytes {
+		return nil, fmt.Errorf("--brief-file %s is larger than %d bytes", path, maxBriefBytes)
+	}
+	if strings.TrimSpace(string(content)) == "" {
+		return nil, fmt.Errorf("--brief-file %s is empty", path)
+	}
+	return content, nil
 }
 
 func readCreatePrompt(stdin io.Reader, log worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {

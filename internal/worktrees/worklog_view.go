@@ -2,6 +2,8 @@ package worktrees
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -58,6 +60,8 @@ type WorkLogClaimView struct {
 	Umbrella        string    `json:"umbrella,omitempty"`
 	PromptDigest    string    `json:"prompt_sha256,omitempty"`
 	PromptArchive   string    `json:"prompt_archive,omitempty"`
+	BriefDigest     string    `json:"brief_sha256,omitempty"`
+	BriefArchive    string    `json:"brief_archive,omitempty"`
 	ClaimPath       string    `json:"claim_path,omitempty"`
 }
 
@@ -94,6 +98,20 @@ type OriginalPromptView struct {
 	Body   string `json:"body,omitempty"`
 }
 
+// BriefView is the worktree's creation brief: the brief archived on the claim
+// when the worktree was created (`wb worktree create --brief-file`, or the
+// task of the `wb agent run` that created it), and its sha256, the key `wb
+// brief checks` finds its checks by. A later `wb agent run` into the existing
+// worktree leaves it unchanged. Body is filled only on request
+// (LoadWorkLogOptions.IncludeBriefBody); every log output carries the digest
+// alone.
+type BriefView struct {
+	// Archive is the archive's file name; log JSON carries the digest only.
+	Archive string `json:"-"`
+	SHA256  string `json:"sha256"`
+	Body    string `json:"body,omitempty"`
+}
+
 // WorkLogView is the agent bootstrap payload for one worktree: identity, the
 // exact initial prompt, every later steering instruction, and live Git state.
 type WorkLogView struct {
@@ -111,6 +129,9 @@ type WorkLogView struct {
 	// LoadWorkLogOptions.IncludePromptBodies is set and Terminal carries a
 	// ReportPath -- the same redaction rule as OriginalPrompt/Prompts bodies.
 	FinalizeReportBody string `json:"finalize_report_body,omitempty"`
+	// Brief is the creation brief. It carries the digest; the body only with
+	// LoadWorkLogOptions.IncludeBriefBody.
+	Brief *BriefView `json:"creation_brief,omitempty"`
 }
 
 // LoadWorkLogOptions selects which private records to include. Agents need
@@ -120,6 +141,9 @@ type LoadWorkLogOptions struct {
 	ProjectsRoot        string
 	Worktree            string
 	IncludePromptBodies bool
+	// IncludeBriefBody adds the brief text. No log output sets it: only
+	// WorktreeBrief does, so `wb worktree log` prints the digest alone.
+	IncludeBriefBody bool
 }
 
 // workLogViewPorts scopes repository and private-read dependencies to one view.
@@ -133,6 +157,7 @@ type workLogViewPorts struct {
 	activeClaim     func(string, string) (workLogClaim, workLogProjection, string, error)
 	relocation      func(string, workLogClaim, string) (workLogRelocationResolution, error)
 	originalPrompt  func(string, workLogClaim, []PromptRecord) (*OriginalPromptView, error)
+	brief           func(string, *WorkLogClaimView) (*BriefView, error)
 	terminal        func(string, string) (*workLogTerminalRecord, error)
 	reportBody      func(string) (string, error)
 	git             func(context.Context, string) WorkLogGitEvidence
@@ -144,7 +169,7 @@ func defaultWorkLogViewPorts() workLogViewPorts {
 		lifecycleOwners: lifecycleOwnerViews, owners: ownerViews,
 		manifest: ReadManifest, prompts: listPromptRecords,
 		activeClaim: activeWorkLogClaim, relocation: latestRelocationResolution,
-		originalPrompt: loadOriginalPrompt, terminal: readWorkLogTerminalRecord,
+		originalPrompt: loadOriginalPrompt, brief: loadBrief, terminal: readWorkLogTerminalRecord,
 		reportBody: readWorkLogFinalizeReportBody, git: observeWorkLogGit,
 	}
 }
@@ -259,6 +284,17 @@ func (p workLogViewPorts) loadWorkLogView(ctx context.Context, options LoadWorkL
 		view.Notes = append(view.Notes, fmt.Sprintf("active work-log claim not usable: %v", claimErr))
 	}
 
+	if view.Claim != nil && view.Claim.BriefDigest != "" {
+		if brief, briefErr := p.brief(home, view.Claim); briefErr == nil {
+			view.Brief = brief
+		} else {
+			view.Notes = append(view.Notes, fmt.Sprintf("brief unavailable: %v", briefErr))
+		}
+	}
+	if view.Brief != nil && !options.IncludeBriefBody {
+		view.Brief.Body = ""
+	}
+
 	if view.OriginalPrompt == nil && options.IncludePromptBodies && len(prompts) > 0 {
 		first := prompts[0]
 		view.OriginalPrompt = &OriginalPromptView{
@@ -284,6 +320,7 @@ func newWorkLogClaimView(claim workLogClaim, repository, worktree, claimPath str
 		CLI: claim.CLI, Provider: claim.Provider, TaskSummary: claim.TaskSummary,
 		Umbrella:     claim.Umbrella,
 		PromptDigest: claim.PromptDigest, PromptArchive: claim.PromptArchive,
+		BriefDigest: claim.BriefDigest, BriefArchive: claim.BriefArchive,
 		ClaimPath: claimPath,
 	}
 }
@@ -575,6 +612,9 @@ func writeWorkLogIdentitySections(b *strings.Builder, view WorkLogView) {
 		if view.Claim.PromptDigest != "" {
 			fmt.Fprintf(b, "prompt_sha256: %s\n", view.Claim.PromptDigest)
 		}
+		if view.Claim.BriefDigest != "" {
+			fmt.Fprintf(b, "creation_brief_sha256: %s\n", view.Claim.BriefDigest)
+		}
 		b.WriteString("\n")
 	}
 }
@@ -601,4 +641,69 @@ func writeWorkLogStatusSections(b *strings.Builder, view WorkLogView) {
 			fmt.Fprintf(b, "- %s\n", note)
 		}
 	}
+}
+
+// loadBrief reads the claim's archived brief and checks it against the
+// recorded sha256.
+func loadBrief(home string, claim *WorkLogClaimView) (*BriefView, error) {
+	if claim.BriefArchive != briefArchiveName {
+		return nil, fmt.Errorf("refusing unexpected brief archive name %q", claim.BriefArchive)
+	}
+	runDir, _, err := openWorkLogRun(home, claim.EffortID, claim.RunID, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = runDir.Close() }()
+	contents, err := readBytesAt(runDir, claim.BriefArchive)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(contents)
+	if hex.EncodeToString(sum[:]) != claim.BriefDigest {
+		return nil, fmt.Errorf("brief archive does not match its recorded sha256 %s", claim.BriefDigest)
+	}
+	return &BriefView{Archive: claim.BriefArchive, SHA256: claim.BriefDigest, Body: string(contents)}, nil
+}
+
+// WithoutCreationBriefBodies blanks the body of the original prompt and of
+// every steering prompt whose sha256 is the creation brief's: `wb agent run`
+// archives its task as both, and log JSON shows the brief as a digest only.
+func WithoutCreationBriefBodies(view WorkLogView) WorkLogView {
+	if view.Claim == nil || view.Claim.BriefDigest == "" {
+		return view
+	}
+	digest := view.Claim.BriefDigest
+	if view.OriginalPrompt != nil && view.OriginalPrompt.SHA256 == digest {
+		original := *view.OriginalPrompt
+		original.Body = ""
+		view.OriginalPrompt = &original
+	}
+	prompts := make([]PromptRecord, len(view.Prompts))
+	for index, prompt := range view.Prompts {
+		if prompt.SHA256 == digest {
+			prompt.Body = ""
+		}
+		prompts[index] = prompt
+	}
+	view.Prompts = prompts
+	return view
+}
+
+// WorktreeBrief returns the worktree's creation brief — `wb worktree create
+// --brief-file`, or the task of the `wb agent run` that created it — with its
+// sha256, which briefcheck.Store.ChecksForBrief maps to that brief's check
+// records. ok is false when no brief was recorded; err reports a brief that
+// was recorded but cannot be read intact.
+func WorktreeBrief(ctx context.Context, projectsRoot, worktree string) (brief BriefView, ok bool, err error) {
+	view, err := LoadWorkLogView(ctx, LoadWorkLogOptions{ProjectsRoot: projectsRoot, Worktree: worktree, IncludeBriefBody: true})
+	if err != nil {
+		return BriefView{}, false, err
+	}
+	if view.Brief != nil {
+		return *view.Brief, true, nil
+	}
+	if view.Claim != nil && view.Claim.BriefDigest != "" {
+		return BriefView{}, false, fmt.Errorf("brief %s is recorded but unreadable: %s", view.Claim.BriefDigest, strings.Join(view.Notes, "; "))
+	}
+	return BriefView{}, false, nil
 }
