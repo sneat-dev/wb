@@ -2,9 +2,8 @@
 
 Check a task brief before dispatching it. `wb brief check` asks every voting
 decision model in parallel the typed questions of your standard, and reports
-READY or FIX by consensus. Profiles naming one model, or answering with one
-model snapshot, count as one voter, and the arbiter never counts toward
-`min_responses` (default 2). Once that quorum is met, a disputed question
+READY or FIX by consensus. Profiles naming one model count as one voter,
+and the arbiter never counts toward `min_responses` (default 2). Once that quorum is met, a disputed question
 that could change the verdict goes to one arbiter call, which decides it and
 records why (`--arbitrate decisive`, the default; `always`; `never`).
 

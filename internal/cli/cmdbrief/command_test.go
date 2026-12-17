@@ -92,7 +92,7 @@ type harness struct {
 	briefs   wbconfig.Briefs
 	prompts  map[string]string
 	excluded []string
-	// missingKey names the one key variable Getenv reports unset.
+	// missingKey names the one key variable Getenv reports as only spaces.
 	missingKey string
 }
 
@@ -162,7 +162,7 @@ func newHarness(t *testing.T) *harness {
 		},
 		Getenv: func(name string) string {
 			if name == "" || name == h.missingKey {
-				return ""
+				return strings.Repeat(" ", len(name))
 			}
 			return "set"
 		},

@@ -5,6 +5,7 @@ package briefcheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,5 +86,17 @@ func TestExecRunnerReportsAMissingExecutable(t *testing.T) {
 	var startErr *HarnessStartError
 	if _, err := ExecRunner(context.Background(), Command{Path: filepath.Join(t.TempDir(), "absent")}); !errors.As(err, &startErr) {
 		t.Fatalf("missing executable: err = %v", err)
+	}
+}
+
+// Output parsed whole (the feature listing) is never cut to a tail.
+func TestExecRunnerRefusesOverflowingOutputThatIsParsedWhole(t *testing.T) {
+	t.Parallel()
+	path := fakeExecutable(t, fmt.Sprintf("cat >/dev/null; head -c %d /dev/zero | tr '\\0' 'x'\n", stdoutLimit+1))
+	if stdout, err := ExecRunner(context.Background(), Command{Path: path, Env: []string{"PATH=/usr/bin:/bin"}, WholeStdout: true}); err == nil || stdout != nil {
+		t.Fatalf("whole: %d bytes, err = %v", len(stdout), err)
+	}
+	if stdout, err := ExecRunner(context.Background(), Command{Path: path, Env: []string{"PATH=/usr/bin:/bin"}}); err != nil || len(stdout) != stdoutLimit {
+		t.Fatalf("tail: %d bytes, err = %v", len(stdout), err)
 	}
 }

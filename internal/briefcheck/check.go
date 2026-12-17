@@ -197,21 +197,10 @@ func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 	}
 	outcome := Outcome{Rule: plan.Rule, MinResponses: plan.MinResponses, Arbitrate: mode, AgreedNo: []string{}, Disputed: []string{}}
 	outcome.Voters = askVoters(ctx, plan, now)
-	answered := map[[2]string]bool{}
-	for index, voter := range outcome.Voters {
-		if !voter.OK {
-			continue
+	for _, voter := range outcome.Voters {
+		if voter.OK {
+			outcome.Responses++
 		}
-		// Two profiles that reached one model snapshot are one vote: the
-		// later is recorded but not counted.
-		snapshot := [2]string{voter.Provider, voter.Snapshot}
-		if voter.Snapshot != "" && answered[snapshot] {
-			outcome.Voters[index].OK, outcome.Voters[index].Answers = false, nil
-			outcome.Voters[index].ErrorClass, outcome.Voters[index].Error = ClassDuplicate, "same model snapshot as another voter; not counted"
-			continue
-		}
-		answered[snapshot] = true
-		outcome.Responses++
 	}
 	outcome.Questions = voterConsensus(plan, outcome.Voters)
 	// The arbiter is asked only once the voter quorum is met, in every mode.

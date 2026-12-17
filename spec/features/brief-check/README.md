@@ -50,10 +50,9 @@ Every voting profile (`briefs.check.profiles`, else every configured voting
 profile, or `--profile a,b`) is asked at once, each under its own timeout:
 `--timeout` when given, else the profile's `timeout`, else one minute.
 Profiles naming the same provider and model are one voter: the model is asked
-once and WB notes which aliases it collapsed. Two voters whose replies report
-the same provider and model snapshot are one vote as well: the later is
-recorded with error class `duplicate` and not counted. Voters that report no
-snapshot are never merged. The typesafe provider sends the
+once and WB notes which aliases it collapsed. Two profiles naming different
+aliases of one model (`jev-latest` and `jev-1.14.0`) are a configuration
+mistake that WB does not detect. The typesafe provider sends the
 brief as `state.brief` with an `Authorization: Bearer` key and the noul
 criteria natively. The gemini-decisions provider sends `brief:\n<brief>` as
 text input with an `x-goog-api-key` key; it does not accept criteria on noul
@@ -61,9 +60,10 @@ questions, so they are folded into the instructions. A reply with status 529
 is retried once. A malformed reply (see brief-check#req:strict-answers) is not
 retried, so a bad reply is never paid for twice.
 
-Before any model is asked, every voter's key variable must be set and the
-store must open for appending (brief-check#req:record). A missing key or a
-store that cannot take the record exits 1, and no model is asked.
+Before any model is asked, every voter's key variable must hold more than
+whitespace and the store must open for appending (brief-check#req:record). A
+missing key or a store that cannot take the record exits 1, and no model is
+asked.
 
 ### REQ: strict-answers
 
@@ -76,9 +76,11 @@ each answer `type` and optionally `noul`, `score`, `confidence`, `legend` and
 `probabilities` (the fields the two APIs return). So `"noul": 0.1, "NOUL":
 0.9` is refused rather than read as either. The reply answers every question
 it was asked and no other, each with the question's type: a noul answer
-carries a probability in [0, 1] and no score; a score answer a score from 0 to
-the index of the question's last level, level probabilities keyed by those
-indexes only, and no probability of yes. A reply that holds the key anywhere,
+carries a probability in [0, 1] and no score or legend; a score answer a
+score from 0 to the index of the question's last level, level probabilities
+and a `legend` (level index to text) keyed by those indexes only, and no
+probability of yes. A `confidence` is a number in [0, 1] and legend text is
+not empty. Any other type, `null` or a nested object, is refused. A reply that holds the key anywhere,
 or whose model snapshot decodes to text holding it, is refused, because
 redaction would change it.
 
@@ -145,8 +147,9 @@ is on WB's arbiter allowlist (`gpt-6-luna`); any other is a usage error of
 Before the decision, WB runs `codex features list`, in the arbiter's
 environment, and disables every feature it lists. Each listed line must be a
 name (lower-case letters, digits, `_` and `.`, never starting with `-`), a
-one- or two-word stage and `true` or `false`. A listing that fails for any
-reason (a non-zero exit, a kill, any other shape, or no feature at all)
+one- or two-word stage and `true` or `false`. The listing is read whole up
+to 1 MiB, never as a tail. A listing that fails for any reason (a non-zero
+exit, a kill, more than 1 MiB, any other shape, or no feature at all)
 fails arbitration with the fixed message `codex features could not be
 listed; no arbitration`, before any decision call, and the verdict is FIX.
 
@@ -255,8 +258,7 @@ or shown by `wb worktree log`; see work-log#req:brief-archive.
   against labels, and the input, cached-input, output and reasoning tokens
   of every attempt with the count of attempts that did not report each. A
   call that reported no snapshot is grouped under `<requested model>
-  (snapshot unknown)`, never under a snapshot seen in another call, and a
-  voter dropped as a `duplicate` is not a failure;
+  (snapshot unknown)`, never under a snapshot seen in another call;
 - the arbiter's failure share, latency, tokens, how often it sided with each
   model, and its accuracy.
 
@@ -326,13 +328,12 @@ failed arbiter leaves the question disputed and the verdict FIX.
 **Requirements:** brief-check#req:consensus, brief-check#req:parallel-voters
 
 **Given** `briefs.check.profiles: [jev]` with the default `min_responses`,
-separately two profiles naming one provider and model, and two profiles
-whose replies report one snapshot
+and separately two profiles naming one provider and model
 **When** `wb brief stats` runs, then `wb brief check`, then `wb brief check
 --profile jev,d2`
 **Then** stats succeeds; the first check is a usage error naming the
 distinct voter count and the second runs; the aliases are asked once and
-count as one voter; the shared snapshot counts once.
+count as one voter.
 
 ### AC: decisive-arbitration
 

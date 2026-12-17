@@ -191,8 +191,8 @@ func parseReply(raw []byte) (string, map[string]Answer, error) {
 			return "", nil, fmt.Errorf("answer: %w", err)
 		}
 		var answer Answer
-		for field, target := range map[string]any{"type": &answer.Type, "noul": &answer.P, "score": &answer.Score, "probabilities": &answer.Probabilities} {
-			if value, ok := fields[field]; ok && json.Unmarshal(value, target) != nil {
+		for field, target := range map[string]any{"type": &answer.Type, "noul": &answer.P, "score": &answer.Score, "probabilities": &answer.Probabilities, "confidence": &answer.Confidence, "legend": &answer.Legend} {
+			if value, ok := fields[field]; ok && (string(value) == "null" || json.Unmarshal(value, target) != nil) {
 				return "", nil, errors.New("answer: a field has the wrong type")
 			}
 		}

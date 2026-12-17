@@ -209,8 +209,7 @@ func Aggregate(records Records, since time.Time) Stats {
 			if !slices.Contains(model.Profiles, voter.Profile) {
 				model.Profiles = append(model.Profiles, voter.Profile)
 			}
-			// A duplicate snapshot is not counted, and did not fail.
-			model.Failed.add(!voter.OK && voter.ErrorClass != ClassDuplicate)
+			model.Failed.add(!voter.OK)
 			model.Tokens.add(voter.Attempts)
 			if voter.OK {
 				model.latencies = append(model.latencies, voter.LatencyMS)

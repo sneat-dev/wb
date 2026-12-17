@@ -360,9 +360,8 @@ or an arbiter that is not a `codex` profile is rejected with the file named.
 `wb brief check` alone, after its flags, refuses a `min_responses` the
 distinct voters can never meet and an arbiter model that is not approved, so
 `stats`, `show`, `label` and `checks` work with any parseable configuration.
-Profiles that name the same provider and model, or whose replies report the
-same model snapshot, count as one voter; the arbiter never counts toward
-`min_responses`.
+Profiles that name the same provider and model count as one voter; the
+arbiter never counts toward `min_responses`.
 
 The arbiter is called only once the voter quorum is met, in every mode.
 `--arbitrate decisive` calls it only when no question is agreed no, so its

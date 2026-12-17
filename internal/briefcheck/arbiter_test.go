@@ -363,7 +363,7 @@ func TestArbiterFeaturesComeFromTheFeatureListOrFail(t *testing.T) {
 		})
 	}
 	fake := &fakeCodex{answers: answer}
-	if _, err := arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t)); err != nil || len(fake.inspections) != 1 || !reflect.DeepEqual(fake.inspections[0].Env, fake.calls[0].Env) || fake.inspections[0].Stdin != "" {
+	if _, err := arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t)); err != nil || len(fake.inspections) != 1 || !reflect.DeepEqual(fake.inspections[0].Env, fake.calls[0].Env) || fake.inspections[0].Stdin != "" || !fake.inspections[0].WholeStdout {
 		t.Fatalf("err = %v, inspections %+v", err, fake.inspections)
 	}
 }

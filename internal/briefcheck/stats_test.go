@@ -237,15 +237,3 @@ func TestPercentileUsesNearestRank(t *testing.T) {
 		t.Fatal("percentile")
 	}
 }
-
-// Round 2 ruling 11: a voter dropped as a duplicate snapshot did not fail.
-func TestADuplicateSnapshotIsNotAFailure(t *testing.T) {
-	t.Parallel()
-	check := CheckRecord{Kind: KindCheck, CheckID: "d", Outcome: Outcome{Status: StatusError, Voters: []VoterResult{
-		{Profile: "jev", Provider: "typesafe", Model: "jev-latest", Snapshot: "jev-1.14.0", OK: true},
-		{Profile: "pinned", Provider: "typesafe", Model: "jev-1.14.0", Snapshot: "jev-1.14.0", ErrorClass: ClassDuplicate},
-	}}}
-	if models := Aggregate(Records{Checks: []CheckRecord{check}}, time.Time{}).Models; len(models) != 1 || !ratioIs(models[0].Failed, 0, 2) {
-		t.Fatalf("models = %+v", models)
-	}
-}

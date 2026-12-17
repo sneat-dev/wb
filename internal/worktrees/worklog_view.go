@@ -667,7 +667,7 @@ func loadBrief(home string, claim *WorkLogClaimView) (*BriefView, error) {
 
 // WithoutCreationBriefBodies blanks the body of the original prompt and of
 // every steering prompt whose sha256 is the creation brief's: `wb agent run`
-// archives its task as both, and the brief is shown as a digest only.
+// archives its task as both, and log JSON shows the brief as a digest only.
 func WithoutCreationBriefBodies(view WorkLogView) WorkLogView {
 	if view.Claim == nil || view.Claim.BriefDigest == "" {
 		return view

@@ -468,9 +468,10 @@ existing worktree leaves it unchanged; that run's task sha256 stays in its
 own run record, which `wb agent status --format json` reports as
 `task_sha256`. The brief body stays private like the prompt: `wb worktree
 log` labels the digest `creation_brief_sha256` in text and `creation_brief`
-in JSON, and never prints the body. Where the original prompt or a journal
+in JSON, and never prints the body there. Where the original prompt or a journal
 prompt has the creation brief's sha256 (a dispatched task is archived as
-both), the bare log prints that prompt as a digest only too.
+both), the bare log JSON prints that prompt as a digest only too; the text
+log, and the bootstrap command it prints, keep the exact prompt.
 `worktrees.WorktreeBrief` returns the creation brief's text and sha256 and
 refuses an archive whose bytes no longer match. `wb brief checks <sha256>`
 lists the checks of that brief; the sha256 is the key

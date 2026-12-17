@@ -12,8 +12,9 @@ import (
 )
 
 // Astra M6: `wb agent run` archives its task as both the original prompt
-// and the creation brief; the bare log then prints that text as a digest
-// only, while a different original prompt keeps its body.
+// and the creation brief; the bare log JSON then prints that text as a
+// digest only, while a different original prompt keeps its body. The text
+// log, and the bootstrap command it prints, keep the exact prompt.
 func TestBareWorkLogPrintsTheCreationBriefOnlyAsADigest(t *testing.T) {
 	t.Parallel()
 	for _, format := range []string{"json", "text"} {
@@ -35,7 +36,7 @@ func TestBareWorkLogPrintsTheCreationBriefOnlyAsADigest(t *testing.T) {
 		if err := journalExecute(command, nil, &out, "--format", format); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out.String(), "the private task") || !strings.Contains(out.String(), "a later steer") || !strings.Contains(out.String(), "task-sha") {
+		if strings.Contains(out.String(), "the private task") != (format == "text") || !strings.Contains(out.String(), "a later steer") || !strings.Contains(out.String(), "task-sha") {
 			t.Fatalf("%s:\n%s", format, out.String())
 		}
 	}

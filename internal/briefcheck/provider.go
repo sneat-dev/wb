@@ -27,6 +27,9 @@ type Answer struct {
 	P             *float64           `json:"p,omitempty"`
 	Score         *float64           `json:"score,omitempty"`
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+	// Confidence and Legend are read only to check them.
+	Confidence *float64          `json:"-"`
+	Legend     map[string]string `json:"-"`
 }
 
 // Response is what one call produced. Attempts and HTTPStatus are filled in
@@ -50,9 +53,6 @@ const (
 	ClassHTTPStatus = "http_status"
 	ClassMalformed  = "malformed"
 	ClassTimeout    = "timeout"
-	// ClassDuplicate is a voter that answered with a model snapshot another
-	// voter already answered with; it is not counted.
-	ClassDuplicate = "duplicate"
 )
 
 // ProviderError is a failed call with a stable class for the stats store.
@@ -119,14 +119,16 @@ func validateAnswers(questions Questions, answers map[string]Answer) error {
 			return fmt.Errorf("answer for %s has the wrong type", question.Key)
 		case question.Type == TypeNoul && (answer.P == nil || *answer.P < 0 || *answer.P > 1):
 			return fmt.Errorf("answer for %s has no probability between 0 and 1", question.Key)
-		case question.Type == TypeNoul && (answer.Score != nil || answer.Probabilities != nil):
+		case answer.Confidence != nil && (*answer.Confidence < 0 || *answer.Confidence > 1):
+			return fmt.Errorf("answer for %s has a confidence outside 0 to 1", question.Key)
+		case question.Type == TypeNoul && (answer.Score != nil || answer.Probabilities != nil || answer.Legend != nil):
 			return fmt.Errorf("answer for %s carries a score", question.Key)
 		case question.Type == TypeScore && (answer.Score == nil || *answer.Score < 0 || *answer.Score > float64(len(question.Levels)-1)):
 			return fmt.Errorf("answer for %s has no score between 0 and %d", question.Key, len(question.Levels)-1)
 		case question.Type == TypeScore && answer.P != nil:
 			return fmt.Errorf("answer for %s carries a probability", question.Key)
-		case question.Type == TypeScore && !levelProbabilities(answer.Probabilities, len(question.Levels)):
-			return fmt.Errorf("answer for %s has probabilities for levels it does not have", question.Key)
+		case question.Type == TypeScore && !levelProbabilities(answer.Probabilities, answer.Legend, len(question.Levels)):
+			return fmt.Errorf("answer for %s has level probabilities or legend text off its levels", question.Key)
 		}
 	}
 	if len(answers) != len(questions.List) {
@@ -135,12 +137,20 @@ func validateAnswers(questions Questions, answers map[string]Answer) error {
 	return nil
 }
 
-// levelProbabilities accepts probabilities keyed by level index, "0" to the
-// last level, each between 0 and 1.
-func levelProbabilities(probabilities map[string]float64, levels int) bool {
-	for level, p := range probabilities {
+// levelProbabilities accepts probabilities and legend text keyed by level
+// index, "0" to the last level, each probability between 0 and 1.
+func levelProbabilities(probabilities map[string]float64, legend map[string]string, levels int) bool {
+	isLevel := func(level string) bool {
 		index, err := strconv.Atoi(level)
-		if err != nil || strconv.Itoa(index) != level || index < 0 || index >= levels || p < 0 || p > 1 {
+		return err == nil && strconv.Itoa(index) == level && index >= 0 && index < levels
+	}
+	for level, p := range probabilities {
+		if !isLevel(level) || p < 0 || p > 1 {
+			return false
+		}
+	}
+	for level, text := range legend {
+		if !isLevel(level) || text == "" {
 			return false
 		}
 	}

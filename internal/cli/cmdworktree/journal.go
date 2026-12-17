@@ -118,11 +118,10 @@ archive remain read-only until --apply.`,
 			if err != nil {
 				return err
 			}
-			view = worktrees.WithoutCreationBriefBodies(view)
 			if format == "json" {
 				encoder := json.NewEncoder(command.OutOrStdout())
 				encoder.SetIndent("", "  ")
-				return encoder.Encode(view)
+				return encoder.Encode(worktrees.WithoutCreationBriefBodies(view))
 			}
 			_, err = io.WriteString(command.OutOrStdout(), worktrees.FormatWorkLogViewText(view))
 			return err

@@ -59,6 +59,10 @@ func TestProviderRejectsAnyReplyOffItsExactSchema(t *testing.T) {
 		"wrong shape":        `{"answers": [1]}`,
 		"null answers":       `{"answers": null}`,
 		"not an object":      `[1]`,
+		"nested legend":      `{"answers": {"overall": {"type": "score", "score": 1, "legend": {"0": {"x": 1}}}}}`,
+		"object confidence":  `{"answers": {"P_goal": {"type": "noul", "noul": 0.9, "confidence": {"x": 1}}}}`,
+		"null confidence":    `{"answers": {"P_goal": {"type": "noul", "noul": 0.9, "confidence": null}}}`,
+		"null legend":        `{"answers": {"overall": {"type": "score", "score": 1, "legend": null}}}`,
 	} {
 		fake := &fakeHTTP{replies: []fakeReply{{status: 200, body: body}}}
 		_, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
@@ -96,6 +100,9 @@ func TestValidateAnswersRejectsWrongTypesAndUnaskedQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	low, high := -0.5, 2.5
+	set := func(key string, answer Answer) func(map[string]Answer) {
+		return func(a map[string]Answer) { a[key] = answer }
+	}
 	cases := map[string]struct {
 		mutate func(map[string]Answer)
 		want   string
@@ -106,20 +113,17 @@ func TestValidateAnswersRejectsWrongTypesAndUnaskedQuestions(t *testing.T) {
 		"score with a p":    {func(a map[string]Answer) { a["overall"] = Answer{Type: TypeScore, Score: &score, P: &p} }, "answer for overall carries a probability"},
 		"missing":           {func(a map[string]Answer) { delete(a, "P_ac") }, "no answer for P_ac"},
 		"extra":             {func(a map[string]Answer) { a["P_new"] = Answer{Type: TypeNoul, P: &p} }, "answer to a question that was not asked"},
-		// Round 2 ruling 1: a score outside the question's declared levels
-		// (three here, so 0 to 2) is refused, as are probabilities for
-		// levels it does not have.
-		"score below range": {func(a map[string]Answer) { a["overall"] = Answer{Type: TypeScore, Score: &low} }, "answer for overall has no score between 0 and 2"},
-		"score above range": {func(a map[string]Answer) { a["overall"] = Answer{Type: TypeScore, Score: &high} }, "answer for overall has no score between 0 and 2"},
-		"unknown level": {func(a map[string]Answer) {
-			a["overall"] = Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"3": 0.5}}
-		}, "answer for overall has probabilities for levels it does not have"},
-		"padded level": {func(a map[string]Answer) {
-			a["overall"] = Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"01": 0.5}}
-		}, "levels it does not have"},
-		"level probability out of range": {func(a map[string]Answer) {
-			a["overall"] = Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"1": 1.5}}
-		}, "levels it does not have"},
+		// Round 2 ruling 1: a score, probability or legend off the question's
+		// three levels is refused.
+		"score below range":              {func(a map[string]Answer) { a["overall"] = Answer{Type: TypeScore, Score: &low} }, "answer for overall has no score between 0 and 2"},
+		"score above range":              {func(a map[string]Answer) { a["overall"] = Answer{Type: TypeScore, Score: &high} }, "answer for overall has no score between 0 and 2"},
+		"unknown level":                  {set("overall", Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"3": 0.5}}), "answer for overall has level probabilities or legend text off its levels"},
+		"padded level":                   {set("overall", Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"01": 0.5}}), "off its levels"},
+		"level probability out of range": {set("overall", Answer{Type: TypeScore, Score: &score, Probabilities: map[string]float64{"1": 1.5}}), "off its levels"},
+		"confidence out of range":        {func(a map[string]Answer) { a["P_goal"] = Answer{Type: TypeNoul, P: &p, Confidence: &high} }, "a confidence outside 0 to 1"},
+		"legend on noul":                 {set("P_goal", Answer{Type: TypeNoul, P: &p, Legend: map[string]string{"0": "x"}}), "carries a score"},
+		"unknown legend level":           {set("overall", Answer{Type: TypeScore, Score: &score, Legend: map[string]string{"7": "x"}}), "off its levels"},
+		"empty legend text":              {set("overall", Answer{Type: TypeScore, Score: &score, Legend: map[string]string{"0": ""}}), "off its levels"},
 	}
 	for name, test := range cases {
 		answers := good()

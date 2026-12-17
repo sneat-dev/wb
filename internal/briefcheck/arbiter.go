@@ -57,6 +57,8 @@ type Command struct {
 	Args  []string
 	Env   []string
 	Stdin string
+	// WholeStdout makes stdout past stdoutLimit an error, never a tail.
+	WholeStdout bool
 }
 
 // Runner executes a Command until it exits or ctx ends, and returns the tail
@@ -226,7 +228,7 @@ var errFeatures = &ProviderError{Class: "failed", Message: "codex features could
 // disables. A listing that fails for any reason (a non-zero exit, a kill or
 // an unknown shape) fails the arbitration.
 func (arbiter *codexArbiter) arbiterFeatures(ctx context.Context, binary string, env []string) ([]string, error) {
-	listing, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"features", "list"}, Env: env})
+	listing, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"features", "list"}, Env: env, WholeStdout: true})
 	if err != nil {
 		return nil, errFeatures
 	}
@@ -516,6 +518,9 @@ func ExecRunner(ctx context.Context, command Command) ([]byte, error) {
 		return nil, &HarnessStartError{Err: err}
 	}
 	err := process.Wait()
+	if command.WholeStdout && stdout.overflowed && err == nil {
+		return nil, errors.New("stdout larger than the limit")
+	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && ctx.Err() == nil {
 		return stdout.data, &HarnessExitError{Code: exitErr.ExitCode()}
@@ -523,16 +528,17 @@ func ExecRunner(ctx context.Context, command Command) ([]byte, error) {
 	return stdout.data, err
 }
 
-// tailBuffer keeps the last limit bytes written to it.
+// tailBuffer keeps the last limit bytes written to it, flagging any dropped.
 type tailBuffer struct {
-	limit int
-	data  []byte
+	limit      int
+	data       []byte
+	overflowed bool
 }
 
 func (buffer *tailBuffer) Write(chunk []byte) (int, error) {
 	buffer.data = append(buffer.data, chunk...)
 	if excess := len(buffer.data) - buffer.limit; excess > 0 {
-		buffer.data = buffer.data[excess:]
+		buffer.data, buffer.overflowed = buffer.data[excess:], true
 	}
 	return len(chunk), nil
 }

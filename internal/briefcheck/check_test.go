@@ -101,12 +101,13 @@ func question(outcome Outcome, key string) QuestionOutcome {
 	return QuestionOutcome{}
 }
 
+// Two voters reporting one snapshot both count (merged by configured model only).
 func TestAgreedYesIsReadyWithoutCallingTheArbiter(t *testing.T) {
 	t.Parallel()
 	arbiter := &recordingArbiter{}
 	outcome := Run(context.Background(), planWith(t, RuleUnanimous, arbiter,
 		voter("jev", scriptedProvider{p: yes(), score: 2, snapshot: "jev-1.14.0"}),
-		voter("d2", scriptedProvider{p: yes(), score: 1})), time.Now)
+		voter("d2", scriptedProvider{p: yes(), score: 1, snapshot: "jev-1.14.0"})), time.Now)
 	if outcome.Status != StatusReady || outcome.Verdict != VerdictReady || outcome.Responses != 2 || outcome.Arbiter != nil || len(arbiter.cases) != 0 {
 		t.Fatalf("outcome = %+v", outcome)
 	}

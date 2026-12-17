@@ -167,7 +167,7 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	// Nothing is paid for until every voter has its key and the store can
 	// take the record.
 	for _, voter := range plan.Voters {
-		if deps.Getenv(voter.Profile.APIKeyEnv) == "" {
+		if strings.TrimSpace(deps.Getenv(voter.Profile.APIKeyEnv)) == "" {
 			return runtime.ExitError(shared.ExitFindings, fmt.Sprintf("decision profile %q: %s is not set; no model was asked", voter.Name, voter.Profile.APIKeyEnv))
 		}
 	}
