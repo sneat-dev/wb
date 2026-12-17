@@ -181,7 +181,11 @@ terminal, it also keeps the last 4096 bytes of the command's combined stdout
 and stderr in `.wb/local/run/tails/<args_sha256>.json` (mode 0600, directory
 0700), with the operation ID it came from; a later run of the same command
 replaces it. Task check uses a tail only when its operation ID is the run it
-reports. Output written to a terminal is not captured.
+reports. Output written to a terminal is not captured. To keep the tail, a
+non-terminal run's output passes through a pipe instead of the inherited
+file: a process the command leaves running in the background stops holding
+that pipe after a short grace period, and the run's result is still the
+command's own exit status.
 
 ### REQ: record-and-stats
 
@@ -263,6 +267,11 @@ them, and stats prints them in their own section.
 - The voters receive the context in the provider's brief field (`state.brief`
   or the `brief:` text input), because the decision APIs have one input.
 - Telemetry of a command run with its output on a terminal has no tail.
+- The tail file holds the command's output as it was printed; keys are
+  redacted only when a task check reads it, so the file stays private (0600
+  in a 0700 directory) like the rest of `.wb/local`.
+- Output a background process writes after its command exited, past the
+  grace period, reaches neither the terminal stream nor the tail.
 - `--task` resolves a task through the active Work Log claims of this
   machine; a task whose only worktree is on another machine has no active
   worktree here, which is a usage error.
