@@ -472,9 +472,10 @@ in JSON, and never prints the body there. Where the original prompt or a journal
 prompt has the creation brief's sha256 (a dispatched task is archived as
 both), the bare log JSON prints that prompt as a digest only too; the text
 log, and the bootstrap command it prints, keep the exact prompt.
-The log shows that digest only after checking the archive's bytes against
-it; an archive that no longer matches, or is missing, is noted and not shown
-as the brief. `wb brief checks <sha256>`
+The log always shows the digest the claim recorded
+(`creation_brief_sha256`). JSON `creation_brief` is set only after the
+archive's bytes are checked against it; an archive that no longer matches, or
+is missing, leaves it unset and adds a note. `wb brief checks <sha256>`
 lists the checks of that brief; the sha256 is the key
 `briefcheck.Store.ChecksForBrief` uses (brief-check#req:brief-lookup). No
 brief check is required, and a worktree created without a brief has none. A
@@ -509,8 +510,9 @@ source files.
 **When** the worktree is created
 **Then** the run archives the exact brief bytes, the claim records
 `brief_sha256`, and `wb worktree log` shows that digest. Editing or removing
-the archived bytes makes the log note the brief as unavailable instead of
-showing it. An unreadable, empty or oversized brief file is
+the archived bytes leaves `creation_brief` unset and adds a "brief
+unavailable" note, while `creation_brief_sha256` still shows the recorded
+digest. An unreadable, empty or oversized brief file is
 refused before any mutation. A worktree created without the flag has no
 brief.
 
