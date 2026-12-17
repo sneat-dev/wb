@@ -88,6 +88,38 @@ func TestCheckArbitrationModeComesFromTheFlagThenTheConfig(t *testing.T) {
 	if _, _, err := h.run("", "check", "/work/brief.md", "--arbitrate", "sometimes"); exitCode(err) != shared.ExitUsage || !strings.Contains(err.Error(), "--arbitrate must be one of decisive, always, never") {
 		t.Fatalf("bad mode: err = %v", err)
 	}
+	// Round 2 ruling 11: an empty value is a usage error, not the default.
+	if _, _, err := h.run("", "check", "/work/brief.md", "--arbitrate="); exitCode(err) != shared.ExitUsage || !strings.Contains(err.Error(), `--arbitrate must be one of decisive, always, never, got ""`) {
+		t.Fatalf("empty mode: err = %v", err)
+	}
+}
+
+// Round 2 ruling 5: a configuration whose own voter list cannot meet the
+// quorum, or whose arbiter model is not approved, still serves every
+// read-only verb and check --arbitrate never; check refuses it only after
+// its flags are applied.
+func TestOnlyCheckValidatesTheQuorumAndTheArbiterModel(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.briefs.CheckProfiles = []string{"jev"}
+	h.decision.Profiles["luna"] = wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-5"}
+	h.deps.NewArbiter = func(profile wbconfig.DecisionProfile, _ []string) (briefcheck.Arbiter, error) {
+		return briefcheck.NewArbiter(profile, briefcheck.DefaultArbiterDeps())
+	}
+	for _, args := range [][]string{{"stats"}, {"stats", "--disputes"}, {"checks", "/work/brief.md"}} {
+		if _, _, err := h.run("", args...); exitCode(err) != 0 {
+			t.Fatalf("%v: err = %v", args, err)
+		}
+	}
+	if _, _, err := h.run("", "check", "/work/brief.md", "--arbitrate", "never"); exitCode(err) != shared.ExitUsage || !strings.Contains(err.Error(), "min_responses 2 can never be met by 1 distinct voter(s)") {
+		t.Fatalf("lone profile: err = %v", err)
+	}
+	if _, _, err := h.run("", "check", "/work/brief.md", "--profile", "jev,d2"); exitCode(err) != shared.ExitUsage || !strings.Contains(err.Error(), `arbiter model "gpt-5" is not approved`) {
+		t.Fatalf("unapproved arbiter: err = %v", err)
+	}
+	if _, _, err := h.run("", "check", "/work/brief.md", "--profile", "jev,d2", "--arbitrate", "never"); exitCode(err) != 0 {
+		t.Fatalf("never: err = %v", err)
+	}
 }
 
 // Ruling 9: --timeout bounds voters only; the arbiter has --arbiter-timeout,

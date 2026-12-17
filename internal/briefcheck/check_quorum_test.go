@@ -78,15 +78,36 @@ func TestDecisiveArbitrationSkipsADisputeThatCannotChangeTheVerdict(t *testing.T
 
 // Ruling 3: under decisive, a dispute is skipped when the voter quorum is not
 // met, because no arbiter answer could make it READY.
-func TestDecisiveArbitrationSkipsWhenTheQuorumIsUnmet(t *testing.T) {
+// Round 2 ruling 6: in every mode, always included, the arbiter is asked
+// only once the voter quorum is met.
+func TestArbitrationInEveryModeSkipsWhenTheQuorumIsUnmet(t *testing.T) {
 	t.Parallel()
-	split := map[string]float64{"P_goal": 0.9, "P_ac": 0.3}
-	arbiter := &recordingArbiter{answers: map[string]bool{"P_ac": true}}
-	plan := planWith(t, RuleUnanimous, arbiter, voter("a", scriptedProvider{p: yes()}), voter("b", scriptedProvider{p: split}), voter("c", scriptedProvider{block: true}))
-	plan.Voters[2].Timeout = 10 * time.Millisecond
-	plan.MinResponses = 3
+	for _, mode := range []string{ArbitrateDecisive, ArbitrateAlways} {
+		split := map[string]float64{"P_goal": 0.9, "P_ac": 0.3}
+		arbiter := &recordingArbiter{answers: map[string]bool{"P_ac": true}}
+		plan := planWith(t, RuleUnanimous, arbiter, voter("a", scriptedProvider{p: yes()}), voter("b", scriptedProvider{p: split}), voter("c", scriptedProvider{block: true}))
+		plan.Voters[2].Timeout = 10 * time.Millisecond
+		plan.MinResponses, plan.Arbitrate = 3, mode
+		outcome := Run(context.Background(), plan, time.Now)
+		if len(arbiter.cases) != 0 || outcome.Status != StatusError || outcome.ArbiterSkipped != SkippedNoQuorum {
+			t.Fatalf("%s: outcome = %+v", mode, outcome)
+		}
+	}
+}
+
+// Round 2 ruling 11 (Opus R1): two profiles that reach one model snapshot
+// are one vote, so they cannot make a quorum of two; voters that report no
+// snapshot are never merged.
+func TestVotersAnsweringWithOneSnapshotCountOnce(t *testing.T) {
+	t.Parallel()
+	arbiter := &recordingArbiter{}
+	plan := planWith(t, RuleUnanimous, arbiter, voter("jev", scriptedProvider{p: yes(), snapshot: "jev-1.14.0"}), voter("jev-pinned", scriptedProvider{p: yes(), snapshot: "jev-1.14.0"}))
 	outcome := Run(context.Background(), plan, time.Now)
-	if len(arbiter.cases) != 0 || outcome.Status != StatusError || outcome.ArbiterSkipped != SkippedNonDecisive {
+	if outcome.Status != StatusError || outcome.Responses != 1 || outcome.Voters[1].ErrorClass != ClassDuplicate || outcome.Voters[1].Answers != nil || len(question(outcome, "P_goal").Votes) != 1 {
 		t.Fatalf("outcome = %+v", outcome)
+	}
+	plan = planWith(t, RuleUnanimous, arbiter, voter("a", scriptedProvider{p: yes()}), voter("b", scriptedProvider{p: yes()}))
+	if outcome := Run(context.Background(), plan, time.Now); outcome.Status != StatusReady || outcome.Responses != 2 {
+		t.Fatalf("snapshotless voters: outcome = %+v", outcome)
 	}
 }

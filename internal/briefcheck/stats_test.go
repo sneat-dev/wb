@@ -141,20 +141,24 @@ func TestQuestionRatesCountOnlyComparableOutcomes(t *testing.T) {
 	}
 }
 
-// Ruling 11: models are grouped by provider and returned snapshot, a failed
-// call goes to the snapshot its model last reported, and a lone voter never
-// counts as agreeing with itself.
+// Round 1 ruling 11 and round 2 ruling 4: models are grouped by provider and
+// returned snapshot; a call that returned none is grouped under its
+// requested model marked unknown, never under a snapshot seen elsewhere; and
+// a lone voter never counts as agreeing with itself.
 func TestModelStatsGroupBySnapshotAndNeverCountALoneVoterAsAgreeing(t *testing.T) {
 	t.Parallel()
 	stats := Aggregate(statsFixture(), time.Time{})
-	if len(stats.Models) != 3 || stats.Models[0].Model != "gemini-decision-2" || stats.Models[1].Model != "jev-1.14.0" || stats.Models[2].Model != "jev-1.15.0" {
+	if len(stats.Models) != 4 || stats.Models[0].Model != "gemini-decision-2 (snapshot unknown)" || stats.Models[1].Model != "jev-1.14.0" || stats.Models[2].Model != "jev-1.15.0" || stats.Models[3].Model != "jev-latest (snapshot unknown)" {
 		t.Fatalf("models = %+v", stats.Models)
 	}
-	gemini, current, next := stats.Models[0], stats.Models[1], stats.Models[2]
+	gemini, current, next, unknown := stats.Models[0], stats.Models[1], stats.Models[2], stats.Models[3]
+	if !ratioIs(unknown.Failed, 1, 1) || unknown.Tokens.Attempts != 1 {
+		t.Fatalf("jev-latest (snapshot unknown) = %+v", unknown)
+	}
 	if !ratioIs(gemini.Failed, 1, 6) || gemini.LatencyP50MS != 400 || gemini.LatencyP95MS != 500 || !ratioIs(gemini.Agreement, 4, 4) || !ratioIs(gemini.Accuracy, 2, 2) {
 		t.Fatalf("gemini = %+v", gemini)
 	}
-	if !ratioIs(current.Failed, 1, 5) || current.LatencyP50MS != 120 || current.LatencyP95MS != 250 || !ratioIs(current.Agreement, 3, 4) || rateOf(t, current.Accuracy) != 0.5 || current.Provider != "typesafe" || current.Profiles[0] != "jev" {
+	if !ratioIs(current.Failed, 0, 4) || current.LatencyP50MS != 120 || current.LatencyP95MS != 250 || !ratioIs(current.Agreement, 3, 4) || rateOf(t, current.Accuracy) != 0.5 || current.Provider != "typesafe" || current.Profiles[0] != "jev" {
 		t.Fatalf("jev-1.14.0 = %+v", current)
 	}
 	if !ratioIs(next.Failed, 0, 1) || next.Agreement.Total != 0 || !ratioIs(next.Accuracy, 1, 1) {
@@ -164,7 +168,7 @@ func TestModelStatsGroupBySnapshotAndNeverCountALoneVoterAsAgreeing(t *testing.T
 	if arbiter == nil || !ratioIs(arbiter.Failed, 1, 2) || arbiter.LatencyP50MS != 9000 || !ratioIs(arbiter.Accuracy, 1, 1) {
 		t.Fatalf("arbiter = %+v", arbiter)
 	}
-	if !ratioIs(arbiter.SidedWith["gemini-decisions/gemini-decision-2"], 1, 1) || !ratioIs(arbiter.SidedWith["typesafe/jev-1.14.0"], 0, 1) {
+	if !ratioIs(arbiter.SidedWith["gemini-decisions/gemini-decision-2 (snapshot unknown)"], 1, 1) || !ratioIs(arbiter.SidedWith["typesafe/jev-1.14.0"], 0, 1) {
 		t.Fatalf("sided with = %+v", arbiter.SidedWith)
 	}
 }
@@ -178,7 +182,7 @@ func TestStatsTotalTheTokensOfEveryAttempt(t *testing.T) {
 	if gemini.Attempts != 7 || gemini.Input != (TokenTotal{Known: 7250, Unknown: 2}) || gemini.Output != (TokenTotal{Known: 0, Unknown: 7}) {
 		t.Fatalf("gemini tokens = %+v", gemini)
 	}
-	if current.Attempts != 5 || current.Input != (TokenTotal{Known: 3250, Unknown: 1}) || current.Output != (TokenTotal{Known: 88, Unknown: 1}) {
+	if current.Attempts != 4 || current.Input != (TokenTotal{Known: 3250, Unknown: 0}) || current.Output != (TokenTotal{Known: 88, Unknown: 0}) {
 		t.Fatalf("jev tokens = %+v", current)
 	}
 	arbiter := stats.Arbiter.Tokens
@@ -216,7 +220,7 @@ func TestDisputesListArbitratedCasesNewestFirstPerQuestionVersion(t *testing.T) 
 		t.Fatalf("versions = %+v", report.Versions)
 	}
 	v2, a1 := report.Versions[1], report.Versions[2]
-	if !ratioIs(v2.Disputed, 1, 2) || !ratioIs(v2.ArbiterAgreement["gemini-decisions/gemini-decision-2"], 1, 1) || !ratioIs(v2.ArbiterAgreement["typesafe/jev-1.14.0"], 0, 1) {
+	if !ratioIs(v2.Disputed, 1, 2) || !ratioIs(v2.ArbiterAgreement["gemini-decisions/gemini-decision-2 (snapshot unknown)"], 1, 1) || !ratioIs(v2.ArbiterAgreement["typesafe/jev-1.14.0"], 0, 1) {
 		t.Fatalf("v2 = %+v", v2)
 	}
 	if !ratioIs(a1.Disputed, 2, 3) {
@@ -231,5 +235,17 @@ func TestPercentileUsesNearestRank(t *testing.T) {
 	t.Parallel()
 	if percentile(nil, 50) != 0 || percentile([]int64{5}, 95) != 5 || percentile([]int64{4, 1, 3, 2}, 50) != 2 || percentile([]int64{4, 1, 3, 2}, 95) != 4 {
 		t.Fatal("percentile")
+	}
+}
+
+// Round 2 ruling 11: a voter dropped as a duplicate snapshot did not fail.
+func TestADuplicateSnapshotIsNotAFailure(t *testing.T) {
+	t.Parallel()
+	check := CheckRecord{Kind: KindCheck, CheckID: "d", Outcome: Outcome{Status: StatusError, Voters: []VoterResult{
+		{Profile: "jev", Provider: "typesafe", Model: "jev-latest", Snapshot: "jev-1.14.0", OK: true},
+		{Profile: "pinned", Provider: "typesafe", Model: "jev-1.14.0", Snapshot: "jev-1.14.0", ErrorClass: ClassDuplicate},
+	}}}
+	if models := Aggregate(Records{Checks: []CheckRecord{check}}, time.Time{}).Models; len(models) != 1 || !ratioIs(models[0].Failed, 0, 2) {
+		t.Fatalf("models = %+v", models)
 	}
 }

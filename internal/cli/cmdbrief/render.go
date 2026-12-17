@@ -32,7 +32,9 @@ func writeCheck(out io.Writer, jsonOut bool, record briefcheck.CheckRecord) erro
 	return err
 }
 
-// withoutReasoning copies an outcome without the arbiter's reasoning.
+// withoutReasoning copies an outcome without the arbiter's reasoning and
+// without the error details, which may quote a provider or model; the fixed
+// error messages stay.
 func withoutReasoning(outcome briefcheck.Outcome) briefcheck.Outcome {
 	questions := make([]briefcheck.QuestionOutcome, len(outcome.Questions))
 	for index, question := range outcome.Questions {
@@ -40,9 +42,16 @@ func withoutReasoning(outcome briefcheck.Outcome) briefcheck.Outcome {
 		questions[index] = question
 	}
 	outcome.Questions = questions
+	voters := make([]briefcheck.VoterResult, len(outcome.Voters))
+	for index, voter := range outcome.Voters {
+		voter.ErrorDetail = ""
+		voters[index] = voter
+	}
+	outcome.Voters = voters
 	if outcome.Arbiter != nil {
 		arbiter := *outcome.Arbiter
 		arbiter.Answers = nil
+		arbiter.ErrorDetail = ""
 		outcome.Arbiter = &arbiter
 	}
 	return outcome
@@ -84,7 +93,7 @@ func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
 	}
 	if arbiter := outcome.Arbiter; arbiter != nil {
 		if arbiter.OK {
-			fmt.Fprintf(&text, "arbiter %s decided %s\n", arbiter.Profile, strings.Join(arbiter.Questions, ", "))
+			fmt.Fprintf(&text, "arbiter %s decided %s (isolation: %s)\n", arbiter.Profile, strings.Join(arbiter.Questions, ", "), arbiter.Isolation)
 		} else {
 			fmt.Fprintf(&text, "arbiter %s failed (%s): %s\n", arbiter.Profile, arbiter.ErrorClass, arbiter.Error)
 		}

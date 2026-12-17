@@ -2,11 +2,11 @@
 
 Check a task brief before dispatching it. `wb brief check` asks every voting
 decision model in parallel the typed questions of your standard, and reports
-READY or FIX by consensus. Profiles naming one model count as one voter,
-and the arbiter never counts toward `min_responses` (default 2). A disputed
-question that could change the verdict goes to one arbiter call, which
-decides it and records why (`--arbitrate decisive`, the default; `always`;
-`never`).
+READY or FIX by consensus. Profiles naming one model, or answering with one
+model snapshot, count as one voter, and the arbiter never counts toward
+`min_responses` (default 2). Once that quorum is met, a disputed question
+that could change the verdict goes to one arbiter call, which decides it and
+records why (`--arbitrate decisive`, the default; `always`; `never`).
 
 ```sh
 wb brief check task.md
@@ -15,8 +15,8 @@ wb brief check task.md --original-prompt request.txt --tag pilot --source orches
 wb brief check task.md --arbitrate always --arbiter-timeout 3m
 ```
 
-Exit codes: `0` READY, `1` FIX, error (too few voters) or an unusable store,
-`2` usage. Text output ends with
+Exit codes: `0` READY, `1` FIX, error (too few voters), a voter key that is
+not set or an unusable store (both before any model is asked), `2` usage. Text output ends with
 `check: <check_id>`, and JSON carries `check_id`.
 
 Configure it in `~/.config/wb/wb.yaml`. Each profile names only the

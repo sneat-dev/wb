@@ -145,32 +145,14 @@ func inWindow(checks []CheckRecord, since time.Time) []CheckRecord {
 	return selected
 }
 
-// modelIdentities names each voter's model: its provider and the snapshot it
-// reported. A call that failed before reporting one is attributed to the
-// latest snapshot that provider and requested model reported in the window,
-// else to the requested model.
-type modelIdentities map[[2]string]string
-
-func newModelIdentities(checks []CheckRecord) modelIdentities {
-	latest := modelIdentities{}
-	for _, check := range checks {
-		for _, voter := range check.Voters {
-			if voter.Snapshot != "" {
-				latest[[2]string{voter.Provider, voter.Model}] = voter.Snapshot
-			}
-		}
-	}
-	return latest
-}
-
-func (latest modelIdentities) of(voter VoterResult) (provider, model string) {
+// modelOf names a voter's model: its provider and the snapshot it reported.
+// A call that returned no snapshot is grouped under its requested model,
+// marked unknown; it is never attributed to a snapshot seen elsewhere.
+func modelOf(voter VoterResult) (provider, model string) {
 	if voter.Snapshot != "" {
 		return voter.Provider, voter.Snapshot
 	}
-	if snapshot, ok := latest[[2]string{voter.Provider, voter.Model}]; ok {
-		return voter.Provider, snapshot
-	}
-	return voter.Provider, voter.Model
+	return voter.Provider, voter.Model + " (snapshot unknown)"
 }
 
 // modelKey is the provider-qualified model identity used as a map key and in
@@ -178,10 +160,10 @@ func (latest modelIdentities) of(voter VoterResult) (provider, model string) {
 func modelKey(provider, model string) string { return provider + "/" + model }
 
 // voterKeys maps each voter profile of one check to its model key.
-func (latest modelIdentities) voterKeys(check CheckRecord) map[string]string {
+func voterKeys(check CheckRecord) map[string]string {
 	keys := map[string]string{}
 	for _, voter := range check.Voters {
-		keys[voter.Profile] = modelKey(latest.of(voter))
+		keys[voter.Profile] = modelKey(modelOf(voter))
 	}
 	return keys
 }
@@ -205,9 +187,7 @@ func Aggregate(records Records, since time.Time) Stats {
 	questions := map[string]*QuestionStats{}
 	var questionOrder []string
 	models := map[string]*ModelStats{}
-	checks := inWindow(records.Checks, since)
-	identities := newModelIdentities(checks)
-	for _, check := range checks {
+	for _, check := range inWindow(records.Checks, since) {
 		stats.Checks++
 		switch check.Status {
 		case StatusReady:
@@ -217,19 +197,20 @@ func Aggregate(records Records, since time.Time) Stats {
 		default:
 			stats.Error++
 		}
-		keys := identities.voterKeys(check)
+		keys := voterKeys(check)
 		for _, voter := range check.Voters {
 			key := keys[voter.Profile]
 			model, ok := models[key]
 			if !ok {
-				provider, name := identities.of(voter)
+				provider, name := modelOf(voter)
 				model = &ModelStats{Provider: provider, Model: name, Profiles: []string{}}
 				models[key] = model
 			}
 			if !slices.Contains(model.Profiles, voter.Profile) {
 				model.Profiles = append(model.Profiles, voter.Profile)
 			}
-			model.Failed.add(!voter.OK)
+			// A duplicate snapshot is not counted, and did not fail.
+			model.Failed.add(!voter.OK && voter.ErrorClass != ClassDuplicate)
 			model.Tokens.add(voter.Attempts)
 			if voter.OK {
 				model.latencies = append(model.latencies, voter.LatencyMS)
@@ -373,10 +354,8 @@ func Disputes(records Records, since time.Time, question string) DisputeReport {
 	report := DisputeReport{Cases: []DisputeCase{}, Versions: []VersionStats{}}
 	versions := map[[2]string]*VersionStats{}
 	var order [][2]string
-	checks := inWindow(records.Checks, since)
-	identities := newModelIdentities(checks)
-	for _, check := range checks {
-		keys := identities.voterKeys(check)
+	for _, check := range inWindow(records.Checks, since) {
+		keys := voterKeys(check)
 		for _, outcome := range check.Questions {
 			if outcome.Type != TypeNoul || outcome.Consensus == "" || (question != "" && outcome.Key != question) {
 				continue

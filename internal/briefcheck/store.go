@@ -124,15 +124,9 @@ func (store Store) Append(record any) error {
 	if limit := store.recordLimit(); len(line) > limit {
 		return fmt.Errorf("brief record of %d bytes exceeds the store's %d-byte line limit", len(line), limit)
 	}
-	if err := os.MkdirAll(store.Dir, 0o700); err != nil {
-		return fmt.Errorf("create brief store %s: %w", store.Dir, err)
-	}
-	if err := store.ensurePrivateDir(); err != nil {
-		return err
-	}
-	file, err := store.openFile(os.O_RDWR | os.O_APPEND | os.O_CREATE)
+	file, err := store.openAppend()
 	if err != nil {
-		return fmt.Errorf("open brief store: %w", err)
+		return err
 	}
 	err = appendLine(file, store.Path(), line)
 	if closeErr := file.Close(); err == nil {
@@ -142,6 +136,37 @@ func (store Store) Append(record any) error {
 		return fmt.Errorf("append brief record: %w", err)
 	}
 	return nil
+}
+
+// Preflight opens the store for appending exactly as Append does, validates
+// it and closes it, so a store that cannot take a record is refused before
+// any model is asked.
+func (store Store) Preflight() error {
+	file, err := store.openAppend()
+	if err != nil {
+		return err
+	}
+	_, err = ensurePrivateFile(file, store.Path())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+// openAppend creates the private directory if needed, refuses one that is
+// not private, and opens the store file for appending.
+func (store Store) openAppend() (privateFile, error) {
+	if err := os.MkdirAll(store.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create brief store %s: %w", store.Dir, err)
+	}
+	if err := store.ensurePrivateDir(); err != nil {
+		return nil, err
+	}
+	file, err := store.openFile(os.O_RDWR | os.O_APPEND | os.O_CREATE)
+	if err != nil {
+		return nil, fmt.Errorf("open brief store: %w", err)
+	}
+	return file, nil
 }
 
 func appendLine(file privateFile, path string, line []byte) error {

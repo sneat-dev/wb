@@ -68,12 +68,12 @@ func TestStatsReportsVerdictsQuestionsModelsAndTheArbiter(t *testing.T) {
 	stdout, _, err := h.run("", "stats")
 	for _, want := range []string{
 		"3 checks: 1 ready, 2 fix, 0 error; 1 labelled answers",
-		"arbiter called in 2 check(s), skipped as non-decisive in 0",
+		"arbiter called in 2 check(s), skipped in 0",
 		"1 unreadable store line(s) skipped",
 		"QUESTION", "P_goal", "50% (1/2)",
-		"MODEL", "typesafe/jev-latest", "gemini-decisions/gemini-decision-2", "2100/0(+3?)/0(+3?)/0(+3?) over 3 attempt(s)", "0(+3?)/0(+3?)",
+		"MODEL", "typesafe/jev-latest (snapshot unknown)", "gemini-decisions/gemini-decision-2 (snapshot unknown)", "2100/0(+3?)/0(+3?)/0(+3?) over 3 attempt(s)", "0(+3?)/0(+3?)",
 		"arbiter: failed 50% (1/2)", "tokens 0/0/0/0 over 0 attempt(s)",
-		"sided with gemini-decisions/gemini-decision-2: 100% (1/1)", "sided with typesafe/jev-latest: 0% (0/1)",
+		"sided with gemini-decisions/gemini-decision-2 (snapshot unknown): 100% (1/1)", "sided with typesafe/jev-latest (snapshot unknown): 0% (0/1)",
 		"consensus accuracy: 100% (1/1)",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -86,7 +86,7 @@ func TestStatsReportsVerdictsQuestionsModelsAndTheArbiter(t *testing.T) {
 		t.Fatalf("since: err = %v\n%s", err, stdout)
 	}
 	empty := newHarness(t)
-	if stdout, _, err := empty.run("", "stats"); exitCode(err) != 0 || stdout != "0 checks: 0 ready, 0 fix, 0 error; 0 labelled answers\narbiter called in 0 check(s), skipped as non-decisive in 0\nconsensus accuracy: -\n" {
+	if stdout, _, err := empty.run("", "stats"); exitCode(err) != 0 || stdout != "0 checks: 0 ready, 0 fix, 0 error; 0 labelled answers\narbiter called in 0 check(s), skipped in 0\nconsensus accuracy: -\n" {
 		t.Fatalf("empty stats: err = %v\n%q", err, stdout)
 	}
 }
@@ -97,7 +97,7 @@ func TestStatsDisputesListArbitratedCasesWithTheirReasoning(t *testing.T) {
 	seedStore(t, h)
 	stdout, _, err := h.run("", "stats", "--disputes")
 	for _, want := range []string{
-		"QUESTION  VERSION", "P_goal    aaaaaaaaaaaa", "P_goal    bbbbbbbbbbbb  100% (1/1)", "gemini-decisions/gemini-decision-2 100% (1/1), typesafe/jev-latest 0% (0/1)",
+		"QUESTION  VERSION", "P_goal    aaaaaaaaaaaa", "P_goal    bbbbbbbbbbbb  100% (1/1)", "gemini-decisions/gemini-decision-2 (snapshot unknown) 100% (1/1), typesafe/jev-latest (snapshot unknown) 0% (0/1)",
 		"P_goal@bbbbbbbbbbbb  brief-fix", "voters: jev 0.70, d2 0.20", "arbiter gpt-6-luna: no. AC5 has no test",
 		"brief-down", "arbiter gpt-6-luna failed: timed out after 2m",
 	} {

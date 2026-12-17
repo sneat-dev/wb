@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"unicode"
 )
 
 // Endpoints of the HTTP decision providers.
@@ -41,6 +43,23 @@ func bounded(text, key string, limit int) string {
 	}
 	return text
 }
+
+// cleanSnapshot is the model snapshot a reply reports, made safe to print:
+// control characters and newlines dropped, the key redacted, the length
+// bounded.
+func cleanSnapshot(snapshot, key string) string {
+	snapshot = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, snapshot)
+	return bounded(snapshot, key, maxSnapshotBytes)
+}
+
+// errReplyTooLarge is a reply over maxResponseBytes. It is refused whole,
+// never cut to a prefix that might parse.
+var errReplyTooLarge = errors.New("reply larger than the limit")
 
 // httpKind is everything that differs between the HTTP providers: the
 // request body, the auth header and where the reply reports input tokens.
@@ -93,16 +112,6 @@ type httpProvider struct {
 	endpoint string
 }
 
-type httpReply struct {
-	Model   string `json:"model"`
-	Answers map[string]struct {
-		Type          string             `json:"type"`
-		Noul          *float64           `json:"noul"`
-		Score         *float64           `json:"score"`
-		Probabilities map[string]float64 `json:"probabilities"`
-	} `json:"answers"`
-}
-
 func (provider *httpProvider) Ask(ctx context.Context, brief string, questions Questions) (Response, error) {
 	key := provider.getenv(provider.keyEnv)
 	if strings.TrimSpace(key) == "" {
@@ -110,7 +119,7 @@ func (provider *httpProvider) Ask(ctx context.Context, brief string, questions Q
 	}
 	response, err := provider.ask(ctx, key, brief, questions)
 	if err != nil {
-		err.Message = redact(err.Message, key)
+		err.Detail = redact(err.Detail, key)
 		return response, err
 	}
 	return response, nil
@@ -125,44 +134,71 @@ func (provider *httpProvider) ask(ctx context.Context, key, brief string, questi
 	for {
 		status, reply, err := provider.post(ctx, key, body)
 		response.Attempts = append(response.Attempts, Attempt{HTTPStatus: status, Usage: replyUsage(reply, provider.kind.usage)})
+		if errors.Is(err, errReplyTooLarge) {
+			return response, &ProviderError{Class: ClassMalformed, Message: "malformed reply", Detail: err.Error()}
+		}
 		if err != nil {
-			return response, &ProviderError{Class: ClassNetwork, Message: err.Error()}
+			return response, &ProviderError{Class: ClassNetwork, Message: "network error", Detail: err.Error()}
 		}
 		response.HTTPStatus = status
 		if status == statusOverloaded && len(response.Attempts) == 1 {
 			continue
 		}
 		if status != http.StatusOK {
-			return response, &ProviderError{Class: ClassHTTPStatus, Message: fmt.Sprintf("HTTP %d%s", status, providerMessage(reply, key))}
+			return response, &ProviderError{Class: ClassHTTPStatus, Message: fmt.Sprintf("HTTP %d", status), Detail: providerMessage(reply, key)}
 		}
 		raw = reply
 		break
 	}
-	if err := checkStrictJSON(raw); err != nil {
-		return response, &ProviderError{Class: ClassMalformed, Message: "unreadable reply: " + err.Error()}
+	snapshot, answers, err := parseReply(raw)
+	if err != nil {
+		return response, &ProviderError{Class: ClassMalformed, Message: "malformed reply", Detail: err.Error()}
 	}
-	var decoded httpReply
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&decoded); err != nil {
-		return response, &ProviderError{Class: ClassMalformed, Message: "unreadable reply: " + err.Error()}
-	}
-	// Every string the provider returned is redacted before it can reach
-	// output, an error message or the store.
-	answers := map[string]Answer{}
-	for name, answer := range decoded.Answers {
-		var levels map[string]float64
-		if answer.Probabilities != nil {
-			levels = map[string]float64{}
-			for level, p := range answer.Probabilities {
-				levels[redact(level, key)] = p
-			}
-		}
-		answers[redact(name, key)] = Answer{Type: redact(answer.Type, key), P: answer.Noul, Score: answer.Score, Probabilities: levels}
+	// A reply that redaction would change is refused rather than redacted:
+	// nothing it says can be trusted to mean what it would without the key.
+	if bytes.Contains(raw, []byte(key)) || strings.Contains(snapshot, key) {
+		return response, &ProviderError{Class: ClassMalformed, Message: "malformed reply", Detail: "the reply contains the key"}
 	}
 	response.Answers = answers
-	response.Snapshot = bounded(decoded.Model, key, maxSnapshotBytes)
+	response.Snapshot = cleanSnapshot(snapshot, key)
 	return response, nil
+}
+
+// parseReply reads a decision reply by exact field names, case included,
+// before anything is redacted or kept: the top level holds answers and
+// optionally model and usage; each answer its type and the fields the two
+// APIs return. validateAnswers then holds the answers to the standard.
+func parseReply(raw []byte) (string, map[string]Answer, error) {
+	if err := checkStrictJSON(raw); err != nil {
+		return "", nil, fmt.Errorf("not one JSON value: %w", err)
+	}
+	top, err := objectFields(raw, []string{"answers"}, []string{"model", "usage"})
+	if err != nil {
+		return "", nil, fmt.Errorf("reply: %w", err)
+	}
+	var snapshot string
+	if model, ok := top["model"]; ok && json.Unmarshal(model, &snapshot) != nil {
+		return "", nil, errors.New("reply: model is not a string")
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(top["answers"], &entries) != nil || entries == nil {
+		return "", nil, errors.New("reply: answers is not an object")
+	}
+	answers := map[string]Answer{}
+	for name, entry := range entries {
+		fields, err := objectFields(entry, []string{"type"}, []string{"noul", "score", "confidence", "legend", "probabilities"})
+		if err != nil {
+			return "", nil, fmt.Errorf("answer: %w", err)
+		}
+		var answer Answer
+		for field, target := range map[string]any{"type": &answer.Type, "noul": &answer.P, "score": &answer.Score, "probabilities": &answer.Probabilities} {
+			if value, ok := fields[field]; ok && json.Unmarshal(value, target) != nil {
+				return "", nil, errors.New("answer: a field has the wrong type")
+			}
+		}
+		answers[name] = answer
+	}
+	return snapshot, answers, nil
 }
 
 // replyUsage reads the usage object of any reply, an error reply included;
@@ -193,16 +229,20 @@ func (provider *httpProvider) post(ctx context.Context, key string, body []byte)
 		return 0, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	reply, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	reply, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return 0, nil, fmt.Errorf("read reply: %w", err)
+	}
+	if len(reply) > maxResponseBytes {
+		return response.StatusCode, nil, errReplyTooLarge
 	}
 	return response.StatusCode, reply, nil
 }
 
-// providerMessage extracts a short error message from an error reply. The
-// raw body is never echoed: a validation error may quote the request. The key
-// is redacted before the message is cut.
+// providerMessage extracts a short error message from an error reply for the
+// private record only; ordinary output shows the status alone. The raw body
+// is never kept: a validation error may quote the request. The key is
+// redacted before the message is cut.
 func providerMessage(reply []byte, key string) string {
 	var shapes struct {
 		Error any `json:"error"`
@@ -217,9 +257,5 @@ func providerMessage(reply []byte, key string) string {
 	case map[string]any:
 		message, _ = value["message"].(string)
 	}
-	message = strings.TrimSpace(message)
-	if message == "" {
-		return ""
-	}
-	return ": " + bounded(message, key, 200)
+	return bounded(strings.TrimSpace(message), key, 200)
 }

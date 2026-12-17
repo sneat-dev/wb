@@ -62,7 +62,7 @@ func (arbiter *recordingArbiter) Arbitrate(ctx context.Context, _ string, _ *str
 	arbiter.mu.Lock()
 	arbiter.cases = append(arbiter.cases, cases)
 	arbiter.mu.Unlock()
-	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: []Attempt{{}, {}}}
+	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: []Attempt{{}, {}}, Isolation: IsolationDenyList}
 	if arbiter.block {
 		<-ctx.Done()
 		return reply, ctx.Err()
@@ -105,8 +105,8 @@ func TestAgreedYesIsReadyWithoutCallingTheArbiter(t *testing.T) {
 	t.Parallel()
 	arbiter := &recordingArbiter{}
 	outcome := Run(context.Background(), planWith(t, RuleUnanimous, arbiter,
-		voter("jev", scriptedProvider{p: yes(), score: 3, snapshot: "jev-1.14.0"}),
-		voter("d2", scriptedProvider{p: yes(), score: 2})), time.Now)
+		voter("jev", scriptedProvider{p: yes(), score: 2, snapshot: "jev-1.14.0"}),
+		voter("d2", scriptedProvider{p: yes(), score: 1})), time.Now)
 	if outcome.Status != StatusReady || outcome.Verdict != VerdictReady || outcome.Responses != 2 || outcome.Arbiter != nil || len(arbiter.cases) != 0 {
 		t.Fatalf("outcome = %+v", outcome)
 	}
@@ -114,7 +114,7 @@ func TestAgreedYesIsReadyWithoutCallingTheArbiter(t *testing.T) {
 	if goal.Consensus != ConsensusYes || goal.VoterConsensus != ConsensusYes || goal.ResolvedBy != ResolvedByVoters || len(goal.Votes) != 2 || goal.Votes[0].Snapshot != "jev-1.14.0" || goal.Version == "" {
 		t.Fatalf("goal = %+v", goal)
 	}
-	if overall := question(outcome, "overall"); *overall.MeanScore != 2.5 || len(overall.Scores) != 2 || overall.Consensus != "" {
+	if overall := question(outcome, "overall"); *overall.MeanScore != 1.5 || len(overall.Scores) != 2 || overall.Consensus != "" {
 		t.Fatalf("overall = %+v", overall)
 	}
 	if voter := outcome.Voters[0]; !voter.OK || voter.RequestSHA256 != "req-sha" || *voter.Attempts[0].InputTokens != 100 || voter.HTTPStatus != 200 {
@@ -168,7 +168,7 @@ func TestArbiterSettlesOnlyDisputedQuestions(t *testing.T) {
 		if ac.VoterConsensus != ConsensusDisputed || ac.ResolvedBy != ResolvedByArbiter || *ac.ArbiterYes != ruling || ac.ArbiterWhy != "because P_ac" {
 			t.Fatalf("ac = %+v", ac)
 		}
-		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 2 {
+		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Isolation != IsolationDenyList || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 2 {
 			t.Fatalf("arbiter = %+v", outcome.Arbiter)
 		}
 		want := map[bool]string{true: StatusReady, false: StatusFix}[ruling]
@@ -238,7 +238,7 @@ func TestVoterFailuresAreClassified(t *testing.T) {
 	if outcome.Voters[0].ErrorClass != ClassTimeout || outcome.Voters[0].Error != "timed out after 20ms" {
 		t.Fatalf("slow = %+v", outcome.Voters[0])
 	}
-	if outcome.Voters[1].ErrorClass != ClassMalformed || outcome.Voters[1].Error != "no answer for P_goal" {
+	if outcome.Voters[1].ErrorClass != ClassMalformed || outcome.Voters[1].Error != "malformed reply" || outcome.Voters[1].ErrorDetail != "no answer for P_goal" {
 		t.Fatalf("partial = %+v", outcome.Voters[1])
 	}
 }

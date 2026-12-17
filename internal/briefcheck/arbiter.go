@@ -38,9 +38,24 @@ type ArbiterReply struct {
 	// PromptSHA256 is the digest of the exact prompt sent.
 	PromptSHA256 string
 	Answers      map[string]ArbiterAnswer
-	// Attempts is every codex launch, with what each reported it used.
+	// Attempts is every codex decision process that started, with what each
+	// reported it used. A call that failed before its process started is no
+	// attempt.
 	Attempts []Attempt
+	// Isolation is how codex's features were turned off: IsolationFeatureList
+	// or IsolationDenyList.
+	Isolation string
 }
+
+// How the arbiter's codex features were turned off.
+const (
+	// IsolationFeatureList disabled every feature `codex features list`
+	// reported, except arbiterKeptFeatures.
+	IsolationFeatureList = "feature_list"
+	// IsolationDenyList disabled arbiterDisabledFeatures, on a codex that
+	// cannot list its features and whose version is known good for that list.
+	IsolationDenyList = "deny_list"
+)
 
 // Arbiter settles questions the voters did not agree on.
 type Arbiter interface {
@@ -117,14 +132,26 @@ type HarnessExitError struct {
 }
 
 func (err *HarnessExitError) Error() string {
-	return fmt.Sprintf("codex exited with status %d", err.Code)
+	return fmt.Sprintf("codex exited %d; check `codex login status`", err.Code)
 }
+
+// HarnessStartError reports a harness process that never started, so no
+// model was asked and nothing was spent.
+type HarnessStartError struct {
+	Err error
+}
+
+func (err *HarnessStartError) Error() string { return "codex did not start: " + err.Err.Error() }
+
+func (err *HarnessStartError) Unwrap() error { return err.Err }
 
 // arbiterEnvironmentNames are the variables the arbiter inherits: what codex
 // needs to find itself, its login and the network, and nothing else. LC_*
 // variables are matched by prefix.
 var arbiterEnvironmentNames = []string{
 	"PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG",
+	// codex's own credentials and TLS trust; the voters' keys stay excluded.
+	"OPENAI_API_KEY", "CODEX_API_KEY", "SSL_CERT_FILE", "CODEX_CA_CERTIFICATE",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 	"http_proxy", "https_proxy", "no_proxy", "all_proxy",
 }
@@ -168,10 +195,11 @@ type codexArbiter struct {
 // skips config.toml only, and project_doc_max_bytes affects project files.
 //
 // The read-only sandbox still lets a shell command read any file the user
-// can, so every feature that gives the model a tool is disabled: with no
-// shell, exec, image viewer, browser, app, plugin or memory, the brief cannot
-// induce a read outside the prompt.
-func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []string {
+// can, so every feature that could give the model a tool is disabled: the
+// features named in disabled (every listed feature but arbiterKeptFeatures,
+// or the deny list). With no shell, exec, image viewer, browser, app, plugin
+// or memory, the brief cannot induce a read outside the prompt.
+func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string, disabled []string) []string {
 	argv := []string{
 		"exec",
 		// Persist no session file: the prompt carries the brief.
@@ -185,7 +213,7 @@ func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []s
 		"-C", workDir,
 		"-m", model,
 	}
-	for _, feature := range arbiterDisabledFeatures {
+	for _, feature := range disabled {
 		argv = append(argv, "--disable", feature)
 	}
 	argv = append(argv, "-c", `web_search="disabled"`)
@@ -203,12 +231,78 @@ func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []s
 	)
 }
 
-// arbiterDisabledFeatures are the codex features that would give the arbiter
-// a tool; it needs none to answer from its prompt.
+// arbiterDisabledFeatures is the deny list for a codex that cannot list its
+// features: the features that would give the arbiter a tool. It is used only
+// on the codex versions it was verified against (denyListVersions).
 var arbiterDisabledFeatures = []string{
 	"shell_tool", "unified_exec", "view_image", "apps", "plugins",
 	"browser_use", "browser_use_external", "computer_use", "in_app_browser",
 	"image_generation", "memories", "multi_agent",
+}
+
+// denyListVersions is the codex-cli version prefix the deny list was verified
+// against; any other codex that cannot list its features fails arbitration.
+const denyListVersions = "codex-cli 0.177."
+
+// arbiterKeptFeatures stay as codex sets them when every other listed
+// feature is disabled: they only restrict what the model may do.
+var arbiterKeptFeatures = []string{"guardian_approval", "untrusted_as_tool_output", "write_stdin_approval"}
+
+// errFeatures is the fixed failure when the arbiter's isolation cannot be
+// established.
+var errFeatures = &ProviderError{Class: "failed", Message: "codex features could not be listed; no arbitration"}
+
+// arbiterIsolation lists codex's features and returns every one to disable
+// except arbiterKeptFeatures. A listing that fails or has an unknown shape
+// fails, unless codex cannot list features at all and is a deny-list
+// version, which gets the deny list.
+func (arbiter *codexArbiter) arbiterIsolation(ctx context.Context, binary string, env []string) ([]string, string, error) {
+	listing, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"features", "list"}, Env: env})
+	if err == nil {
+		features, ok := disabledFeatures(listing)
+		if !ok {
+			return nil, "", errFeatures
+		}
+		return features, IsolationFeatureList, nil
+	}
+	if exit := (*HarnessExitError)(nil); !errors.As(err, &exit) {
+		return nil, "", errFeatures
+	}
+	version, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"--version"}, Env: env})
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(version)), denyListVersions) {
+		return nil, "", errFeatures
+	}
+	return arbiterDisabledFeatures, IsolationDenyList, nil
+}
+
+// disabledFeatures reads `codex features list` ("name  stage  true|false",
+// the stage one or two words) and returns every name not kept. Any other
+// line, or no line at all, is an unknown shape: ok is false. A name must
+// start with a letter or digit, so it can never become an option.
+func disabledFeatures(listing []byte) (features []string, ok bool) {
+	for line := range strings.Lines(string(listing)) {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || len(fields) > 4 || !featureName(fields[0]) {
+			return nil, false
+		}
+		if state := fields[len(fields)-1]; state != "true" && state != "false" {
+			return nil, false
+		}
+		if !slices.Contains(arbiterKeptFeatures, fields[0]) {
+			features = append(features, fields[0])
+		}
+	}
+	return features, len(features) > 0
+}
+
+func featureName(name string) bool {
+	for index, r := range name {
+		letterOrDigit := r >= 'a' && r <= 'z' || r >= '0' && r <= '9'
+		if !letterOrDigit && (index == 0 || r != '_' && r != '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // Arbitrate asks codex to decide each case, retrying a malformed answer once.
@@ -216,9 +310,21 @@ func (arbiter *codexArbiter) Arbitrate(ctx context.Context, brief string, origin
 	prompt := ArbiterPrompt(brief, originalPrompt, cases)
 	schema := arbiterSchema(cases)
 	reply := ArbiterReply{PromptSHA256: sha256Hex([]byte(prompt))}
+	binary, err := arbiter.deps.LookPath("codex")
+	if err != nil {
+		return reply, &ProviderError{Class: "failed", Message: "codex is not on PATH"}
+	}
+	env := ArbiterEnvironment(arbiter.deps.Environ(), arbiter.deps.ExcludeEnv)
+	disabled, isolation, err := arbiter.arbiterIsolation(ctx, binary, env)
+	if err != nil {
+		return reply, err
+	}
+	reply.Isolation = isolation
 	for {
-		raw, usage, err := arbiter.call(ctx, prompt, schema)
-		reply.Attempts = append(reply.Attempts, Attempt{Usage: usage})
+		raw, usage, started, err := arbiter.call(ctx, binary, env, disabled, prompt, schema)
+		if started {
+			reply.Attempts = append(reply.Attempts, Attempt{Usage: usage})
+		}
 		if err != nil {
 			return reply, err
 		}
@@ -228,49 +334,65 @@ func (arbiter *codexArbiter) Arbitrate(ctx context.Context, brief string, origin
 			return reply, nil
 		}
 		if len(reply.Attempts) == 2 {
-			return reply, &ProviderError{Class: ClassMalformed, Message: "malformed arbiter answer twice: " + err.Error()}
+			return reply, &ProviderError{Class: ClassMalformed, Message: "malformed arbiter answer twice", Detail: err.Error()}
 		}
 	}
 }
 
-func (arbiter *codexArbiter) call(ctx context.Context, prompt string, schema []byte) ([]byte, Usage, error) {
-	binary, err := arbiter.deps.LookPath("codex")
-	if err != nil {
-		return nil, Usage{}, fmt.Errorf("codex is not on PATH: %w", err)
-	}
+// maxAnswerBytes bounds the arbiter's answer file; a larger one is refused.
+const maxAnswerBytes = 1 << 20
+
+// call runs one codex decision. started reports whether the process started,
+// the point from which a model may have been asked and an attempt counts.
+func (arbiter *codexArbiter) call(ctx context.Context, binary string, env, disabled []string, prompt string, schema []byte) (answer []byte, usage Usage, started bool, err error) {
 	files := arbiter.deps.files
 	// os.MkdirTemp creates the directory with mode 0700.
 	root, err := files.mkdirTemp(arbiter.deps.TempRoot, "wb-brief-arbiter-*")
 	if err != nil {
-		return nil, Usage{}, fmt.Errorf("create private arbiter directory: %w", err)
+		return nil, Usage{}, false, errPreparation(err)
 	}
 	defer func() { _ = files.removeAll(root) }()
 	// The working root is a fresh, empty child, so the schema and answer
 	// files are outside what codex is pointed at.
 	workDir := filepath.Join(root, "work")
 	if err := files.mkdir(workDir, 0o700); err != nil {
-		return nil, Usage{}, fmt.Errorf("create private arbiter directory: %w", err)
+		return nil, Usage{}, false, errPreparation(err)
 	}
 	schemaPath := filepath.Join(root, "answer-schema.json")
 	if err := files.writeFile(schemaPath, schema, 0o600); err != nil {
-		return nil, Usage{}, fmt.Errorf("write arbiter schema: %w", err)
+		return nil, Usage{}, false, errPreparation(err)
 	}
 	answerPath := filepath.Join(root, "answer.json")
 	stdout, err := arbiter.deps.Run(ctx, Command{
 		Path:  binary,
-		Args:  CodexArbiterArgv(workDir, schemaPath, answerPath, arbiter.model, arbiter.effort),
-		Env:   ArbiterEnvironment(arbiter.deps.Environ(), arbiter.deps.ExcludeEnv),
+		Args:  CodexArbiterArgv(workDir, schemaPath, answerPath, arbiter.model, arbiter.effort, disabled),
+		Env:   env,
 		Stdin: prompt,
 	})
-	usage := codexUsage(stdout)
-	if err != nil {
-		return nil, usage, err
+	if notStarted := (*HarnessStartError)(nil); errors.As(err, &notStarted) {
+		return nil, Usage{}, false, errPreparation(err)
 	}
-	answer, err := files.readFile(answerPath)
-	if err != nil {
-		return nil, usage, fmt.Errorf("codex wrote no answer: %w", err)
+	usage = codexUsage(stdout)
+	if exit := (*HarnessExitError)(nil); errors.As(err, &exit) {
+		return nil, usage, true, &ProviderError{Class: "failed", Message: exit.Error()}
 	}
-	return answer, usage, nil
+	if err != nil {
+		return nil, usage, true, err
+	}
+	answer, err = files.readFile(answerPath)
+	if err != nil {
+		return nil, usage, true, &ProviderError{Class: "failed", Message: "codex wrote no answer"}
+	}
+	if len(answer) > maxAnswerBytes {
+		return nil, usage, true, &ProviderError{Class: ClassMalformed, Message: "arbiter answer larger than the limit"}
+	}
+	return answer, usage, true, nil
+}
+
+// errPreparation is a failure before the codex process started: no model was
+// asked, so it is an arbiter error without an attempt.
+func errPreparation(err error) error {
+	return &ProviderError{Class: "failed", Message: "arbiter preparation failed", Detail: err.Error()}
 }
 
 // ArbiterPrompt is the whole instruction the arbiter receives: the brief, the
@@ -349,43 +471,41 @@ func arbiterSchema(cases []ArbiterCase) []byte {
 }
 
 // parseArbiterAnswers holds the answer to the schema it was sent, whatever
-// codex enforced: exactly one JSON value with no repeated key, no field
-// beyond answers, yes and why, an answer for every question sent and for no
-// other, each with a yes/no and a non-blank reason.
+// codex enforced: exactly one JSON value with no repeated key, exactly the
+// field names answers, yes and why (case included), an answer for every
+// question sent and for no other, each with a yes/no and a non-blank reason.
+// Errors are fixed text, so nothing the model wrote reaches them.
 func parseArbiterAnswers(raw []byte, cases []ArbiterCase) (map[string]ArbiterAnswer, error) {
 	raw = bytes.TrimSpace(raw)
 	if err := checkStrictJSON(raw); err != nil {
-		return nil, fmt.Errorf("not the answer JSON: %v", err)
+		return nil, fmt.Errorf("not one JSON value: %w", err)
 	}
-	var decoded struct {
-		Answers map[string]struct {
-			Yes *bool   `json:"yes"`
-			Why *string `json:"why"`
-		} `json:"answers"`
+	top, err := objectFields(raw, []string{"answers"}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("answer: %w", err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&decoded); err != nil {
-		return nil, fmt.Errorf("not the answer JSON: %v", err)
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(top["answers"], &entries) != nil || len(entries) != len(cases) {
+		return nil, errors.New("not one answer per question sent")
 	}
-	sent := map[string]bool{}
 	answers := map[string]ArbiterAnswer{}
 	for _, item := range cases {
 		key := item.Question.Key
-		sent[key] = true
-		answer, ok := decoded.Answers[key]
-		if !ok || answer.Yes == nil {
-			return nil, fmt.Errorf("no yes/no answer for %s", key)
+		entry, ok := entries[key]
+		if !ok {
+			return nil, fmt.Errorf("no answer for %s", key)
 		}
-		if answer.Why == nil || strings.TrimSpace(*answer.Why) == "" {
-			return nil, fmt.Errorf("no reasoning for %s", key)
+		fields, err := objectFields(entry, []string{"yes", "why"}, nil)
+		if err != nil {
+			return nil, fmt.Errorf("answer for %s: %w", key, err)
 		}
-		answers[key] = ArbiterAnswer{Yes: *answer.Yes, Why: *answer.Why}
-	}
-	for key := range decoded.Answers {
-		if !sent[key] {
-			return nil, fmt.Errorf("answer to a question it was not sent: %q", key)
+		// A null decodes into a pointer as nil, never as false.
+		var yes *bool
+		var why string
+		if json.Unmarshal(fields["yes"], &yes) != nil || yes == nil || json.Unmarshal(fields["why"], &why) != nil || strings.TrimSpace(why) == "" {
+			return nil, fmt.Errorf("answer for %s has no yes/no or no reasoning", key)
 		}
+		answers[key] = ArbiterAnswer{Yes: *yes, Why: why}
 	}
 	return answers, nil
 }
@@ -433,7 +553,10 @@ func ExecRunner(ctx context.Context, command Command) ([]byte, error) {
 	// A child that keeps the pipes open after being killed must not hold the
 	// command past its timeout.
 	process.WaitDelay = 5 * time.Second
-	err := process.Run()
+	if err := process.Start(); err != nil {
+		return nil, &HarnessStartError{Err: err}
+	}
+	err := process.Wait()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && ctx.Err() == nil {
 		return stdout.data, &HarnessExitError{Code: exitErr.ExitCode()}

@@ -16,14 +16,11 @@ import (
 
 func TestCodexArbiterArgvIsTheApprovedReadOnlyShape(t *testing.T) {
 	t.Parallel()
-	got := CodexArbiterArgv("/tmp/x/work", "/tmp/x/schema.json", "/tmp/x/answer.json", "gpt-6-luna", "low")
+	got := CodexArbiterArgv("/tmp/x/work", "/tmp/x/schema.json", "/tmp/x/answer.json", "gpt-6-luna", "low", []string{"shell_tool", "apps"})
 	want := []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
 		"-s", "read-only", "-C", "/tmp/x/work", "-m", "gpt-6-luna",
-		"--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image",
-		"--disable", "apps", "--disable", "plugins", "--disable", "browser_use",
-		"--disable", "browser_use_external", "--disable", "computer_use", "--disable", "in_app_browser",
-		"--disable", "image_generation", "--disable", "memories", "--disable", "multi_agent",
+		"--disable", "shell_tool", "--disable", "apps",
 		"-c", `web_search="disabled"`,
 		"-c", `approval_policy="never"`,
 		"-c", `shell_environment_policy.inherit="core"`,
@@ -42,27 +39,47 @@ func TestCodexArbiterArgvIsTheApprovedReadOnlyShape(t *testing.T) {
 			}
 		}
 	}
-	noEffort := CodexArbiterArgv("w", "s", "a", "m", "")
+	noEffort := CodexArbiterArgv("w", "s", "a", "m", "", nil)
 	if strings.Contains(strings.Join(noEffort, " "), "model_reasoning_effort") {
 		t.Fatalf("argv without effort = %q", noEffort)
 	}
 }
 
-// fakeCodex stands in for the codex process: it records each call, checks
-// the private directory it was given, and writes the next queued answer.
+// fakeListing is a `codex features list` in its real shape.
+const fakeListing = "shell_tool                 stable             true\nguardian_approval          stable             true\nchronicle                  under development  false\nguardianv2.thread_context  removed            false\n"
+
+// fakeCodex stands in for the codex process: it answers `features list` and
+// `--version`, records each decision call, checks the private directory it
+// was given, and writes the next queued answer.
 type fakeCodex struct {
-	mu      sync.Mutex
-	answers []string
-	stdout  string
-	err     error
-	calls   []Command
-	workDir []string
-	checks  []string
+	mu          sync.Mutex
+	answers     []string
+	stdout      string
+	err         error
+	listing     *string
+	listingErr  error
+	version     string
+	versionErr  error
+	calls       []Command
+	inspections []Command
+	workDir     []string
+	checks      []string
 }
 
 func (fake *fakeCodex) run(_ context.Context, command Command) ([]byte, error) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
+	switch command.Args[0] {
+	case "features":
+		fake.inspections = append(fake.inspections, command)
+		if fake.listing == nil {
+			return []byte(fakeListing), fake.listingErr
+		}
+		return []byte(*fake.listing), fake.listingErr
+	case "--version":
+		fake.inspections = append(fake.inspections, command)
+		return []byte(fake.version), fake.versionErr
+	}
 	fake.calls = append(fake.calls, command)
 	args := command.Args
 	work := args[indexOf(args, "-C")+1]
@@ -147,6 +164,9 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	if strings.Contains(call.Stdin, "P_ac") || strings.Contains(call.Stdin, "overall") {
 		t.Fatalf("prompt carries undisputed questions:\n%s", call.Stdin)
 	}
+	if disabled := strings.Join(call.Args, " "); !strings.Contains(disabled, "--disable shell_tool --disable chronicle --disable guardianv2.thread_context -c") || strings.Contains(disabled, "guardian_approval") || reply.Isolation != IsolationFeatureList {
+		t.Fatalf("isolation %q, argv %q", reply.Isolation, call.Args)
+	}
 	if reply.PromptSHA256 != sha256Hex([]byte(call.Stdin)) || len(reply.Attempts) != 1 || *reply.Attempts[0].InputTokens != 4321 || *reply.Attempts[0].CachedInputTokens != 4000 || *reply.Attempts[0].OutputTokens != 12 || reply.Attempts[0].ReasoningTokens != nil || reply.Answers["P_goal"] != (ArbiterAnswer{Yes: false, Why: "No target is stated."}) {
 		t.Fatalf("reply = %+v", reply)
 	}
@@ -165,7 +185,7 @@ func TestArbiterRetriesAMalformedAnswerOnceThenFails(t *testing.T) {
 	fake = &fakeCodex{answers: []string{`not json`, `{"answers": {"P_goal": {"why": "no verdict"}}}`}}
 	reply, err = arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
 	var providerErr *ProviderError
-	if !errors.As(err, &providerErr) || providerErr.Class != ClassMalformed || !strings.Contains(err.Error(), "no yes/no answer for P_goal") || len(reply.Attempts) != 2 {
+	if !errors.As(err, &providerErr) || providerErr.Class != ClassMalformed || providerErr.Message != "malformed arbiter answer twice" || !strings.Contains(providerErr.Detail, "answer for P_goal: missing field") || len(reply.Attempts) != 2 {
 		t.Fatalf("reply = %+v, err = %v", reply, err)
 	}
 }
@@ -173,23 +193,27 @@ func TestArbiterRetriesAMalformedAnswerOnceThenFails(t *testing.T) {
 func TestArbiterReportsEveryFailureWithoutLeavingItsDirectory(t *testing.T) {
 	t.Parallel()
 	failing := errors.New("disk full")
+	huge := `{"answers": {"P_goal": {"yes": true, "why": "` + strings.Repeat("x", maxAnswerBytes) + `"}}}`
 	cases := map[string]struct {
-		mutate func(*ArbiterDeps)
-		fake   *fakeCodex
-		want   string
+		mutate   func(*ArbiterDeps)
+		fake     *fakeCodex
+		want     string
+		attempts int
 	}{
 		"codex missing": {func(deps *ArbiterDeps) {
 			deps.LookPath = func(string) (string, error) { return "", errors.New("not found") }
-		}, &fakeCodex{}, "codex is not on PATH"},
+		}, &fakeCodex{}, "codex is not on PATH", 0},
 		"temp directory": {func(deps *ArbiterDeps) {
 			deps.files.mkdirTemp = func(string, string) (string, error) { return "", failing }
-		}, &fakeCodex{}, "create private arbiter directory: disk full"},
-		"work directory": {func(deps *ArbiterDeps) { deps.files.mkdir = func(string, os.FileMode) error { return failing } }, &fakeCodex{}, "create private arbiter directory: disk full"},
+		}, &fakeCodex{}, "arbiter preparation failed", 0},
+		"work directory": {func(deps *ArbiterDeps) { deps.files.mkdir = func(string, os.FileMode) error { return failing } }, &fakeCodex{}, "arbiter preparation failed", 0},
 		"schema": {func(deps *ArbiterDeps) {
 			deps.files.writeFile = func(string, []byte, os.FileMode) error { return failing }
-		}, &fakeCodex{}, "write arbiter schema: disk full"},
-		"no answer":       {func(*ArbiterDeps) {}, &fakeCodex{}, "codex wrote no answer"},
-		"harness failure": {func(*ArbiterDeps) {}, &fakeCodex{err: &HarnessExitError{Code: 1}}, "codex exited with status 1"},
+		}, &fakeCodex{}, "arbiter preparation failed", 0},
+		"not started":     {func(*ArbiterDeps) {}, &fakeCodex{err: &HarnessStartError{Err: failing}}, "arbiter preparation failed", 0},
+		"no answer":       {func(*ArbiterDeps) {}, &fakeCodex{}, "codex wrote no answer", 1},
+		"answer too big":  {func(*ArbiterDeps) {}, &fakeCodex{answers: []string{huge}}, "arbiter answer larger than the limit", 1},
+		"harness failure": {func(*ArbiterDeps) {}, &fakeCodex{err: &HarnessExitError{Code: 1}}, "codex exited 1; check `codex login status`", 1},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -201,8 +225,12 @@ func TestArbiterReportsEveryFailureWithoutLeavingItsDirectory(t *testing.T) {
 			deps.TempRoot = root
 			test.mutate(&deps)
 			arbiter, _ := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-6-luna"}, deps)
-			if _, err := arbiter.Arbitrate(context.Background(), "b", nil, testCases(t)); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("err = %v, want %q", err, test.want)
+			// Round 2 rulings 8 and 9: a failure before the process started
+			// is no attempt, and every message is fixed text.
+			var providerErr *ProviderError
+			reply, err := arbiter.Arbitrate(context.Background(), "b", nil, testCases(t))
+			if !errors.As(err, &providerErr) || providerErr.Message != test.want || len(reply.Attempts) != test.attempts || strings.Contains(providerErr.Message, "disk full") {
+				t.Fatalf("err = %v, attempts %d, want %q and %d", err, len(reply.Attempts), test.want, test.attempts)
 			}
 			if entries, _ := os.ReadDir(root); len(entries) != 0 {
 				t.Fatalf("private directory left behind: %v", entries)
@@ -227,9 +255,13 @@ func TestNewArbiterAcceptsOnlyCodexWithAnApprovedModel(t *testing.T) {
 func TestArbiterRunsWithAMinimalEnvironmentWithoutVoterKeys(t *testing.T) {
 	t.Parallel()
 	environ := []string{"PATH=/bin", "HOME=/h", "CODEX_HOME=/h/.codex", "TMPDIR=/t", "LANG=C", "LC_ALL=C", "HTTPS_PROXY=http://p", "no_proxy=x",
+		"OPENAI_API_KEY=o", "CODEX_API_KEY=c", "SSL_CERT_FILE=/ca.pem", "CODEX_CA_CERTIFICATE=/codex-ca.pem",
 		"JEV_API_KEY=secret", "GEMINI_API_KEY=secret", "AWS_SECRET_ACCESS_KEY=s", "GITHUB_TOKEN=t", "SSH_AUTH_SOCK=/s", "HTTP_PROXY=http://voterkey", "NOEQUALS"}
-	got := ArbiterEnvironment(environ, []string{"JEV_API_KEY", "HTTP_PROXY"})
-	want := []string{"PATH=/bin", "HOME=/h", "CODEX_HOME=/h/.codex", "TMPDIR=/t", "LANG=C", "LC_ALL=C", "HTTPS_PROXY=http://p", "no_proxy=x"}
+	// Round 2 ruling 10: codex's own credentials and TLS trust pass; a voter
+	// key variable stays out even when it is one of them.
+	got := ArbiterEnvironment(environ, []string{"JEV_API_KEY", "HTTP_PROXY", "CODEX_API_KEY"})
+	want := []string{"PATH=/bin", "HOME=/h", "CODEX_HOME=/h/.codex", "TMPDIR=/t", "LANG=C", "LC_ALL=C", "HTTPS_PROXY=http://p", "no_proxy=x",
+		"OPENAI_API_KEY=o", "SSL_CERT_FILE=/ca.pem", "CODEX_CA_CERTIFICATE=/codex-ca.pem"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environment = %q", got)
 	}
@@ -254,8 +286,12 @@ func TestArbiterRunsWithAMinimalEnvironmentWithoutVoterKeys(t *testing.T) {
 
 func TestHarnessExitErrorWithoutDiagnosticsNamesTheStatus(t *testing.T) {
 	t.Parallel()
-	if got := (&HarnessExitError{Code: 3}).Error(); got != "codex exited with status 3" {
+	if got := (&HarnessExitError{Code: 3}).Error(); got != "codex exited 3; check `codex login status`" {
 		t.Fatalf("message = %q", got)
+	}
+	start := &HarnessStartError{Err: os.ErrPermission}
+	if !errors.Is(start, os.ErrPermission) || !strings.HasPrefix(start.Error(), "codex did not start: ") {
+		t.Fatalf("start error = %v", start)
 	}
 }
 
@@ -283,7 +319,7 @@ func TestArbiterPromptCarriesEachVoteAndItsFullProbability(t *testing.T) {
 	}
 }
 
-// Ruling 8: a killed arbiter still records its attempt, with every token
+// Round 1 ruling 8: a killed arbiter still records its attempt, with every token
 // count unknown rather than zero.
 func TestAKilledArbiterRecordsItsAttemptWithUnknownUsage(t *testing.T) {
 	t.Parallel()
@@ -302,5 +338,55 @@ func TestAKilledArbiterRecordsItsAttemptWithUnknownUsage(t *testing.T) {
 	raw, _ := json.Marshal(reply.Attempts[0])
 	if string(raw) != `{"input_tokens":null,"cached_input_tokens":null,"output_tokens":null,"reasoning_tokens":null}` {
 		t.Fatalf("attempt = %s", raw)
+	}
+}
+
+// Round 2 ruling 10: the arbiter disables every feature codex lists except
+// the kept ones; a listing it cannot read fails arbitration before any model
+// is asked; a codex that cannot list features gets the deny list only on a
+// verified version.
+func TestArbiterIsolationComesFromTheFeatureListOrFails(t *testing.T) {
+	t.Parallel()
+	listing := func(text string) *string { return &text }
+	answer := []string{`{"answers": {"P_goal": {"yes": true, "why": "ok"}}}`}
+	cases := map[string]struct {
+		fake      *fakeCodex
+		isolation string
+	}{
+		"listed":                 {&fakeCodex{answers: answer}, IsolationFeatureList},
+		"empty listing":          {&fakeCodex{answers: answer, listing: listing("")}, ""},
+		"only kept features":     {&fakeCodex{answers: answer, listing: listing("guardian_approval stable true\n")}, ""},
+		"two fields":             {&fakeCodex{answers: answer, listing: listing("shell_tool true\n")}, ""},
+		"five fields":            {&fakeCodex{answers: answer, listing: listing("shell_tool a b c true\n")}, ""},
+		"option-like name":       {&fakeCodex{answers: answer, listing: listing("--yolo stable true\n")}, ""},
+		"upper-case name":        {&fakeCodex{answers: answer, listing: listing("Shell stable true\n")}, ""},
+		"unknown state":          {&fakeCodex{answers: answer, listing: listing("shell_tool stable on\n")}, ""},
+		"listing killed":         {&fakeCodex{answers: answer, listingErr: context.Canceled}, ""},
+		"no listing, known":      {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, version: "codex-cli 0.177.4\n"}, IsolationDenyList},
+		"no listing, unknown":    {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, version: "codex-cli 0.150.0\n"}, ""},
+		"no listing, no version": {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, versionErr: &HarnessExitError{Code: 2}}, ""},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reply, err := arbiterFor(t, test.fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
+			if test.isolation == "" {
+				if err != errFeatures || len(test.fake.calls) != 0 || len(reply.Attempts) != 0 {
+					t.Fatalf("err = %v, decision calls %d, attempts %d", err, len(test.fake.calls), len(reply.Attempts))
+				}
+				return
+			}
+			if err != nil || reply.Isolation != test.isolation {
+				t.Fatalf("isolation %q, err %v", reply.Isolation, err)
+			}
+			for _, inspection := range test.fake.inspections {
+				if !reflect.DeepEqual(inspection.Env, test.fake.calls[0].Env) || inspection.Stdin != "" {
+					t.Fatalf("inspection %+v", inspection)
+				}
+			}
+			if argv := strings.Join(test.fake.calls[0].Args, " "); test.isolation == IsolationDenyList && !strings.Contains(argv, "--disable multi_agent -c") {
+				t.Fatalf("argv %q", argv)
+			}
+		})
 	}
 }

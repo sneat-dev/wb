@@ -1549,7 +1549,7 @@
                 "--original-prompt",
                 "api_key_env",
                 "read-only",
-                "Exit codes: 0 READY, 1 FIX, error (too few voters) or the store"
+                "Exit codes: 0 READY, 1 FIX, error (too few voters), a missing key or a store"
               ]
             }
           ],

@@ -102,7 +102,7 @@ func rate(ratio briefcheck.Ratio) string {
 func renderStats(stats briefcheck.Stats) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%d checks: %d ready, %d fix, %d error; %d labelled answers\n", stats.Checks, stats.Ready, stats.Fix, stats.Error, stats.Labels)
-	fmt.Fprintf(&text, "arbiter called in %d check(s), skipped as non-decisive in %d\n", stats.Arbitrations, stats.ArbitrationsSkipped)
+	fmt.Fprintf(&text, "arbiter called in %d check(s), skipped in %d\n", stats.Arbitrations, stats.ArbitrationsSkipped)
 	if stats.SkippedLines > 0 {
 		fmt.Fprintf(&text, "%d unreadable store line(s) skipped\n", stats.SkippedLines)
 	}

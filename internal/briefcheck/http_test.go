@@ -58,7 +58,7 @@ func (fake *fakeHTTP) Do(request *http.Request) (*http.Response, error) {
 const goodReply = `{"model": "jev-1.14.0", "answers": {
   "P_goal": {"type": "noul", "noul": 0.91},
   "P_ac": {"type": "noul", "noul": 0.2},
-  "overall": {"type": "score", "score": 2.5, "probabilities": {"0": 0.1, "1": 0.9}}},
+  "overall": {"type": "score", "score": 1.5, "probabilities": {"0": 0.1, "1": 0.9}}},
   "usage": {"input_tokens": 706, "output_tokens": 21, "total_input_tokens": 1552, "total_output_tokens": 3, "input_tokens_by_modality": [{"tokens": 1552}]}}`
 
 func providerFor(t *testing.T, provider string, fake *fakeHTTP, env map[string]string) Provider {
@@ -96,7 +96,7 @@ func TestTypesafeSendsTheBriefAsStateWithABearerKey(t *testing.T) {
 	if response.Snapshot != "jev-1.14.0" || *response.Attempts[0].InputTokens != 706 || *response.Attempts[0].OutputTokens != 21 || response.Attempts[0].CachedInputTokens != nil || response.Attempts[0].ReasoningTokens != nil || response.HTTPStatus != 200 || len(response.Attempts) != 1 || response.RequestSHA256 != sha256Hex([]byte(fake.bodies[0])) {
 		t.Fatalf("response = %+v", response)
 	}
-	if *response.Answers["P_goal"].P != 0.91 || *response.Answers["overall"].Score != 2.5 || response.Answers["overall"].Probabilities["1"] != 0.9 {
+	if *response.Answers["P_goal"].P != 0.91 || *response.Answers["overall"].Score != 1.5 || response.Answers["overall"].Probabilities["1"] != 0.9 {
 		t.Fatalf("answers = %+v", response.Answers)
 	}
 }
@@ -147,7 +147,7 @@ func TestOverloadedProviderIsRetriedExactlyOnce(t *testing.T) {
 	fake = &fakeHTTP{replies: []fakeReply{{status: 529, body: `{"error": "overloaded"}`}}}
 	response, err = providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
 	var providerErr *ProviderError
-	if !errors.As(err, &providerErr) || providerErr.Class != ClassHTTPStatus || err.Error() != "HTTP 529: overloaded" || len(response.Attempts) != 2 || response.HTTPStatus != 529 || len(fake.requests) != 2 {
+	if !errors.As(err, &providerErr) || providerErr.Class != ClassHTTPStatus || err.Error() != "HTTP 529" || providerErr.Detail != "overloaded" || len(response.Attempts) != 2 || response.HTTPStatus != 529 || len(fake.requests) != 2 {
 		t.Fatalf("response = %+v, err = %v", response, err)
 	}
 }
@@ -155,18 +155,24 @@ func TestOverloadedProviderIsRetriedExactlyOnce(t *testing.T) {
 func TestProviderFailuresAreClassifiedAndNeverCarryTheKey(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 250)
+	// Round 2 ruling 9: the message is fixed text; what the provider or the
+	// transport said is kept, redacted and bounded, as the private detail.
 	cases := map[string]struct {
-		reply fakeReply
-		class string
-		want  string
+		reply  fakeReply
+		class  string
+		want   string
+		detail string
 	}{
-		"unauthorized":    {fakeReply{status: 401, body: `{"error": {"message": "bad key ` + testKey + `"}}`}, ClassHTTPStatus, "HTTP 401: bad key [redacted]"},
-		"long message":    {fakeReply{status: 422, body: `{"error": "` + long + `"}`}, ClassHTTPStatus, "HTTP 422: " + strings.Repeat("x", 200) + "..."},
-		"blank message":   {fakeReply{status: 429, body: `{"error": {"message": "  "}}`}, ClassHTTPStatus, "HTTP 429"},
-		"non-JSON error":  {fakeReply{status: 500, body: `<html>quoted brief</html>`}, ClassHTTPStatus, "HTTP 500"},
-		"network":         {fakeReply{err: errors.New("dial failed with " + testKey)}, ClassNetwork, "[redacted]"},
-		"broken body":     {fakeReply{broken: true}, ClassNetwork, "read reply: connection reset"},
-		"unreadable JSON": {fakeReply{status: 200, body: `{"answers": [`}, ClassMalformed, "unreadable reply"},
+		"unauthorized":    {fakeReply{status: 401, body: `{"error": {"message": "bad key ` + testKey + `"}}`}, ClassHTTPStatus, "HTTP 401", "bad key [redacted]"},
+		"long message":    {fakeReply{status: 422, body: `{"error": "` + long + `"}`}, ClassHTTPStatus, "HTTP 422", strings.Repeat("x", 200) + "..."},
+		"blank message":   {fakeReply{status: 429, body: `{"error": {"message": "  "}}`}, ClassHTTPStatus, "HTTP 429", ""},
+		"non-JSON error":  {fakeReply{status: 500, body: `<html>quoted brief</html>`}, ClassHTTPStatus, "HTTP 500", ""},
+		"network":         {fakeReply{err: errors.New("dial failed with " + testKey)}, ClassNetwork, "network error", "[redacted]"},
+		"broken body":     {fakeReply{broken: true}, ClassNetwork, "network error", "read reply: connection reset"},
+		"unreadable JSON": {fakeReply{status: 200, body: `{"answers": [`}, ClassMalformed, "malformed reply", "not one JSON value"},
+		// Round 2 ruling 1: a reply over the limit is refused whole, never
+		// cut to a prefix that might parse.
+		"too large": {fakeReply{status: 200, body: goodReply + strings.Repeat(" ", maxResponseBytes)}, ClassMalformed, "malformed reply", "reply larger than the limit"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -174,7 +180,7 @@ func TestProviderFailuresAreClassifiedAndNeverCarryTheKey(t *testing.T) {
 			fake := &fakeHTTP{replies: []fakeReply{test.reply}}
 			response, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
 			var providerErr *ProviderError
-			if !errors.As(err, &providerErr) || providerErr.Class != test.class || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), testKey) {
+			if !errors.As(err, &providerErr) || providerErr.Class != test.class || err.Error() != test.want || !strings.Contains(providerErr.Detail, test.detail) || strings.Contains(providerErr.Detail, testKey) {
 				t.Fatalf("error = %#v, want class %s containing %q", err, test.class, test.want)
 			}
 			// Ruling 8: a failed call is still an attempt that is accounted.
@@ -209,7 +215,8 @@ func TestProviderToleratesMissingOrNonIntegerUsage(t *testing.T) {
 func TestProviderReportsAnUnbuildableRequest(t *testing.T) {
 	t.Parallel()
 	provider := &httpProvider{kind: typesafeKind, endpoint: "http://bad host/", model: "m", keyEnv: "K", client: &fakeHTTP{}, getenv: func(string) string { return testKey }}
-	if _, err := provider.Ask(context.Background(), "b", mustQuestions(t, testStandard)); err == nil || !strings.Contains(err.Error(), "invalid") {
+	var providerErr *ProviderError
+	if _, err := provider.Ask(context.Background(), "b", mustQuestions(t, testStandard)); !errors.As(err, &providerErr) || !strings.Contains(providerErr.Detail, "invalid") {
 		t.Fatalf("err = %v", err)
 	}
 }

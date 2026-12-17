@@ -47,6 +47,8 @@ const (
 
 	// SkippedNonDecisive records a dispute decisive mode did not pay for.
 	SkippedNonDecisive = "non-decisive"
+	// SkippedNoQuorum records a dispute left because too few voters answered.
+	SkippedNoQuorum = "no-quorum"
 )
 
 // Voter is one parallel decision call.
@@ -94,23 +96,28 @@ type VoterResult struct {
 	RequestSHA256 string            `json:"request_sha256,omitempty"`
 	ErrorClass    string            `json:"error_class,omitempty"`
 	Error         string            `json:"error,omitempty"`
+	ErrorDetail   string            `json:"error_detail,omitempty"`
 	Answers       map[string]Answer `json:"answers,omitempty"`
 }
 
 // ArbiterResult is the arbiter call, when one was made.
 type ArbiterResult struct {
-	Profile      string                   `json:"profile"`
-	Provider     string                   `json:"provider"`
-	Model        string                   `json:"model"`
-	OK           bool                     `json:"ok"`
-	LatencyMS    int64                    `json:"latency_ms"`
-	Retries      int                      `json:"retries"`
-	Attempts     []Attempt                `json:"attempts"`
-	PromptSHA256 string                   `json:"prompt_sha256,omitempty"`
-	Questions    []string                 `json:"questions"`
-	ErrorClass   string                   `json:"error_class,omitempty"`
-	Error        string                   `json:"error,omitempty"`
-	Answers      map[string]ArbiterAnswer `json:"answers,omitempty"`
+	Profile      string    `json:"profile"`
+	Provider     string    `json:"provider"`
+	Model        string    `json:"model"`
+	OK           bool      `json:"ok"`
+	LatencyMS    int64     `json:"latency_ms"`
+	Retries      int       `json:"retries"`
+	Attempts     []Attempt `json:"attempts"`
+	PromptSHA256 string    `json:"prompt_sha256,omitempty"`
+	// Isolation is how codex's features were turned off: feature_list or
+	// deny_list.
+	Isolation   string                   `json:"isolation,omitempty"`
+	Questions   []string                 `json:"questions"`
+	ErrorClass  string                   `json:"error_class,omitempty"`
+	Error       string                   `json:"error,omitempty"`
+	ErrorDetail string                   `json:"error_detail,omitempty"`
+	Answers     map[string]ArbiterAnswer `json:"answers,omitempty"`
 }
 
 // QuestionVote is one responding voter's answer to one noul question.
@@ -193,16 +200,31 @@ func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 	}
 	outcome := Outcome{Rule: plan.Rule, MinResponses: plan.MinResponses, Arbitrate: mode, AgreedNo: []string{}, Disputed: []string{}}
 	outcome.Voters = askVoters(ctx, plan, now)
-	for _, voter := range outcome.Voters {
-		if voter.OK {
-			outcome.Responses++
+	answered := map[[2]string]bool{}
+	for index, voter := range outcome.Voters {
+		if !voter.OK {
+			continue
 		}
+		// Two profiles that reached one model snapshot are one vote: the
+		// later is recorded but not counted.
+		snapshot := [2]string{voter.Provider, voter.Snapshot}
+		if voter.Snapshot != "" && answered[snapshot] {
+			outcome.Voters[index].OK, outcome.Voters[index].Answers = false, nil
+			outcome.Voters[index].ErrorClass, outcome.Voters[index].Error = ClassDuplicate, "same model snapshot as another voter; not counted"
+			continue
+		}
+		answered[snapshot] = true
+		outcome.Responses++
 	}
 	outcome.Questions = voterConsensus(plan, outcome.Voters)
+	// The arbiter is asked only once the voter quorum is met, in every mode.
 	if cases := arbiterCases(plan, outcome.Questions); len(cases) > 0 && plan.Arbiter != nil && mode != ArbitrateNever {
-		if mode == ArbitrateDecisive && !decisive(outcome.Questions, outcome.Responses, plan.MinResponses) {
+		switch {
+		case outcome.Responses < plan.MinResponses:
+			outcome.ArbiterSkipped = SkippedNoQuorum
+		case mode == ArbitrateDecisive && !decisive(outcome.Questions):
 			outcome.ArbiterSkipped = SkippedNonDecisive
-		} else {
+		default:
 			outcome.Arbiter = arbitrate(ctx, plan, cases, now)
 			applyArbiter(outcome.Questions, outcome.Arbiter)
 		}
@@ -213,11 +235,8 @@ func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 }
 
 // decisive reports whether arbiter answers could turn the verdict into READY:
-// the voter quorum is met and no question is already agreed no.
-func decisive(outcomes []QuestionOutcome, responding, minResponses int) bool {
-	if responding < minResponses {
-		return false
-	}
+// no question is already agreed no.
+func decisive(outcomes []QuestionOutcome) bool {
 	for _, outcome := range outcomes {
 		if outcome.VoterConsensus == ConsensusNo {
 			return false
@@ -256,11 +275,11 @@ func askVoter(ctx context.Context, plan Plan, voter Voter, now func() time.Time)
 		// Every provider's reply is held to the same contract here, so a
 		// partial reply is a failed voter, never a silent vote.
 		if invalid := validateAnswers(plan.Questions, response.Answers); invalid != nil {
-			err = &ProviderError{Class: ClassMalformed, Message: invalid.Error()}
+			err = &ProviderError{Class: ClassMalformed, Message: "malformed reply", Detail: invalid.Error()}
 		}
 	}
 	if err != nil {
-		result.ErrorClass, result.Error = classify(callCtx, err, voter.Timeout)
+		result.ErrorClass, result.Error, result.ErrorDetail = classify(callCtx, err, voter.Timeout)
 		return result
 	}
 	result.OK = true
@@ -268,17 +287,18 @@ func askVoter(ctx context.Context, plan Plan, voter Voter, now func() time.Time)
 	return result
 }
 
-// classify gives a failure its stable class; a call past its deadline is a
-// timeout whatever the transport said.
-func classify(ctx context.Context, err error, timeout time.Duration) (string, string) {
+// classify gives a failure its stable class, the fixed message ordinary
+// output shows, and the private detail only the store keeps; a call past its
+// deadline is a timeout whatever the transport said.
+func classify(ctx context.Context, err error, timeout time.Duration) (class, message, detail string) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return ClassTimeout, fmt.Sprintf("timed out after %s", timeout)
+		return ClassTimeout, fmt.Sprintf("timed out after %s", timeout), ""
 	}
 	var providerErr *ProviderError
 	if errors.As(err, &providerErr) {
-		return providerErr.Class, providerErr.Message
+		return providerErr.Class, providerErr.Message, providerErr.Detail
 	}
-	return "failed", err.Error()
+	return "failed", "failed", err.Error()
 }
 
 func voterConsensus(plan Plan, voters []VoterResult) []QuestionOutcome {
@@ -372,10 +392,10 @@ func arbitrate(ctx context.Context, plan Plan, cases []ArbiterCase, now func() t
 	reply, err := spec.Arbiter.Arbitrate(callCtx, plan.Brief, plan.OriginalPrompt, cases)
 	result.LatencyMS = now().Sub(started).Milliseconds()
 	result.Attempts = reply.Attempts
-	result.PromptSHA256 = reply.PromptSHA256
+	result.PromptSHA256, result.Isolation = reply.PromptSHA256, reply.Isolation
 	result.Retries = retries(reply.Attempts)
 	if err != nil {
-		result.ErrorClass, result.Error = classify(callCtx, err, spec.Timeout)
+		result.ErrorClass, result.Error, result.ErrorDetail = classify(callCtx, err, spec.Timeout)
 		return result
 	}
 	result.OK = true

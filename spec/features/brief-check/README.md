@@ -50,33 +50,58 @@ Every voting profile (`briefs.check.profiles`, else every configured voting
 profile, or `--profile a,b`) is asked at once, each under its own timeout:
 `--timeout` when given, else the profile's `timeout`, else one minute.
 Profiles naming the same provider and model are one voter: the model is asked
-once and WB notes which aliases it collapsed. The typesafe provider sends the
+once and WB notes which aliases it collapsed. Two voters whose replies report
+the same provider and model snapshot are one vote as well: the later is
+recorded with error class `duplicate` and not counted. Voters that report no
+snapshot are never merged. The typesafe provider sends the
 brief as `state.brief` with an `Authorization: Bearer` key and the noul
 criteria natively. The gemini-decisions provider sends `brief:\n<brief>` as
 text input with an `x-goog-api-key` key; it does not accept criteria on noul
 questions, so they are folded into the instructions. A reply with status 529
-is retried once, and a reply that breaks the answer contract (see
-brief-check#req:strict-answers) once.
+is retried once. A malformed reply (see brief-check#req:strict-answers) is not
+retried, so a bad reply is never paid for twice.
+
+Before any model is asked, every voter's key variable must be set and the
+store must open for appending (brief-check#req:record). A missing key or a
+store that cannot take the record exits 1, and no model is asked.
 
 ### REQ: strict-answers
 
-A voter's reply must be one JSON value with no trailing data and no repeated
-keys, answering every question it was asked and no other, each with the
-question's type: a noul answer carries a probability in [0, 1] and no score,
-a score answer one of the question's levels and no probability. The arbiter's
-reply holds exactly the questions it was sent, each with a boolean `yes` and
-a non-blank `why`, and no other key. Anything else is a malformed answer,
-retried once as in brief-check#req:parallel-voters, then a failed call.
+A reply is checked before anything in it is redacted or kept. A voter's reply
+is at most 4 MiB (WB reads one byte more, and a larger reply is refused
+whole, never cut to a prefix), one JSON value with no trailing data and no
+repeated key. Every object's field names must be exactly the expected ones,
+case included: the top level `answers` and optionally `model` and `usage`;
+each answer `type` and optionally `noul`, `score`, `confidence`, `legend` and
+`probabilities` (the fields the two APIs return). So `"noul": 0.1, "NOUL":
+0.9` is refused rather than read as either. The reply answers every question
+it was asked and no other, each with the question's type: a noul answer
+carries a probability in [0, 1] and no score; a score answer a score from 0 to
+the index of the question's last level, level probabilities keyed by those
+indexes only, and no probability of yes. A reply that holds the key anywhere,
+or whose model snapshot decodes to text holding it, is refused, because
+redaction would change it.
+
+The arbiter's answer file is at most 1 MiB and holds exactly `answers`, each
+question it was sent with exactly a boolean `yes` (never `null`) and a
+non-blank `why`: `"yes": false, "YES": true` is refused. A malformed arbiter
+answer is retried once, then the call fails; a malformed voter reply fails the
+voter at once.
 
 ### REQ: keys-never-leak
 
 A profile names its key only by environment variable (`api_key_env`). The key
-is never logged, printed, stored or included in an error. Provider error text
-is limited to the provider's message field, with the key redacted before the
-text is truncated, and every provider-returned string WB keeps (answer keys,
-types, levels, the model snapshot) is redacted and bounded. The HTTP client
-refuses every redirect, so a key header is never replayed to another host. A
-missing key fails that provider without sending a request.
+is never logged, printed, stored or included in an error. Check output, text
+and JSON, carries only fixed error messages (`HTTP 401`, `network error`,
+`malformed reply`, ``codex exited 1; check `codex login status` ``) and never a
+provider- or model-supplied string, key or field name. The detail behind a
+failure (the provider's error message field, a transport error, what was
+malformed) is redacted, bounded to 200 bytes and kept as `error_detail` in
+the private record only, which `wb brief show` prints. The snapshot a reply
+reports is kept with control characters and newlines removed, bounded to 200
+bytes. The HTTP client refuses every redirect, so a key header is never
+replayed to another host. A missing key stops the whole check before any
+request (brief-check#req:parallel-voters).
 
 ### REQ: consensus
 
@@ -86,9 +111,11 @@ question is agreed when every responding voter votes the same way; under
 toward `min_responses` (`--min-responses`, else
 `briefs.check.min_responses`, default 2); the arbiter never stands in for a
 missing voter, and a lone voter's answers are never arbitrated. A
-`min_responses` above the number of distinct voters is a usage error (a
-config error when `briefs.check.profiles` is explicit); an explicit 1 is
-accepted with a warning that one voter may decide. Fewer responding voters
+`min_responses` above the number of distinct voters is a usage error of `wb
+brief check`, decided after its flags are applied; loading the configuration
+never checks it, so `stats`, `show`, `label` and `checks` work with any
+parseable configuration. An explicit 1 is accepted with a warning that one
+voter may decide. Fewer responding voters
 than `min_responses` is status `error` (exit 1), never READY. READY needs the
 quorum and every noul question to end yes. FIX lists agreed-no questions,
 then disputed ones with each model's probability. Score questions show each
@@ -100,32 +127,55 @@ reported and excluded.
 `--arbitrate` (or `briefs.check.arbitrate`) chooses when the arbiter profile
 (`briefs.check.arbiter`; default the codex profile named `luna`) is called:
 
+In every mode the arbiter is called only once the voter quorum is met; a
+dispute left for want of it is recorded as `arbiter_skipped: no-quorum`.
+
 - `decisive` (the default) calls it only when its answer can change the
-  verdict: some noul question is disputed, no question is agreed no and the
-  quorum is met. Otherwise the record carries `arbiter_skipped:
-  non-decisive` and the output says `arbiter: skipped(non-decisive)`.
-- `always` calls it whenever a noul question is disputed and the quorum is
-  met.
-- `never` (or `briefs.check.arbiter: ""`) never calls it.
+  verdict: some noul question is disputed and no question is agreed no.
+  Otherwise the record carries `arbiter_skipped: non-decisive` and the
+  output says `arbiter: skipped(non-decisive)`.
+- `always` calls it whenever a noul question is disputed.
+- `never` (or `briefs.check.arbiter: ""`) never calls it. An empty
+  `--arbitrate=` is a usage error, not the default.
 
 The record carries the mode. The arbiter must be a codex profile whose model
-is on WB's arbiter allowlist (`gpt-6-luna`); any other is a config error. The
-call is `codex exec --ephemeral --ignore-user-config --skip-git-repo-check -s
-read-only -C <fresh empty 0700 directory> -m <model>`, then `--disable` for
-each of `shell_tool`, `unified_exec`, `view_image`, `apps`, `plugins`,
-`browser_use`, `browser_use_external`, `computer_use`, `in_app_browser`,
-`image_generation`, `memories` and `multi_agent`, then `-c
-web_search="disabled"`, WB's Codex hardening overrides (shared with the agent
-harness: `approval_policy="never"`, `shell_environment_policy.inherit="core"`
-and the credential exclusions), `[-c model_reasoning_effort=...]`,
-`--output-schema <schema> -o <answer> --json --color never -`, with the
-prompt on stdin; the directory is removed afterwards. The arbiter therefore
-has no tool and can read nothing but its prompt. It runs with a minimal
-environment: `PATH`, `HOME`, `CODEX_HOME`, `TMPDIR`, `LANG`, `LC_*` and the
-proxy variables, never a voter's key variable. Its stderr never reaches error
-text; a failure reports the exit status only. `--timeout` bounds the voters
-only; the arbiter has `--arbiter-timeout`, else the arbiter profile's
-`timeout`, else two minutes.
+is on WB's arbiter allowlist (`gpt-6-luna`); any other is a usage error of
+`wb brief check`, unless it runs with `--arbitrate never`.
+
+Before the decision, WB runs `codex features list`, in the arbiter's
+environment, and disables every feature it lists except `guardian_approval`,
+`untrusted_as_tool_output` and `write_stdin_approval`, which only restrict
+the model. Each listed line must be a name (lower-case letters, digits, `_`
+and `.`, never starting with `-`), a one- or two-word stage and `true` or
+`false`; a listing of any other shape, or with nothing to disable, fails
+arbitration with the fixed message `codex features could not be listed; no
+arbitration`, and the verdict is FIX. A codex that cannot list its features
+(the listing exits non-zero) gets the fixed deny list `shell_tool`,
+`unified_exec`, `view_image`, `apps`, `plugins`, `browser_use`,
+`browser_use_external`, `computer_use`, `in_app_browser`,
+`image_generation`, `memories` and `multi_agent`, and only when `codex
+--version` reports a version it was verified on (`codex-cli 0.177.x`);
+otherwise arbitration fails the same way. The record's `arbiter.isolation`
+says which was used: `feature_list` or `deny_list`.
+
+The call is `codex exec --ephemeral --ignore-user-config --skip-git-repo-check
+-s read-only -C <fresh empty 0700 directory> -m <model>`, then `--disable
+<feature>` for each feature above, then `-c web_search="disabled"`, WB's
+Codex hardening overrides (shared with the agent harness:
+`approval_policy="never"`, `shell_environment_policy.inherit="core"` and the
+credential exclusions), `[-c model_reasoning_effort=...]`, `--output-schema
+<schema> -o <answer> --json --color never -`, with the prompt on stdin; the
+directory is removed afterwards. The arbiter therefore has no tool and can
+read nothing but its prompt. It runs with a minimal environment: `PATH`,
+`HOME`, `CODEX_HOME`, `TMPDIR`, `LANG`, `LC_*`, the proxy variables, codex's
+own credentials `OPENAI_API_KEY` and `CODEX_API_KEY`, and its TLS trust
+`SSL_CERT_FILE` and `CODEX_CA_CERTIFICATE`; a voter's key variable is never
+passed, even if it is one of these. Its stderr never reaches error text; a
+failed codex reports ``codex exited N; check `codex login status` ``. An
+attempt is recorded only once the codex process has started: a failure to
+find codex, prepare its directory or start it is an arbiter error with no
+attempt. `--timeout` bounds the voters only; the arbiter has
+`--arbiter-timeout`, else the arbiter profile's `timeout`, else two minutes.
 
 The prompt holds the brief; the original prompt when known, labelled as the
 requester's words; and for each disputed question only, its instructions,
@@ -141,7 +191,9 @@ arbiter still reads the user's global instructions.
 ### REQ: record
 
 Each check appends one JSON line to a private store
-(`briefs.check.store`, default `<WB home>/briefs/checks.jsonl`). The
+(`briefs.check.store`, default `<WB home>/briefs/checks.jsonl`). The store
+format starts at this release: no earlier version of `wb brief` shipped, so
+there is no older record to read or migrate. The
 directory must be 0700 and the file 0600, owned by the user and not a
 symlink; every open, append or read, tightens a wider mode and refuses a
 symlink, another owner or a non-regular file. A final line a crash left
@@ -154,7 +206,8 @@ Past lines are never rewritten. The record holds:
 - the brief in full with its sha256;
 - the original prompt in full with its sha256, or `null`;
 - each voter's provider, requested model, snapshot, latency, HTTP status or
-  error class, retries, request-body sha256 and raw answers;
+  error class with its fixed message and private `error_detail`, retries,
+  request-body sha256 and raw answers;
 - every attempt of every call (voters, retries, failures and a killed
   arbiter included) with its HTTP status and its input, cached-input, output
   and reasoning tokens, each `null` when the provider did not report it;
@@ -164,7 +217,10 @@ Past lines are never rewritten. The record holds:
 - the verdict;
 - every `--tag` and `--source`.
 
-A store write failure is a warning and does not change the verdict.
+Before any model is asked, the store is opened for appending and validated
+exactly as an append would; a store that cannot take the record exits 1 and
+nothing is paid for. A write that still fails after the calls is a warning
+and does not change the verdict.
 
 ### REQ: original-prompt
 
@@ -197,12 +253,14 @@ or shown by `wb worktree log`; see work-log#req:brief-archive.
 `wb brief stats [--since <dur>]` reports:
 
 - the number of checks and the READY/FIX/error split, how many checks called
-  the arbiter and how many it skipped as non-decisive;
+  the arbiter and how many skipped it (non-decisive or no quorum);
 - per question, the yes rate over decided outcomes, and the dispute and
   arbitration rates over outcomes at least two voters answered; error checks
   never enter these rates;
 - per voting model, grouped by provider and the snapshot it reported (with
-  the profiles that used it), agreement with a shared consensus (a lone voter
+  the profiles that used it); a call that reported none is grouped under
+  `<requested model> (snapshot unknown)`, never under a snapshot seen in
+  another call; a voter dropped as a `duplicate` is not a failure; agreement with a shared consensus (a lone voter
   never agrees with itself), p50/p95 latency, failure share, accuracy against
   labels, and the input, cached-input, output and reasoning tokens of every
   attempt with the count of attempts that did not report each;
@@ -223,8 +281,8 @@ and question wins. Labels never rewrite past records.
 
 ### REQ: exit-codes
 
-`wb brief check` exits 0 for READY, 1 for FIX, error or a store that cannot
-be resolved, and 2 for usage. `checks`, `stats`, `show` and `label` exit 0
+`wb brief check` exits 0 for READY, 1 for FIX, error, a missing voter key or
+a store that cannot be resolved or opened, and 2 for usage. `checks`, `stats`, `show` and `label` exit 0
 on success, 1 when the store cannot be resolved, read or written, and 2 on
 usage.
 
@@ -275,29 +333,37 @@ failed arbiter leaves the question disputed and the verdict FIX.
 **Requirements:** brief-check#req:consensus, brief-check#req:parallel-voters
 
 **Given** `briefs.check.profiles: [jev]` with the default `min_responses`,
-and separately two profiles naming one provider and model
-**When** the config is loaded and a check runs
-**Then** the first is a config error naming the distinct voter count, and the
-aliases are asked once and count as one voter.
+separately two profiles naming one provider and model, and two profiles
+whose replies report one snapshot
+**When** `wb brief stats` runs, then `wb brief check`, then `wb brief check
+--profile jev,d2`
+**Then** stats succeeds; the first check is a usage error naming the
+distinct voter count and the second runs; the aliases are asked once and
+count as one voter; the shared snapshot counts once.
 
 ### AC: decisive-arbitration
 
 **Requirements:** brief-check#req:arbiter
 
-**Given** a check with one question agreed no and another disputed
-**When** it runs under `decisive` and under `always`
-**Then** `decisive` makes no arbiter call and records `arbiter_skipped:
-non-decisive`; `always` makes one.
+**Given** a check with one question agreed no and another disputed, and a
+check with a dispute but too few voters
+**When** each runs under `decisive` and under `always`
+**Then** for the first `decisive` makes no arbiter call and records
+`arbiter_skipped: non-decisive` while `always` makes one; the second makes
+no call in either mode and records `arbiter_skipped: no-quorum`.
 
 ### AC: strict-answers
 
 **Requirements:** brief-check#req:strict-answers, brief-check#req:standard
 
-**Given** replies with trailing data, a repeated key, a wrong answer type, a
-missing or unasked question, and arbiter replies with a blank why, an extra
-key or an unsent question
+**Given** replies with trailing data, a repeated key, a field that differs
+only in case (`"noul"` and `"NOUL"`), an unknown field, a wrong answer type,
+a score outside the question's levels, a body over the size limit, the key
+anywhere, a missing or unasked question, and arbiter answers with `"yes":
+false, "YES": true`, a null yes, a blank why, an extra key or an unsent
+question
 **When** they are parsed
-**Then** each is a malformed answer.
+**Then** each is a malformed answer, reported with a fixed message.
 
 ### AC: private-store
 
@@ -317,8 +383,10 @@ without writing through them, and the next record is found intact.
 **When** each provider is asked
 **Then** typesafe sends `state.brief`, a Bearer key and native noul criteria;
 gemini-decisions sends text input, `x-goog-api-key` and criteria folded into
-the instructions. A 529 is retried exactly once. No error, output or record
-contains the key.
+the instructions. A 529 is retried exactly once; a malformed reply is not
+retried. No error, output or record contains the key, and check output holds
+no provider message. A missing key or an unopenable store stops the check
+before any request.
 
 ### AC: arbiter-argv-and-prompt
 
@@ -327,9 +395,11 @@ contains the key.
 **Given** a fake codex runner
 **When** the arbiter is called with an original prompt
 **Then** the argv is exactly the read-only shape in brief-check#req:arbiter,
-the work directory is fresh, empty and 0700 and is removed afterwards, and the
-stdin prompt holds the brief, the requester's words and only the disputed
-questions.
+disabling every listed feature but the kept ones; a listing of unknown shape
+fails before any decision call; the work directory is fresh, empty and 0700
+and is removed afterwards; the stdin prompt holds the brief, the requester's
+words and only the disputed questions; and a codex that never started is no
+attempt.
 
 ### AC: record-carries-brief-and-digests
 
@@ -389,17 +459,22 @@ mode, an unreadable or invalid standard, an unknown profile, an unreachable
   `CODEX_HOME` would avoid this, but it risks rotating the real login's
   refresh token, so it is not done.
 - The arbiter authenticates with the user's own Codex login, not through a
-  WB agent provider. WB's Codex agent providers route to a configured
-  OpenAI-compatible endpoint with an injected API key, and the only one
-  configured today serves another vendor's models, not `gpt-6-luna`; a
-  custom endpoint is expressed in the user's Codex `config.toml`, which
-  `--ignore-user-config` deliberately skips so that no MCP server or hook
-  starts. The arbiter therefore keeps the `CODEX_HOME` login, bounded by the
-  model allowlist, the disabled tool features, the read-only sandbox, the
-  minimal environment and the hardening overrides in brief-check#req:arbiter.
-  On 2026-12-17 a probe with that exact argv asked to read a file outside its
-  directory made no tool call and could not read it, while the same probe
-  without the disabled features read it with `cat`.
+  WB agent provider, because WB's only Codex agent provider routes to
+  DeepSeek, which does not serve `gpt-6-luna`. A custom endpoint would be
+  expressed in the user's Codex `config.toml`, which `--ignore-user-config`
+  deliberately skips so that no MCP server or hook starts. The arbiter
+  therefore keeps the `CODEX_HOME` login, bounded by the model allowlist, the
+  disabled features, the read-only sandbox, the minimal environment and the
+  hardening overrides in brief-check#req:arbiter. On 2026-12-17 a probe with
+  the deny-list argv asked to read a file outside its directory made no tool
+  call and could not read it, while the same probe without the disabled
+  features read it with `cat`.
+- Failure mode of that login: when it is missing or expired, or codex cannot
+  reach its endpoint through the passed proxy and TLS variables, codex exits
+  non-zero, the arbitration fails with ``codex exited N; check `codex login
+  status` ``, and every dispute leaves the verdict FIX. When `OPENAI_API_KEY`
+  or `CODEX_API_KEY` is set in the user's environment it is passed, and codex
+  may bill that key instead of the login.
 
 ## Out of Scope
 

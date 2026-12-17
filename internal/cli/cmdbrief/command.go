@@ -29,6 +29,8 @@ type Dependencies struct {
 	// OriginalPrompt returns the original prompt recorded for the WB
 	// worktree containing dir, if there is one.
 	OriginalPrompt func(ctx context.Context, projectsRoot, dir string) (string, bool)
+	// Getenv reads a voter's key variable for the check before any call.
+	Getenv func(string) string
 	// StoreDir is the default store directory for a projects root.
 	StoreDir func(projectsRoot string) (string, error)
 	Run      func(context.Context, briefcheck.Plan, func() time.Time) briefcheck.Outcome

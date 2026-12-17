@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 )
 
@@ -43,7 +42,7 @@ func walkJSONValue(decoder *json.Decoder) error {
 			// Inside an object every key token is a string.
 			key, _ := keyToken.(string)
 			if keys[key] {
-				return fmt.Errorf("repeated key %q", key)
+				return errors.New("repeated key")
 			}
 			keys[key] = true
 		}
@@ -53,4 +52,32 @@ func walkJSONValue(decoder *json.Decoder) error {
 	}
 	_, err = decoder.Token()
 	return err
+}
+
+// objectFields decodes raw as one JSON object whose keys are all in required
+// or optional, compared exactly, case included, with every required key
+// present. encoding/json matches struct fields case-insensitively, so a
+// reply carrying both "yes" and "YES" would be read as whichever came last;
+// decoding into a map and naming every field keeps the schema exact. Errors
+// are fixed text: a key is provider-supplied and never echoed.
+func objectFields(raw json.RawMessage, required, optional []string) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return nil, errors.New("not a JSON object")
+	}
+	allowed := map[string]bool{}
+	for _, name := range append(append([]string{}, required...), optional...) {
+		allowed[name] = true
+	}
+	for name := range fields {
+		if !allowed[name] {
+			return nil, errors.New("unexpected field")
+		}
+	}
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			return nil, errors.New("missing field")
+		}
+	}
+	return fields, nil
 }

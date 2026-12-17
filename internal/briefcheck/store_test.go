@@ -192,6 +192,32 @@ func TestStoreReportsEveryWriteFailure(t *testing.T) {
 	}
 }
 
+// Round 2 ruling 7: the preflight opens and validates the store exactly as
+// Append does, and creates nothing but the empty private file.
+func TestStorePreflightRefusesWhatAppendWouldRefuse(t *testing.T) {
+	t.Parallel()
+	failing := errors.New("quota")
+	store := Store{Dir: filepath.Join(t.TempDir(), "briefs")}
+	if err := store.Preflight(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(store.Path()); err != nil || info.Size() != 0 || info.Mode().Perm() != 0o600 {
+		t.Fatalf("store file = %v, %v", info, err)
+	}
+	for name, test := range map[string]struct {
+		store Store
+		want  string
+	}{
+		"open":        {Store{Dir: t.TempDir(), open: func(string, int) (privateFile, error) { return nil, failing }}, "open brief store: quota"},
+		"not regular": {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: os.ModeNamedPipe | 0o600})}, "is not a regular file"},
+		"close":       {Store{Dir: t.TempDir(), open: storeOpening(&fakeFile{mode: 0o600, closeErr: failing})}, "quota"},
+	} {
+		if err := test.store.Preflight(); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+}
+
 // Ruling 10: modes are enforced on every open, not only at creation.
 func TestStoreTightensWiderModesOnEveryOpen(t *testing.T) {
 	t.Parallel()

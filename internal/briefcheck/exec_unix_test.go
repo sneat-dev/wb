@@ -45,7 +45,7 @@ func TestExecRunnerReportsAFailedHarnessByItsStatusAlone(t *testing.T) {
 	path := fakeExecutable(t, `cat >/dev/null; echo "user" >&2; echo "ERROR: the brief echoed" >&2; exit 4`)
 	_, err := ExecRunner(context.Background(), Command{Path: path, Env: []string{"PATH=/usr/bin:/bin"}, Stdin: "the brief"})
 	var exitErr *HarnessExitError
-	if !errors.As(err, &exitErr) || exitErr.Code != 4 || err.Error() != "codex exited with status 4" {
+	if !errors.As(err, &exitErr) || exitErr.Code != 4 || err.Error() != "codex exited 4; check `codex login status`" {
 		t.Fatalf("err = %#v", err)
 	}
 }
@@ -80,7 +80,10 @@ func TestExecRunnerStopsAtTheDeadline(t *testing.T) {
 
 func TestExecRunnerReportsAMissingExecutable(t *testing.T) {
 	t.Parallel()
-	if _, err := ExecRunner(context.Background(), Command{Path: filepath.Join(t.TempDir(), "absent")}); err == nil {
-		t.Fatal("missing executable ran")
+	// Round 2 ruling 8: a process that never started is told apart, so it
+	// is no attempt.
+	var startErr *HarnessStartError
+	if _, err := ExecRunner(context.Background(), Command{Path: filepath.Join(t.TempDir(), "absent")}); !errors.As(err, &startErr) {
+		t.Fatalf("missing executable: err = %v", err)
 	}
 }

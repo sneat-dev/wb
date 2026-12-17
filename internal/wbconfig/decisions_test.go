@@ -105,10 +105,6 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 		"unknown arbiter":     {"briefs: {check: {arbiter: ghost}}", `briefs.check.arbiter "ghost" must name a configured codex decision profile`},
 		"voting arbiter":      {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}}}\nbriefs: {check: {arbiter: jev}}", "must name a configured codex"},
 		"arbitrate mode":      {"briefs: {check: {arbitrate: sometimes}}", `briefs.check.arbitrate "sometimes" must be one of decisive, always, never`},
-		"lone profile":        {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}}}\nbriefs: {check: {profiles: [jev]}}", "briefs.check.min_responses 2 can never be met by 1 distinct voter"},
-		"aliased profiles":    {"decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}, jev2: {provider: typesafe, model: m, api_key_env: K2}}}\nbriefs: {check: {profiles: [jev, jev2]}}", "can never be met by 1 distinct voter"},
-		"arbiter model":       {"decisions: {profiles: {luna: {provider: codex, model: gpt-5}}}", `arbiter profile "luna" model "gpt-5" is not an approved arbiter model; approved: gpt-6-luna`},
-		"explicit arbiter":    {"decisions: {profiles: {sol: {provider: codex, model: gpt-5}}}\nbriefs: {check: {arbiter: sol}}", "is not an approved arbiter model"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +113,23 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+// Round 2 ruling 5: the quorum and the arbiter model are checked by `wb
+// brief check` after its flags, not here, so stats, show, label and checks
+// work with any parseable configuration.
+func TestDecisionConfigLeavesTheQuorumAndArbiterModelToTheCheck(t *testing.T) {
+	t.Parallel()
+	for name, yaml := range map[string]string{
+		"lone profile":     "decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}}}\nbriefs: {check: {profiles: [jev]}}",
+		"aliased profiles": "decisions: {profiles: {jev: {provider: typesafe, model: m, api_key_env: K}, jev2: {provider: typesafe, model: m, api_key_env: K2}}}\nbriefs: {check: {profiles: [jev, jev2]}}",
+		"arbiter model":    "decisions: {profiles: {luna: {provider: codex, model: gpt-5}}}",
+		"explicit arbiter": "decisions: {profiles: {sol: {provider: codex, model: gpt-5}}}\nbriefs: {check: {arbiter: sol}}",
+	} {
+		if _, _, err := parseDecisions([]byte(yaml), "/home/me"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }
 

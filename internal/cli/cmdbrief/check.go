@@ -70,13 +70,14 @@ the codex profile named luna when configured; its model must be gpt-6-luna)
 sees the brief, the original prompt when known, and only those questions
 with each voter's vote and probability, and decides them. --arbitrate
 decisive (the default) asks it only when its answers could make the brief
-READY: the voter quorum is met and no question is agreed no. always asks it
-about every dispute, to collect its reasoning; never does not ask it. A lone
-voter is never arbitrated, and a failed arbiter leaves FIX. The codex arbiter
+READY: no question is agreed no. always asks it about every dispute, to
+collect its reasoning; never does not ask it. In every mode it is asked only
+once the voter quorum is met. A lone voter is never arbitrated, and a failed
+arbiter leaves FIX. The codex arbiter
 runs on the host only as: codex exec -s read-only --skip-git-repo-check -C
-<fresh empty private dir>, its shell and other tools disabled, a minimal
-environment without the voters' keys, the prompt on stdin, --output-schema
-and --arbiter-timeout.
+<fresh empty private dir>, every feature codex lists disabled but three
+that only restrict it, a minimal environment without the voters' keys, the
+prompt on stdin, --output-schema and --arbiter-timeout.
 
   decisions:
     profiles:
@@ -92,8 +93,11 @@ check is appended to a private store (briefs.check.store, default
 <WB home>/briefs): the brief and the original prompt in full, the digest of
 every request, every answer and the verdict, for wb brief stats.
 
-Exit codes: 0 READY, 1 FIX, error (too few voters) or the store could not be
-opened, 2 usage.
+Before any model is asked, every voter's key variable must be set and the
+store must open for appending; otherwise no call is made.
+
+Exit codes: 0 READY, 1 FIX, error (too few voters), a missing key or a store
+that cannot be opened, 2 usage.
 `),
 		Example: "  wb brief check task.md\n  wb brief check - --profile jev,d2 --consensus majority --format json < task.md",
 		Args:    cobra.ExactArgs(1),
@@ -128,7 +132,7 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	if cmd.Flags().Changed("arbiter-timeout") && options.arbiterTimeout <= 0 {
 		return usage("--arbiter-timeout must be positive, got %s", options.arbiterTimeout)
 	}
-	if options.arbitrate != "" && !slices.Contains(wbconfig.BriefArbitrateModes(), options.arbitrate) {
+	if (cmd.Flags().Changed("arbitrate") || options.arbitrate != "") && !slices.Contains(wbconfig.BriefArbitrateModes(), options.arbitrate) {
 		return usage("--arbitrate must be one of %s, got %q", strings.Join(wbconfig.BriefArbitrateModes(), ", "), options.arbitrate)
 	}
 	if options.consensus != briefcheck.RuleUnanimous && options.consensus != briefcheck.RuleMajority {
@@ -159,6 +163,16 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	}
 	if originalPrompt != nil {
 		plan.OriginalPrompt = &originalPrompt.Text
+	}
+	// Nothing is paid for until every voter has its key and the store can
+	// take the record.
+	for _, voter := range plan.Voters {
+		if deps.Getenv(voter.Profile.APIKeyEnv) == "" {
+			return runtime.ExitError(shared.ExitFindings, fmt.Sprintf("decision profile %q: %s is not set; no model was asked", voter.Name, voter.Profile.APIKeyEnv))
+		}
+	}
+	if err := state.store.Preflight(); err != nil {
+		return runtime.ExitError(shared.ExitFindings, err.Error()+"; no model was asked")
 	}
 	outcome := deps.Run(cmd.Context(), plan, deps.Now)
 	record := briefcheck.CheckRecord{

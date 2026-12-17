@@ -48,14 +48,14 @@ func testRuntime() shared.Runtime {
 	}
 }
 
-// fixedProvider answers every noul question with p and every score with 2.
+// fixedProvider answers every noul question with p and every score with 1.
 type fixedProvider struct{ p map[string]float64 }
 
 func (provider fixedProvider) Ask(_ context.Context, _ string, questions briefcheck.Questions) (briefcheck.Response, error) {
 	answers := map[string]briefcheck.Answer{}
 	for _, question := range questions.List {
 		if question.Type == briefcheck.TypeScore {
-			score := 2.0
+			score := 1.0
 			answers[question.Key] = briefcheck.Answer{Type: question.Type, Score: &score}
 			continue
 		}
@@ -78,7 +78,7 @@ func (arbiter *fixedArbiter) Arbitrate(_ context.Context, _ string, original *st
 	for _, item := range cases {
 		answers[item.Question.Key] = briefcheck.ArbiterAnswer{Yes: true, Why: "the brief names the target"}
 	}
-	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: []briefcheck.Attempt{{}}}, nil
+	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: []briefcheck.Attempt{{}}, Isolation: briefcheck.IsolationFeatureList}, nil
 }
 
 type harness struct {
@@ -92,6 +92,8 @@ type harness struct {
 	briefs   wbconfig.Briefs
 	prompts  map[string]string
 	excluded []string
+	// missingKey names the one key variable Getenv reports unset.
+	missingKey string
 }
 
 func yesTo(keys ...string) map[string]float64 {
@@ -158,6 +160,12 @@ func newHarness(t *testing.T) *harness {
 			body, ok := h.prompts[dir]
 			return body, ok
 		},
+		Getenv: func(name string) string {
+			if name == "" || name == h.missingKey {
+				return ""
+			}
+			return "set"
+		},
 		StoreDir: func(string) (string, error) { return h.store, nil },
 		Run:      briefcheck.Run,
 		Now:      func() time.Time { return clock },
@@ -199,7 +207,7 @@ func TestCheckReadyPrintsTheTableAndEndsWithTheCheckID(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	if lines[len(lines)-1] != "check: brief-000000000000000000000001" || !strings.Contains(stdout, "QUESTION") || !strings.Contains(stdout, "READY  2 responses (minimum 2), unanimous") || !strings.Contains(stdout, "mean 2.00") {
+	if lines[len(lines)-1] != "check: brief-000000000000000000000001" || !strings.Contains(stdout, "QUESTION") || !strings.Contains(stdout, "READY  2 responses (minimum 2), unanimous") || !strings.Contains(stdout, "mean 1.00") {
 		t.Fatalf("stdout =\n%s", stdout)
 	}
 	if len(h.arbiter.original) != 0 {
@@ -258,7 +266,7 @@ func TestCheckFixAndErrorExitWithFindings(t *testing.T) {
 	if exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "FIX (1 agreed no, 0 disputed)") || !strings.Contains(stdout, "Agreed no: P_ac") {
 		t.Fatalf("fix: err = %v\n%s", err, stdout)
 	}
-	h.decision.Profiles["d2"] = wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderGemini, Model: "broken"}
+	h.decision.Profiles["d2"] = wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderGemini, Model: "broken", APIKeyEnv: "GEMINI_API_KEY"}
 	_, _, err = h.run("", "check", "/work/brief.md", "--arbitrate", "never", "--min-responses", "1", "--profile", "jev")
 	if exitCode(err) != shared.ExitFindings {
 		t.Fatalf("single fix: err = %v", err)
@@ -283,7 +291,7 @@ func TestCheckReportsTheArbiterRulingOnADispute(t *testing.T) {
 	h.answers["d2"] = yesTo("P_goal")
 	h.prompts["/work"] = "the worktree's original prompt"
 	stdout, _, err := h.run("", "check", "/work/brief.md")
-	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac") || !strings.Contains(stdout, "Arbiter on P_ac: yes (reasoning: wb brief show brief-000000000000000000000001)") || strings.Contains(stdout, "the brief names the target") {
+	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac (isolation: feature_list)") || !strings.Contains(stdout, "Arbiter on P_ac: yes (reasoning: wb brief show brief-000000000000000000000001)") || strings.Contains(stdout, "the brief names the target") {
 		t.Fatalf("err = %v\n%s", err, stdout)
 	}
 	if record := h.records().Checks[0]; record.OriginalPrompt == nil || record.OriginalPrompt.Path != "worktree:/work" || record.OriginalPrompt.Text != "the worktree's original prompt" {
@@ -395,7 +403,9 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed pipe") }
 
-func TestCheckKeepsTheVerdictWhenItsRecordOrOutputFails(t *testing.T) {
+// Round 2 ruling 7: a store that cannot take the record, or a voter without
+// its key, stops the check with exit 1 before any model is asked.
+func TestCheckRefusesToPayWithoutAWritableStoreOrEveryKey(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	blocker := filepath.Join(t.TempDir(), "file")
@@ -403,8 +413,52 @@ func TestCheckKeepsTheVerdictWhenItsRecordOrOutputFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.store = filepath.Join(blocker, "briefs")
+	asked := false
+	h.deps.Run = func(context.Context, briefcheck.Plan, func() time.Time) briefcheck.Outcome {
+		asked = true
+		return briefcheck.Outcome{}
+	}
+	stdout, _, err := h.run("", "check", "/work/brief.md")
+	if exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "create brief store") || !strings.Contains(err.Error(), "no model was asked") || asked || stdout != "" {
+		t.Fatalf("store: err = %v, asked %v, stdout %q", err, asked, stdout)
+	}
+	readOnly := filepath.Join(t.TempDir(), "briefs")
+	if err := os.Mkdir(readOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(readOnly, "checks.jsonl"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	h.store = readOnly
+	if _, _, err := h.run("", "check", "/work/brief.md"); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "open brief store") || asked {
+		t.Fatalf("read-only store: err = %v, asked %v", err, asked)
+	}
+	h = newHarness(t)
+	h.missingKey = "GEMINI_API_KEY"
+	h.deps.Run = func(context.Context, briefcheck.Plan, func() time.Time) briefcheck.Outcome {
+		asked = true
+		return briefcheck.Outcome{}
+	}
+	if _, _, err := h.run("", "check", "/work/brief.md"); exitCode(err) != shared.ExitFindings || err.Error() != `decision profile "d2": GEMINI_API_KEY is not set; no model was asked` || asked {
+		t.Fatalf("missing key: err = %v, asked %v", err, asked)
+	}
+}
+
+func TestCheckKeepsTheVerdictWhenItsRecordOrOutputFails(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	// The store passed its preflight, then became unusable during the calls.
+	h.deps.Run = func(ctx context.Context, plan briefcheck.Plan, now func() time.Time) briefcheck.Outcome {
+		if err := os.RemoveAll(h.store); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(h.store, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		return briefcheck.Run(ctx, plan, now)
+	}
 	stdout, stderr, err := h.run("", "check", "/work/brief.md")
-	if exitCode(err) != 0 || !strings.Contains(stderr, "wb brief check: warning: create brief store") || !strings.Contains(stdout, "READY") {
+	if exitCode(err) != 0 || !strings.Contains(stderr, "wb brief check: warning: ") || !strings.Contains(stdout, "READY") {
 		t.Fatalf("err = %v, stderr = %q", err, stderr)
 	}
 	command := New(testRuntime(), newHarness(t).deps)

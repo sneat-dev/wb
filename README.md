@@ -321,8 +321,9 @@ those must be verified separately.
 
 `wb brief check <file|->` asks decision models, in parallel, whether an agent
 task brief is ready to dispatch, and reports READY (exit 0) or FIX (exit 1)
-by consensus. Too few answering voters is an error (exit 1), never READY;
-usage errors exit 2. A disputed question that could change the verdict goes
+by consensus. Too few answering voters is an error (exit 1), never READY. A
+voter without its key, or a store that cannot be opened, stops the check
+with exit 1 before any model is asked. Usage errors exit 2. A disputed question that could change the verdict goes
 to one read-only arbiter call that decides it and records why. Configure it
 in `~/.config/wb/wb.yaml`:
 
@@ -354,24 +355,35 @@ The `decisions.profiles` settings:
 - `timeout` bounds one call. `--timeout` overrides it for the voters and
   `--arbiter-timeout` for the arbiter.
 
-The section is strict: an unknown field, a profile name containing a comma,
-an arbiter that is not an approved `codex` profile, or a `min_responses` the
-distinct voters can never meet is rejected with the file named. Profiles
-that name the same provider and model count as one voter; the arbiter never
-counts toward `min_responses`.
+The section is strict: an unknown field, a profile name containing a comma
+or an arbiter that is not a `codex` profile is rejected with the file named.
+`wb brief check` alone, after its flags, refuses a `min_responses` the
+distinct voters can never meet and an arbiter model that is not approved, so
+`stats`, `show`, `label` and `checks` work with any parseable configuration.
+Profiles that name the same provider and model, or whose replies report the
+same model snapshot, count as one voter; the arbiter never counts toward
+`min_responses`.
 
-`--arbitrate decisive` calls the arbiter only when no question is agreed no
-and the quorum is met, so its answer can change the verdict; otherwise the
-output says `arbiter: skipped(non-decisive)`. `always` calls it for every
-dispute, and `never` turns it off.
+The arbiter is called only once the voter quorum is met, in every mode.
+`--arbitrate decisive` calls it only when no question is agreed no, so its
+answer can change the verdict; otherwise the output says `arbiter:
+skipped(non-decisive)`. `always` calls it for every dispute, and `never`
+turns it off.
 
 The arbiter runs `codex exec -s read-only --skip-git-repo-check
---ignore-user-config` in a fresh, empty, private directory with its shell,
-exec, image, browser, app, plugin, memory and multi-agent features disabled,
-web search off, WB's Codex hardening overrides, and a minimal environment
-that never holds a voter's key. It authenticates with your Codex login. Codex
-has no switch to stop it loading `$CODEX_HOME/AGENTS.md`, so the arbiter also
-reads your global Codex instructions.
+--ignore-user-config` in a fresh, empty, private directory with every
+feature `codex features list` reports disabled except three that only
+restrict it, web search off, WB's Codex hardening overrides, and a minimal
+environment that never holds a voter's key. A listing WB cannot read fails
+the arbitration. It authenticates with your Codex login; if codex exits
+non-zero, check `codex login status`. Codex has no switch to stop it loading
+`$CODEX_HOME/AGENTS.md`, so the arbiter also reads your global Codex
+instructions.
+
+Every reply is held to its exact schema, field names and case included,
+before anything in it is kept; anything else fails that voter without a
+retry. Check output carries only fixed error messages; what a provider said
+stays in the private record for `wb brief show`.
 
 Every check appends one line to a private `checks.jsonl`. WB holds the
 directory to 0700 and the file to 0600 on every open and refuses symlinks.

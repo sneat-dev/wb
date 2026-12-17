@@ -254,14 +254,6 @@ func parseBriefs(raw briefsSection, decisions Decisions, home string) (Briefs, e
 		briefs.MinResponses = *raw.Check.MinResponses
 		briefs.MinResponsesSet = true
 	}
-	// Only an explicit voter list is checked here, so a configuration without
-	// one still serves stats, show and label; the command checks the voters
-	// it actually resolves.
-	if len(briefs.CheckProfiles) > 0 {
-		if distinct, _ := decisions.DistinctVoters(briefs.CheckProfiles); briefs.MinResponses > len(distinct) {
-			return Briefs{}, fmt.Errorf("briefs.check.min_responses %d can never be met by %d distinct voter(s) in briefs.check.profiles; the arbiter never counts", briefs.MinResponses, len(distinct))
-		}
-	}
 	if mode := strings.TrimSpace(raw.Check.Arbitrate); mode != "" {
 		if !slices.Contains(BriefArbitrateModes(), mode) {
 			return Briefs{}, fmt.Errorf("briefs.check.arbitrate %q must be one of %s", mode, strings.Join(BriefArbitrateModes(), ", "))
@@ -281,11 +273,6 @@ func parseBriefs(raw briefsSection, decisions Decisions, home string) (Briefs, e
 			return Briefs{}, fmt.Errorf("briefs.check.arbiter %q must name a configured codex decision profile", name)
 		}
 		briefs.Arbiter = name
-	}
-	if briefs.Arbiter != "" {
-		if model := decisions.Profiles[briefs.Arbiter].Model; !IsApprovedArbiterModel(model) {
-			return Briefs{}, fmt.Errorf("arbiter profile %q model %q is not an approved arbiter model; approved: %s", briefs.Arbiter, model, strings.Join(approvedArbiterModels, ", "))
-		}
 	}
 	return briefs, nil
 }

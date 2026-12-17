@@ -42,6 +42,7 @@ func briefDependencies() cmdbrief.Dependencies {
 		},
 		ReadFile:       os.ReadFile,
 		OriginalPrompt: worktreeOriginalPrompt(worktrees.LoadWorkLogView),
+		Getenv:         os.Getenv,
 		StoreDir:       briefStoreDir(wbhome.EnsureRoot),
 		Run:            briefcheck.Run,
 		Now:            time.Now,
