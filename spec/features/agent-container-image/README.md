@@ -368,6 +368,9 @@ WB refuses what it can observe:
   recipe-declared names. The worker's exec environment is WB's fixed list plus
   the one credential name. The refusal reports the SHA-256 of each unexpected
   variable name (REQ: safe-diagnostics), never the name or its value.
+  Contained execution creates the container with `--no-healthcheck`, as the
+  verify probe does, so no healthcheck defined by the image ever runs, whether
+  as root or as any other user.
 
 ### Build and verify commands
 
@@ -737,7 +740,7 @@ wb agent status <run-id> --json
 - the build exits `0`, prints a `sha256:` ID whose real architecture is `arm64`, and writes a receipt;
 - the run reaches a terminal `completed` state, contained, with the `dsh-flash` profile;
 - `wb agent status <run-id> --json` shows the new image ID (not `sha256:84aa8f9b…`), the verified memory, swap, CPU and PID limits, and the container proven absent after cleanup;
-- the image ID, the receipt and the status JSON are attached to #1122.
+- the image ID, the output of `wb agent image verify --json` and the status JSON are attached to #1122; the receipt file itself never leaves the host (REQ: verification-receipt).
 
 ### AC: cup1ai-amd64-build-runs-a-real-task
 
@@ -750,7 +753,7 @@ wb agent status <run-id> --json
 - the run reaches a terminal `completed` state, contained, with `DEEPSEEK_API_KEY` passed by name only;
 - `/usr/bin/dsh` is never executed;
 - the pinned versions in `/opt/wb-image/manifest.json` equal the Mac's, apart from the platform;
-- the image ID, the receipt and the status JSON (verified limits and cleanup) are attached to #1122.
+- the image ID, the output of `wb agent image verify --json` and the status JSON (verified limits and cleanup) are attached to #1122; the receipt file itself never leaves the host.
 
 ### AC: unverified-image-is-refused-at-admission
 
@@ -818,7 +821,8 @@ wb agent status <run-id> --json
 - no build argument, image `Config.Env` entry or container variable carries the proxy from the client configuration;
 - no credential helper is invoked;
 - the variable the engine wrapper adds is detected after `create`, and the probe or run is refused, reporting the SHA-256 of the variable name and not the name, before any probe or worker command starts;
-- the test secret appears in no output.
+- the test secret appears in no output;
+- given an image whose configuration defines a `HEALTHCHECK` that writes a marker file, the contained run's container has healthchecks disabled (`docker inspect` shows `Healthcheck.Test` of `["NONE"]`) and the marker is never written.
 
 ### AC: recipe-is-pinned-keyless-and-reproducible
 
