@@ -1857,7 +1857,8 @@
                 "--since"
               ],
               "modes": [
-                "Reports checks, the READY/FIX/error split, per-question yes, dispute and arbitration rates, per-model agreement, p50/p95 latency, mean input tokens, failure share and label accuracy",
+                "Reports checks, the READY/FIX/error split, arbitrations and non-decisive skips, per-question yes rate over decided outcomes and dispute and arbitration rates over two-voter outcomes (error checks excluded), per model snapshot agreement, p50/p95 latency, failure share, label accuracy and input/cached/output/reasoning token totals over every attempt, and the arbiter's tokens",
+                "Exit 0 reported, 1 unreadable store, 2 usage",
                 "--disputes lists arbitrated questions newest first with each voter's probability and the arbiter's full reasoning, and per question version the dispute rate and arbiter agreement with each voter"
               ]
             }

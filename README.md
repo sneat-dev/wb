@@ -321,9 +321,10 @@ those must be verified separately.
 
 `wb brief check <file|->` asks decision models, in parallel, whether an agent
 task brief is ready to dispatch, and reports READY (exit 0) or FIX (exit 1)
-by consensus. Usage errors exit 2. A disputed question, or a check where only
-one voter answered, goes to one read-only arbiter call that decides it and
-records why. Configure it in `~/.config/wb/wb.yaml`:
+by consensus. Too few answering voters is an error (exit 1), never READY;
+usage errors exit 2. A disputed question that could change the verdict goes
+to one read-only arbiter call that decides it and records why. Configure it
+in `~/.config/wb/wb.yaml`:
 
 ```yaml
 decisions:
@@ -335,42 +336,61 @@ briefs:
   standard: ~/briefs/questions.json   # JSON object of typed questions; WB ships none
   check:
     profiles: [jev, d2]               # voters; default: every voting profile
-    min_responses: 2                  # successful providers needed for READY; default 2, minimum 1
+    min_responses: 2                  # distinct voters needed; default 2; an explicit 1 warns
     arbiter: luna                     # codex profile; default luna when configured; "" disables
+    arbitrate: decisive               # decisive (default), always or never
     store: ~/private/briefs           # default: <WB home>/briefs
 ```
 
 The `decisions.profiles` settings:
 
 - `provider` is `typesafe` or `gemini-decisions` for voters, or `codex` for
-  the arbiter, which never votes.
+  the arbiter, which never votes. The arbiter's model must be an approved
+  arbiter model (`gpt-6-luna`).
 - `api_key_env` names the environment variable that holds an HTTP provider's
   key. Only the name is stored; the key is read at call time and never
-  logged, printed or stored.
+  logged, printed or stored, and redirects are refused.
 - `effort` applies to `codex` only.
-- `timeout` bounds one call, and `--timeout` overrides it.
+- `timeout` bounds one call. `--timeout` overrides it for the voters and
+  `--arbiter-timeout` for the arbiter.
 
 The section is strict: an unknown field, a profile name containing a comma,
-or an arbiter that is not a `codex` profile is rejected with the file named.
+an arbiter that is not an approved `codex` profile, or a `min_responses` the
+distinct voters can never meet is rejected with the file named. Profiles
+that name the same provider and model count as one voter; the arbiter never
+counts toward `min_responses`.
 
-The arbiter runs `codex exec -s read-only --skip-git-repo-check` in a fresh,
-empty, private directory, with the prompt on stdin and `--output-schema`. Codex
+`--arbitrate decisive` calls the arbiter only when no question is agreed no
+and the quorum is met, so its answer can change the verdict; otherwise the
+output says `arbiter: skipped(non-decisive)`. `always` calls it for every
+dispute, and `never` turns it off.
+
+The arbiter runs `codex exec -s read-only --skip-git-repo-check
+--ignore-user-config` in a fresh, empty, private directory with its shell,
+exec, image, browser, app, plugin, memory and multi-agent features disabled,
+web search off, WB's Codex hardening overrides, and a minimal environment
+that never holds a voter's key. It authenticates with your Codex login. Codex
 has no switch to stop it loading `$CODEX_HOME/AGENTS.md`, so the arbiter also
-reads the user's global Codex instructions.
+reads your global Codex instructions.
 
-Every check appends one line to a private `checks.jsonl` (directory 0700,
-file 0600). The line holds the brief and the original prompt in full, the
-standard, question, request and arbiter-prompt sha256, every answer, the
-arbiter's reasoning and the verdict. Text output ends with `check: <id>`.
+Every check appends one line to a private `checks.jsonl`. WB holds the
+directory to 0700 and the file to 0600 on every open and refuses symlinks.
+The line holds the brief and the original prompt in full, the standard,
+question, request and arbiter-prompt sha256, every answer, the tokens of
+every attempt, the arbiter's reasoning and the verdict. Text output ends
+with `check: <id>`.
 
 - `wb brief show <id>` prints a stored check.
+- `wb brief checks <brief-file|sha256>` lists every check of one brief,
+  newest first.
 - `wb brief stats [--since 168h] [--disputes [--question <key>]]` reports
-  question, model and arbiter behaviour over time.
+  question, model, token and arbiter behaviour over time.
 - `wb brief label <id> <question> yes|no` adds a ground-truth label for
   accuracy.
 - `wb worktree create --brief-file <path>` archives a brief beside the
-  original prompt, and `wb agent run` does the same with its task. The
-  brief's sha256 then leads to every check of it.
+  original prompt, and every `wb agent run` records its task in its run.
+  `wb worktree log` shows the newest brief's sha256, which leads to every
+  check of it.
 
 ### `wb worktree` — isolated feature branches
 
