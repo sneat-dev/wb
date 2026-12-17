@@ -468,7 +468,10 @@ log` output. `worktrees.WorktreeBrief` returns a worktree's brief text and
 sha256 and refuses an archive whose bytes no longer match. The sha256 is the
 key `briefcheck.Store.ChecksForBrief` uses (brief-check#req:brief-lookup). No
 brief check is required, and a worktree created without `--brief-file` has
-no brief.
+no brief. A run keeps the first brief it archived. A later claim in the same run
+with different bytes is refused when its claim is published, and that
+creation's checkout is rolled back. `--resume` recovers the existing claim
+unchanged and does not attach a new brief to it.
 
 ## Dependencies
 

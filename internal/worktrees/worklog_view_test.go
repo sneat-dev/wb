@@ -279,3 +279,37 @@ func TestArchiveBriefKeepsTheFirstBriefOfARun(t *testing.T) {
 		t.Fatalf("different bytes accepted: %v", err)
 	}
 }
+
+func TestARunKeepsTheFirstBriefItArchived(t *testing.T) {
+	fixture := newGitFixture(t)
+	prompt := writeWorkLogPromptFile(t, "the shared request\n")
+	create := func(task string, brief string) error {
+		_, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+			ProjectsRoot: fixture.projectsRoot,
+			Operation:    task,
+			WorkLog: WorkLogOptions{
+				EffortID: "shared-effort", RunID: "shared-run", Model: "unknown",
+				OriginalPrompt: prompt, RequireOriginalPrompt: true, Brief: []byte(brief),
+			},
+		})
+		return err
+	}
+	if err := create("first-task", "brief one\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := create("second-task", "brief two\n"); err == nil || !strings.Contains(err.Error(), "archive brief") {
+		t.Fatalf("a second brief in the same run: err = %v", err)
+	}
+	// The refusal comes when the claim is published, after the checkout was
+	// created; creation rolls the checkout back, leaving no Git checkout.
+	var checkouts []string
+	_ = filepath.WalkDir(fixture.home, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && entry.Name() == ".git" && strings.Contains(path, "second-task") {
+			checkouts = append(checkouts, path)
+		}
+		return nil
+	})
+	if len(checkouts) != 0 {
+		t.Fatalf("the refused create left a checkout behind: %v", checkouts)
+	}
+}
