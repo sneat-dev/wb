@@ -68,6 +68,7 @@ format: https://specscore.md/features-index-specification
 | [PR Land Waivers](pr-land-waivers/README.md) | Approved | Make `wb pr land --waive-check` usable on integration branches: settle pending waived checks before judging them, accept a bounded first-parent baseline when the target tip never ran a check, waive an aggregator whose `needs:` are all waived, and never waive a required check. |
 | [Managed job cache policy](managed-job-cache/README.md) | Stable | Apply size, age and free-space policy to WB-owned immutable Linux dependency archives at real job boundaries. This is the directly authorized 2026-11-02 archive-helper adoption slice; it does not approve or implement the broader Draft [Disk Prune](../disk-prune/README.md) feature. |
 | [Governed Git Write Commands (`wb git commit` and `wb git push`)](git-write-commands/README.md) | Implementing | `wb git commit` and `wb git push` provide narrow, governed write-boundary Git verbs for the iterative fix loop after a pull request or integration candidate is already open. WB deliberately does **not** wrap read-only Git commands such as `git status`, `git diff`, `git log`, or `git show`. |
+| [Agent Container Image](agent-container-image/README.md) | Draft | When `agents.execution.mode: linux-container` is set, every admitted `dsh` run executes inside a capped Linux container started from an immutable, keyless image. Today that image exists only as one hand-built arm64 image on the founder's Mac. Nobody can rebuild it, and it cannot run on an x86_64 host such as cup1ai. |
 
 ## Open Questions
 

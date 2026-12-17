@@ -10,6 +10,8 @@ status: Draft
 **Source Ideas:** —
 **Depends On:** [Agent Dispatch](../agent-dispatch/README.md) (reuses its dispatch engine, run owner, worktree service, remote protocol and run store), [Worktree Lifecycle](../worktree-lifecycle/README.md)
 
+**Related:** [Agent Container Image](../agent-container-image/README.md) — the keyless image a contained `dsh` run executes in under `agents.execution`.
+
 **Revision:** 2 — incorporates the Gate A review of 2026-10-24 (Opus 5.5, high effort).
 
 ## Summary
