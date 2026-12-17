@@ -48,8 +48,8 @@ func TestCodexArbiterArgvIsTheApprovedReadOnlyShape(t *testing.T) {
 // fakeListing is a `codex features list` in its real shape.
 const fakeListing = "shell_tool                 stable             true\nguardian_approval          stable             true\nchronicle                  under development  false\nguardianv2.thread_context  removed            false\n"
 
-// fakeCodex stands in for the codex process: it answers `features list` and
-// `--version`, records each decision call, checks the private directory it
+// fakeCodex stands in for the codex process: it answers `features list`,
+// records each decision call, checks the private directory it
 // was given, and writes the next queued answer.
 type fakeCodex struct {
 	mu          sync.Mutex
@@ -58,8 +58,6 @@ type fakeCodex struct {
 	err         error
 	listing     *string
 	listingErr  error
-	version     string
-	versionErr  error
 	calls       []Command
 	inspections []Command
 	workDir     []string
@@ -76,9 +74,6 @@ func (fake *fakeCodex) run(_ context.Context, command Command) ([]byte, error) {
 			return []byte(fakeListing), fake.listingErr
 		}
 		return []byte(*fake.listing), fake.listingErr
-	case "--version":
-		fake.inspections = append(fake.inspections, command)
-		return []byte(fake.version), fake.versionErr
 	}
 	fake.calls = append(fake.calls, command)
 	args := command.Args
@@ -164,8 +159,8 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	if strings.Contains(call.Stdin, "P_ac") || strings.Contains(call.Stdin, "overall") {
 		t.Fatalf("prompt carries undisputed questions:\n%s", call.Stdin)
 	}
-	if disabled := strings.Join(call.Args, " "); !strings.Contains(disabled, "--disable shell_tool --disable guardian_approval --disable chronicle --disable guardianv2.thread_context -c") || reply.Isolation != IsolationFeatureList {
-		t.Fatalf("isolation %q, argv %q", reply.Isolation, call.Args)
+	if disabled := strings.Join(call.Args, " "); !strings.Contains(disabled, "--disable shell_tool --disable guardian_approval --disable chronicle --disable guardianv2.thread_context -c") {
+		t.Fatalf("argv %q", call.Args)
 	}
 	if reply.PromptSHA256 != sha256Hex([]byte(call.Stdin)) || len(reply.Attempts) != 1 || *reply.Attempts[0].InputTokens != 4321 || *reply.Attempts[0].CachedInputTokens != 4000 || *reply.Attempts[0].OutputTokens != 12 || reply.Attempts[0].ReasoningTokens != nil || reply.Answers["P_goal"] != (ArbiterAnswer{Yes: false, Why: "No target is stated."}) {
 		t.Fatalf("reply = %+v", reply)
@@ -341,51 +336,34 @@ func TestAKilledArbiterRecordsItsAttemptWithUnknownUsage(t *testing.T) {
 	}
 }
 
-// Round 2 ruling 10: the arbiter disables every feature codex lists except
-// the kept ones; a listing it cannot read fails arbitration before any model
-// is asked; a codex that cannot list features gets the deny list only on a
-// verified version.
-func TestArbiterIsolationComesFromTheFeatureListOrFails(t *testing.T) {
+// Round 2 ruling 10: the arbiter disables every feature codex lists; a
+// listing that fails for any reason, or that it cannot read, fails
+// arbitration before any model is asked.
+func TestArbiterFeaturesComeFromTheFeatureListOrFail(t *testing.T) {
 	t.Parallel()
 	listing := func(text string) *string { return &text }
 	answer := []string{`{"answers": {"P_goal": {"yes": true, "why": "ok"}}}`}
-	cases := map[string]struct {
-		fake      *fakeCodex
-		isolation string
-	}{
-		"listed":                 {&fakeCodex{answers: answer}, IsolationFeatureList},
-		"empty listing":          {&fakeCodex{answers: answer, listing: listing("")}, ""},
-		"two fields":             {&fakeCodex{answers: answer, listing: listing("shell_tool true\n")}, ""},
-		"five fields":            {&fakeCodex{answers: answer, listing: listing("shell_tool a b c true\n")}, ""},
-		"option-like name":       {&fakeCodex{answers: answer, listing: listing("--yolo stable true\n")}, ""},
-		"upper-case name":        {&fakeCodex{answers: answer, listing: listing("Shell stable true\n")}, ""},
-		"unknown state":          {&fakeCodex{answers: answer, listing: listing("shell_tool stable on\n")}, ""},
-		"listing killed":         {&fakeCodex{answers: answer, listingErr: context.Canceled}, ""},
-		"no listing, known":      {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, version: "codex-cli 0.177.4\n"}, IsolationDenyList},
-		"no listing, unknown":    {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, version: "codex-cli 0.150.0\n"}, ""},
-		"no listing, no version": {&fakeCodex{answers: answer, listingErr: &HarnessExitError{Code: 2}, versionErr: &HarnessExitError{Code: 2}}, ""},
+	cases := map[string]*fakeCodex{
+		"empty listing":    {answers: answer, listing: listing("")},
+		"two fields":       {answers: answer, listing: listing("shell_tool true\n")},
+		"five fields":      {answers: answer, listing: listing("shell_tool a b c true\n")},
+		"option-like name": {answers: answer, listing: listing("--yolo stable true\n")},
+		"upper-case name":  {answers: answer, listing: listing("Shell stable true\n")},
+		"unknown state":    {answers: answer, listing: listing("shell_tool stable on\n")},
+		"listing killed":   {answers: answer, listingErr: context.Canceled},
+		"listing exited":   {answers: answer, listingErr: &HarnessExitError{Code: 2}},
 	}
-	for name, test := range cases {
+	for name, fake := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			reply, err := arbiterFor(t, test.fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
-			if test.isolation == "" {
-				if err != errFeatures || len(test.fake.calls) != 0 || len(reply.Attempts) != 0 {
-					t.Fatalf("err = %v, decision calls %d, attempts %d", err, len(test.fake.calls), len(reply.Attempts))
-				}
-				return
-			}
-			if err != nil || reply.Isolation != test.isolation {
-				t.Fatalf("isolation %q, err %v", reply.Isolation, err)
-			}
-			for _, inspection := range test.fake.inspections {
-				if !reflect.DeepEqual(inspection.Env, test.fake.calls[0].Env) || inspection.Stdin != "" {
-					t.Fatalf("inspection %+v", inspection)
-				}
-			}
-			if argv := strings.Join(test.fake.calls[0].Args, " "); test.isolation == IsolationDenyList && !strings.Contains(argv, "--disable multi_agent -c") {
-				t.Fatalf("argv %q", argv)
+			reply, err := arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
+			if err != errFeatures || len(fake.calls) != 0 || len(reply.Attempts) != 0 {
+				t.Fatalf("err = %v, decision calls %d, attempts %d", err, len(fake.calls), len(reply.Attempts))
 			}
 		})
+	}
+	fake := &fakeCodex{answers: answer}
+	if _, err := arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t)); err != nil || len(fake.inspections) != 1 || !reflect.DeepEqual(fake.inspections[0].Env, fake.calls[0].Env) || fake.inspections[0].Stdin != "" {
+		t.Fatalf("err = %v, inspections %+v", err, fake.inspections)
 	}
 }

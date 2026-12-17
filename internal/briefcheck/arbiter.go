@@ -42,20 +42,7 @@ type ArbiterReply struct {
 	// reported it used. A call that failed before its process started is no
 	// attempt.
 	Attempts []Attempt
-	// Isolation is how codex's features were turned off: IsolationFeatureList
-	// or IsolationDenyList.
-	Isolation string
 }
-
-// How the arbiter's codex features were turned off.
-const (
-	// IsolationFeatureList disabled every feature `codex features list`
-	// reported, except arbiterKeptFeatures.
-	IsolationFeatureList = "feature_list"
-	// IsolationDenyList disabled arbiterDisabledFeatures, on a codex that
-	// cannot list its features and whose version is known good for that list.
-	IsolationDenyList = "deny_list"
-)
 
 // Arbiter settles questions the voters did not agree on.
 type Arbiter interface {
@@ -231,53 +218,27 @@ func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string, dis
 	)
 }
 
-// arbiterDisabledFeatures is the deny list for a codex that cannot list its
-// features: the features that would give the arbiter a tool. It is used only
-// on the codex versions it was verified against (denyListVersions).
-var arbiterDisabledFeatures = []string{
-	"shell_tool", "unified_exec", "view_image", "apps", "plugins",
-	"browser_use", "browser_use_external", "computer_use", "in_app_browser",
-	"image_generation", "memories", "multi_agent",
-}
-
-// denyListVersions is the codex-cli version prefix the deny list was verified
-// against; any other codex that cannot list its features fails arbitration.
-const denyListVersions = "codex-cli 0.177."
-
-// arbiterKeptFeatures stay as codex sets them when every other listed
-// feature is disabled. It is empty: no feature was shown to be needed, and
-// codex answers with every listed feature disabled.
-var arbiterKeptFeatures = []string{}
-
 // errFeatures is the fixed failure when the arbiter's isolation cannot be
 // established.
 var errFeatures = &ProviderError{Class: "failed", Message: "codex features could not be listed; no arbitration"}
 
-// arbiterIsolation lists codex's features and returns every one to disable
-// except arbiterKeptFeatures. A listing that fails or has an unknown shape
-// fails, unless codex cannot list features at all and is a deny-list
-// version, which gets the deny list.
-func (arbiter *codexArbiter) arbiterIsolation(ctx context.Context, binary string, env []string) ([]string, string, error) {
+// arbiterFeatures lists codex's features, every one of which the arbiter
+// disables. A listing that fails for any reason (a non-zero exit, a kill or
+// an unknown shape) fails the arbitration.
+func (arbiter *codexArbiter) arbiterFeatures(ctx context.Context, binary string, env []string) ([]string, error) {
 	listing, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"features", "list"}, Env: env})
-	if err == nil {
-		features, ok := disabledFeatures(listing)
-		if !ok {
-			return nil, "", errFeatures
-		}
-		return features, IsolationFeatureList, nil
+	if err != nil {
+		return nil, errFeatures
 	}
-	if exit := (*HarnessExitError)(nil); !errors.As(err, &exit) {
-		return nil, "", errFeatures
+	features, ok := disabledFeatures(listing)
+	if !ok {
+		return nil, errFeatures
 	}
-	version, err := arbiter.deps.Run(ctx, Command{Path: binary, Args: []string{"--version"}, Env: env})
-	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(version)), denyListVersions) {
-		return nil, "", errFeatures
-	}
-	return arbiterDisabledFeatures, IsolationDenyList, nil
+	return features, nil
 }
 
 // disabledFeatures reads `codex features list` ("name  stage  true|false",
-// the stage one or two words) and returns every name not kept. Any other
+// the stage one or two words) and returns every name. Any other
 // line, or no line at all, is an unknown shape: ok is false. A name must
 // start with a letter or digit, so it can never become an option.
 func disabledFeatures(listing []byte) (features []string, ok bool) {
@@ -289,9 +250,7 @@ func disabledFeatures(listing []byte) (features []string, ok bool) {
 		if state := fields[len(fields)-1]; state != "true" && state != "false" {
 			return nil, false
 		}
-		if !slices.Contains(arbiterKeptFeatures, fields[0]) {
-			features = append(features, fields[0])
-		}
+		features = append(features, fields[0])
 	}
 	return features, len(features) > 0
 }
@@ -316,11 +275,10 @@ func (arbiter *codexArbiter) Arbitrate(ctx context.Context, brief string, origin
 		return reply, &ProviderError{Class: "failed", Message: "codex is not on PATH"}
 	}
 	env := ArbiterEnvironment(arbiter.deps.Environ(), arbiter.deps.ExcludeEnv)
-	disabled, isolation, err := arbiter.arbiterIsolation(ctx, binary, env)
+	disabled, err := arbiter.arbiterFeatures(ctx, binary, env)
 	if err != nil {
 		return reply, err
 	}
-	reply.Isolation = isolation
 	for {
 		raw, usage, started, err := arbiter.call(ctx, binary, env, disabled, prompt, schema)
 		if started {

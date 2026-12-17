@@ -143,19 +143,12 @@ is on WB's arbiter allowlist (`gpt-6-luna`); any other is a usage error of
 `wb brief check`, unless it runs with `--arbitrate never`.
 
 Before the decision, WB runs `codex features list`, in the arbiter's
-environment, and disables every feature it lists; the allowlist of features
-kept is empty. Each listed line must be a name (lower-case letters, digits, `_`
-and `.`, never starting with `-`), a one- or two-word stage and `true` or
-`false`; a listing of any other shape, or with nothing to disable, fails
-arbitration with the fixed message `codex features could not be listed; no
-arbitration`, and the verdict is FIX. A codex that cannot list its features
-(the listing exits non-zero) gets the fixed deny list `shell_tool`,
-`unified_exec`, `view_image`, `apps`, `plugins`, `browser_use`,
-`browser_use_external`, `computer_use`, `in_app_browser`,
-`image_generation`, `memories` and `multi_agent`, and only when `codex
---version` reports a version it was verified on (`codex-cli 0.177.x`);
-otherwise arbitration fails the same way. The record's `arbiter.isolation`
-says which was used: `feature_list` or `deny_list`.
+environment, and disables every feature it lists. Each listed line must be a
+name (lower-case letters, digits, `_` and `.`, never starting with `-`), a
+one- or two-word stage and `true` or `false`. A listing that fails for any
+reason (a non-zero exit, a kill, any other shape, or no feature at all)
+fails arbitration with the fixed message `codex features could not be
+listed; no arbitration`, before any decision call, and the verdict is FIX.
 
 The call is `codex exec --ephemeral --ignore-user-config --skip-git-repo-check
 -s read-only -C <fresh empty 0700 directory> -m <model>`, then `--disable
@@ -478,6 +471,11 @@ mode, an unreadable or invalid standard, an unknown profile, an unreachable
   only the proxy variables WB passes. When `OPENAI_API_KEY`
   or `CODEX_API_KEY` is set in the user's environment it is passed, and codex
   may bill that key instead of the login.
+- The store is opened by path: a process that can replace a parent of the
+  store directory between its checks and the open could redirect it. The
+  store lives under the user's own home, its directory's owner and mode are
+  checked on every open, and replacing a parent needs write access to that
+  home, which already defeats any file-level check.
 
 ## Out of Scope
 

@@ -62,7 +62,7 @@ func (arbiter *recordingArbiter) Arbitrate(ctx context.Context, _ string, _ *str
 	arbiter.mu.Lock()
 	arbiter.cases = append(arbiter.cases, cases)
 	arbiter.mu.Unlock()
-	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: []Attempt{{}, {}}, Isolation: IsolationDenyList}
+	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: []Attempt{{}, {}}}
 	if arbiter.block {
 		<-ctx.Done()
 		return reply, ctx.Err()
@@ -168,7 +168,7 @@ func TestArbiterSettlesOnlyDisputedQuestions(t *testing.T) {
 		if ac.VoterConsensus != ConsensusDisputed || ac.ResolvedBy != ResolvedByArbiter || *ac.ArbiterYes != ruling || ac.ArbiterWhy != "because P_ac" {
 			t.Fatalf("ac = %+v", ac)
 		}
-		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Isolation != IsolationDenyList || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 2 {
+		if outcome.Arbiter.PromptSHA256 != "prompt-sha" || outcome.Arbiter.Retries != 1 || !reflect.DeepEqual(outcome.Arbiter.Questions, []string{"P_ac"}) || outcome.Responses != 2 {
 			t.Fatalf("arbiter = %+v", outcome.Arbiter)
 		}
 		want := map[bool]string{true: StatusReady, false: StatusFix}[ruling]

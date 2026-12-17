@@ -78,7 +78,7 @@ func (arbiter *fixedArbiter) Arbitrate(_ context.Context, _ string, original *st
 	for _, item := range cases {
 		answers[item.Question.Key] = briefcheck.ArbiterAnswer{Yes: true, Why: "the brief names the target"}
 	}
-	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: []briefcheck.Attempt{{}}, Isolation: briefcheck.IsolationFeatureList}, nil
+	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: []briefcheck.Attempt{{}}}, nil
 }
 
 type harness struct {
@@ -291,7 +291,7 @@ func TestCheckReportsTheArbiterRulingOnADispute(t *testing.T) {
 	h.answers["d2"] = yesTo("P_goal")
 	h.prompts["/work"] = "the worktree's original prompt"
 	stdout, _, err := h.run("", "check", "/work/brief.md")
-	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac (isolation: feature_list)") || !strings.Contains(stdout, "Arbiter on P_ac: yes (reasoning: wb brief show brief-000000000000000000000001)") || strings.Contains(stdout, "the brief names the target") {
+	if exitCode(err) != 0 || !strings.Contains(stdout, "yes (arbiter)") || !strings.Contains(stdout, "arbiter luna decided P_ac") || !strings.Contains(stdout, "Arbiter on P_ac: yes (reasoning: wb brief show brief-000000000000000000000001)") || strings.Contains(stdout, "the brief names the target") {
 		t.Fatalf("err = %v\n%s", err, stdout)
 	}
 	if record := h.records().Checks[0]; record.OriginalPrompt == nil || record.OriginalPrompt.Path != "worktree:/work" || record.OriginalPrompt.Text != "the worktree's original prompt" {

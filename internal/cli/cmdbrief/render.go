@@ -93,7 +93,7 @@ func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
 	}
 	if arbiter := outcome.Arbiter; arbiter != nil {
 		if arbiter.OK {
-			fmt.Fprintf(&text, "arbiter %s decided %s (isolation: %s)\n", arbiter.Profile, strings.Join(arbiter.Questions, ", "), arbiter.Isolation)
+			fmt.Fprintf(&text, "arbiter %s decided %s\n", arbiter.Profile, strings.Join(arbiter.Questions, ", "))
 		} else {
 			fmt.Fprintf(&text, "arbiter %s failed (%s): %s\n", arbiter.Profile, arbiter.ErrorClass, arbiter.Error)
 		}

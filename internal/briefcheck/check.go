@@ -102,22 +102,19 @@ type VoterResult struct {
 
 // ArbiterResult is the arbiter call, when one was made.
 type ArbiterResult struct {
-	Profile      string    `json:"profile"`
-	Provider     string    `json:"provider"`
-	Model        string    `json:"model"`
-	OK           bool      `json:"ok"`
-	LatencyMS    int64     `json:"latency_ms"`
-	Retries      int       `json:"retries"`
-	Attempts     []Attempt `json:"attempts"`
-	PromptSHA256 string    `json:"prompt_sha256,omitempty"`
-	// Isolation is how codex's features were turned off: feature_list or
-	// deny_list.
-	Isolation   string                   `json:"isolation,omitempty"`
-	Questions   []string                 `json:"questions"`
-	ErrorClass  string                   `json:"error_class,omitempty"`
-	Error       string                   `json:"error,omitempty"`
-	ErrorDetail string                   `json:"error_detail,omitempty"`
-	Answers     map[string]ArbiterAnswer `json:"answers,omitempty"`
+	Profile      string                   `json:"profile"`
+	Provider     string                   `json:"provider"`
+	Model        string                   `json:"model"`
+	OK           bool                     `json:"ok"`
+	LatencyMS    int64                    `json:"latency_ms"`
+	Retries      int                      `json:"retries"`
+	Attempts     []Attempt                `json:"attempts"`
+	PromptSHA256 string                   `json:"prompt_sha256,omitempty"`
+	Questions    []string                 `json:"questions"`
+	ErrorClass   string                   `json:"error_class,omitempty"`
+	Error        string                   `json:"error,omitempty"`
+	ErrorDetail  string                   `json:"error_detail,omitempty"`
+	Answers      map[string]ArbiterAnswer `json:"answers,omitempty"`
 }
 
 // QuestionVote is one responding voter's answer to one noul question.
@@ -392,7 +389,7 @@ func arbitrate(ctx context.Context, plan Plan, cases []ArbiterCase, now func() t
 	reply, err := spec.Arbiter.Arbitrate(callCtx, plan.Brief, plan.OriginalPrompt, cases)
 	result.LatencyMS = now().Sub(started).Milliseconds()
 	result.Attempts = reply.Attempts
-	result.PromptSHA256, result.Isolation = reply.PromptSHA256, reply.Isolation
+	result.PromptSHA256 = reply.PromptSHA256
 	result.Retries = retries(reply.Attempts)
 	if err != nil {
 		result.ErrorClass, result.Error, result.ErrorDetail = classify(callCtx, err, spec.Timeout)
