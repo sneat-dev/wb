@@ -86,6 +86,26 @@ reported together (exit `2`, `Outcome: refused`) with nothing changed:
 A pin already contained in the integration worktree's HEAD is skipped and
 reported `already merged`, so a rerun is idempotent.
 
+### REQ: batch-lane-gates
+
+Every pin that is not already merged MUST also pass two lane gates
+(sneat-dev/wb#1121, squash policy D), reported with the other pin refusals:
+
+1. **one commit:** the pinned commit has exactly one parent, and that parent
+   is an ancestor of `origin/<integration>` — the shape `wb lane cut`
+   produces ([Lane Cut](../lane-cut/README.md)). Otherwise
+   `batch-lane-not-single-commit`.
+2. **landable verdict:** the review comment's last line starting `VERDICT:`
+   carries `blockers=0`, `majors=0` and `land=yes`. Tokens are `key=value`
+   pairs separated by spaces or commas, spaces around `=` are allowed, keys
+   and values compare case-insensitively, and other keys (`minors=N`) are
+   ignored. A missing `VERDICT:` line, or any other value, refuses
+   `batch-source-not-landable`.
+
+The gates do not apply to a pin already merged, so a rerun over lanes merged
+before the gates existed stays idempotent; nor are they re-applied when
+promotion re-proves a recorded merge (REQ batch-merge-provenance).
+
 ### REQ: batch-construction
 
 `wb pr batch add` MUST run in a clean checkout whose HEAD contains
@@ -173,7 +193,8 @@ and paths.
 
 `wb integration promote` MUST pass REQ batch-merge-provenance, then open, or
 refresh the body of, the one pull request from `<integration>` to `--to`.
-The body lists every recorded lane merge (branch, SHA, review) on the walk,
+The body lists every recorded lane merge (branch, SHA, the lane commit's
+subject, review and reviewer) on the walk, with `|` in a subject escaped,
 carries the marker `<!-- wb-integration-promote -->`, and names the `wb pr
 batch delta` and `wb pr land` commands to run next. A rerun with nothing new
 changes nothing.
@@ -273,6 +294,25 @@ unchanged.
 comment declares session S
 **When** `wb pr batch add` runs
 **Then** it refuses `batch-source-self-review`.
+
+### AC: lane-gates-refuse-shape-and-verdict
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** pins whose commit is a merge, whose single parent is not in
+`origin/<integration>`, whose review has no `VERDICT:` line, and whose last
+`VERDICT:` line says `land=no` or `majors=1`
+**When** `wb integration merge` runs
+**Then** it refuses `batch-lane-not-single-commit` for the first two and
+`batch-source-not-landable` for the others, and merges nothing.
+
+### AC: promotion-body-lists-lane-subjects
+
+**Requirements:** integration-branch-batches#req:integration-promote
+
+**Given** recorded lane merges whose lane commits have subjects
+**When** `wb integration promote` renders the body
+**Then** each lane's row shows its subject next to its SHA and reviewer.
 
 ### AC: clean-merge-checked-and-pushed
 
