@@ -106,7 +106,8 @@ type OriginalPromptView struct {
 // (LoadWorkLogOptions.IncludeBriefBody); every log output carries the digest
 // alone.
 type BriefView struct {
-	Archive string `json:"archive"`
+	// Archive is the archive's file name; log JSON carries the digest only.
+	Archive string `json:"-"`
 	SHA256  string `json:"sha256"`
 	Body    string `json:"body,omitempty"`
 }

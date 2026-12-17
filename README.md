@@ -372,8 +372,7 @@ turns it off.
 
 The arbiter runs `codex exec -s read-only --skip-git-repo-check
 --ignore-user-config` in a fresh, empty, private directory with every
-feature `codex features list` reports disabled except three that only
-restrict it, web search off, WB's Codex hardening overrides, and a minimal
+feature `codex features list` reports disabled, web search off, WB's Codex hardening overrides, and a minimal
 environment that never holds a voter's key. A listing WB cannot read fails
 the arbitration. It authenticates with your Codex login; if codex exits
 non-zero, check `codex login status`. Codex has no switch to stop it loading
@@ -383,7 +382,7 @@ instructions.
 Every reply is held to its exact schema, field names and case included,
 before anything in it is kept; anything else fails that voter without a
 retry. Check output carries only fixed error messages; what a provider said
-stays in the private record for `wb brief show`.
+stays in the private record for `wb brief show --format json`.
 
 Every check appends one line to a private `checks.jsonl`. WB holds the
 directory to 0700 and the file to 0600 on every open and refuses symlinks.

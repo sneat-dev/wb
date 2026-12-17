@@ -164,7 +164,7 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	if strings.Contains(call.Stdin, "P_ac") || strings.Contains(call.Stdin, "overall") {
 		t.Fatalf("prompt carries undisputed questions:\n%s", call.Stdin)
 	}
-	if disabled := strings.Join(call.Args, " "); !strings.Contains(disabled, "--disable shell_tool --disable chronicle --disable guardianv2.thread_context -c") || strings.Contains(disabled, "guardian_approval") || reply.Isolation != IsolationFeatureList {
+	if disabled := strings.Join(call.Args, " "); !strings.Contains(disabled, "--disable shell_tool --disable guardian_approval --disable chronicle --disable guardianv2.thread_context -c") || reply.Isolation != IsolationFeatureList {
 		t.Fatalf("isolation %q, argv %q", reply.Isolation, call.Args)
 	}
 	if reply.PromptSHA256 != sha256Hex([]byte(call.Stdin)) || len(reply.Attempts) != 1 || *reply.Attempts[0].InputTokens != 4321 || *reply.Attempts[0].CachedInputTokens != 4000 || *reply.Attempts[0].OutputTokens != 12 || reply.Attempts[0].ReasoningTokens != nil || reply.Answers["P_goal"] != (ArbiterAnswer{Yes: false, Why: "No target is stated."}) {
@@ -355,7 +355,6 @@ func TestArbiterIsolationComesFromTheFeatureListOrFails(t *testing.T) {
 	}{
 		"listed":                 {&fakeCodex{answers: answer}, IsolationFeatureList},
 		"empty listing":          {&fakeCodex{answers: answer, listing: listing("")}, ""},
-		"only kept features":     {&fakeCodex{answers: answer, listing: listing("guardian_approval stable true\n")}, ""},
 		"two fields":             {&fakeCodex{answers: answer, listing: listing("shell_tool true\n")}, ""},
 		"five fields":            {&fakeCodex{answers: answer, listing: listing("shell_tool a b c true\n")}, ""},
 		"option-like name":       {&fakeCodex{answers: answer, listing: listing("--yolo stable true\n")}, ""},

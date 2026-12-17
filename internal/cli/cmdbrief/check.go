@@ -75,9 +75,9 @@ collect its reasoning; never does not ask it. In every mode it is asked only
 once the voter quorum is met. A lone voter is never arbitrated, and a failed
 arbiter leaves FIX. The codex arbiter
 runs on the host only as: codex exec -s read-only --skip-git-repo-check -C
-<fresh empty private dir>, every feature codex lists disabled but three
-that only restrict it, a minimal environment without the voters' keys, the
-prompt on stdin, --output-schema and --arbiter-timeout.
+<fresh empty private dir>, every feature codex lists disabled, a minimal
+environment without the voters' keys, the prompt on stdin, --output-schema
+and --arbiter-timeout.
 
   decisions:
     profiles:

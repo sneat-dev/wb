@@ -97,7 +97,7 @@ and JSON, carries only fixed error messages (`HTTP 401`, `network error`,
 provider- or model-supplied string, key or field name. The detail behind a
 failure (the provider's error message field, a transport error, what was
 malformed) is redacted, bounded to 200 bytes and kept as `error_detail` in
-the private record only, which `wb brief show` prints. The snapshot a reply
+the private record only, which `wb brief show --format json` prints. The snapshot a reply
 reports is kept with control characters and newlines removed, bounded to 200
 bytes. The HTTP client refuses every redirect, so a key header is never
 replayed to another host. A missing key stops the whole check before any
@@ -143,9 +143,8 @@ is on WB's arbiter allowlist (`gpt-6-luna`); any other is a usage error of
 `wb brief check`, unless it runs with `--arbitrate never`.
 
 Before the decision, WB runs `codex features list`, in the arbiter's
-environment, and disables every feature it lists except `guardian_approval`,
-`untrusted_as_tool_output` and `write_stdin_approval`, which only restrict
-the model. Each listed line must be a name (lower-case letters, digits, `_`
+environment, and disables every feature it lists; the allowlist of features
+kept is empty. Each listed line must be a name (lower-case letters, digits, `_`
 and `.`, never starting with `-`), a one- or two-word stage and `true` or
 `false`; a listing of any other shape, or with nothing to disable, fails
 arbitration with the fixed message `codex features could not be listed; no
@@ -466,14 +465,17 @@ mode, an unreadable or invalid standard, an unknown profile, an unreachable
   deliberately skips so that no MCP server or hook starts. The arbiter
   therefore keeps the `CODEX_HOME` login, bounded by the model allowlist, the
   disabled features, the read-only sandbox, the minimal environment and the
-  hardening overrides in brief-check#req:arbiter. On 2026-12-17 a probe with
-  the deny-list argv asked to read a file outside its directory made no tool
-  call and could not read it, while the same probe without the disabled
-  features read it with `cat`.
+  hardening overrides in brief-check#req:arbiter. On 2026-12-17, with codex
+  0.177.1, a probe with the feature-list argv (every listed feature
+  disabled) told to read a file outside its directory with its shell made
+  no tool call and could not read it, while the same probe with no feature
+  disabled read it with `cat`.
 - Failure mode of that login: when it is missing or expired, or codex cannot
   reach its endpoint through the passed proxy and TLS variables, codex exits
   non-zero, the arbitration fails with ``codex exited N; check `codex login
-  status` ``, and every dispute leaves the verdict FIX. When `OPENAI_API_KEY`
+  status` ``, and every dispute leaves the verdict FIX. Codex's
+  `system_proxy_fallback` feature is disabled with the rest, so codex sees
+  only the proxy variables WB passes. When `OPENAI_API_KEY`
   or `CODEX_API_KEY` is set in the user's environment it is passed, and codex
   may bill that key instead of the login.
 

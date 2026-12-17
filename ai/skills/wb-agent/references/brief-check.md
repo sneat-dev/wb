@@ -50,7 +50,7 @@ To link a worktree to its brief, pass it at creation. WB archives the exact
 text beside the original prompt and records its sha256; that sha256 finds every
 check of the brief with `wb brief checks <sha256>`. A `wb agent run` that
 creates its worktree records its task the same way; a later run into that
-worktree reports its own `task_sha256` in `wb agent status`. No check is
+worktree reports its own `task_sha256` in `wb agent status --format json`. No check is
 required.
 
 ```sh

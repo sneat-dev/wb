@@ -245,8 +245,9 @@ var arbiterDisabledFeatures = []string{
 const denyListVersions = "codex-cli 0.177."
 
 // arbiterKeptFeatures stay as codex sets them when every other listed
-// feature is disabled: they only restrict what the model may do.
-var arbiterKeptFeatures = []string{"guardian_approval", "untrusted_as_tool_output", "write_stdin_approval"}
+// feature is disabled. It is empty: no feature was shown to be needed, and
+// codex answers with every listed feature disabled.
+var arbiterKeptFeatures = []string{}
 
 // errFeatures is the fixed failure when the arbiter's isolation cannot be
 // established.

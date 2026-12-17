@@ -229,6 +229,38 @@ func TestWorkLogDumpCarriesTheBriefDigestButNeverItsBody(t *testing.T) {
 	}
 }
 
+// Round 2 ruling 2 (Astra M6): when the original prompt is the creation
+// brief's bytes, as a dispatched task is, the loaded view stripped for the
+// bare log carries neither as text; the creation brief is a digest only.
+func TestTheBareLogViewCarriesACreationBriefPromptAsADigestOnly(t *testing.T) {
+	fixture := newGitFixture(t)
+	task := "the dispatched task, private\n"
+	created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot,
+		Operation:    "dispatched-work",
+		WorkLog: WorkLogOptions{
+			RunID: "dispatched-work-run", Model: "unknown",
+			OriginalPrompt: writeWorkLogPromptFile(t, task), RequireOriginalPrompt: true,
+			Brief: []byte(task),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := LoadWorkLogView(context.Background(), LoadWorkLogOptions{ProjectsRoot: fixture.projectsRoot, Worktree: created[0].WorktreeDir, IncludePromptBodies: true})
+	if err != nil || view.OriginalPrompt == nil || view.OriginalPrompt.Body != task {
+		t.Fatalf("view = %+v, err = %v", view.OriginalPrompt, err)
+	}
+	raw, err := json.Marshal(WithoutCreationBriefBodies(view))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(task))
+	if strings.Contains(string(raw), "the dispatched task") || !strings.Contains(string(raw), `"creation_brief":{"sha256":"`+hex.EncodeToString(digest[:])+`"}`) {
+		t.Fatalf("bare log JSON = %s", raw)
+	}
+}
+
 func TestWorktreeBriefIsAbsentWithoutABriefAndFailsOutsideAWorktree(t *testing.T) {
 	fixture := newGitFixture(t)
 	worktree := createBriefedWorktree(t, fixture, "unbriefed-work", nil)
