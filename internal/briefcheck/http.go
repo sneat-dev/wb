@@ -51,7 +51,7 @@ type httpKind struct {
 	foldCriteria bool
 	body         func(model, brief string, questions json.RawMessage) any
 	authorize    func(request *http.Request, key string)
-	tokenField   string
+	usage        usageFields
 }
 
 var geminiKind = httpKind{
@@ -64,8 +64,10 @@ var geminiKind = httpKind{
 			"questions": questions,
 		}
 	},
-	authorize:  func(request *http.Request, key string) { request.Header.Set("x-goog-api-key", key) },
-	tokenField: "total_input_tokens",
+	authorize: func(request *http.Request, key string) { request.Header.Set("x-goog-api-key", key) },
+	// The decisions API reports total_input_tokens and total_output_tokens;
+	// cached and thought counts are read when it reports them.
+	usage: usageFields{input: "total_input_tokens", cached: "total_cached_tokens", output: "total_output_tokens", reasoning: "total_thought_tokens"},
 }
 
 var typesafeKind = httpKind{
@@ -73,8 +75,9 @@ var typesafeKind = httpKind{
 	body: func(model, brief string, questions json.RawMessage) any {
 		return map[string]any{"model": model, "state": map[string]string{"brief": brief}, "questions": questions}
 	},
-	authorize:  func(request *http.Request, key string) { request.Header.Set("Authorization", "Bearer "+key) },
-	tokenField: "input_tokens",
+	authorize: func(request *http.Request, key string) { request.Header.Set("Authorization", "Bearer "+key) },
+	// systemone reports input_tokens and output_tokens only.
+	usage: usageFields{input: "input_tokens", output: "output_tokens"},
 }
 
 // httpProvider calls one HTTP decision API. The key is read from the named
@@ -98,9 +101,6 @@ type httpReply struct {
 		Score         *float64           `json:"score"`
 		Probabilities map[string]float64 `json:"probabilities"`
 	} `json:"answers"`
-	// Usage values are not all numbers (Gemini nests lists there), so each
-	// is decoded on its own.
-	Usage map[string]any `json:"usage"`
 }
 
 func (provider *httpProvider) Ask(ctx context.Context, brief string, questions Questions) (Response, error) {
@@ -123,13 +123,13 @@ func (provider *httpProvider) ask(ctx context.Context, key, brief string, questi
 	response := Response{RequestSHA256: sha256Hex(body)}
 	var raw []byte
 	for {
-		response.Attempts++
 		status, reply, err := provider.post(ctx, key, body)
+		response.Attempts = append(response.Attempts, Attempt{HTTPStatus: status, Usage: replyUsage(reply, provider.kind.usage)})
 		if err != nil {
 			return response, &ProviderError{Class: ClassNetwork, Message: err.Error()}
 		}
 		response.HTTPStatus = status
-		if status == statusOverloaded && response.Attempts == 1 {
+		if status == statusOverloaded && len(response.Attempts) == 1 {
 			continue
 		}
 		if status != http.StatusOK {
@@ -162,13 +162,19 @@ func (provider *httpProvider) ask(ctx context.Context, key, brief string, questi
 	}
 	response.Answers = answers
 	response.Snapshot = bounded(decoded.Model, key, maxSnapshotBytes)
-	if number, ok := decoded.Usage[provider.kind.tokenField].(json.Number); ok {
-		if tokens, err := number.Int64(); err == nil {
-			count := int(tokens)
-			response.InputTokens = &count
-		}
-	}
 	return response, nil
+}
+
+// replyUsage reads the usage object of any reply, an error reply included;
+// a reply without one leaves every count unknown.
+func replyUsage(reply []byte, fields usageFields) Usage {
+	var shape struct {
+		Usage map[string]any `json:"usage"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(reply))
+	decoder.UseNumber()
+	_ = decoder.Decode(&shape)
+	return usageFrom(shape.Usage, fields)
 }
 
 func (provider *httpProvider) post(ctx context.Context, key string, body []byte) (int, []byte, error) {

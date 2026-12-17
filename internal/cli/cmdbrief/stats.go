@@ -29,18 +29,23 @@ func newStatsCmd(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 		Short: "Report how past brief checks went: verdicts, questions, models, disputes",
 		Long: strings.TrimSpace(`
 Report over the private brief-check store: the number of checks and the
-READY/FIX/error split; per question, the yes rate and how often voters
-disputed it and the arbiter decided it; per voting model, agreement with the
-consensus, p50/p95 latency, mean input tokens, failure share and accuracy
-against human labels (wb brief label); and how often the arbiter sided with
-each voter.
+READY/FIX/error split; how many checks called the arbiter and how many
+disputes decisive mode skipped; per question, the yes rate over decided
+outcomes and how often voters disputed it and the arbiter decided it (among
+outcomes at least two voters answered; error checks never count); per voting
+model (provider and the snapshot it reported), agreement with a shared
+consensus, p50/p95 latency, failure share, accuracy against human labels
+(wb brief label) and the input, cached, output and reasoning tokens of every
+attempt, retries and failures included (unknown counts are reported as
+such); the same tokens for the arbiter, and how often it sided with each
+model.
 
 --disputes lists every arbitrated question newest first with its version,
 each voter's probability and the arbiter's answer and reasoning, and reports
 per question version the dispute rate and the arbiter's agreement with each
 voter: the evidence for which question to rewrite next.
 
-Exit codes: 0 success, 2 usage.
+Exit codes: 0 success, 1 the store cannot be read, 2 usage.
 `),
 		Example: "  wb brief stats --since 168h\n  wb brief stats --disputes --question P_verify --format json",
 		Args:    cobra.NoArgs,
@@ -97,6 +102,7 @@ func rate(ratio briefcheck.Ratio) string {
 func renderStats(stats briefcheck.Stats) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%d checks: %d ready, %d fix, %d error; %d labelled answers\n", stats.Checks, stats.Ready, stats.Fix, stats.Error, stats.Labels)
+	fmt.Fprintf(&text, "arbiter called in %d check(s), skipped as non-decisive in %d\n", stats.Arbitrations, stats.ArbitrationsSkipped)
 	if stats.SkippedLines > 0 {
 		fmt.Fprintf(&text, "%d unreadable store line(s) skipped\n", stats.SkippedLines)
 	}
@@ -112,18 +118,14 @@ func renderStats(stats briefcheck.Stats) string {
 	if len(stats.Models) > 0 {
 		text.WriteString("\n")
 		table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(table, "MODEL\tAGREEMENT\tP50\tP95\tTOKENS\tFAILED\tACCURACY")
+		fmt.Fprintln(table, "MODEL\tPROFILES\tAGREEMENT\tP50\tP95\tFAILED\tACCURACY\tTOKENS (in/cached/out/reasoning)")
 		for _, model := range stats.Models {
-			tokens := "-"
-			if model.MeanInputTokens != nil {
-				tokens = fmt.Sprintf("%.0f", *model.MeanInputTokens)
-			}
-			fmt.Fprintf(table, "%s (%s)\t%s\t%dms\t%dms\t%s\t%s\t%s\n", model.Profile, model.Model, rate(model.Agreement), model.LatencyP50MS, model.LatencyP95MS, tokens, rate(model.Failed), rate(model.Accuracy))
+			fmt.Fprintf(table, "%s/%s\t%s\t%s\t%dms\t%dms\t%s\t%s\t%s\n", model.Provider, model.Model, strings.Join(model.Profiles, ","), rate(model.Agreement), model.LatencyP50MS, model.LatencyP95MS, rate(model.Failed), rate(model.Accuracy), tokensText(model.Tokens))
 		}
 		_ = table.Flush()
 	}
 	if arbiter := stats.Arbiter; arbiter != nil {
-		fmt.Fprintf(&text, "\narbiter: failed %s, p50 %dms, p95 %dms, accuracy %s\n", rate(arbiter.Failed), arbiter.LatencyP50MS, arbiter.LatencyP95MS, rate(arbiter.Accuracy))
+		fmt.Fprintf(&text, "\narbiter: failed %s, p50 %dms, p95 %dms, accuracy %s, tokens %s\n", rate(arbiter.Failed), arbiter.LatencyP50MS, arbiter.LatencyP95MS, rate(arbiter.Accuracy), tokensText(arbiter.Tokens))
 		for _, name := range sortedKeys(arbiter.SidedWith) {
 			fmt.Fprintf(&text, "  sided with %s: %s\n", name, rate(arbiter.SidedWith[name]))
 		}
@@ -154,6 +156,18 @@ func renderDisputes(report briefcheck.DisputeReport) string {
 		fmt.Fprintf(&text, "  arbiter %s: %s. %s\n", item.ArbiterModel, yesNo(*item.ArbiterYes), item.ArbiterWhy)
 	}
 	return text.String()
+}
+
+// tokensText prints in/cached/out/reasoning totals over the attempts, each
+// with the number of attempts that did not report it.
+func tokensText(totals briefcheck.TokenTotals) string {
+	part := func(total briefcheck.TokenTotal) string {
+		if total.Unknown == 0 {
+			return fmt.Sprintf("%d", total.Known)
+		}
+		return fmt.Sprintf("%d(+%d?)", total.Known, total.Unknown)
+	}
+	return fmt.Sprintf("%s/%s/%s/%s over %d attempt(s)", part(totals.Input), part(totals.CachedInput), part(totals.Output), part(totals.Reasoning), totals.Attempts)
 }
 
 func shortVersion(digest string) string {

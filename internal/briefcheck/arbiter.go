@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/codexpolicy"
 	"github.com/sneat-dev/wb/internal/wbconfig"
 )
 
@@ -36,8 +38,8 @@ type ArbiterReply struct {
 	// PromptSHA256 is the digest of the exact prompt sent.
 	PromptSHA256 string
 	Answers      map[string]ArbiterAnswer
-	InputTokens  *int
-	Attempts     int
+	// Attempts is every codex launch, with what each reported it used.
+	Attempts []Attempt
 }
 
 // Arbiter settles questions the voters did not agree on.
@@ -45,11 +47,13 @@ type Arbiter interface {
 	Arbitrate(ctx context.Context, brief string, originalPrompt *string, cases []ArbiterCase) (ArbiterReply, error)
 }
 
-// Command is one harness process: the executable, its argv (without argv[0])
-// and the bytes written to its stdin, after which stdin is closed.
+// Command is one harness process: the executable, its argv (without argv[0]),
+// its whole environment and the bytes written to its stdin, after which stdin
+// is closed.
 type Command struct {
 	Path  string
 	Args  []string
+	Env   []string
 	Stdin string
 }
 
@@ -62,6 +66,11 @@ type Runner func(ctx context.Context, command Command) ([]byte, error)
 type ArbiterDeps struct {
 	LookPath func(string) (string, error)
 	Run      Runner
+	// Environ is the environment the arbiter's minimal one is filtered from.
+	Environ func() []string
+	// ExcludeEnv names variables the arbiter never receives, whatever the
+	// allowlist says: the voters' key variables.
+	ExcludeEnv []string
 	// TempRoot is where the private scratch directory is created; empty means
 	// the system temporary directory.
 	TempRoot string
@@ -70,7 +79,7 @@ type ArbiterDeps struct {
 
 // DefaultArbiterDeps are the production effects.
 func DefaultArbiterDeps() ArbiterDeps {
-	return ArbiterDeps{LookPath: exec.LookPath, Run: ExecRunner, files: osScratchFiles()}
+	return ArbiterDeps{LookPath: exec.LookPath, Run: ExecRunner, Environ: os.Environ, files: osScratchFiles()}
 }
 
 // scratchFiles is the filesystem seam for the private scratch directory, so
@@ -87,28 +96,52 @@ func osScratchFiles() scratchFiles {
 	return scratchFiles{mkdirTemp: os.MkdirTemp, mkdir: os.Mkdir, writeFile: os.WriteFile, readFile: os.ReadFile, removeAll: os.RemoveAll}
 }
 
-// NewArbiter returns the arbiter for a codex profile.
+// NewArbiter returns the arbiter for a codex profile whose model is on the
+// code-level allowlist; anything else is refused, whatever the configuration
+// says.
 func NewArbiter(profile wbconfig.DecisionProfile, deps ArbiterDeps) (Arbiter, error) {
 	if profile.Provider != wbconfig.DecisionProviderCodex {
 		return nil, fmt.Errorf("arbiter provider %q is not supported; use codex", profile.Provider)
 	}
+	if !wbconfig.IsApprovedArbiterModel(profile.Model) {
+		return nil, fmt.Errorf("arbiter model %q is not approved for the host arbiter", profile.Model)
+	}
 	return &codexArbiter{model: profile.Model, effort: profile.Effort, deps: deps}, nil
 }
 
-// HarnessExitError reports a harness that exited unsuccessfully. Diagnostics
-// carries only the harness's own error lines: codex echoes the prompt (the
-// brief) on stderr, so the stream is never kept whole.
+// HarnessExitError reports a harness that exited unsuccessfully. It carries
+// the status only: codex echoes the prompt (the brief) on stderr, error lines
+// included, so no stderr text ever reaches an error message or the store.
 type HarnessExitError struct {
-	Code        int
-	Diagnostics []string
+	Code int
 }
 
 func (err *HarnessExitError) Error() string {
-	message := fmt.Sprintf("codex exited with status %d", err.Code)
-	if len(err.Diagnostics) > 0 {
-		message += ": " + strings.Join(err.Diagnostics, "; ")
+	return fmt.Sprintf("codex exited with status %d", err.Code)
+}
+
+// arbiterEnvironmentNames are the variables the arbiter inherits: what codex
+// needs to find itself, its login and the network, and nothing else. LC_*
+// variables are matched by prefix.
+var arbiterEnvironmentNames = []string{
+	"PATH", "HOME", "CODEX_HOME", "TMPDIR", "LANG",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+	"http_proxy", "https_proxy", "no_proxy", "all_proxy",
+}
+
+// ArbiterEnvironment filters environ to the arbiter's allowlist, minus every
+// excluded name. The result is never nil, so a process given it never falls
+// back to inheriting the whole environment.
+func ArbiterEnvironment(environ, exclude []string) []string {
+	kept := []string{}
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		allowed := slices.Contains(arbiterEnvironmentNames, name) || strings.HasPrefix(name, "LC_")
+		if allowed && !slices.Contains(exclude, name) {
+			kept = append(kept, entry)
+		}
 	}
-	return message
+	return kept
 }
 
 // codexArbiter runs one decision as `codex exec` on the host, outside the
@@ -116,8 +149,10 @@ func (err *HarnessExitError) Error() string {
 // that exception for exactly this shape ("Allow read-only";
 // spec/features/brief-check#req:arbiter-execution): a read-only sandbox, a
 // fresh empty private working root, no extra directories, the prompt on stdin
-// only, a structured-output schema and a timeout. CodexArbiterArgv is the only
-// argv builder, so the shape is enforced in code rather than configuration.
+// only, a structured-output schema and a timeout. On top of that it runs with
+// its shell and every other tool feature disabled, WB's codex hardening
+// overrides and a minimal environment. CodexArbiterArgv is the only argv
+// builder, so the shape is enforced in code rather than configuration.
 type codexArbiter struct {
 	model  string
 	effort string
@@ -131,6 +166,11 @@ type codexArbiter struct {
 // Codex has no documented option that stops it loading the user's global
 // instructions ($CODEX_HOME/AGENTS.md) for one call; --ignore-user-config
 // skips config.toml only, and project_doc_max_bytes affects project files.
+//
+// The read-only sandbox still lets a shell command read any file the user
+// can, so every feature that gives the model a tool is disabled: with no
+// shell, exec, image viewer, browser, app, plugin or memory, the brief cannot
+// induce a read outside the prompt.
 func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []string {
 	argv := []string{
 		"exec",
@@ -145,6 +185,11 @@ func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []s
 		"-C", workDir,
 		"-m", model,
 	}
+	for _, feature := range arbiterDisabledFeatures {
+		argv = append(argv, "--disable", feature)
+	}
+	argv = append(argv, "-c", `web_search="disabled"`)
+	argv = append(argv, codexpolicy.HardeningOverrides()...)
 	if effort != "" {
 		argv = append(argv, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
@@ -158,15 +203,22 @@ func CodexArbiterArgv(workDir, schemaPath, answerPath, model, effort string) []s
 	)
 }
 
+// arbiterDisabledFeatures are the codex features that would give the arbiter
+// a tool; it needs none to answer from its prompt.
+var arbiterDisabledFeatures = []string{
+	"shell_tool", "unified_exec", "view_image", "apps", "plugins",
+	"browser_use", "browser_use_external", "computer_use", "in_app_browser",
+	"image_generation", "memories", "multi_agent",
+}
+
 // Arbitrate asks codex to decide each case, retrying a malformed answer once.
 func (arbiter *codexArbiter) Arbitrate(ctx context.Context, brief string, originalPrompt *string, cases []ArbiterCase) (ArbiterReply, error) {
 	prompt := ArbiterPrompt(brief, originalPrompt, cases)
 	schema := arbiterSchema(cases)
 	reply := ArbiterReply{PromptSHA256: sha256Hex([]byte(prompt))}
 	for {
-		reply.Attempts++
-		raw, tokens, err := arbiter.call(ctx, prompt, schema)
-		reply.InputTokens = tokens
+		raw, usage, err := arbiter.call(ctx, prompt, schema)
+		reply.Attempts = append(reply.Attempts, Attempt{Usage: usage})
 		if err != nil {
 			return reply, err
 		}
@@ -175,49 +227,50 @@ func (arbiter *codexArbiter) Arbitrate(ctx context.Context, brief string, origin
 			reply.Answers = answers
 			return reply, nil
 		}
-		if reply.Attempts == 2 {
+		if len(reply.Attempts) == 2 {
 			return reply, &ProviderError{Class: ClassMalformed, Message: "malformed arbiter answer twice: " + err.Error()}
 		}
 	}
 }
 
-func (arbiter *codexArbiter) call(ctx context.Context, prompt string, schema []byte) ([]byte, *int, error) {
+func (arbiter *codexArbiter) call(ctx context.Context, prompt string, schema []byte) ([]byte, Usage, error) {
 	binary, err := arbiter.deps.LookPath("codex")
 	if err != nil {
-		return nil, nil, fmt.Errorf("codex is not on PATH: %w", err)
+		return nil, Usage{}, fmt.Errorf("codex is not on PATH: %w", err)
 	}
 	files := arbiter.deps.files
 	// os.MkdirTemp creates the directory with mode 0700.
 	root, err := files.mkdirTemp(arbiter.deps.TempRoot, "wb-brief-arbiter-*")
 	if err != nil {
-		return nil, nil, fmt.Errorf("create private arbiter directory: %w", err)
+		return nil, Usage{}, fmt.Errorf("create private arbiter directory: %w", err)
 	}
 	defer func() { _ = files.removeAll(root) }()
 	// The working root is a fresh, empty child, so the schema and answer
 	// files are outside what codex is pointed at.
 	workDir := filepath.Join(root, "work")
 	if err := files.mkdir(workDir, 0o700); err != nil {
-		return nil, nil, fmt.Errorf("create private arbiter directory: %w", err)
+		return nil, Usage{}, fmt.Errorf("create private arbiter directory: %w", err)
 	}
 	schemaPath := filepath.Join(root, "answer-schema.json")
 	if err := files.writeFile(schemaPath, schema, 0o600); err != nil {
-		return nil, nil, fmt.Errorf("write arbiter schema: %w", err)
+		return nil, Usage{}, fmt.Errorf("write arbiter schema: %w", err)
 	}
 	answerPath := filepath.Join(root, "answer.json")
 	stdout, err := arbiter.deps.Run(ctx, Command{
 		Path:  binary,
 		Args:  CodexArbiterArgv(workDir, schemaPath, answerPath, arbiter.model, arbiter.effort),
+		Env:   ArbiterEnvironment(arbiter.deps.Environ(), arbiter.deps.ExcludeEnv),
 		Stdin: prompt,
 	})
-	tokens := codexInputTokens(stdout)
+	usage := codexUsage(stdout)
 	if err != nil {
-		return nil, tokens, err
+		return nil, usage, err
 	}
 	answer, err := files.readFile(answerPath)
 	if err != nil {
-		return nil, tokens, fmt.Errorf("codex wrote no answer: %w", err)
+		return nil, usage, fmt.Errorf("codex wrote no answer: %w", err)
 	}
-	return answer, tokens, nil
+	return answer, usage, nil
 }
 
 // ArbiterPrompt is the whole instruction the arbiter receives: the brief, the
@@ -337,51 +390,53 @@ func parseArbiterAnswers(raw []byte, cases []ArbiterCase) (map[string]ArbiterAns
 	return answers, nil
 }
 
-// codexInputTokens reads the input-token count from codex's turn.completed
-// event. Every other event is ignored.
-func codexInputTokens(stdout []byte) *int {
+// codexUsageFields are the counts codex's turn.completed event reports.
+var codexUsageFields = usageFields{input: "input_tokens", cached: "cached_input_tokens", output: "output_tokens", reasoning: "reasoning_output_tokens"}
+
+// codexUsage reads the token counts from codex's last turn.completed event.
+// Every other event is ignored; no such event (a killed run) is unknown usage.
+func codexUsage(stdout []byte) Usage {
 	scanner := bufio.NewScanner(bytes.NewReader(stdout))
 	scanner.Buffer(make([]byte, 0, 64*1024), stdoutLimit)
-	var tokens *int
+	var usage Usage
 	for scanner.Scan() {
 		var event struct {
-			Type  string `json:"type"`
-			Usage *struct {
-				InputTokens int `json:"input_tokens"`
-			} `json:"usage"`
+			Type  string         `json:"type"`
+			Usage map[string]any `json:"usage"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "turn.completed" && event.Usage != nil {
-			count := event.Usage.InputTokens
-			tokens = &count
+		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
+		decoder.UseNumber()
+		if decoder.Decode(&event) == nil && event.Type == "turn.completed" && event.Usage != nil {
+			usage = usageFrom(event.Usage, codexUsageFields)
 		}
 	}
-	return tokens
+	return usage
 }
 
-// stdoutLimit and stderrLimit bound how much harness output is held.
-const (
-	stdoutLimit = 1 << 20
-	stderrLimit = 64 * 1024
-)
+// stdoutLimit bounds how much harness output is held.
+const stdoutLimit = 1 << 20
 
-// ExecRunner is the production Runner. stdout is kept (bounded) for the
-// usage event; stderr only to extract codex's own error lines.
+// ExecRunner is the production Runner. The child gets exactly command.Env
+// (never the parent's environment), stdout is kept (bounded) for the usage
+// event, and stderr, which echoes the prompt, is discarded.
 func ExecRunner(ctx context.Context, command Command) ([]byte, error) {
 	process := exec.CommandContext(ctx, command.Path, command.Args...)
+	process.Env = command.Env
+	if process.Env == nil {
+		process.Env = []string{}
+	}
 	// exec copies the reader into the child's stdin and closes the pipe at
 	// its end, so the child sees EOF right after the prompt.
 	process.Stdin = strings.NewReader(command.Stdin)
 	stdout := &tailBuffer{limit: stdoutLimit}
-	stderr := &tailBuffer{limit: stderrLimit}
 	process.Stdout = stdout
-	process.Stderr = stderr
 	// A child that keeps the pipes open after being killed must not hold the
 	// command past its timeout.
 	process.WaitDelay = 5 * time.Second
 	err := process.Run()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && ctx.Err() == nil {
-		return stdout.data, &HarnessExitError{Code: exitErr.ExitCode(), Diagnostics: harnessDiagnostics(stderr.data)}
+		return stdout.data, &HarnessExitError{Code: exitErr.ExitCode()}
 	}
 	return stdout.data, err
 }
@@ -401,28 +456,3 @@ func (buffer *tailBuffer) Write(chunk []byte) (int, error) {
 }
 
 var _ io.Writer = (*tailBuffer)(nil)
-
-const (
-	maxDiagnostics     = 3
-	maxDiagnosticBytes = 300
-)
-
-// harnessDiagnostics returns the last few lines codex marks as its own errors.
-// Every other line is dropped, because codex echoes the whole prompt.
-func harnessDiagnostics(stderr []byte) []string {
-	var lines []string
-	for _, line := range bytes.Split(stderr, []byte("\n")) {
-		text := strings.TrimSpace(string(line))
-		if !strings.HasPrefix(text, "ERROR") {
-			continue
-		}
-		if len(text) > maxDiagnosticBytes {
-			text = text[:maxDiagnosticBytes] + "..."
-		}
-		lines = append(lines, text)
-	}
-	if len(lines) > maxDiagnostics {
-		lines = lines[len(lines)-maxDiagnostics:]
-	}
-	return lines
-}

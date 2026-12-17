@@ -35,8 +35,10 @@ func briefDependencies() cmdbrief.Dependencies {
 		NewProvider: func(profile wbconfig.DecisionProfile) (briefcheck.Provider, error) {
 			return briefcheck.NewProvider(profile, briefcheck.DefaultProviderDeps())
 		},
-		NewArbiter: func(profile wbconfig.DecisionProfile) (briefcheck.Arbiter, error) {
-			return briefcheck.NewArbiter(profile, briefcheck.DefaultArbiterDeps())
+		NewArbiter: func(profile wbconfig.DecisionProfile, excludeEnv []string) (briefcheck.Arbiter, error) {
+			deps := briefcheck.DefaultArbiterDeps()
+			deps.ExcludeEnv = excludeEnv
+			return briefcheck.NewArbiter(profile, deps)
 		},
 		ReadFile:       os.ReadFile,
 		OriginalPrompt: worktreeOriginalPrompt(worktrees.LoadWorkLogView),

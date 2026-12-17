@@ -62,7 +62,7 @@ func (provider fixedProvider) Ask(_ context.Context, _ string, questions briefch
 		p := provider.p[question.Key]
 		answers[question.Key] = briefcheck.Answer{Type: question.Type, P: &p}
 	}
-	return briefcheck.Response{Answers: answers, RequestSHA256: "request-sha", Attempts: 1, HTTPStatus: 200}, nil
+	return briefcheck.Response{Answers: answers, RequestSHA256: "request-sha", Attempts: []briefcheck.Attempt{{HTTPStatus: 200}}, HTTPStatus: 200}, nil
 }
 
 type fixedArbiter struct {
@@ -78,7 +78,7 @@ func (arbiter *fixedArbiter) Arbitrate(_ context.Context, _ string, original *st
 	for _, item := range cases {
 		answers[item.Question.Key] = briefcheck.ArbiterAnswer{Yes: true, Why: "the brief names the target"}
 	}
-	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: 1}, nil
+	return briefcheck.ArbiterReply{PromptSHA256: "arbiter-prompt-sha", Answers: answers, Attempts: []briefcheck.Attempt{{}}}, nil
 }
 
 type harness struct {
@@ -91,6 +91,7 @@ type harness struct {
 	decision wbconfig.Decisions
 	briefs   wbconfig.Briefs
 	prompts  map[string]string
+	excluded []string
 }
 
 func yesTo(keys ...string) map[string]float64 {
@@ -139,7 +140,10 @@ func newHarness(t *testing.T) *harness {
 			}
 			return nil, errors.New("unknown profile")
 		},
-		NewArbiter: func(wbconfig.DecisionProfile) (briefcheck.Arbiter, error) { return h.arbiter, nil },
+		NewArbiter: func(_ wbconfig.DecisionProfile, exclude []string) (briefcheck.Arbiter, error) {
+			h.excluded = exclude
+			return h.arbiter, nil
+		},
 		ReadFile: func(path string) ([]byte, error) {
 			content, ok := h.files[path]
 			if !ok {
@@ -378,7 +382,7 @@ func failingProvider(wbconfig.DecisionProfile) (briefcheck.Provider, error) {
 	return nil, errors.New("unsupported")
 }
 
-func failingArbiter(wbconfig.DecisionProfile) (briefcheck.Arbiter, error) {
+func failingArbiter(wbconfig.DecisionProfile, []string) (briefcheck.Arbiter, error) {
 	return nil, errors.New("unsupported")
 }
 

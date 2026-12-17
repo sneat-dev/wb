@@ -88,9 +88,9 @@ type VoterResult struct {
 	Snapshot      string            `json:"snapshot,omitempty"`
 	OK            bool              `json:"ok"`
 	LatencyMS     int64             `json:"latency_ms"`
-	InputTokens   *int              `json:"input_tokens"`
 	HTTPStatus    int               `json:"http_status,omitempty"`
 	Retries       int               `json:"retries"`
+	Attempts      []Attempt         `json:"attempts"`
 	RequestSHA256 string            `json:"request_sha256,omitempty"`
 	ErrorClass    string            `json:"error_class,omitempty"`
 	Error         string            `json:"error,omitempty"`
@@ -104,8 +104,8 @@ type ArbiterResult struct {
 	Model        string                   `json:"model"`
 	OK           bool                     `json:"ok"`
 	LatencyMS    int64                    `json:"latency_ms"`
-	InputTokens  *int                     `json:"input_tokens"`
 	Retries      int                      `json:"retries"`
+	Attempts     []Attempt                `json:"attempts"`
 	PromptSHA256 string                   `json:"prompt_sha256,omitempty"`
 	Questions    []string                 `json:"questions"`
 	ErrorClass   string                   `json:"error_class,omitempty"`
@@ -248,12 +248,10 @@ func askVoter(ctx context.Context, plan Plan, voter Voter, now func() time.Time)
 	response, err := voter.Provider.Ask(callCtx, plan.Brief, plan.Questions)
 	result.LatencyMS = now().Sub(started).Milliseconds()
 	result.Snapshot = response.Snapshot
-	result.InputTokens = response.InputTokens
+	result.Attempts = response.Attempts
 	result.HTTPStatus = response.HTTPStatus
 	result.RequestSHA256 = response.RequestSHA256
-	if response.Attempts > 1 {
-		result.Retries = response.Attempts - 1
-	}
+	result.Retries = retries(response.Attempts)
 	if err == nil {
 		// Every provider's reply is held to the same contract here, so a
 		// partial reply is a failed voter, never a silent vote.
@@ -373,11 +371,9 @@ func arbitrate(ctx context.Context, plan Plan, cases []ArbiterCase, now func() t
 	started := now()
 	reply, err := spec.Arbiter.Arbitrate(callCtx, plan.Brief, plan.OriginalPrompt, cases)
 	result.LatencyMS = now().Sub(started).Milliseconds()
-	result.InputTokens = reply.InputTokens
+	result.Attempts = reply.Attempts
 	result.PromptSHA256 = reply.PromptSHA256
-	if reply.Attempts > 1 {
-		result.Retries = reply.Attempts - 1
-	}
+	result.Retries = retries(reply.Attempts)
 	if err != nil {
 		result.ErrorClass, result.Error = classify(callCtx, err, spec.Timeout)
 		return result

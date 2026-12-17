@@ -59,7 +59,7 @@ const goodReply = `{"model": "jev-1.14.0", "answers": {
   "P_goal": {"type": "noul", "noul": 0.91},
   "P_ac": {"type": "noul", "noul": 0.2},
   "overall": {"type": "score", "score": 2.5, "probabilities": {"0": 0.1, "1": 0.9}}},
-  "usage": {"input_tokens": 706, "total_input_tokens": 1552, "input_tokens_by_modality": [{"tokens": 1552}]}}`
+  "usage": {"input_tokens": 706, "output_tokens": 21, "total_input_tokens": 1552, "total_output_tokens": 3, "input_tokens_by_modality": [{"tokens": 1552}]}}`
 
 func providerFor(t *testing.T, provider string, fake *fakeHTTP, env map[string]string) Provider {
 	t.Helper()
@@ -93,7 +93,7 @@ func TestTypesafeSendsTheBriefAsStateWithABearerKey(t *testing.T) {
 	if string(body["model"]) != `"model-x"` || string(body["state"]) != `{"brief":"the brief"}` || string(body["questions"]) != string(requestQuestions(questions, false)) {
 		t.Fatalf("body = %s", fake.bodies[0])
 	}
-	if response.Snapshot != "jev-1.14.0" || *response.InputTokens != 706 || response.HTTPStatus != 200 || response.Attempts != 1 || response.RequestSHA256 != sha256Hex([]byte(fake.bodies[0])) {
+	if response.Snapshot != "jev-1.14.0" || *response.Attempts[0].InputTokens != 706 || *response.Attempts[0].OutputTokens != 21 || response.Attempts[0].CachedInputTokens != nil || response.Attempts[0].ReasoningTokens != nil || response.HTTPStatus != 200 || len(response.Attempts) != 1 || response.RequestSHA256 != sha256Hex([]byte(fake.bodies[0])) {
 		t.Fatalf("response = %+v", response)
 	}
 	if *response.Answers["P_goal"].P != 0.91 || *response.Answers["overall"].Score != 2.5 || response.Answers["overall"].Probabilities["1"] != 0.9 {
@@ -132,7 +132,7 @@ func TestGeminiSendsTheBriefAsTextInputWithFoldedCriteria(t *testing.T) {
 	if body.Questions["overall"]["criteria"] == nil {
 		t.Fatalf("score criteria dropped: %#v", body.Questions["overall"])
 	}
-	if response.Snapshot != "jev-1.14.0" || *response.InputTokens != 1552 {
+	if response.Snapshot != "jev-1.14.0" || *response.Attempts[0].InputTokens != 1552 || *response.Attempts[0].OutputTokens != 3 {
 		t.Fatalf("response = %+v", response)
 	}
 }
@@ -141,13 +141,13 @@ func TestOverloadedProviderIsRetriedExactlyOnce(t *testing.T) {
 	t.Parallel()
 	fake := &fakeHTTP{replies: []fakeReply{{status: 529, body: `{"error": "overloaded"}`}, {status: 200, body: goodReply}}}
 	response, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
-	if err != nil || response.Attempts != 2 || len(fake.requests) != 2 || fake.bodies[0] != fake.bodies[1] {
+	if err != nil || len(response.Attempts) != 2 || response.Attempts[0].HTTPStatus != 529 || len(fake.requests) != 2 || fake.bodies[0] != fake.bodies[1] {
 		t.Fatalf("response = %+v, err = %v, requests = %d", response, err, len(fake.requests))
 	}
 	fake = &fakeHTTP{replies: []fakeReply{{status: 529, body: `{"error": "overloaded"}`}}}
 	response, err = providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
 	var providerErr *ProviderError
-	if !errors.As(err, &providerErr) || providerErr.Class != ClassHTTPStatus || err.Error() != "HTTP 529: overloaded" || response.Attempts != 2 || response.HTTPStatus != 529 || len(fake.requests) != 2 {
+	if !errors.As(err, &providerErr) || providerErr.Class != ClassHTTPStatus || err.Error() != "HTTP 529: overloaded" || len(response.Attempts) != 2 || response.HTTPStatus != 529 || len(fake.requests) != 2 {
 		t.Fatalf("response = %+v, err = %v", response, err)
 	}
 }
@@ -193,10 +193,10 @@ func TestProviderWithoutItsKeySendsNothing(t *testing.T) {
 
 func TestProviderToleratesMissingOrNonIntegerUsage(t *testing.T) {
 	t.Parallel()
-	for _, usage := range []string{`{}`, `{"input_tokens": 1.5}`, `{"input_tokens": "many"}`} {
+	for _, usage := range []string{`{}`, `{"input_tokens": 1.5}`, `{"input_tokens": "many"}`, `{"input_tokens": -3}`} {
 		fake := &fakeHTTP{replies: []fakeReply{{status: 200, body: `{"answers": {}, "usage": ` + usage + `}`}}}
 		response, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))
-		if err != nil || response.InputTokens != nil {
+		if err != nil || response.Attempts[0].InputTokens != nil {
 			t.Fatalf("usage %s: response = %+v, err = %v", usage, response, err)
 		}
 	}

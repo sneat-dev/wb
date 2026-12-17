@@ -128,3 +128,14 @@ func TestCheckReportsASkippedArbitration(t *testing.T) {
 		t.Fatalf("record = %+v", record.Outcome)
 	}
 }
+
+// Ruling 6: the arbiter is told every configured voter's key variable, so it
+// never receives one.
+func TestCheckKeepsEveryVoterKeyFromTheArbiter(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.answers["d2"] = yesTo("P_goal")
+	if _, _, err := h.run("", "check", "/work/brief.md"); exitCode(err) != 0 || strings.Join(h.excluded, ",") != "GEMINI_API_KEY,JEV_API_KEY" {
+		t.Fatalf("err = %v, excluded = %v", err, h.excluded)
+	}
+}

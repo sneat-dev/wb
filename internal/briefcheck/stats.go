@@ -2,6 +2,7 @@ package briefcheck
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -23,33 +24,72 @@ func (ratio *Ratio) add(hit bool) {
 }
 
 // QuestionStats aggregates one question key across checks that reached a
-// verdict.
+// verdict; error checks never count.
 type QuestionStats struct {
 	Key string `json:"key"`
-	// Yes is the share of decided outcomes that ended yes.
+	// Yes is the share of decided (yes or no) outcomes that ended yes; an
+	// unresolved dispute is not in the denominator.
 	Yes Ratio `json:"yes"`
-	// Disputed is the share where the voters disagreed.
+	// Disputed is the share where the voters disagreed, among outcomes at
+	// least two voters answered.
 	Disputed Ratio `json:"disputed"`
-	// Arbitrated is the share the arbiter decided.
+	// Arbitrated is the share the arbiter decided, among the same outcomes.
 	Arbitrated Ratio `json:"arbitrated"`
 }
 
-// ModelStats aggregates one voting profile.
+// TokenTotal sums one token count over attempts: Known is the sum of the
+// counts reported, Unknown the number of attempts that reported none.
+type TokenTotal struct {
+	Known   int `json:"known"`
+	Unknown int `json:"unknown_attempts"`
+}
+
+func (total *TokenTotal) add(count *int) {
+	if count == nil {
+		total.Unknown++
+		return
+	}
+	total.Known += *count
+}
+
+// TokenTotals is the spend of every attempt, retries and failures included.
+type TokenTotals struct {
+	Attempts    int        `json:"attempts"`
+	Input       TokenTotal `json:"input_tokens"`
+	CachedInput TokenTotal `json:"cached_input_tokens"`
+	Output      TokenTotal `json:"output_tokens"`
+	Reasoning   TokenTotal `json:"reasoning_tokens"`
+}
+
+func (totals *TokenTotals) add(attempts []Attempt) {
+	for _, attempt := range attempts {
+		totals.Attempts++
+		totals.Input.add(attempt.InputTokens)
+		totals.CachedInput.add(attempt.CachedInputTokens)
+		totals.Output.add(attempt.OutputTokens)
+		totals.Reasoning.add(attempt.ReasoningTokens)
+	}
+}
+
+// ModelStats aggregates one voting model, identified by its provider and the
+// snapshot the API reported (else the requested model), so a repointed
+// profile or a new model version is never pooled with the old one.
 type ModelStats struct {
-	Profile  string `json:"profile"`
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
-	// Failed is the share of checks in which this profile's call failed.
+	// Profiles are the profile names that asked this model.
+	Profiles []string `json:"profiles"`
+	// Failed is the share of calls to this model that failed.
 	Failed Ratio `json:"failed"`
-	// Agreement is how often its vote matched a final yes/no consensus.
-	Agreement       Ratio    `json:"agreement"`
-	LatencyP50MS    int64    `json:"latency_p50_ms"`
-	LatencyP95MS    int64    `json:"latency_p95_ms"`
-	MeanInputTokens *float64 `json:"mean_input_tokens"`
+	// Agreement is how often its vote matched a final yes/no consensus that
+	// at least one other voter took part in.
+	Agreement    Ratio       `json:"agreement"`
+	LatencyP50MS int64       `json:"latency_p50_ms"`
+	LatencyP95MS int64       `json:"latency_p95_ms"`
+	Tokens       TokenTotals `json:"tokens"`
 	// Accuracy is agreement with human labels.
 	Accuracy  Ratio   `json:"accuracy"`
 	latencies []int64 // successful calls only
-	tokens    []int
 }
 
 // ArbiterStats aggregates the arbiter calls.
@@ -57,6 +97,7 @@ type ArbiterStats struct {
 	Failed       Ratio            `json:"failed"`
 	LatencyP50MS int64            `json:"latency_p50_ms"`
 	LatencyP95MS int64            `json:"latency_p95_ms"`
+	Tokens       TokenTotals      `json:"tokens"`
 	SidedWith    map[string]Ratio `json:"sided_with"`
 	Accuracy     Ratio            `json:"accuracy"`
 	latencies    []int64
@@ -64,16 +105,20 @@ type ArbiterStats struct {
 
 // Stats is the report over a window of checks.
 type Stats struct {
-	Checks            int             `json:"checks"`
-	Ready             int             `json:"ready"`
-	Fix               int             `json:"fix"`
-	Error             int             `json:"error"`
-	Labels            int             `json:"labels"`
-	SkippedLines      int             `json:"skipped_lines,omitempty"`
-	Questions         []QuestionStats `json:"questions"`
-	Models            []ModelStats    `json:"models"`
-	Arbiter           *ArbiterStats   `json:"arbiter,omitempty"`
-	ConsensusAccuracy Ratio           `json:"consensus_accuracy"`
+	Checks       int `json:"checks"`
+	Ready        int `json:"ready"`
+	Fix          int `json:"fix"`
+	Error        int `json:"error"`
+	Labels       int `json:"labels"`
+	SkippedLines int `json:"skipped_lines,omitempty"`
+	// Arbitrations counts checks that called the arbiter, and
+	// ArbitrationsSkipped those whose disputes decisive mode did not pay for.
+	Arbitrations        int             `json:"arbitrations"`
+	ArbitrationsSkipped int             `json:"arbitrations_skipped"`
+	Questions           []QuestionStats `json:"questions"`
+	Models              []ModelStats    `json:"models"`
+	Arbiter             *ArbiterStats   `json:"arbiter,omitempty"`
+	ConsensusAccuracy   Ratio           `json:"consensus_accuracy"`
 }
 
 // labelKey names one labelled question of one check.
@@ -100,6 +145,59 @@ func inWindow(checks []CheckRecord, since time.Time) []CheckRecord {
 	return selected
 }
 
+// modelIdentities names each voter's model: its provider and the snapshot it
+// reported. A call that failed before reporting one is attributed to the
+// latest snapshot that provider and requested model reported in the window,
+// else to the requested model.
+type modelIdentities map[[2]string]string
+
+func newModelIdentities(checks []CheckRecord) modelIdentities {
+	latest := modelIdentities{}
+	for _, check := range checks {
+		for _, voter := range check.Voters {
+			if voter.Snapshot != "" {
+				latest[[2]string{voter.Provider, voter.Model}] = voter.Snapshot
+			}
+		}
+	}
+	return latest
+}
+
+func (latest modelIdentities) of(voter VoterResult) (provider, model string) {
+	if voter.Snapshot != "" {
+		return voter.Provider, voter.Snapshot
+	}
+	if snapshot, ok := latest[[2]string{voter.Provider, voter.Model}]; ok {
+		return voter.Provider, snapshot
+	}
+	return voter.Provider, voter.Model
+}
+
+// modelKey is the provider-qualified model identity used as a map key and in
+// sided_with and arbiter_agreement.
+func modelKey(provider, model string) string { return provider + "/" + model }
+
+// voterKeys maps each voter profile of one check to its model key.
+func (latest modelIdentities) voterKeys(check CheckRecord) map[string]string {
+	keys := map[string]string{}
+	for _, voter := range check.Voters {
+		keys[voter.Profile] = modelKey(latest.of(voter))
+	}
+	return keys
+}
+
+// answering counts the votes of voters the check recorded; a vote naming no
+// recorded voter exists only in a hand-edited record.
+func answering(votes []QuestionVote, keys map[string]string) int {
+	count := 0
+	for _, vote := range votes {
+		if _, known := keys[vote.Profile]; known {
+			count++
+		}
+	}
+	return count
+}
+
 // Aggregate computes Stats over the checks recorded at or after since.
 func Aggregate(records Records, since time.Time) Stats {
 	stats := Stats{Questions: []QuestionStats{}, Models: []ModelStats{}, SkippedLines: records.Skipped}
@@ -107,7 +205,9 @@ func Aggregate(records Records, since time.Time) Stats {
 	questions := map[string]*QuestionStats{}
 	var questionOrder []string
 	models := map[string]*ModelStats{}
-	for _, check := range inWindow(records.Checks, since) {
+	checks := inWindow(records.Checks, since)
+	identities := newModelIdentities(checks)
+	for _, check := range checks {
 		stats.Checks++
 		switch check.Status {
 		case StatusReady:
@@ -117,28 +217,41 @@ func Aggregate(records Records, since time.Time) Stats {
 		default:
 			stats.Error++
 		}
+		keys := identities.voterKeys(check)
 		for _, voter := range check.Voters {
-			model, ok := models[voter.Profile]
+			key := keys[voter.Profile]
+			model, ok := models[key]
 			if !ok {
-				model = &ModelStats{Profile: voter.Profile, Provider: voter.Provider, Model: voter.Model}
-				models[voter.Profile] = model
+				provider, name := identities.of(voter)
+				model = &ModelStats{Provider: provider, Model: name, Profiles: []string{}}
+				models[key] = model
+			}
+			if !slices.Contains(model.Profiles, voter.Profile) {
+				model.Profiles = append(model.Profiles, voter.Profile)
 			}
 			model.Failed.add(!voter.OK)
+			model.Tokens.add(voter.Attempts)
 			if voter.OK {
 				model.latencies = append(model.latencies, voter.LatencyMS)
-				if voter.InputTokens != nil {
-					model.tokens = append(model.tokens, *voter.InputTokens)
-				}
 			}
 		}
+		if check.ArbiterSkipped != "" {
+			stats.ArbitrationsSkipped++
+		}
 		if check.Arbiter != nil {
+			stats.Arbitrations++
 			if stats.Arbiter == nil {
 				stats.Arbiter = &ArbiterStats{SidedWith: map[string]Ratio{}}
 			}
 			stats.Arbiter.Failed.add(!check.Arbiter.OK)
+			stats.Arbiter.Tokens.add(check.Arbiter.Attempts)
 			if check.Arbiter.OK {
 				stats.Arbiter.latencies = append(stats.Arbiter.latencies, check.Arbiter.LatencyMS)
 			}
+		}
+		if check.Status == StatusError {
+			// Too few voters answered: no question outcome is a verdict.
+			continue
 		}
 		for _, question := range check.Questions {
 			if question.Type != TypeNoul || question.Consensus == "" {
@@ -150,33 +263,41 @@ func Aggregate(records Records, since time.Time) Stats {
 				questions[question.Key] = entry
 				questionOrder = append(questionOrder, question.Key)
 			}
-			entry.Yes.add(question.Consensus == ConsensusYes)
-			entry.Disputed.add(question.VoterConsensus == ConsensusDisputed)
-			entry.Arbitrated.add(question.ResolvedBy == ResolvedByArbiter)
+			decided := question.Consensus != ConsensusDisputed
+			shared := answering(question.Votes, keys) >= 2
+			if decided {
+				entry.Yes.add(question.Consensus == ConsensusYes)
+			}
+			if shared {
+				entry.Disputed.add(question.VoterConsensus == ConsensusDisputed)
+				entry.Arbitrated.add(question.ResolvedBy == ResolvedByArbiter)
+			}
 			label, labelled := labels[labelKey{check.CheckID, question.Key}]
 			if labelled {
 				stats.Labels++
-				if question.Consensus != ConsensusDisputed {
+				if decided {
 					stats.ConsensusAccuracy.add((question.Consensus == ConsensusYes) == label)
 				}
 			}
 			arbitrated := question.ArbiterYes != nil && stats.Arbiter != nil
 			for _, vote := range question.Votes {
-				model, known := models[vote.Profile]
+				key, known := keys[vote.Profile]
 				if !known {
 					// Only a hand-edited record names a vote without its voter.
 					continue
 				}
-				if question.Consensus != ConsensusDisputed {
+				model := models[key]
+				// A lone voter never counts as agreeing with itself.
+				if decided && shared {
 					model.Agreement.add(vote.Yes() == (question.Consensus == ConsensusYes))
 				}
 				if labelled {
 					model.Accuracy.add(vote.Yes() == label)
 				}
 				if arbitrated {
-					sided := stats.Arbiter.SidedWith[vote.Profile]
+					sided := stats.Arbiter.SidedWith[key]
 					sided.add(vote.Yes() == *question.ArbiterYes)
-					stats.Arbiter.SidedWith[vote.Profile] = sided
+					stats.Arbiter.SidedWith[key] = sided
 				}
 			}
 			if labelled && arbitrated {
@@ -195,7 +316,6 @@ func Aggregate(records Records, since time.Time) Stats {
 	for _, name := range names {
 		model := models[name]
 		model.LatencyP50MS, model.LatencyP95MS = percentile(model.latencies, 50), percentile(model.latencies, 95)
-		model.MeanInputTokens = meanInts(model.tokens)
 		stats.Models = append(stats.Models, *model)
 	}
 	if stats.Arbiter != nil {
@@ -213,18 +333,6 @@ func percentile(samples []int64, rank float64) int64 {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	index := int(math.Ceil(rank/100*float64(len(sorted)))) - 1
 	return sorted[max(index, 0)]
-}
-
-func meanInts(values []int) *float64 {
-	if len(values) == 0 {
-		return nil
-	}
-	total := 0
-	for _, value := range values {
-		total += value
-	}
-	mean := float64(total) / float64(len(values))
-	return &mean
 }
 
 // DisputeCase is one question the arbiter was asked to decide.
@@ -245,9 +353,11 @@ type DisputeCase struct {
 type VersionStats struct {
 	Question string `json:"question"`
 	Version  string `json:"version"`
-	// Disputed is the share of decided outcomes where the voters disagreed.
+	// Disputed is the share of outcomes at least two voters answered where
+	// they disagreed; error checks never count.
 	Disputed Ratio `json:"disputed"`
-	// ArbiterAgreement is, per voter, how often the arbiter sided with it.
+	// ArbiterAgreement is, per voting model (provider/snapshot), how often
+	// the arbiter sided with it.
 	ArbiterAgreement map[string]Ratio `json:"arbiter_agreement"`
 }
 
@@ -263,7 +373,10 @@ func Disputes(records Records, since time.Time, question string) DisputeReport {
 	report := DisputeReport{Cases: []DisputeCase{}, Versions: []VersionStats{}}
 	versions := map[[2]string]*VersionStats{}
 	var order [][2]string
-	for _, check := range inWindow(records.Checks, since) {
+	checks := inWindow(records.Checks, since)
+	identities := newModelIdentities(checks)
+	for _, check := range checks {
+		keys := identities.voterKeys(check)
 		for _, outcome := range check.Questions {
 			if outcome.Type != TypeNoul || outcome.Consensus == "" || (question != "" && outcome.Key != question) {
 				continue
@@ -275,12 +388,15 @@ func Disputes(records Records, since time.Time, question string) DisputeReport {
 				versions[id] = entry
 				order = append(order, id)
 			}
-			entry.Disputed.add(outcome.VoterConsensus == ConsensusDisputed)
+			if check.Status != StatusError && answering(outcome.Votes, keys) >= 2 {
+				entry.Disputed.add(outcome.VoterConsensus == ConsensusDisputed)
+			}
 			for _, vote := range outcome.Votes {
-				if outcome.ArbiterYes != nil {
-					agreement := entry.ArbiterAgreement[vote.Profile]
+				key, known := keys[vote.Profile]
+				if outcome.ArbiterYes != nil && known {
+					agreement := entry.ArbiterAgreement[key]
 					agreement.add(vote.Yes() == *outcome.ArbiterYes)
-					entry.ArbiterAgreement[vote.Profile] = agreement
+					entry.ArbiterAgreement[key] = agreement
 				}
 			}
 			if check.Arbiter == nil || !contains(check.Arbiter.Questions, outcome.Key) {

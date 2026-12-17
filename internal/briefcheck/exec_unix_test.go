@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +29,7 @@ func TestExecRunnerDeliversThePromptOnStdinAndClosesIt(t *testing.T) {
 	t.Parallel()
 	captured := filepath.Join(t.TempDir(), "stdin")
 	path := fakeExecutable(t, `cat > "$1"; echo '{"type":"turn.completed"}'`)
-	stdout, err := ExecRunner(context.Background(), Command{Path: path, Args: []string{captured}, Stdin: "the prompt"})
+	stdout, err := ExecRunner(context.Background(), Command{Path: path, Args: []string{captured}, Env: []string{"PATH=/usr/bin:/bin"}, Stdin: "the prompt"})
 	if err != nil || string(stdout) != "{\"type\":\"turn.completed\"}\n" {
 		t.Fatalf("stdout = %q, err = %v", stdout, err)
 	}
@@ -38,13 +38,30 @@ func TestExecRunnerDeliversThePromptOnStdinAndClosesIt(t *testing.T) {
 	}
 }
 
-func TestExecRunnerReportsAFailedHarnessWithOnlyItsErrorLines(t *testing.T) {
+// Opus m12: codex's stderr echoes the prompt, error lines included, so a
+// failed harness is reported by its status alone.
+func TestExecRunnerReportsAFailedHarnessByItsStatusAlone(t *testing.T) {
 	t.Parallel()
-	path := fakeExecutable(t, `cat >/dev/null; echo "user" >&2; echo "the brief" >&2; echo "ERROR: unauthorized" >&2; exit 4`)
-	_, err := ExecRunner(context.Background(), Command{Path: path, Stdin: "the brief"})
+	path := fakeExecutable(t, `cat >/dev/null; echo "user" >&2; echo "ERROR: the brief echoed" >&2; exit 4`)
+	_, err := ExecRunner(context.Background(), Command{Path: path, Env: []string{"PATH=/usr/bin:/bin"}, Stdin: "the brief"})
 	var exitErr *HarnessExitError
-	if !errors.As(err, &exitErr) || exitErr.Code != 4 || !reflect.DeepEqual(exitErr.Diagnostics, []string{"ERROR: unauthorized"}) {
+	if !errors.As(err, &exitErr) || exitErr.Code != 4 || err.Error() != "codex exited with status 4" {
 		t.Fatalf("err = %#v", err)
+	}
+}
+
+// Ruling 6: the child sees exactly the environment it is given, and an empty
+// one rather than the parent's when none is given.
+func TestExecRunnerGivesTheChildOnlyItsEnvironment(t *testing.T) {
+	t.Parallel()
+	path := fakeExecutable(t, "cat >/dev/null; /usr/bin/env\n")
+	stdout, err := ExecRunner(context.Background(), Command{Path: path, Env: []string{"ONLY=this"}})
+	if err != nil || !strings.Contains(string(stdout), "ONLY=this") || strings.Contains(string(stdout), "HOME=") {
+		t.Fatalf("stdout = %q, err = %v", stdout, err)
+	}
+	stdout, err = ExecRunner(context.Background(), Command{Path: path})
+	if err != nil || strings.Contains(string(stdout), "HOME=") {
+		t.Fatalf("nil env: stdout = %q, err = %v", stdout, err)
 	}
 }
 

@@ -23,7 +23,7 @@ type scriptedProvider struct {
 }
 
 func (provider scriptedProvider) Ask(ctx context.Context, _ string, questions Questions) (Response, error) {
-	response := Response{Snapshot: provider.snapshot, Attempts: provider.attempts, RequestSHA256: "req-sha", HTTPStatus: 200}
+	response := Response{Snapshot: provider.snapshot, Attempts: make([]Attempt, max(provider.attempts, 1)), RequestSHA256: "req-sha", HTTPStatus: 200}
 	if provider.block {
 		<-ctx.Done()
 		return response, ctx.Err()
@@ -45,7 +45,7 @@ func (provider scriptedProvider) Ask(ctx context.Context, _ string, questions Qu
 		response.Answers[question.Key] = Answer{Type: TypeNoul, P: &p}
 	}
 	tokens := 100
-	response.InputTokens = &tokens
+	response.Attempts[len(response.Attempts)-1].InputTokens = &tokens
 	return response, nil
 }
 
@@ -62,7 +62,7 @@ func (arbiter *recordingArbiter) Arbitrate(ctx context.Context, _ string, _ *str
 	arbiter.mu.Lock()
 	arbiter.cases = append(arbiter.cases, cases)
 	arbiter.mu.Unlock()
-	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: 2}
+	reply := ArbiterReply{PromptSHA256: "prompt-sha", Attempts: []Attempt{{}, {}}}
 	if arbiter.block {
 		<-ctx.Done()
 		return reply, ctx.Err()
@@ -117,7 +117,7 @@ func TestAgreedYesIsReadyWithoutCallingTheArbiter(t *testing.T) {
 	if overall := question(outcome, "overall"); *overall.MeanScore != 2.5 || len(overall.Scores) != 2 || overall.Consensus != "" {
 		t.Fatalf("overall = %+v", overall)
 	}
-	if voter := outcome.Voters[0]; !voter.OK || voter.RequestSHA256 != "req-sha" || *voter.InputTokens != 100 || voter.HTTPStatus != 200 {
+	if voter := outcome.Voters[0]; !voter.OK || voter.RequestSHA256 != "req-sha" || *voter.Attempts[0].InputTokens != 100 || voter.HTTPStatus != 200 {
 		t.Fatalf("voter = %+v", voter)
 	}
 }

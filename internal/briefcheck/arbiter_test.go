@@ -19,6 +19,14 @@ func TestCodexArbiterArgvIsTheApprovedReadOnlyShape(t *testing.T) {
 	want := []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
 		"-s", "read-only", "-C", "/tmp/x/work", "-m", "gpt-6-luna",
+		"--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image",
+		"--disable", "apps", "--disable", "plugins", "--disable", "browser_use",
+		"--disable", "browser_use_external", "--disable", "computer_use", "--disable", "in_app_browser",
+		"--disable", "image_generation", "--disable", "memories", "--disable", "multi_agent",
+		"-c", `web_search="disabled"`,
+		"-c", `approval_policy="never"`,
+		"-c", `shell_environment_policy.inherit="core"`,
+		"-c", `shell_environment_policy.exclude=["*KEY*","*TOKEN*","*SECRET*"]`,
 		"-c", `model_reasoning_effort="low"`,
 		"--output-schema", "/tmp/x/schema.json", "-o", "/tmp/x/answer.json",
 		"--json", "--color", "never", "-",
@@ -116,7 +124,7 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	root := t.TempDir()
 	fake := &fakeCodex{
 		answers: []string{`{"answers": {"P_goal": {"yes": false, "why": "No target is stated."}}}`},
-		stdout:  `{"type":"item.completed"}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":4321}}` + "\nnot json\n",
+		stdout:  `{"type":"item.completed"}` + "\n" + `{"type":"turn.completed","usage":{"input_tokens":4321,"cached_input_tokens":4000,"output_tokens":12}}` + "\nnot json\n",
 	}
 	original := "please fix the 403"
 	reply, err := arbiterFor(t, fake, root).Arbitrate(context.Background(), "THE BRIEF TEXT", &original, testCases(t))
@@ -138,7 +146,7 @@ func TestArbiterSendsTheBriefRequesterWordsAndOnlyDisputedQuestionsOnStdin(t *te
 	if strings.Contains(call.Stdin, "P_ac") || strings.Contains(call.Stdin, "overall") {
 		t.Fatalf("prompt carries undisputed questions:\n%s", call.Stdin)
 	}
-	if reply.PromptSHA256 != sha256Hex([]byte(call.Stdin)) || reply.Attempts != 1 || *reply.InputTokens != 4321 || reply.Answers["P_goal"] != (ArbiterAnswer{Yes: false, Why: "No target is stated."}) {
+	if reply.PromptSHA256 != sha256Hex([]byte(call.Stdin)) || len(reply.Attempts) != 1 || *reply.Attempts[0].InputTokens != 4321 || *reply.Attempts[0].CachedInputTokens != 4000 || *reply.Attempts[0].OutputTokens != 12 || reply.Attempts[0].ReasoningTokens != nil || reply.Answers["P_goal"] != (ArbiterAnswer{Yes: false, Why: "No target is stated."}) {
 		t.Fatalf("reply = %+v", reply)
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 0 {
@@ -150,13 +158,13 @@ func TestArbiterRetriesAMalformedAnswerOnceThenFails(t *testing.T) {
 	t.Parallel()
 	fake := &fakeCodex{answers: []string{`{"answers": {}}`, `{"answers": {"P_goal": {"yes": true, "why": "ok"}}}`}}
 	reply, err := arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
-	if err != nil || reply.Attempts != 2 || !reply.Answers["P_goal"].Yes || strings.Contains(fake.calls[0].Stdin, "<<<REQUESTER") {
+	if err != nil || len(reply.Attempts) != 2 || !reply.Answers["P_goal"].Yes || strings.Contains(fake.calls[0].Stdin, "<<<REQUESTER") {
 		t.Fatalf("reply = %+v, err = %v", reply, err)
 	}
 	fake = &fakeCodex{answers: []string{`not json`, `{"answers": {"P_goal": {"why": "no verdict"}}}`}}
 	reply, err = arbiterFor(t, fake, t.TempDir()).Arbitrate(context.Background(), "b", nil, testCases(t))
 	var providerErr *ProviderError
-	if !errors.As(err, &providerErr) || providerErr.Class != ClassMalformed || !strings.Contains(err.Error(), "no yes/no answer for P_goal") || reply.Attempts != 2 {
+	if !errors.As(err, &providerErr) || providerErr.Class != ClassMalformed || !strings.Contains(err.Error(), "no yes/no answer for P_goal") || len(reply.Attempts) != 2 {
 		t.Fatalf("reply = %+v, err = %v", reply, err)
 	}
 }
@@ -180,7 +188,7 @@ func TestArbiterReportsEveryFailureWithoutLeavingItsDirectory(t *testing.T) {
 			deps.files.writeFile = func(string, []byte, os.FileMode) error { return failing }
 		}, &fakeCodex{}, "write arbiter schema: disk full"},
 		"no answer":       {func(*ArbiterDeps) {}, &fakeCodex{}, "codex wrote no answer"},
-		"harness failure": {func(*ArbiterDeps) {}, &fakeCodex{err: &HarnessExitError{Code: 1, Diagnostics: []string{"ERROR: quota"}}}, "codex exited with status 1: ERROR: quota"},
+		"harness failure": {func(*ArbiterDeps) {}, &fakeCodex{err: &HarnessExitError{Code: 1}}, "codex exited with status 1"},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -191,7 +199,7 @@ func TestArbiterReportsEveryFailureWithoutLeavingItsDirectory(t *testing.T) {
 			deps.Run = test.fake.run
 			deps.TempRoot = root
 			test.mutate(&deps)
-			arbiter, _ := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "m"}, deps)
+			arbiter, _ := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-6-luna"}, deps)
 			if _, err := arbiter.Arbitrate(context.Background(), "b", nil, testCases(t)); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("err = %v, want %q", err, test.want)
 			}
@@ -202,10 +210,44 @@ func TestArbiterReportsEveryFailureWithoutLeavingItsDirectory(t *testing.T) {
 	}
 }
 
-func TestNewArbiterAcceptsOnlyCodex(t *testing.T) {
+// Ruling 6: the host arbiter is codex running an allowlisted model only.
+func TestNewArbiterAcceptsOnlyCodexWithAnApprovedModel(t *testing.T) {
 	t.Parallel()
 	if _, err := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderTypesafe}, DefaultArbiterDeps()); err == nil || !strings.Contains(err.Error(), "use codex") {
 		t.Fatalf("err = %v", err)
+	}
+	if _, err := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-5"}, DefaultArbiterDeps()); err == nil || !strings.Contains(err.Error(), `arbiter model "gpt-5" is not approved`) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Ruling 6: the arbiter's environment is an allowlist without the voters'
+// keys, and the process never sees anything else.
+func TestArbiterRunsWithAMinimalEnvironmentWithoutVoterKeys(t *testing.T) {
+	t.Parallel()
+	environ := []string{"PATH=/bin", "HOME=/h", "CODEX_HOME=/h/.codex", "TMPDIR=/t", "LANG=C", "LC_ALL=C", "HTTPS_PROXY=http://p", "no_proxy=x",
+		"JEV_API_KEY=secret", "GEMINI_API_KEY=secret", "AWS_SECRET_ACCESS_KEY=s", "GITHUB_TOKEN=t", "SSH_AUTH_SOCK=/s", "HTTP_PROXY=http://voterkey", "NOEQUALS"}
+	got := ArbiterEnvironment(environ, []string{"JEV_API_KEY", "HTTP_PROXY"})
+	want := []string{"PATH=/bin", "HOME=/h", "CODEX_HOME=/h/.codex", "TMPDIR=/t", "LANG=C", "LC_ALL=C", "HTTPS_PROXY=http://p", "no_proxy=x"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment = %q", got)
+	}
+	if empty := ArbiterEnvironment(nil, nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("empty environment = %#v", empty)
+	}
+	fake := &fakeCodex{answers: []string{`{"answers": {"P_goal": {"yes": true, "why": "ok"}}}`}}
+	deps := DefaultArbiterDeps()
+	deps.LookPath = func(string) (string, error) { return "/fake/codex", nil }
+	deps.Run = fake.run
+	deps.TempRoot = t.TempDir()
+	deps.Environ = func() []string { return environ }
+	deps.ExcludeEnv = []string{"JEV_API_KEY"}
+	arbiter, _ := NewArbiter(wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: "gpt-6-luna"}, deps)
+	if _, err := arbiter.Arbitrate(context.Background(), "b", nil, testCases(t)); err != nil {
+		t.Fatal(err)
+	}
+	if env := strings.Join(fake.calls[0].Env, " "); strings.Contains(env, "secret") || strings.Contains(env, "GITHUB_TOKEN") || !strings.Contains(env, "CODEX_HOME=/h/.codex") {
+		t.Fatalf("env = %q", env)
 	}
 }
 
@@ -213,15 +255,6 @@ func TestHarnessExitErrorWithoutDiagnosticsNamesTheStatus(t *testing.T) {
 	t.Parallel()
 	if got := (&HarnessExitError{Code: 3}).Error(); got != "codex exited with status 3" {
 		t.Fatalf("message = %q", got)
-	}
-}
-
-func TestHarnessDiagnosticsKeepOnlyTheLastFewErrorLines(t *testing.T) {
-	t.Parallel()
-	stderr := "user\nTHE BRIEF ECHOED\nERROR: one\nERROR: two\nnoise\nERROR: three\nERROR: " + strings.Repeat("y", 400) + "\n"
-	got := harnessDiagnostics([]byte(stderr))
-	if len(got) != 3 || got[0] != "ERROR: two" || got[1] != "ERROR: three" || len(got[2]) != maxDiagnosticBytes+3 || strings.Contains(strings.Join(got, " "), "BRIEF") {
-		t.Fatalf("diagnostics = %q", got)
 	}
 }
 

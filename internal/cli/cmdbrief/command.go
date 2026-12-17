@@ -22,8 +22,10 @@ type Dependencies struct {
 	DefaultConfigPath func() string
 	LoadConfig        func(path string) (wbconfig.Decisions, wbconfig.Briefs, error)
 	NewProvider       func(wbconfig.DecisionProfile) (briefcheck.Provider, error)
-	NewArbiter        func(wbconfig.DecisionProfile) (briefcheck.Arbiter, error)
-	ReadFile          func(path string) ([]byte, error)
+	// NewArbiter builds the arbiter; excludeEnv names the variables it must
+	// never receive (every configured voter's key variable).
+	NewArbiter func(profile wbconfig.DecisionProfile, excludeEnv []string) (briefcheck.Arbiter, error)
+	ReadFile   func(path string) ([]byte, error)
 	// OriginalPrompt returns the original prompt recorded for the WB
 	// worktree containing dir, if there is one.
 	OriginalPrompt func(ctx context.Context, projectsRoot, dir string) (string, bool)

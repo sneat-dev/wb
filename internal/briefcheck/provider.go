@@ -31,15 +31,15 @@ type Answer struct {
 // Response is what one call produced. Attempts and HTTPStatus are filled in
 // even when the call fails, so a failure is recorded with its facts.
 type Response struct {
-	Answers     map[string]Answer
-	InputTokens *int
+	Answers map[string]Answer
 	// Snapshot is the model version the API reports it used.
 	Snapshot string
 	// RequestSHA256 is the digest of the exact request body sent, so a record
 	// proves what the model saw. Empty when nothing was sent.
 	RequestSHA256 string
 	HTTPStatus    int
-	Attempts      int
+	// Attempts is every request sent, with what each reported it used.
+	Attempts []Attempt
 }
 
 // Error classes recorded for a failed provider call.

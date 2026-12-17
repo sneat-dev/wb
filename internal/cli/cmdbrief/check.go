@@ -258,7 +258,7 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 	}
 	if name := state.briefs.Arbiter; name != "" && plan.Arbitrate != briefcheck.ArbitrateNever {
 		profile := state.decisions.Profiles[name]
-		arbiter, err := deps.NewArbiter(profile)
+		arbiter, err := deps.NewArbiter(profile, voterKeyNames(state.decisions))
 		if err != nil {
 			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("arbiter %q: %w", name, err)
 		}
@@ -282,6 +282,17 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 		_ = shared.WriteLine(cmd.ErrOrStderr(), "wb brief check: warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
 	}
 	return plan, standard, nil
+}
+
+// voterKeyNames lists every configured profile's key variable, sorted.
+func voterKeyNames(decisions wbconfig.Decisions) []string {
+	var names []string
+	for _, name := range decisions.ProfileNames() {
+		if key := decisions.Profiles[name].APIKeyEnv; key != "" {
+			names = append(names, key)
+		}
+	}
+	return names
 }
 
 // resolveOriginalPrompt is the explicit --original-prompt, else the original

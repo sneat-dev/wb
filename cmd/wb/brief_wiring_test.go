@@ -29,7 +29,7 @@ func TestBriefWiringRegistersEveryVerbWithRealDependencies(t *testing.T) {
 	if _, err := deps.NewProvider(briefTestProfile("typesafe")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := deps.NewArbiter(briefTestProfile("codex")); err != nil {
+	if _, err := deps.NewArbiter(briefTestProfile("codex"), []string{"JEV_API_KEY"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -86,7 +86,9 @@ func TestBriefStoreDirLivesInTheWBHome(t *testing.T) {
 
 func briefTestProfile(provider string) wbconfig.DecisionProfile {
 	profile := wbconfig.DecisionProfile{Provider: provider, Model: "m"}
-	if provider != wbconfig.DecisionProviderCodex {
+	if provider == wbconfig.DecisionProviderCodex {
+		profile.Model = "gpt-6-luna"
+	} else {
 		profile.APIKeyEnv = "UNSET_TEST_KEY"
 	}
 	return profile
