@@ -50,7 +50,10 @@ func TestE2ELandKeepCommitsRefusesFailedRewrittenHeadChecks(t *testing.T) { //no
 	if result.Checks == nil || result.Checks.Status != githubchecks.PullRequestWaitFailed || result.Checks.Head != result.HeadSHA || !strings.HasPrefix(result.Reason, "the rewritten branch's own checks are not green: ") {
 		t.Fatalf("wrong rewritten-head failure: %+v", result)
 	}
-	if !strings.Contains(result.SanctionedCommand, "--keep-commits") || !strings.Contains(result.SanctionedCommand, "--reason") {
+	// #1106: the resume carries every flag, including the squash method
+	// --keep-commits requires.
+	if !strings.Contains(result.SanctionedCommand, "--keep-commits") || !strings.Contains(result.SanctionedCommand, "--reason") ||
+		!strings.Contains(result.SanctionedCommand, "--merge-method squash") {
 		t.Fatalf("retry command=%q", result.SanctionedCommand)
 	}
 	if got := strings.TrimSpace(runEngineGit(t, fixture.canonical, "ls-remote", "origin", "refs/heads/feature/keep-failed-checks")); !strings.HasPrefix(got, result.HeadSHA+"\t") {

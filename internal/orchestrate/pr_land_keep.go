@@ -217,6 +217,14 @@ func rewriteBranchForKeptCommitsInTempDir(
 	if err != nil {
 		return nil, "", nil, err
 	}
+	// #1106: the rewritten head is merged on the strength of the review (or
+	// mechanical classification) of view.Head.SHA, so it must carry exactly
+	// that content. This runs before the branch is published: a head WB
+	// cannot prove equivalent is refused without rewriting the pull request,
+	// and the merge's head-SHA lease then pins the exact head proven here.
+	if refusal := rewrittenHeadTreeRefusal(ctx, git, run, worktree, repository, baseSHA, view.Head.SHA, head, view.Number, approvedBy); refusal != nil {
+		return nil, "", refusal, nil
+	}
 	if err := git.PushForceWithLeaseHead(ctx, worktree, headRef, view.Head.SHA); err != nil {
 		return nil, "", &landRefusal{
 			code: LandRefusalHeadMoved,
@@ -229,6 +237,52 @@ func rewriteBranchForKeptCommitsInTempDir(
 }
 
 // buildAt runs the repository's own build at the current checkout.
+// rewrittenHeadTreeRefusal proves a --keep-commits rewrite changed history
+// only, never content (#1106): the rewritten head's tree must be the landed
+// head's tree, or the tree a clean merge of the base into that head writes
+// (the rewrite replays onto the base tip, which a behind head lacks). A
+// different tree refuses review-stale; a tree WB could not read refuses
+// review-unverified. Nothing is published in either case.
+func rewrittenHeadTreeRefusal(ctx context.Context, git Git, run runner.Runner, worktree, repository, baseSHA, landedHead, rewrittenHead string, number int, approvedBy string) *landRefusal {
+	command := "wb pr land " + repository + "#" + strconv.Itoa(number)
+	if strings.TrimSpace(approvedBy) != "" {
+		command += " --approved-by " + shellSingleQuote(approvedBy)
+	}
+	unverified := func(cause error) *landRefusal {
+		return &landRefusal{
+			code: LandRefusalReviewUnverified,
+			reason: "WB could not prove the --keep-commits rewrite " + shortMergeRevision(rewrittenHead) + " carries the content of " +
+				shortMergeRevision(landedHead) + " (" + cause.Error() + "); nothing was published",
+			command: command,
+		}
+	}
+	rewrittenTree, err := git.RevParse(ctx, worktree, rewrittenHead+"^{tree}")
+	if err != nil {
+		return unverified(err)
+	}
+	landedTree, err := git.RevParse(ctx, worktree, landedHead+"^{tree}")
+	if err != nil {
+		return unverified(err)
+	}
+	if strings.TrimSpace(rewrittenTree) == strings.TrimSpace(landedTree) {
+		return nil
+	}
+	merged, mergeErr := run.RunOpts(ctx, worktree, runner.RunOptions{Env: console.Env()}, "git", "merge-tree", "--write-tree", baseSHA, landedHead)
+	if mergeErr != nil && merged.ExitCode != 1 {
+		return unverified(fmt.Errorf("git merge-tree: %w", mergeErr))
+	}
+	if mergedTree, _, _ := strings.Cut(strings.TrimSpace(merged.Stdout), "\n"); mergeErr == nil && mergedTree == strings.TrimSpace(rewrittenTree) {
+		return nil
+	}
+	return &landRefusal{
+		code: LandRefusalReviewStale,
+		reason: "the --keep-commits rewrite " + shortMergeRevision(rewrittenHead) + " does not carry the same content as " +
+			shortMergeRevision(landedHead) + ", the head this landing was approved for; nothing was published. " +
+			"Land it as one commit without --keep-commits, or fix the kept-commit plan and rerun",
+		command: command,
+	}
+}
+
 func buildAt(ctx context.Context, run runner.Runner, worktree string, source SourceCommit, buildCommand []string) *landRefusal {
 	command := buildCommand
 	if len(command) == 0 {

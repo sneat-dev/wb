@@ -173,6 +173,11 @@ pairing is the only way back to the originals.
 - **Each kept commit must build on its own.** One that does not is refused,
   naming a smaller `--keep-commits` set — a commit that does not build is not a
   place anyone can bisect to, so promoting it is worse than aggregating it.
+- **The rewrite changes history, never content** (#1106). Before publishing it,
+  WB proves the rewritten head's tree is the approved head's tree, or the tree
+  a clean merge of the base into that head writes. Different content refuses
+  `review-stale`, an unreadable tree refuses `review-unverified`, and the pull
+  request's branch is left untouched.
 
 ## Review: what needs one, decided from the diff
 
@@ -226,7 +231,12 @@ copy-paste (issue #619's B4).
 
 **The approval never bypasses the mechanical classifier.** The diff is still
 classified from its own content whether or not `--approved-by` is given; a
-mechanical bump needs no approval and none of the above runs for it.
+mechanical bump needs no approval and none of the above runs for it. No verdict
+carries across a head change (#1107): when the head WB is about to merge is not
+the one it classified (it adopted a push made during an update-branch race),
+the diff is classified again. It keeps the mechanical verdict only if the new
+head is still mechanical, or WB proves it is only its own update-branch merges
+of the classified head; otherwise it refuses `unapproved-patch-set`.
 
 ### Binding a review to the commit it reviewed (`Reviewed-Head:`)
 
@@ -276,8 +286,8 @@ explanatory finding instead.
 **"Provably stale" is not the same as "unverifiable."** Proving the
 update-branch chain needs a real local checkout of the branch to walk; when
 none exists anywhere WB can find (no worktree, no canonical clone), the check
-cannot run at all. A transient GitHub read failure while proving a hop is the
-same. Neither is reported as `review-stale`: both refuse with
+cannot run at all. Any failed GitHub read while proving a hop (transient or
+not), or a proof step that cannot run, is the same. Neither is reported as `review-stale`: both refuse with
 `review-unverified` (founder decision 2026-12-16, #1105), naming the cause,
 and nothing merges. WB merges only the `Reviewed-Head` or a head it proves is
 only update-branch merges of it.
@@ -403,9 +413,9 @@ wb pr land <owner/repo>#<n> --approved-by <review-comment-url>
 
 | Refusal code | What it means | Sanctioned next step |
 | --- | --- | --- |
-| `unapproved-patch-set` | the diff is not a mechanical bump | `wb pr land … --approved-by <review-file-or-comment-url-or-reviewer-identity>` |
+| `unapproved-patch-set` | the diff is not a mechanical bump, including a head adopted mid-landing that is no longer one (#1107) | `wb pr land … --approved-by <review-file-or-comment-url-or-reviewer-identity>` |
 | `review-comment-empty` | a reviewer-identity `--approved-by` with no (or empty) review text | add `--review-comment "<the review>"` or `--review-comment-file <path>` |
-| `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
+| `review-stale` | the head is not the one named by the review's `Reviewed-Head:` line, and does not descend from it solely through update-branch merges; or a `--keep-commits` rewrite would change the approved content (#1106) | review the current head, then rerun `wb pr land …` with a fresh `--approved-by` (or comment) naming it |
 | `review-unbound` | a review file or comment URL names no `Reviewed-Head:` | add `Reviewed-Head: <the full SHA you reviewed>` to the review, then rerun `wb pr land …` |
 | `review-unverified` | the review names a different head and WB could not prove the difference is only update-branch merges (no local checkout, or a GitHub read failed) | rerun where a local checkout exists once GitHub reads succeed, or review the current head and rerun with a fresh `--approved-by` |
 | `review-head-malformed` | a `Reviewed-Head:` line is present but is not exactly 40 hex characters | fix the review artifact's `Reviewed-Head:` line to the full 40-character SHA |

@@ -480,6 +480,16 @@ case "$*" in
     if [ -f "$S/update-conflict" ]; then
       printf '{"message":"merge conflict between base and head"}\n' >&2; exit 1
     fi
+    # #1107: someone pushes application code between WB's read and its
+    # update-branch write, so the compare-and-swap fails and WB adopts the
+    # pushed head (one parent, never an update merge) on its re-read.
+    if [ -f "$S/foreign-push-before-update" ]; then
+      rm -f "$S/foreign-push-before-update"
+      tip=$(cat "$S/head")
+      pushed=$(git --git-dir="$WB_LAND_REMOTE" commit-tree "$(git --git-dir="$WB_LAND_REMOTE" rev-parse "$tip^{tree}")" -p "$tip" -m "foreign push")
+      git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$(cat "$S/head-ref" 2>/dev/null || echo feature)" "$pushed"
+      printf '%s' "$pushed" >"$S/head"
+    fi
     expected=""
     for arg in "$@"; do
       case "$arg" in expected_head_sha=*) expected="${arg#expected_head_sha=}" ;; esac
@@ -495,6 +505,8 @@ case "$*" in
     git --git-dir="$WB_LAND_REMOTE" update-ref "refs/heads/$(cat "$S/head-ref" 2>/dev/null || echo feature)" "$merged"
     printf '%s' "$merged" >"$S/head"
     printf 'updated' >"$S/update-branch"
+    # The pull request's diff as GitHub serves it once the update lands.
+    if [ -f "$S/files-after-update" ]; then mv "$S/files-after-update" "$S/files"; fi
     if [ -f "$S/fail-compare-after-update" ]; then
       rm -f "$S/fail-compare-after-update"
       printf '1' >"$S/fail-compare-once"

@@ -797,6 +797,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
 	}
 	verdict := classifyPullRequestChange(ctx, options.Repository, number, view, files)
+	classifiedHead := view.Head.SHA
 	result.Mechanical, result.NonManifest = verdict.Mechanical, verdict.NonManifest
 	result.Evidence["classification"] = "from-diff-content"
 	if !verdict.Mechanical {
@@ -1176,6 +1177,22 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 		}
 	}
 
+	// #1107: no verdict carries across a head change. A mechanical verdict
+	// was judged on classifiedHead; the head this process is about to merge
+	// may be one it adopted after an update-branch race (a push between its
+	// read and its update) or WB's own update merge, so it is classified
+	// again here. A reviewed (non-mechanical) landing re-runs its binding on
+	// the adopted head just below.
+	if result.Mechanical && !mergedByGitHub && view.Head.SHA != classifiedHead {
+		refusal, reclassifyErr := reclassifyAdoptedHead(ctx, options, view, classifiedHead, number, &result)
+		if reclassifyErr != nil {
+			return result, reclassifyErr
+		}
+		if refusal != nil {
+			return mergeRefusal(result, *refusal), nil
+		}
+	}
+
 	// #586: a review — identity, file, or URL — authorizes landing exactly
 	// the head it was recorded against. WB's own update-branch merges are
 	// the one exception (proved by reviewedHeadStillCurrent); a foreign
@@ -1256,8 +1273,7 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 				result.RefusalCode = LandRefusalChecksFailed
 			}
 			result.Reason = "the rewritten branch's own checks are not green: " + reobserved.Reason
-			result.SanctionedCommand = "wb pr land " + options.Repository + "#" + number +
-				" --keep-commits " + strings.Join(options.KeepCommits, ",") + " --reason " + shellSingleQuote(options.Reason)
+			result.SanctionedCommand = pullRequestLandResumeCommand(options, number, prLandResumeTimeoutFlag(options.Slice))
 			return withSavings(result), nil
 		}
 	}
@@ -1283,6 +1299,43 @@ func landPullRequest(ctx context.Context, options PullRequestLandOptions) (PullR
 	}
 
 	return finalizeLandedPullRequest(ctx, options, result, view, head, number)
+}
+
+// reclassifyAdoptedHead re-runs the mechanical classification on a head
+// adopted after the first one was classified (#1107). The verdict stands
+// when the adopted head is still a mechanical change; it also stands when
+// WB proves the adopted head is only update-branch merges of the classified
+// one, since those change no line of the pull request's own diff (a bot
+// pull request's commit list then holds WB's merge, which no bot authored).
+// Anything else needs a recorded review: the landing refuses and merges
+// nothing.
+func reclassifyAdoptedHead(ctx context.Context, options PullRequestLandOptions, view githubchecks.PullRequestView, classifiedHead, number string, result *PullRequestLandResult) (*landRefusal, error) {
+	files, err := pullRequestChangedFiles(ctx, options.Repository, number)
+	if err != nil {
+		return nil, err
+	}
+	result.Evidence["reclassified_at"] = shortMergeRevision(view.Head.SHA)
+	verdict := classifyPullRequestChange(ctx, options.Repository, number, view, files)
+	if verdict.Mechanical {
+		return nil, nil
+	}
+	if advanced, _, _ := reviewedHeadStillCurrent(ctx, options, view, classifiedHead, view.Head.SHA); advanced {
+		result.Evidence["classification"] = "from-diff-content; carried across WB's own update-branch merges"
+		return nil, nil
+	}
+	result.Mechanical, result.NonManifest = false, verdict.NonManifest
+	result.ChangedFiles = result.ChangedFiles[:0]
+	for _, file := range files {
+		result.ChangedFiles = append(result.ChangedFiles, file.Filename)
+	}
+	result.Evidence["not_mechanical_because"] = verdict.Summary()
+	return &landRefusal{
+		code: LandRefusalUnapprovedPatch,
+		reason: "the head moved from " + shortMergeRevision(classifiedHead) + " to " + shortMergeRevision(view.Head.SHA) +
+			" during this landing, and the head it would merge is not a mechanical dependency bump (" + verdict.Summary() +
+			"), so it needs a recorded review approval before it can land",
+		command: "wb pr land " + options.Repository + "#" + number + " --approved-by <review-file-or-comment-url>",
+	}, nil
 }
 
 // landMergedByForeignAutoMerge finishes a landing GitHub made through an

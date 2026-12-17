@@ -224,8 +224,8 @@ func TestReviewedHeadAdvanceChain(t *testing.T) {
 
 	// Round 3, minors 4/5: a transient GitHub read failure while proving a
 	// hop is "could not verify", never "stale" — the walk must say so
-	// distinctly so the caller records a finding and lands instead of
-	// false-refusing on a blip it never actually observed as a mismatch.
+	// distinctly, so the caller refuses review-unverified (#1105) naming the
+	// cause, rather than claiming a mismatch it never observed.
 	t.Run("a transient read failure while proving a hop is unverifiable, not stale", func(t *testing.T) {
 		reviewCommitParents = func(ctx context.Context, repository, sha string) ([]string, error) {
 			return []string{"reviewed", "target1"}, nil

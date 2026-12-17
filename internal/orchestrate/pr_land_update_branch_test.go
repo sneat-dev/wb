@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/githubchecks"
+	"github.com/sneat-dev/wb/internal/runner"
 )
 
 func fixtureMarker(t *testing.T, fixture *landFixture, name string) {
@@ -332,7 +334,7 @@ func TestTargetMovedClassification(t *testing.T) {
 //
 //nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
 func TestLandRefusesAfterItsOwnUpdateWhenItCannotProveTheReviewStillCovers(t *testing.T) {
-	fixture := newLandFixture(t, "feature/update-unproven", "main.go")
+	fixture := newLandFixture(t, "feature", "main.go")
 	advanceLandTarget(t, fixture)
 	fixtureMarker(t, fixture, "commit-read-fails")
 	options := landOptions(fixture)
@@ -350,5 +352,96 @@ func TestLandRefusesAfterItsOwnUpdateWhenItCannotProveTheReviewStillCovers(t *te
 	}
 	if fixture.readState(t, "merged") != "false" {
 		t.Fatal("an unproven binding merged the pull request")
+	}
+}
+
+// appCodeFiles is the pull request diff after someone adds application code.
+func appCodeFiles(t *testing.T) string {
+	t.Helper()
+	encoded, err := json.Marshal([]map[string]string{
+		{"filename": "package.json", "status": "modified", "patch": "@@ -1,3 +1,3 @@\n \"dependencies\": {\n-    \"@acme/lib\": \"1.0.0\"\n+    \"@acme/lib\": \"2.0.0\"\n }"},
+		{"filename": "main.go", "status": "modified", "patch": "@@ -1,2 +1,3 @@\n package app\n+// changed\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// #1107: a mechanical bump is classified on the head WB first read. Someone
+// pushes application code between that read and WB's update-branch write,
+// the compare-and-swap fails, and WB adopts the pushed head, updates it and
+// waits for green. The adopted head is not a mechanical change, so the
+// landing needs a recorded review and merges nothing.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandReclassifiesAHeadAdoptedAfterAnUpdateBranchRace(t *testing.T) {
+	fixture := newLandFixture(t, "feature", "package.json")
+	advanceLandTarget(t, fixture)
+	fixtureMarker(t, fixture, "foreign-push-before-update")
+	fixture.writeState(t, "files-after-update", appCodeFiles(t))
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fixtureHasMarker(fixture, "update-branch") {
+		t.Fatalf("the race never reached the update: %s (%s): %s", result.Outcome, result.RefusalCode, result.Reason)
+	}
+	if result.RefusalCode != LandRefusalUnapprovedPatch || result.Mechanical {
+		t.Fatalf("outcome = %s (%s), mechanical = %v: %s", result.Outcome, result.RefusalCode, result.Mechanical, result.Reason)
+	}
+	if !strings.Contains(result.Reason, "main.go") || !strings.Contains(result.SanctionedCommand, "--approved-by") {
+		t.Fatalf("reason = %q command = %q", result.Reason, result.SanctionedCommand)
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("a head adopted after the race merged on the first head's mechanical verdict")
+	}
+}
+
+// #1107: WB's own update merge changes the head but not the pull request's
+// diff. Even when the fresh classification disagrees (here the served diff
+// changes under it), a head WB proves is only its update-branch merges of
+// the classified head keeps the verdict and lands.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandKeepsTheVerdictAcrossItsOwnProvenUpdateMerge(t *testing.T) {
+	fixture := newLandFixture(t, "feature", "package.json")
+	advanceLandTarget(t, fixture)
+	fixture.writeState(t, "files-after-update", appCodeFiles(t))
+	// The proof's git plumbing is real git, which this tier does not run;
+	// its own tests live with it. Here it stands for "WB's own update merge".
+	previousProof := reviewHeadAdvanceProof
+	t.Cleanup(func() { reviewHeadAdvanceProof = previousProof })
+	reviewHeadAdvanceProof = func(context.Context, Git, runner.Runner, string, string, string, string, string, string, string) (bool, error) {
+		return true, nil
+	}
+
+	result, err := LandPullRequest(context.Background(), landOptions(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != LandSuccess || !result.Mechanical {
+		t.Fatalf("outcome = %s (%s), mechanical = %v: %s", result.Outcome, result.RefusalCode, result.Mechanical, result.Reason)
+	}
+	if !strings.Contains(result.Evidence["classification"], "carried across") || result.Evidence["reclassified_at"] == "" {
+		t.Fatalf("evidence = %+v", result.Evidence)
+	}
+}
+
+// #1107: the adopted head's diff cannot be read, so it cannot be classified:
+// the landing stops with the error and merges nothing.
+//
+//nolint:paralleltest // newLandFixture installs the fake gh with t.Setenv (PATH and fixture state)
+func TestLandStopsWhenTheAdoptedHeadsDiffCannotBeRead(t *testing.T) {
+	fixture := newLandFixture(t, "feature", "package.json")
+	advanceLandTarget(t, fixture)
+	fixture.writeState(t, "files-after-update", "not json")
+
+	if _, err := LandPullRequest(context.Background(), landOptions(fixture)); err == nil {
+		t.Fatal("an unreadable diff on the adopted head did not stop the landing")
+	}
+	if fixture.readState(t, "merged") != "false" {
+		t.Fatal("an unclassified head merged")
 	}
 }
