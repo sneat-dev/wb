@@ -48,8 +48,10 @@ wb brief label brief-0123456789abcdef01234567 P_verify no --note untested-AC5
 
 To link a worktree to its brief, pass it at creation. WB archives the exact
 text beside the original prompt and records its sha256; that sha256 finds every
-check of the brief. Every `wb agent run` records its task in its run, and
-`wb worktree log` shows the newest brief's sha256. No check is required.
+check of the brief with `wb brief checks <sha256>`. A `wb agent run` that
+creates its worktree records its task the same way; a later run into that
+worktree reports its own `task_sha256` in `wb agent status`. No check is
+required.
 
 ```sh
 wb worktree create fix-login acme/app --model unknown --original-prompt-file request.txt --brief-file task.md

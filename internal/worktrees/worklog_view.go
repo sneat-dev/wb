@@ -98,37 +98,17 @@ type OriginalPromptView struct {
 	Body   string `json:"body,omitempty"`
 }
 
-// BriefView is the newest task brief the worktree was given and its sha256,
-// the key `wb brief check` records are found by. Source says where it came
-// from: "claim" (`wb worktree create --brief-file`, or a dispatch that
-// created the checkout) or "agent_run" (a later `wb agent run` into the
-// existing worktree). Body is filled only on request
+// BriefView is the worktree's creation brief: the brief archived on the claim
+// when the worktree was created (`wb worktree create --brief-file`, or the
+// task of the `wb agent run` that created it), and its sha256, the key `wb
+// brief checks` finds its checks by. A later `wb agent run` into the existing
+// worktree leaves it unchanged. Body is filled only on request
 // (LoadWorkLogOptions.IncludeBriefBody); every log output carries the digest
 // alone.
 type BriefView struct {
-	Source  string `json:"source"`
 	Archive string `json:"archive"`
 	SHA256  string `json:"sha256"`
 	Body    string `json:"body,omitempty"`
-}
-
-// Brief sources.
-const (
-	BriefSourceClaim    = "claim"
-	BriefSourceAgentRun = "agent_run"
-)
-
-// RunBriefSource gives the agent-run brief lookup for a projects root, or
-// nil when there are no runs to consult.
-type RunBriefSource func(projectsRoot string) func(worktreeDir string) (RunBrief, bool, error)
-
-// RunBrief is the task of the newest `wb agent run` into one worktree, as
-// LoadWorkLogOptions.LatestRunBrief reports it.
-type RunBrief struct {
-	Archive    string
-	SHA256     string
-	Body       string
-	RecordedAt time.Time
 }
 
 // WorkLogView is the agent bootstrap payload for one worktree: identity, the
@@ -148,10 +128,9 @@ type WorkLogView struct {
 	// LoadWorkLogOptions.IncludePromptBodies is set and Terminal carries a
 	// ReportPath -- the same redaction rule as OriginalPrompt/Prompts bodies.
 	FinalizeReportBody string `json:"finalize_report_body,omitempty"`
-	// Brief is the newest brief the worktree was given: the claim's, unless
-	// a later agent run gave it another. It carries the digest; the body only
-	// with LoadWorkLogOptions.IncludeBriefBody.
-	Brief *BriefView `json:"brief,omitempty"`
+	// Brief is the creation brief. It carries the digest; the body only with
+	// LoadWorkLogOptions.IncludeBriefBody.
+	Brief *BriefView `json:"creation_brief,omitempty"`
 }
 
 // LoadWorkLogOptions selects which private records to include. Agents need
@@ -164,11 +143,6 @@ type LoadWorkLogOptions struct {
 	// IncludeBriefBody adds the brief text. No log output sets it: only
 	// WorktreeBrief does, so `wb worktree log` prints the digest alone.
 	IncludeBriefBody bool
-	// LatestRunBrief, when set, reports the newest agent run's task for the
-	// worktree directory. It replaces the claim's brief when that run is
-	// newer than the claim, so a reused worktree never reports a previous
-	// brief, and a recreated worktree never inherits an older run's.
-	LatestRunBrief func(worktreeDir string) (RunBrief, bool, error)
 }
 
 // workLogViewPorts scopes repository and private-read dependencies to one view.
@@ -316,7 +290,6 @@ func (p workLogViewPorts) loadWorkLogView(ctx context.Context, options LoadWorkL
 			view.Notes = append(view.Notes, fmt.Sprintf("brief unavailable: %v", briefErr))
 		}
 	}
-	view = WithRunBrief(view, options.LatestRunBrief)
 	if view.Brief != nil && !options.IncludeBriefBody {
 		view.Brief.Body = ""
 	}
@@ -638,13 +611,10 @@ func writeWorkLogIdentitySections(b *strings.Builder, view WorkLogView) {
 		if view.Claim.PromptDigest != "" {
 			fmt.Fprintf(b, "prompt_sha256: %s\n", view.Claim.PromptDigest)
 		}
-		if view.Brief == nil && view.Claim.BriefDigest != "" {
-			fmt.Fprintf(b, "brief_sha256: %s\n", view.Claim.BriefDigest)
+		if view.Claim.BriefDigest != "" {
+			fmt.Fprintf(b, "creation_brief_sha256: %s\n", view.Claim.BriefDigest)
 		}
 		b.WriteString("\n")
-	}
-	if view.Brief != nil {
-		fmt.Fprintf(b, "## Brief\nsource: %s\nbrief_sha256: %s\n\n", view.Brief.Source, view.Brief.SHA256)
 	}
 }
 
@@ -691,35 +661,40 @@ func loadBrief(home string, claim *WorkLogClaimView) (*BriefView, error) {
 	if hex.EncodeToString(sum[:]) != claim.BriefDigest {
 		return nil, fmt.Errorf("brief archive does not match its recorded sha256 %s", claim.BriefDigest)
 	}
-	return &BriefView{Source: BriefSourceClaim, Archive: claim.BriefArchive, SHA256: claim.BriefDigest, Body: string(contents)}, nil
+	return &BriefView{Archive: claim.BriefArchive, SHA256: claim.BriefDigest, Body: string(contents)}, nil
 }
 
-// WithRunBrief replaces the view's brief with the newest agent run's task
-// for its worktree when that run is newer than the claim (or there is no
-// claim). A nil lookup changes nothing; a failing one adds a note. The run's
-// body is kept only when the view already carries brief bodies.
-func WithRunBrief(view WorkLogView, latestRunBrief func(string) (RunBrief, bool, error)) WorkLogView {
-	if latestRunBrief == nil {
+// WithoutCreationBriefBodies blanks the body of the original prompt and of
+// every steering prompt whose sha256 is the creation brief's: `wb agent run`
+// archives its task as both, and the brief is shown as a digest only.
+func WithoutCreationBriefBodies(view WorkLogView) WorkLogView {
+	if view.Claim == nil || view.Claim.BriefDigest == "" {
 		return view
 	}
-	run, found, err := latestRunBrief(view.Worktree)
-	switch {
-	case err != nil:
-		view.Notes = append(view.Notes, fmt.Sprintf("agent run brief unavailable: %v", err))
-	case found && (view.Claim == nil || run.RecordedAt.After(view.Claim.RecordedAt)):
-		view.Brief = &BriefView{Source: BriefSourceAgentRun, Archive: run.Archive, SHA256: run.SHA256, Body: run.Body}
+	digest := view.Claim.BriefDigest
+	if view.OriginalPrompt != nil && view.OriginalPrompt.SHA256 == digest {
+		original := *view.OriginalPrompt
+		original.Body = ""
+		view.OriginalPrompt = &original
 	}
+	prompts := make([]PromptRecord, len(view.Prompts))
+	for index, prompt := range view.Prompts {
+		if prompt.SHA256 == digest {
+			prompt.Body = ""
+		}
+		prompts[index] = prompt
+	}
+	view.Prompts = prompts
 	return view
 }
 
-// WorktreeBrief returns the newest task brief the worktree was given — `wb
-// worktree create --brief-file`, the task of the `wb agent run` that created
-// it, or the task of a later `wb agent run` into it (latestRunBrief, which
-// may be nil) — with its sha256, which briefcheck.Store.ChecksForBrief maps
-// to that brief's check records. ok is false when no brief was recorded; err
-// reports a brief that was recorded but cannot be read intact.
-func WorktreeBrief(ctx context.Context, projectsRoot, worktree string, latestRunBrief func(string) (RunBrief, bool, error)) (brief BriefView, ok bool, err error) {
-	view, err := LoadWorkLogView(ctx, LoadWorkLogOptions{ProjectsRoot: projectsRoot, Worktree: worktree, IncludeBriefBody: true, LatestRunBrief: latestRunBrief})
+// WorktreeBrief returns the worktree's creation brief — `wb worktree create
+// --brief-file`, or the task of the `wb agent run` that created it — with its
+// sha256, which briefcheck.Store.ChecksForBrief maps to that brief's check
+// records. ok is false when no brief was recorded; err reports a brief that
+// was recorded but cannot be read intact.
+func WorktreeBrief(ctx context.Context, projectsRoot, worktree string) (brief BriefView, ok bool, err error) {
+	view, err := LoadWorkLogView(ctx, LoadWorkLogOptions{ProjectsRoot: projectsRoot, Worktree: worktree, IncludeBriefBody: true})
 	if err != nil {
 		return BriefView{}, false, err
 	}

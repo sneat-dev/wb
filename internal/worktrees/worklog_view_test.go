@@ -5,12 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func writeWorkLogPromptFile(t *testing.T, contents string) string {
@@ -194,7 +192,7 @@ func TestWorktreeBriefReturnsTheArchivedBriefAndItsSHA256(t *testing.T) {
 	fixture := newGitFixture(t)
 	brief := "# Brief\n\nFix the 403 on /spaces.\n"
 	worktree := createBriefedWorktree(t, fixture, "briefed-work", []byte(brief))
-	got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree, nil)
+	got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree)
 	digest := sha256.Sum256([]byte(brief))
 	if err != nil || !ok || got.Body != brief || got.SHA256 != hex.EncodeToString(digest[:]) || got.Archive != "brief.md" {
 		t.Fatalf("brief = %+v, ok = %v, err = %v", got, ok, err)
@@ -206,7 +204,7 @@ func TestWorktreeBriefReturnsTheArchivedBriefAndItsSHA256(t *testing.T) {
 	if view.Brief == nil || view.Brief.Body != "" || view.Brief.SHA256 != got.SHA256 || view.Claim.BriefDigest != got.SHA256 {
 		t.Fatalf("headers-only view = %+v / %+v", view.Brief, view.Claim)
 	}
-	if text := FormatWorkLogViewText(view); !strings.Contains(text, "brief_sha256: "+got.SHA256) {
+	if text := FormatWorkLogViewText(view); !strings.Contains(text, "creation_brief_sha256: "+got.SHA256) {
 		t.Fatalf("text dump lacks the brief digest:\n%s", text)
 	}
 }
@@ -231,56 +229,13 @@ func TestWorkLogDumpCarriesTheBriefDigestButNeverItsBody(t *testing.T) {
 	}
 }
 
-// Sol M6: a later agent run into an existing worktree replaces the claim's
-// brief; a run older than the current claim never does.
-func TestWorkLogViewReportsTheNewestBriefAcrossTheClaimAndAgentRuns(t *testing.T) {
-	fixture := newGitFixture(t)
-	worktree := createBriefedWorktree(t, fixture, "reused-work", []byte("first brief\n"))
-	first := sha256.Sum256([]byte("first brief\n"))
-	var asked string
-	lookup := func(at time.Time) func(string) (RunBrief, bool, error) {
-		return func(dir string) (RunBrief, bool, error) {
-			asked = dir
-			return RunBrief{Archive: "/home/agents/agent-2/record.json", SHA256: "second-sha", Body: "second brief", RecordedAt: at}, true, nil
-		}
-	}
-	load := func(options LoadWorkLogOptions) WorkLogView {
-		t.Helper()
-		options.ProjectsRoot, options.Worktree = fixture.projectsRoot, worktree
-		view, err := LoadWorkLogView(context.Background(), options)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return view
-	}
-	newer := load(LoadWorkLogOptions{LatestRunBrief: lookup(time.Now().Add(time.Hour))})
-	if newer.Brief == nil || newer.Brief.SHA256 != "second-sha" || newer.Brief.Source != BriefSourceAgentRun || newer.Brief.Body != "" || asked != newer.Worktree {
-		t.Fatalf("newer run: brief = %+v, asked %q", newer.Brief, asked)
-	}
-	if text := FormatWorkLogViewText(newer); !strings.Contains(text, "source: agent_run\nbrief_sha256: second-sha") || strings.Contains(text, hex.EncodeToString(first[:])) {
-		t.Fatalf("text:\n%s", text)
-	}
-	older := load(LoadWorkLogOptions{LatestRunBrief: lookup(time.Now().Add(-time.Hour))})
-	if older.Brief == nil || older.Brief.SHA256 != hex.EncodeToString(first[:]) || older.Brief.Source != BriefSourceClaim {
-		t.Fatalf("older run: brief = %+v", older.Brief)
-	}
-	got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree, lookup(time.Now().Add(time.Hour)))
-	if err != nil || !ok || got.Body != "second brief" || got.SHA256 != "second-sha" {
-		t.Fatalf("worktree brief = %+v, %v, %v", got, ok, err)
-	}
-	failing := load(LoadWorkLogOptions{LatestRunBrief: func(string) (RunBrief, bool, error) { return RunBrief{}, false, errors.New("runs unreadable") }})
-	if failing.Brief == nil || failing.Brief.Source != BriefSourceClaim || !strings.Contains(strings.Join(failing.Notes, "\n"), "agent run brief unavailable: runs unreadable") {
-		t.Fatalf("failing lookup: brief = %+v, notes = %v", failing.Brief, failing.Notes)
-	}
-}
-
 func TestWorktreeBriefIsAbsentWithoutABriefAndFailsOutsideAWorktree(t *testing.T) {
 	fixture := newGitFixture(t)
 	worktree := createBriefedWorktree(t, fixture, "unbriefed-work", nil)
-	if got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree, nil); err != nil || ok || got != (BriefView{}) {
+	if got, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); err != nil || ok || got != (BriefView{}) {
 		t.Fatalf("brief = %+v, ok = %v, err = %v", got, ok, err)
 	}
-	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, filepath.Join(t.TempDir(), "absent"), nil); err == nil {
+	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("a path that is not a worktree had a brief")
 	}
 }
@@ -304,18 +259,18 @@ func TestWorktreeBriefRefusesATamperedArchive(t *testing.T) {
 	if err := os.WriteFile(archive, []byte("edited brief\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree, nil); ok || err == nil || !strings.Contains(err.Error(), "does not match its recorded sha256") {
+	if _, ok, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); ok || err == nil || !strings.Contains(err.Error(), "does not match its recorded sha256") {
 		t.Fatalf("ok = %v, err = %v", ok, err)
 	}
 	original := sha256.Sum256([]byte("original brief\n"))
 	view, err := LoadWorkLogView(context.Background(), LoadWorkLogOptions{ProjectsRoot: fixture.projectsRoot, Worktree: worktree})
-	if err != nil || view.Brief != nil || !strings.Contains(FormatWorkLogViewText(view), "brief_sha256: "+hex.EncodeToString(original[:])) {
+	if err != nil || view.Brief != nil || !strings.Contains(FormatWorkLogViewText(view), "creation_brief_sha256: "+hex.EncodeToString(original[:])) {
 		t.Fatalf("a tampered archive still shows its recorded digest: brief %+v, err %v", view.Brief, err)
 	}
 	if err := os.Remove(archive); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree, nil); err == nil {
+	if _, _, err := WorktreeBrief(context.Background(), fixture.projectsRoot, worktree); err == nil {
 		t.Fatal("a missing archive read as a brief")
 	}
 }

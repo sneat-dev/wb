@@ -418,15 +418,18 @@ type Result struct {
 	// is empty for a run dispatched by this machine and is stamped by the caller
 	// that asked another machine, so a result always says where its artefact
 	// lives.
-	Machine             string                 `json:"machine,omitempty"`
-	State               State                  `json:"state"`
-	Status              ExecutionStatus        `json:"execution_status"`
-	Terminal            bool                   `json:"terminal"`
-	FailureCategory     string                 `json:"failure_category,omitempty"`
-	RequestedProfile    string                 `json:"profile"`
-	Resolved            Resolved               `json:"resolved"`
-	TaskType            string                 `json:"task_type,omitempty"`
-	TaskTypeSource      string                 `json:"task_type_source,omitempty"`
+	Machine          string          `json:"machine,omitempty"`
+	State            State           `json:"state"`
+	Status           ExecutionStatus `json:"execution_status"`
+	Terminal         bool            `json:"terminal"`
+	FailureCategory  string          `json:"failure_category,omitempty"`
+	RequestedProfile string          `json:"profile"`
+	Resolved         Resolved        `json:"resolved"`
+	TaskType         string          `json:"task_type,omitempty"`
+	TaskTypeSource   string          `json:"task_type_source,omitempty"`
+	// TaskSHA256 identifies the exact task this run was given; it is the
+	// brief digest `wb brief checks` takes.
+	TaskSHA256          string                 `json:"task_sha256,omitempty"`
 	ProfileSource       string                 `json:"profile_source,omitempty"`
 	Complexity          string                 `json:"complexity,omitempty"`
 	ComplexitySource    string                 `json:"complexity_source,omitempty"`
@@ -571,7 +574,7 @@ func (store Store) Render(record Record) Result {
 		AgentID: record.AgentID, State: state, Status: status, Terminal: status.Terminal(),
 		FailureCategory:  record.FailureCategory,
 		RequestedProfile: record.RequestedProfile, Resolved: record.Resolved,
-		TaskType: record.TaskType, TaskTypeSource: record.TaskTypeSource,
+		TaskType: record.TaskType, TaskTypeSource: record.TaskTypeSource, TaskSHA256: record.TaskSHA256,
 		ProfileSource: record.ProfileSource, Complexity: record.Complexity,
 		ComplexitySource: record.ComplexitySource,
 		EffortRequested:  record.EffortRequested, EffortEffective: record.EffortEffective,

@@ -463,29 +463,23 @@ most 1 MiB) before any mutation. Each claim it creates archives the exact
 bytes immutably as `brief.md` in the run directory, beside the original
 prompt archive, and records `brief_archive` and `brief_sha256`. A `wb agent
 run` that creates its checkout records its dispatched task the same way.
-Every `wb agent run`, in every worktree mode (a new checkout, a named
-existing worktree, the current checkout or an absolute path), also keeps its
-exact task and sha256 in its own run record, so the brief is archived per
-run. The worktree's brief is the newest of the claim's brief and the task of
-the latest agent run into that worktree directory (compared after resolving
-symlinks): a run newer than the claim replaces the claim's brief, so a reused
-worktree never reports a previous brief, and a run older than the current
-claim never leaks into a worktree recreated at the same path. The brief body
-stays private like the prompt: `wb worktree log`, its `--format json` agent
-dump included, prints only the brief's source and sha256, never the body.
-In the view, `brief.sha256` is the worktree's current brief; the claim's
-`brief_sha256` stays what that claim archived when it was published. `wb
-agent prune` keeps the run that holds the newest brief of a worktree that
-still exists.
-`worktrees.WorktreeBrief` returns a worktree's brief text and sha256 and
-refuses an archive whose bytes no longer match, and `wb brief checks <sha256>`
-lists that brief's checks. The sha256 is the key
+This is the worktree's creation brief. A later `wb agent run` into the
+existing worktree leaves it unchanged; that run's task sha256 stays in its
+own run record, which `wb agent status --format json` reports as
+`task_sha256`. The brief body stays private like the prompt: `wb worktree
+log` labels the digest `creation_brief_sha256` in text and `creation_brief`
+in JSON, and never prints the body. Where the original prompt or a journal
+prompt has the creation brief's sha256 (a dispatched task is archived as
+both), the bare log prints that prompt as a digest only too.
+`worktrees.WorktreeBrief` returns the creation brief's text and sha256 and
+refuses an archive whose bytes no longer match. `wb brief checks <sha256>`
+lists the checks of that brief; the sha256 is the key
 `briefcheck.Store.ChecksForBrief` uses (brief-check#req:brief-lookup). No
-brief check is required, and a worktree created without `--brief-file` and
-never dispatched into has no brief. A run keeps the first brief it archived:
-a later claim in the same run with different bytes is refused while its
-options are prepared, before any checkout or claim is created. `--resume`
-recovers the existing claim unchanged and does not attach a new brief to it.
+brief check is required, and a worktree created without a brief has none. A
+run keeps the first brief it archived: a later claim in the same run with
+different bytes is refused while its options are prepared, before any
+checkout or claim is created. `--resume` recovers the existing claim
+unchanged and does not attach a new brief to it.
 
 ## Dependencies
 

@@ -388,9 +388,11 @@ with `check: <id>`.
 - `wb brief label <id> <question> yes|no` adds a ground-truth label for
   accuracy.
 - `wb worktree create --brief-file <path>` archives a brief beside the
-  original prompt, and every `wb agent run` records its task in its run.
-  `wb worktree log` shows the newest brief's sha256, which leads to every
-  check of it.
+  original prompt; a `wb agent run` that creates its worktree does the same
+  with its task. `wb worktree log` shows that creation brief's sha256, and
+  `wb brief checks <sha256>` lists its checks. A later `wb agent run` into the
+  worktree leaves the creation brief unchanged; `wb agent status --format
+  json` reports its own `task_sha256`.
 
 ### `wb worktree` — isolated feature branches
 
