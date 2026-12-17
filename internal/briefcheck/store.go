@@ -2,6 +2,7 @@ package briefcheck
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"time"
 )
 
@@ -78,35 +80,62 @@ func NewCheckID() string {
 	return checkIDPrefix + hex.EncodeToString(random[:])
 }
 
-// Store is the private, append-only record of brief checks.
+// maxRecordBytes bounds one store line. Append refuses a larger record and
+// Read skips a larger line, so one oversized record can never make every
+// later lookup fail.
+const maxRecordBytes = 64 << 20
+
+// privateFile is the store file as Append and Read use it; tests substitute
+// it to reach every failure.
+type privateFile interface {
+	io.Reader
+	io.ReaderAt
+	io.Writer
+	io.Closer
+	Stat() (os.FileInfo, error)
+	Chmod(os.FileMode) error
+}
+
+// Store is the private, append-only record of brief checks: a 0700
+// directory holding one 0600 JSON-lines file, both owned by the user and
+// neither a symlink. The modes are enforced on every open, not only at
+// creation: a wider mode is tightened, and a symlink, another owner or a
+// file of the wrong type is refused.
 type Store struct {
 	Dir string
-	// openAppend is the write seam; nil means the real file.
-	openAppend func(path string) (io.WriteCloser, error)
+	// The seams below are zero in production, meaning the real filesystem
+	// and maxRecordBytes.
+	maxRecord int
+	open      func(path string, flag int) (privateFile, error)
+	lstat     func(path string) (os.FileInfo, error)
+	chmod     func(path string, mode os.FileMode) error
 }
 
 // Path is the JSON-lines file holding every record.
 func (store Store) Path() string { return filepath.Join(store.Dir, storeFileName) }
 
-// Append adds one record as one line. The directory is created 0700 and the
-// file 0600; each record is a single write to a file opened for appending.
+// Append adds one record as one line, in a single write to a file opened for
+// appending. A final line a crash left without its newline is terminated
+// first, so the new record is never glued to it.
 func (store Store) Append(record any) error {
 	line, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode brief record: %w", err)
 	}
+	if limit := store.recordLimit(); len(line) > limit {
+		return fmt.Errorf("brief record of %d bytes exceeds the store's %d-byte line limit", len(line), limit)
+	}
 	if err := os.MkdirAll(store.Dir, 0o700); err != nil {
 		return fmt.Errorf("create brief store %s: %w", store.Dir, err)
 	}
-	open := store.openAppend
-	if open == nil {
-		open = openAppendFile
+	if err := store.ensurePrivateDir(); err != nil {
+		return err
 	}
-	file, err := open(store.Path())
+	file, err := store.openFile(os.O_RDWR | os.O_APPEND | os.O_CREATE)
 	if err != nil {
 		return fmt.Errorf("open brief store: %w", err)
 	}
-	_, err = file.Write(append(line, '\n'))
+	err = appendLine(file, store.Path(), line)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
@@ -116,8 +145,98 @@ func (store Store) Append(record any) error {
 	return nil
 }
 
-func openAppendFile(path string) (io.WriteCloser, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+func appendLine(file privateFile, path string, line []byte) error {
+	info, err := ensurePrivateFile(file, path)
+	if err != nil {
+		return err
+	}
+	var record []byte
+	if info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := file.ReadAt(last, info.Size()-1); err != nil {
+			return fmt.Errorf("read the store's last byte: %w", err)
+		}
+		if last[0] != '\n' {
+			record = append(record, '\n')
+		}
+	}
+	record = append(append(record, line...), '\n')
+	_, err = file.Write(record)
+	return err
+}
+
+func (store Store) openFile(flag int) (privateFile, error) {
+	if store.open != nil {
+		return store.open(store.Path(), flag)
+	}
+	file, err := os.OpenFile(store.Path(), flag|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s is a symlink; refusing it", store.Path())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+// ensurePrivateDir refuses a store directory that is a symlink, not a
+// directory, or owned by someone else, and tightens a wider mode to 0700.
+func (store Store) ensurePrivateDir() error {
+	lstat, chmod := store.lstat, store.chmod
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	if chmod == nil {
+		chmod = os.Chmod
+	}
+	info, err := lstat(store.Dir)
+	if err != nil {
+		return fmt.Errorf("inspect brief store: %w", err)
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("brief store %s is a symlink; refusing it", store.Dir)
+	case !info.IsDir():
+		return fmt.Errorf("brief store %s is not a directory", store.Dir)
+	}
+	if err := checkOwner(info, store.Dir); err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		if err := chmod(store.Dir, 0o700); err != nil {
+			return fmt.Errorf("make brief store %s private: %w", store.Dir, err)
+		}
+	}
+	return nil
+}
+
+// ensurePrivateFile refuses a store file that is not a regular file or is
+// owned by someone else, and tightens a wider mode to 0600.
+func ensurePrivateFile(file privateFile, path string) (os.FileInfo, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("inspect brief store file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("brief store file %s is not a regular file", path)
+	}
+	if err := checkOwner(info, path); err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		if err := file.Chmod(0o600); err != nil {
+			return nil, fmt.Errorf("make brief store file %s private: %w", path, err)
+		}
+	}
+	return info, nil
+}
+
+// checkOwner refuses a path another user owns.
+func checkOwner(info os.FileInfo, path string) error {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
+		return fmt.Errorf("%s belongs to another user; refusing it", path)
+	}
+	return nil
 }
 
 // Records are every record in the store, in append order.
@@ -125,13 +244,25 @@ type Records struct {
 	Checks []CheckRecord
 	Labels []LabelRecord
 	// Skipped counts lines that are not a readable record, such as a line a
-	// crash cut short; they are reported, never fatal.
+	// crash cut short or one over the line limit; they are reported, never
+	// fatal.
 	Skipped int
 }
 
-// Read loads the store. A store that does not exist yet is empty.
+// Read loads the store, holding it to the same privacy rules as Append. A
+// store that does not exist yet is empty.
 func (store Store) Read() (Records, error) {
-	file, err := os.Open(store.Path())
+	lstat := store.lstat
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	if _, err := lstat(store.Dir); errors.Is(err, os.ErrNotExist) {
+		return Records{}, nil
+	}
+	if err := store.ensurePrivateDir(); err != nil {
+		return Records{}, err
+	}
+	file, err := store.openFile(os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
 		return Records{}, nil
 	}
@@ -139,45 +270,84 @@ func (store Store) Read() (Records, error) {
 		return Records{}, fmt.Errorf("open brief store: %w", err)
 	}
 	defer func() { _ = file.Close() }()
-	return readRecords(file)
+	if _, err := ensurePrivateFile(file, store.Path()); err != nil {
+		return Records{}, err
+	}
+	return readRecords(file, store.recordLimit())
 }
 
-func readRecords(reader io.Reader) (Records, error) {
+func (store Store) recordLimit() int {
+	if store.maxRecord > 0 {
+		return store.maxRecord
+	}
+	return maxRecordBytes
+}
+
+func readRecords(reader io.Reader, limit int) (Records, error) {
 	var records Records
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 0, 64*1024), 64<<20)
-	for scanner.Scan() {
-		var kind struct {
-			Kind string `json:"kind"`
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	for {
+		line, tooLong, err := readLine(buffered, limit)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return Records{}, fmt.Errorf("read brief store: %w", err)
 		}
-		line := scanner.Bytes()
-		if json.Unmarshal(line, &kind) != nil {
+		switch {
+		case tooLong:
 			records.Skipped++
+		case len(line) > 0:
+			records.add(line)
+		}
+		if err != nil {
+			return records, nil
+		}
+	}
+}
+
+// readLine returns the next line without its newline. A line longer than
+// limit is consumed and reported as tooLong, never held whole.
+func readLine(reader *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(bytes.TrimSuffix(chunk, []byte("\n"))) > limit {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		switch kind.Kind {
-		case KindCheck:
-			var record CheckRecord
-			if json.Unmarshal(line, &record) != nil {
-				records.Skipped++
-				continue
-			}
-			records.Checks = append(records.Checks, record)
-		case KindLabel:
-			var record LabelRecord
-			if json.Unmarshal(line, &record) != nil {
-				records.Skipped++
-				continue
-			}
-			records.Labels = append(records.Labels, record)
-		default:
+		return bytes.TrimSuffix(line, []byte("\n")), tooLong, err
+	}
+}
+
+func (records *Records) add(line []byte) {
+	var kind struct {
+		Kind string `json:"kind"`
+	}
+	if json.Unmarshal(line, &kind) != nil {
+		records.Skipped++
+		return
+	}
+	switch kind.Kind {
+	case KindCheck:
+		var record CheckRecord
+		if json.Unmarshal(line, &record) != nil {
 			records.Skipped++
+			return
 		}
+		records.Checks = append(records.Checks, record)
+	case KindLabel:
+		var record LabelRecord
+		if json.Unmarshal(line, &record) != nil {
+			records.Skipped++
+			return
+		}
+		records.Labels = append(records.Labels, record)
+	default:
+		records.Skipped++
 	}
-	if err := scanner.Err(); err != nil {
-		return Records{}, fmt.Errorf("read brief store: %w", err)
-	}
-	return records, nil
 }
 
 // ErrCheckNotFound reports a check ID the store does not hold.
