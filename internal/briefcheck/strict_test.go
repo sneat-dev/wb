@@ -63,6 +63,9 @@ func TestProviderRejectsAnyReplyOffItsExactSchema(t *testing.T) {
 		"object confidence":  `{"answers": {"P_goal": {"type": "noul", "noul": 0.9, "confidence": {"x": 1}}}}`,
 		"null confidence":    `{"answers": {"P_goal": {"type": "noul", "noul": 0.9, "confidence": null}}}`,
 		"null legend":        `{"answers": {"overall": {"type": "score", "score": 1, "legend": null}}}`,
+		"null probability":   `{"answers": {"overall": {"type": "score", "score": 1, "probabilities": {"0": null}}}}`,
+		"null in an array":   `{"answers": {"overall": {"type": "score", "score": 1, "legend": {"0": [null]}}}}`,
+		"null legend text":   `{"answers": {"overall": {"type": "score", "score": 1, "legend": {"0": null}}}}`,
 	} {
 		fake := &fakeHTTP{replies: []fakeReply{{status: 200, body: body}}}
 		_, err := providerFor(t, wbconfig.DecisionProviderTypesafe, fake, keyEnv()).Ask(context.Background(), "b", mustQuestions(t, testStandard))

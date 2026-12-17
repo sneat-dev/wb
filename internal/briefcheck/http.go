@@ -190,6 +190,9 @@ func parseReply(raw []byte) (string, map[string]Answer, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("answer: %w", err)
 		}
+		if hasNull(entry) {
+			return "", nil, errors.New("answer: a field is null")
+		}
 		var answer Answer
 		for field, target := range map[string]any{"type": &answer.Type, "noul": &answer.P, "score": &answer.Score, "probabilities": &answer.Probabilities, "confidence": &answer.Confidence, "legend": &answer.Legend} {
 			if value, ok := fields[field]; ok && (string(value) == "null" || json.Unmarshal(value, target) != nil) {
@@ -199,6 +202,35 @@ func parseReply(raw []byte) (string, map[string]Answer, error) {
 		answers[name] = answer
 	}
 	return snapshot, answers, nil
+}
+
+// hasNull reports whether an answer holds a JSON null at any depth. Go decodes
+// a null map value as its zero value, which would invent a probability or a
+// legend the model never gave, so any null makes the reply malformed.
+func hasNull(raw json.RawMessage) bool {
+	var value any
+	_ = json.Unmarshal(raw, &value)
+	return containsNull(value)
+}
+
+func containsNull(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		for _, item := range v {
+			if containsNull(item) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if containsNull(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // replyUsage reads the usage object of any reply, an error reply included;
