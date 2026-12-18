@@ -710,6 +710,10 @@ scope here.
   `agents.providers`, the `dsh` profile under `agents.profiles`, the task type
   routing under `agents.task_types`, and `agents.execution` with the image ID
   from that host's own build;
+- the setup order: Docker and BuildKit as prerequisites, the credential
+  exported before build and verify, `agents.execution` added after the first
+  build (`--apply` only replaces an existing key), and session registration
+  before `wb agent run --new-worktree` from a non-interactive shell;
 - what happens when the recipe changes, and how to spot a stale image;
 - troubleshooting:
   - Docker unavailable;
@@ -737,9 +741,15 @@ The page MUST explain:
 
 - why agent lanes run in a container, including the cup1ai example and both
   limits;
-- setup in four steps: install `wb`, `wb agent image build`, set
-  `agents.execution` (with the provider and profile it needs),
-  `wb agent image verify`;
+- setup in four steps, in this order: install `wb`, Docker and BuildKit;
+  configure the provider, profile and task type and export the provider's
+  credential (build and verify fail closed without it); `wb agent image build`
+  and add `agents.execution` with the printed ID (`--apply` only replaces an
+  existing `agents.execution.image` value); `wb agent image verify`, then, from
+  a non-interactive shell, `wb session register --pid $PPID` before
+  `wb agent run --new-worktree`;
+- that a contained lane writes only to its worktree, with the Git common
+  directory and the scoped input mounted read-only;
 - a link to the wb `docs/` page.
 
 The site's docs page MUST link to the new page, and the wb `docs/` page MUST
