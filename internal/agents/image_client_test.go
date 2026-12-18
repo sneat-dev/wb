@@ -125,6 +125,11 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 	if _, err := os.Stat(filepath.Join(directory2, "config", "config.json")); !os.IsNotExist(err) {
 		t.Fatal("the user's config.json reached the private configuration")
 	}
+	_ = os.WriteFile(filepath.Join(userConfig, "cert.pem"), make([]byte, maxDockerContextFileBytes+1), 0o600)
+	if _, directory, err := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_CONFIG=" + userConfig}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome); err == nil {
+		removeDockerConfigDir(directory)
+		t.Fatal("a default certificate file above its bound was copied")
+	}
 	_ = os.Remove(filepath.Join(userConfig, "ca.pem"))
 	_ = os.Symlink("/etc/hosts", filepath.Join(userConfig, "ca.pem"))
 	if _, directory, err := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_CONFIG=" + userConfig}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome); err == nil {
@@ -201,6 +206,16 @@ func TestIsolatedDockerTransportSelectsANamedContextFromAPrivateCopyOfItsStore(t
 	}
 	if entries, _ := os.ReadDir(filepath.Join(directory2, "config", "contexts", "meta")); len(entries) != 1 {
 		t.Fatalf("the private store holds %d contexts, want only the selected one", len(entries))
+	}
+	// A context whose TLS storage is not its own directory has no TLS files.
+	inMemory := strings.Replace(string(testContextStore(t, t.TempDir(), "memory", "unix:///a", false)), `"TLSPath":"`, `"TLSPath":"<IN MEMORY>`, 1)
+	_, directory4, err := isolatedDockerTransport(context.Background(), "/d", nil, answer([]byte(inMemory)), noEnv, noHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeDockerConfigDir(directory4) })
+	if _, err := os.Stat(filepath.Join(directory4, "config", "contexts", "tls")); !os.IsNotExist(err) {
+		t.Fatal("TLS material was copied from storage that is not the context's own")
 	}
 
 	refusals := map[string]func(t *testing.T) []byte{

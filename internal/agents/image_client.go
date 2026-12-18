@@ -237,11 +237,8 @@ func copyDefaultTLSFiles(configDir, userConfigDir string) error {
 // copyPrivateFile copies one bounded regular file to a new mode 0600 file.
 func copyPrivateFile(source, destination string) error {
 	raw, err := os.ReadFile(source)
-	if err != nil {
-		return err
-	}
-	if len(raw) > maxDockerContextFileBytes {
-		return fmt.Errorf("%s is above its size bound", filepath.Base(source))
+	if err != nil || len(raw) > maxDockerContextFileBytes {
+		return fmt.Errorf("%s cannot be read within its size bound", filepath.Base(source))
 	}
 	return os.WriteFile(destination, raw, 0o600)
 }
