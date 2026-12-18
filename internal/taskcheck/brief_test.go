@@ -281,7 +281,7 @@ var sectionCases = []struct {
 	{"a code span split over lines", "## Checks\n- `go\n  test`\n", nil, [][]string{{"go", "test"}}},
 	{"prose spans outside list items", "## Scope\nSee `elsewhere/`.\n- `a/`\n", []string{"a/"}, nil},
 	{"a criterion holding a fence of fake items", "## Acceptance criteria\n- One:\n  ```\n  - fake\n  - fake\n  ```\n- Two\n", nil, nil},
-	{"setext sub-headings in criteria", "## Acceptance criteria\nAC1 Fast\n--------\nIt is fast.\n\n### AC2 Small\n- tiny\n- lean\n", nil, nil},
+	{"setext sub-headings in criteria", "# Acceptance criteria\nAC1 Fast\n--------\nIt is fast.\n\n### AC2 Small\n- tiny\n- lean\n", nil, nil},
 	{"ordered criteria and a lazy paragraph", "## Acceptance criteria\n1) First\n2) Second\n\n*Verify:* a test.\n\n# Next\n- not a criterion\n", nil, nil},
 }
 
