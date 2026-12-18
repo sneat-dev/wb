@@ -114,3 +114,18 @@ func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 		t.Fatal("an unresolvable projects root read as no cut")
 	}
 }
+
+func TestCleanupLockRootOfRefusesWhatCleanupCannotList(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	projects := t.TempDir()
+	for _, probe := range []struct{ root, task string }{{loop, "task"}, {projects, "../escape"}, {projects, "task"}} {
+		if root, err := cleanupLockRootOf(ctx, probe.root, probe.task, t.TempDir()); err == nil {
+			t.Errorf("%+v gave lock root %q", probe, root)
+		}
+	}
+}

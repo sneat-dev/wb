@@ -85,8 +85,10 @@ func TestE2ELaneCutsRecordAndResolveAgainstACreatedTask(t *testing.T) {
 }
 
 // TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout is Astra M6: in the
-// repository-local (legacy), central and shared-root layouts the cut's lock
-// root is the root cleanup selects for the task, and each excludes the other.
+// repository-local, central and shared-root layouts the cut's lock root is
+// the root cleanup selects for the task, and each excludes the other. Both
+// use cleanupTaskLockRoot on the task's listing, so a checkout in a retired
+// home's legacy layout follows by construction.
 //
 //nolint:paralleltest // the git fixture pins HOME, WB_PROJECTS_ROOT and XDG_CONFIG_HOME with t.Setenv.
 func TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout(t *testing.T) {

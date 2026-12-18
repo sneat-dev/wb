@@ -45,21 +45,41 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 	if err != nil {
 		return LaneCutWorktree{}, err
 	}
+	task, active, ok, err := IdentifyManagedCheckout(projectsRoot, root)
+	lockRoot := ""
+	if err == nil && ok && active {
+		lockRoot, err = cleanupLockRootOf(ctx, projectsRoot, task, root)
+	}
+	if err != nil || !ok || !active {
+		return LaneCutWorktree{}, fmt.Errorf("%s has no active WB task cleanup can list (%v)", root, err)
+	}
+	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA, LockRoot: lockRoot}, nil
+}
+
+// cleanupLockRootOf lists the task as cleanup does and returns the root
+// cleanup locks it under for the checkout at root.
+func cleanupLockRootOf(ctx context.Context, projectsRoot, task, root string) (string, error) {
 	resolution, err := wbhome.Resolve(projectsRoot)
 	if err != nil {
-		return LaneCutWorktree{}, err
+		return "", err
 	}
-	claim, terminal, _, err := claimForRelocationAcrossHomes(resolution, root)
-	if err != nil || terminal != nil {
-		return LaneCutWorktree{}, fmt.Errorf("%s has no active WB task (%v)", root, err)
+	listed, err := List(ctx, ListOptions{ProjectsRoot: projectsRoot, Task: task, Workers: 1, SkipBaseContainment: true})
+	if err != nil {
+		return "", err
 	}
-	// Cleanup locks a task under the shared store holding its checkout, or
-	// under the write home for a repository-local checkout.
-	lockRoot := filepath.Join(resolution.Write.Home, "worktrees")
-	if layout, layoutErr := claimedSharedWorktreeLayout(root, claim); layoutErr == nil {
-		lockRoot = layout.WorktreesRoot
+	for _, entry := range listed {
+		if sameCheckoutPath(entry.WorktreeDir, root) {
+			return cleanupTaskLockRoot(entry, resolution.Write.Home), nil
+		}
 	}
-	return LaneCutWorktree{Root: root, Task: claim.Task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA, LockRoot: lockRoot}, nil
+	return "", fmt.Errorf("%s is not listed under task %s", root, task)
+}
+
+// sameCheckoutPath compares two checkout paths after resolving symlinks.
+func sameCheckoutPath(left, right string) bool {
+	resolvedLeft, leftErr := filepath.EvalSymlinks(left)
+	resolvedRight, rightErr := filepath.EvalSymlinks(right)
+	return leftErr == nil && rightErr == nil && resolvedLeft == resolvedRight
 }
 
 // LockLaneCutTask takes exactly the task lock cleanup takes under lockRoot

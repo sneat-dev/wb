@@ -3482,6 +3482,16 @@ func logicalCleanupTaskKey(result ListResult, home string) string {
 	return cleanupTaskKey(root, result.Task)
 }
 
+// cleanupTaskLockRoot is the worktrees root cleanup locks a listed task
+// under: the store holding a shared checkout, or the home's task namespace
+// for a repository-local one. A lane cut takes the same lock.
+func cleanupTaskLockRoot(result ListResult, home string) string {
+	if result.Local {
+		return filepath.Join(home, "worktrees")
+	}
+	return result.WorktreesRoot
+}
+
 func cleanupTaskSelections(outcome CleanupOutcome, home string) []cleanupTaskSelection {
 	byKey := make(map[string]cleanupTaskSelection)
 	for _, result := range outcome.Results {
@@ -3489,11 +3499,7 @@ func cleanupTaskSelections(outcome CleanupOutcome, home string) []cleanupTaskSel
 			continue
 		}
 		key := logicalCleanupTaskKey(result.ListResult, home)
-		root := result.WorktreesRoot
-		if result.Local {
-			root = filepath.Join(home, "worktrees")
-		}
-		byKey[key] = cleanupTaskSelection{WorktreesRoot: root, Task: result.Task}
+		byKey[key] = cleanupTaskSelection{WorktreesRoot: cleanupTaskLockRoot(result.ListResult, home), Task: result.Task}
 	}
 	for _, artifact := range outcome.Artifacts {
 		// An unscoped local stage is intentionally fail-closed inventory, not a
