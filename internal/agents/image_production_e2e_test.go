@@ -17,7 +17,7 @@ import (
 func fakeDockerOnPath(t *testing.T) string {
 	t.Helper()
 	directory := t.TempDir()
-	script := "#!/bin/sh\ncase \"$1\" in\n  info) echo 'ENGINE linux aarch64';;\n  context) echo '[{\"Endpoints\":{\"docker\":{\"Host\":\"unix:///var/run/fake.sock\"}},\"Storage\":{}}]';;\n  *) echo \"unexpected $*\" >&2; exit 9;;\nesac\n"
+	script := "#!/bin/sh\ncase \"$1\" in\n  info) echo 'ENGINE linux aarch64';;\n  context) echo '[{\"Name\":\"default\",\"Endpoints\":{\"docker\":{\"Host\":\"unix:///var/run/fake.sock\"}},\"Storage\":{}}]';;\n  *) echo \"unexpected $*\" >&2; exit 9;;\nesac\n"
 	if err := testenv.WriteExecutableFile(filepath.Join(directory, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

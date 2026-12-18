@@ -19,14 +19,22 @@ import (
 // proxies and registry credentials to builds and containers, so every Docker
 // child WB starts for the agent image runs with a fresh private directory:
 //
-//   - config/ is DOCKER_CONFIG; its only content is a link to docker-buildx;
+//   - config/ is DOCKER_CONFIG. It holds a link to docker-buildx and, for a
+//     named context, a private copy of that one context's store entry
+//     (contexts/meta and contexts/tls hold endpoints and TLS material, never
+//     registry credentials); for the default context, a copy of the user's
+//     default TLS files (ca.pem, cert.pem, key.pem) when they exist;
 //   - home/ is HOME, empty, so nothing in the user's home is read;
 //   - bin/ is the whole PATH and holds only a link to the docker binary.
 //
 // With no docker-credential-* program on PATH and no credsStore or credHelpers
 // in the configuration, the client cannot find or run a credential helper, so
-// the base image is always pulled anonymously. The engine endpoint is the one
-// the user's own Docker client selects, asked of that client once.
+// the base image is always pulled anonymously. The engine is the one the
+// user's own Docker client selects, asked of that client once. WB never
+// rebuilds Docker's TLS settings: a named context is selected by name from
+// the copied store, and the default context keeps DOCKER_HOST and the user's
+// DOCKER_TLS, DOCKER_TLS_VERIFY and DOCKER_CERT_PATH unchanged, so the Docker
+// CLI itself applies TLS, SkipTLSVerify and the certificates.
 
 const (
 	// dockerConfigDirPrefix names the private client directory.
@@ -37,7 +45,18 @@ const (
 	// dockerDefaultContextName is the context the Docker client builds from
 	// the environment (DOCKER_HOST, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH).
 	dockerDefaultContextName = "default"
+	// maxDockerContextFileBytes bounds one copied context store file.
+	maxDockerContextFileBytes = 1 << 20
 )
+
+// dockerTLSEnvironmentNames are the user's TLS settings for the default
+// context. They pass through unchanged for it and are dropped for a named
+// context, whose TLS settings live in its own store entry.
+var dockerTLSEnvironmentNames = map[string]bool{"DOCKER_TLS": true, "DOCKER_TLS_VERIFY": true, "DOCKER_CERT_PATH": true}
+
+// dockerDefaultTLSFiles are the files the Docker client reads from its
+// configuration directory for a TLS default context without DOCKER_CERT_PATH.
+var dockerDefaultTLSFiles = []string{"ca.pem", "cert.pem", "key.pem"}
 
 // dockerPluginDirectories are the system locations of Docker CLI plugins.
 var dockerPluginDirectories = []string{
@@ -52,12 +71,12 @@ type dockerContextInspect struct {
 	Name      string `json:"Name"`
 	Endpoints struct {
 		Docker struct {
-			Host          string `json:"Host"`
-			SkipTLSVerify bool   `json:"SkipTLSVerify"`
+			Host string `json:"Host"`
 		} `json:"docker"`
 	} `json:"Endpoints"`
 	Storage struct {
-		TLSPath string `json:"TLSPath"`
+		MetadataPath string `json:"MetadataPath"`
+		TLSPath      string `json:"TLSPath"`
 	} `json:"Storage"`
 }
 
@@ -66,7 +85,7 @@ type dockerContextInspect struct {
 // own environment. It returns the isolated environment and the private
 // directory the caller must remove.
 func isolatedDockerTransport(ctx context.Context, dockerPath string, user []string, inspect containerDockerCommand, lookup func(string) (string, bool), home func() (string, error)) ([]string, string, error) {
-	endpoint, err := resolveDockerEndpoint(ctx, user, inspect, home)
+	selected, err := resolveDockerContext(ctx, inspect)
 	if err != nil {
 		return nil, "", err
 	}
@@ -88,22 +107,34 @@ func isolatedDockerTransport(ctx context.Context, dockerPath string, user []stri
 		removeDockerConfigDir(dir)
 		return nil, "", fmt.Errorf("create the private Docker client configuration: %w", err)
 	}
+	named := selected.Name != dockerDefaultContextName
+	var endpoint string
+	if named {
+		endpoint, err = "DOCKER_CONTEXT="+selected.Name, copyDockerContext(configDir, selected)
+	} else {
+		endpoint, err = "DOCKER_HOST="+strings.TrimSpace(selected.Endpoints.Docker.Host), copyDefaultTLSFiles(configDir, userDockerConfigDir(user, home))
+	}
+	if err != nil {
+		removeDockerConfigDir(dir)
+		return nil, "", fmt.Errorf("copy the selected Docker context into the private client configuration: %w", err)
+	}
 	// A link that cannot be made only leaves buildx unavailable, which build
 	// reports as engine.buildkit-missing; nothing runs without it.
 	if plugin := resolveBuildxPlugin(user, lookup, home); plugin != "" {
 		linkBuildxPlugin(configDir, plugin)
 	}
-	environment := make([]string, 0, len(user)+6)
+	environment := make([]string, 0, len(user)+4)
 	for _, entry := range user {
 		name, _, _ := strings.Cut(entry, "=")
-		switch name {
-		case "HOME", "PATH", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
+		switch {
+		case name == "HOME" || name == "PATH" || name == "DOCKER_CONFIG" || name == "DOCKER_CONTEXT" || name == "DOCKER_HOST":
+			continue
+		case named && dockerTLSEnvironmentNames[name]:
 			continue
 		}
 		environment = append(environment, entry)
 	}
-	environment = append(environment, "DOCKER_CONFIG="+configDir, "HOME="+homeDir, "PATH="+binDir)
-	environment = append(environment, endpoint...)
+	environment = append(environment, "DOCKER_CONFIG="+configDir, "HOME="+homeDir, "PATH="+binDir, endpoint)
 	return environment, dir, nil
 }
 
@@ -116,61 +147,115 @@ func linkBuildxPlugin(dir, plugin string) {
 	}
 }
 
-// resolveDockerEndpoint asks the user's own Docker client which engine it
+// resolveDockerContext asks the user's own Docker client which context it
 // would use: `docker context inspect` with the user's environment applies
 // Docker's own precedence of DOCKER_HOST, DOCKER_CONTEXT and the configured
 // current context, so WB never reimplements it. The answer is read once.
-func resolveDockerEndpoint(ctx context.Context, user []string, inspect containerDockerCommand, home func() (string, error)) ([]string, error) {
+func resolveDockerContext(ctx context.Context, inspect containerDockerCommand) (dockerContextInspect, error) {
 	raw, err := inspect(ctx, []string{"context", "inspect"})
 	if err != nil {
-		return nil, fmt.Errorf("resolve the current Docker context: %w; refusing to touch the container slot without a pinned daemon", err)
+		return dockerContextInspect{}, fmt.Errorf("resolve the current Docker context: %w; refusing to touch the container slot without a pinned daemon", err)
 	}
 	var documents []dockerContextInspect
 	if err := json.Unmarshal(raw, &documents); err != nil || len(documents) != 1 {
-		return nil, errors.New("docker context inspect did not report exactly one context; refusing to touch the container slot without a pinned daemon")
+		return dockerContextInspect{}, errors.New("docker context inspect did not report exactly one context; refusing to touch the container slot without a pinned daemon")
 	}
 	document := documents[0]
 	host := strings.TrimSpace(document.Endpoints.Docker.Host)
 	if !strings.HasPrefix(host, "unix://") && !strings.HasPrefix(host, "tcp://") {
-		return nil, errors.New("the selected Docker context does not use a unix:// or tcp:// endpoint; an isolated client cannot use it")
+		return dockerContextInspect{}, errors.New("the selected Docker context does not use a unix:// or tcp:// endpoint; an isolated client cannot use it")
 	}
-	endpoint := []string{"DOCKER_HOST=" + host}
-	if document.Name == dockerDefaultContextName {
-		return append(endpoint, defaultContextTLS(user, home)...), nil
-	}
-	if tlsPath := strings.TrimSpace(document.Storage.TLSPath); tlsPath != "" {
-		certs := filepath.Join(tlsPath, "docker")
-		if info, statErr := os.Stat(certs); statErr == nil && info.IsDir() {
-			endpoint = append(endpoint, "DOCKER_CERT_PATH="+certs)
-			if !document.Endpoints.Docker.SkipTLSVerify {
-				endpoint = append(endpoint, "DOCKER_TLS_VERIFY=1")
-			}
-		}
-	}
-	return endpoint, nil
+	return document, nil
 }
 
-// defaultContextTLS carries the TLS settings of the default context, which the
-// Docker client reads from the environment rather than from a context store.
-// A verified TLS endpoint without DOCKER_CERT_PATH uses the client's own
-// configuration directory for its certificates; that directory is pinned here,
-// because the isolated client runs with a different DOCKER_CONFIG and HOME.
-func defaultContextTLS(user []string, home func() (string, error)) []string {
-	var tls []string
-	verify, certs := environmentValue(user, "DOCKER_TLS_VERIFY"), environmentValue(user, "DOCKER_CERT_PATH")
-	if verify != "" {
-		tls = append(tls, "DOCKER_TLS_VERIFY="+verify)
+// copyDockerContext copies one named context's store entry into the private
+// configuration, under the directory names Docker derives from the context
+// name, so the client selects it by name with its own TLS handling. The copy
+// pins the context for the client's lifetime; the user's store is only read.
+func copyDockerContext(configDir string, selected dockerContextInspect) error {
+	digest := sha256Hex(selected.Name)
+	metadata := strings.TrimSpace(selected.Storage.MetadataPath)
+	if filepath.Base(metadata) != digest || !filepath.IsAbs(metadata) {
+		return errors.New("the selected context reports no stored metadata under its own name")
 	}
-	if certs == "" && verify != "" {
-		certs = environmentValue(user, "DOCKER_CONFIG")
-		if dir, err := home(); certs == "" && err == nil && dir != "" {
-			certs = filepath.Join(dir, ".docker")
+	if err := copyDockerContextTree(metadata, filepath.Join(configDir, "contexts", "meta", digest)); err != nil {
+		return err
+	}
+	tls := strings.TrimSpace(selected.Storage.TLSPath)
+	if filepath.Base(tls) != digest || !filepath.IsAbs(tls) {
+		return nil
+	}
+	if _, err := os.Lstat(tls); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return copyDockerContextTree(tls, filepath.Join(configDir, "contexts", "tls", digest))
+}
+
+// copyDockerContextTree copies a directory of regular files, private, and
+// refuses anything else: a link, a device, or a file above the size bound.
+func copyDockerContextTree(source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		relative, _ := filepath.Rel(source, path)
+		destination := filepath.Join(target, relative)
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(destination, 0o700)
+		case !entry.Type().IsRegular():
+			return fmt.Errorf("%s is not a regular file", relative)
+		}
+		return copyPrivateFile(path, destination)
+	})
+}
+
+// copyDefaultTLSFiles copies the default context's TLS files from the user's
+// Docker configuration directory, where the client looks for them when
+// DOCKER_CERT_PATH is unset. A missing file is skipped: Docker reads them only
+// when TLS is enabled, and then reports a missing one itself.
+func copyDefaultTLSFiles(configDir, userConfigDir string) error {
+	if userConfigDir == "" {
+		return nil
+	}
+	for _, name := range dockerDefaultTLSFiles {
+		source := filepath.Join(userConfigDir, name)
+		info, err := os.Lstat(source)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", name)
+		}
+		if err := copyPrivateFile(source, filepath.Join(configDir, name)); err != nil {
+			return err
 		}
 	}
-	if certs != "" {
-		tls = append(tls, "DOCKER_CERT_PATH="+certs)
+	return nil
+}
+
+// copyPrivateFile copies one bounded regular file to a new mode 0600 file.
+func copyPrivateFile(source, destination string) error {
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		return err
 	}
-	return tls
+	if len(raw) > maxDockerContextFileBytes {
+		return fmt.Errorf("%s is above its size bound", filepath.Base(source))
+	}
+	return os.WriteFile(destination, raw, 0o600)
+}
+
+// userDockerConfigDir is the user's Docker configuration directory: their
+// DOCKER_CONFIG, else ~/.docker. Empty when neither can be known.
+func userDockerConfigDir(user []string, home func() (string, error)) string {
+	if value := environmentValue(user, "DOCKER_CONFIG"); value != "" {
+		return value
+	}
+	if dir, err := home(); err == nil && dir != "" {
+		return filepath.Join(dir, ".docker")
+	}
+	return ""
 }
 
 // environmentValue returns one variable's value from a captured environment.

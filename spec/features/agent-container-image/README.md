@@ -348,22 +348,35 @@ credentials.
 `wb agent image build`, `wb agent image verify` and contained execution MUST
 therefore run the Docker client with:
 
-- `DOCKER_CONFIG` set to a fresh, private, otherwise empty directory owned by
-  WB. Its only content is a link to the `docker-buildx` plugin that WB resolved
-  from the user's and the system plugin directories, so BuildKit still works;
+- `DOCKER_CONFIG` set to a fresh, private directory owned by WB. It holds a
+  link to the `docker-buildx` plugin that WB resolved from the user's and the
+  system plugin directories, so BuildKit still works, and the endpoint
+  material described below; never a `config.json`;
 - `HOME` set to an empty private directory and `PATH` to a private directory
   holding only a link to the resolved `docker` client. With no
   `docker-credential-*` helper on `PATH` and no configuration, the client can
   neither auto-detect nor run a credential helper (`osxkeychain`, `desktop`,
   `pass`, `secretservice` or any other);
-- the engine endpoint (`DOCKER_HOST`, and TLS material if the endpoint uses it)
-  resolved once by asking the user's own client, `docker context inspect` run
-  with the user's environment, so Docker's own precedence decides which engine
-  is used and WB never reimplements it. (Docker 29.8.2 reports the `default`
-  context with the `DOCKER_HOST` endpoint when both `DOCKER_HOST` and
-  `DOCKER_CONTEXT` are set.) For the `default` context WB carries
-  `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` from the user's environment; for a
-  named context it pins that context's stored TLS material;
+- the engine context resolved once by asking the user's own client,
+  `docker context inspect` run with the user's environment, so Docker's own
+  precedence decides which engine is used and WB never reimplements it.
+  (Docker 29.8.2 reports the `default` context with the `DOCKER_HOST` endpoint
+  when both `DOCKER_HOST` and `DOCKER_CONTEXT` are set.) WB never rebuilds
+  Docker's TLS settings; the Docker CLI applies TLS, `SkipTLSVerify` and the
+  certificates itself:
+  - a named context's store entry (`contexts/meta` and `contexts/tls` under
+    the directory the client reported) is copied, regular files only, size
+    bounded and mode `0600`, into the private `DOCKER_CONFIG`, and the client
+    selects it with `DOCKER_CONTEXT=<name>`; the user's `DOCKER_HOST` and
+    `DOCKER_TLS*` variables are dropped. A store entry that cannot be copied
+    exactly refuses the operation. The copy pins the context for the client's
+    lifetime; the engine-ID checks below are what bind it to one engine;
+  - for the `default` context WB sets `DOCKER_HOST` to the reported endpoint
+    and passes `DOCKER_TLS`, `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` through
+    unchanged, and copies the user's default certificate files (`ca.pem`,
+    `cert.pem`, `key.pem` from their `DOCKER_CONFIG` or `~/.docker`), when they
+    exist, into the private `DOCKER_CONFIG`, where the client looks for them
+    without `DOCKER_CERT_PATH`;
 - no `--ssh`, no `--secret`, no `--build-arg`, and the default builder of that
   engine only (no remote or `docker-container` builder).
 

@@ -177,14 +177,20 @@ probe container is left behind.
 
 Your Docker client configuration can add proxies and registry credentials to
 builds and containers. Every Docker command `build`, `verify` and a contained
-run issue therefore uses a private `DOCKER_CONFIG` whose only content is a link
-to the `docker-buildx` plugin, an empty private `HOME`, and a `PATH` that holds
-only the `docker` client, so no credential helper (`osxkeychain`, `desktop`,
-`pass`, `secretservice`) can be found or run. Which engine to use is asked of
-your own Docker client once (`docker context inspect` with your environment),
-so Docker's own precedence between `DOCKER_HOST` and `DOCKER_CONTEXT` decides;
-that endpoint, and its TLS settings, are then pinned. Builds use the default
-builder only, with no `--build-arg`, `--secret` or `--ssh`.
+run issue therefore uses a private `DOCKER_CONFIG` with no `config.json` (only a
+link to the `docker-buildx` plugin and the endpoint material below), an empty
+private `HOME`, and a `PATH` that holds only the `docker` client, so no
+credential helper (`osxkeychain`, `desktop`, `pass`, `secretservice`) can be
+found or run. Which engine to use is asked of your own Docker client once
+(`docker context inspect` with your environment), so Docker's own precedence
+between `DOCKER_HOST` and `DOCKER_CONTEXT` decides. WB does not rebuild your TLS
+settings: a named context is copied (its metadata and TLS files only) into the
+private configuration and selected by name, and the default context keeps your
+`DOCKER_HOST` endpoint and your `DOCKER_TLS`, `DOCKER_TLS_VERIFY` and
+`DOCKER_CERT_PATH` unchanged, with your default `ca.pem`, `cert.pem` and
+`key.pem` copied when present. Docker itself then applies TLS and
+`SkipTLSVerify`. Builds use the default builder only, with no `--build-arg`,
+`--secret` or `--ssh`.
 
 After `create` and before PID 1 starts, WB re-reads the engine ID and inspects
 the created container: it must be the engine admission checked

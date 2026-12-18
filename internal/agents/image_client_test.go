@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,32 @@ import (
 
 func contextJSON(host string) []byte {
 	return []byte(`[{"Name":"remote","Endpoints":{"docker":{"Host":"` + host + `"}},"Storage":{"TLSPath":"TLSDIR"}}]`)
+}
+
+// testContextStore writes one named context's store entry the way the Docker
+// client lays it out (contexts/meta/<sha256(name)>/meta.json and
+// contexts/tls/<sha256(name)>/docker/*.pem) and returns the inspect document
+// the user's client would print for it.
+func testContextStore(t *testing.T, root, name, host string, skipTLSVerify bool) []byte {
+	t.Helper()
+	digest := sha256Hex(name)
+	meta, tls := filepath.Join(root, "contexts", "meta", digest), filepath.Join(root, "contexts", "tls", digest)
+	if err := os.MkdirAll(meta, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	document := fmt.Sprintf(`{"Name":%q,"Metadata":{},"Endpoints":{"docker":{"Host":%q,"SkipTLSVerify":%t}}}`, name, host, skipTLSVerify)
+	if err := os.WriteFile(filepath.Join(meta, "meta.json"), []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tls, "docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"ca.pem", "cert.pem", "key.pem"} {
+		if err := os.WriteFile(filepath.Join(tls, "docker", file), []byte("test "+file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []byte(fmt.Sprintf(`[{"Name":%q,"Endpoints":{"docker":{"Host":%q,"SkipTLSVerify":%t}},"Storage":{"MetadataPath":%q,"TLSPath":%q}}]`, name, host, skipTLSVerify, meta, tls))
 }
 
 // defaultContextJSON is what the Docker client prints for the context it
@@ -70,24 +97,42 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 		t.Fatalf("the private HOME holds %v", entries)
 	}
 
-	// A verified default-context TLS endpoint without DOCKER_CERT_PATH keeps
-	// the client's own certificate directory, pinned before HOME changes.
-	certs := map[string][]string{
-		"the user's DOCKER_CONFIG": {"DOCKER_TLS_VERIFY=1", "DOCKER_CONFIG=/u/docker"},
-		"the home .docker":         {"DOCKER_TLS_VERIFY=1"},
+	// The default context's TLS settings pass through unchanged, and WB
+	// invents none: the Docker CLI applies DOCKER_TLS, DOCKER_TLS_VERIFY and
+	// DOCKER_CERT_PATH itself. Its default certificate files, which the client
+	// reads from its configuration directory when DOCKER_CERT_PATH is unset,
+	// are copied into the private configuration.
+	userConfig := t.TempDir()
+	for _, file := range []string{"ca.pem", "cert.pem", "key.pem"} {
+		_ = os.WriteFile(filepath.Join(userConfig, file), []byte("default "+file), 0o600)
 	}
-	wants := map[string]string{"the user's DOCKER_CONFIG": "DOCKER_CERT_PATH=/u/docker", "the home .docker": "DOCKER_CERT_PATH=/home/v/.docker"}
-	for name, user := range certs {
-		environment, directory, err := isolatedDockerTransport(context.Background(), "/d", user, answer(defaultContextJSON("tcp://h:2376")), noEnv, func() (string, error) { return "/home/v", nil })
-		if err != nil || !strings.Contains(strings.Join(environment, "\n"), wants[name]) {
-			t.Fatalf("%s: %v, %q", name, err, environment)
-		}
-		removeDockerConfigDir(directory)
+	_ = os.WriteFile(filepath.Join(userConfig, "config.json"), []byte(`{"credsStore":"desktop"}`), 0o600)
+	environment, directory2, err := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_TLS=1", "DOCKER_CONFIG=" + userConfig}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome)
+	if err != nil {
+		t.Fatal(err)
 	}
-	environment, directory2, _ := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_TLS_VERIFY=1"}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome)
 	t.Cleanup(func() { removeDockerConfigDir(directory2) })
-	if strings.Contains(strings.Join(environment, "\n"), "DOCKER_CERT_PATH") {
-		t.Fatal("a certificate path was invented without a home")
+	if joined := strings.Join(environment, "\n"); !strings.Contains(joined, "DOCKER_TLS=1") || strings.Contains(joined, "DOCKER_CERT_PATH") || strings.Contains(joined, "DOCKER_TLS_VERIFY") {
+		t.Fatalf("the default context's TLS settings were changed: %q", joined)
+	}
+	for _, file := range []string{"ca.pem", "cert.pem", "key.pem"} {
+		raw, readErr := os.ReadFile(filepath.Join(directory2, "config", file))
+		info, _ := os.Stat(filepath.Join(directory2, "config", file))
+		if readErr != nil || string(raw) != "default "+file || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s was not copied private: %q, %v", file, raw, readErr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(directory2, "config", "config.json")); !os.IsNotExist(err) {
+		t.Fatal("the user's config.json reached the private configuration")
+	}
+	_ = os.Remove(filepath.Join(userConfig, "ca.pem"))
+	_ = os.Symlink("/etc/hosts", filepath.Join(userConfig, "ca.pem"))
+	if _, directory, err := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_CONFIG=" + userConfig}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome); err == nil {
+		removeDockerConfigDir(directory)
+		t.Fatal("a linked default certificate file was copied")
+	}
+	if dir := userDockerConfigDir(nil, func() (string, error) { return "/home/v", nil }); dir != filepath.Join("/home/v", ".docker") {
+		t.Fatalf("the default user configuration directory = %q", dir)
 	}
 	environment, directory3, _ := isolatedDockerTransport(context.Background(), "/d", nil, answer(defaultContextJSON("unix:///var/run/docker.sock")), noEnv, noHome)
 	t.Cleanup(func() { removeDockerConfigDir(directory3) })
@@ -96,39 +141,111 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 	}
 }
 
-func TestIsolatedDockerTransportPinsANamedContextAndItsTLSMaterial(t *testing.T) {
+// A named context is selected by name from a private copy of its store entry,
+// so the Docker CLI applies its TLS settings, SkipTLSVerify included. The
+// user's TLS variables, which belong to the default context, are dropped, the
+// copy outlives a change to the user's store, and what cannot be copied
+// exactly is refused.
+func TestIsolatedDockerTransportSelectsANamedContextFromAPrivateCopyOfItsStore(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	noHome := func() (string, error) { return "", errors.New("no home") }
 	noEnv := func(string) (string, bool) { return "", false }
-	tlsRoot := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(tlsRoot, "docker"), 0o700)
-	withTLS := func(_ context.Context, _ []string) ([]byte, error) {
-		return []byte(strings.ReplaceAll(string(contextJSON("tcp://h:2376")), "TLSDIR", tlsRoot)), nil
+	store := t.TempDir()
+	document := testContextStore(t, store, "remote", "tcp://h:2376", true)
+	answer := func(raw []byte) containerDockerCommand {
+		return func(context.Context, []string) ([]byte, error) { return raw, nil }
 	}
-	environment, directory, err := isolatedDockerTransport(context.Background(), "/d", []string{"HOME=" + home}, withTLS, noEnv, func() (string, error) { return home, nil })
+	user := []string{"HOME=" + home, "DOCKER_TLS_VERIFY=1", "DOCKER_TLS=1", "DOCKER_CERT_PATH=/user/certs", "DOCKER_CONTEXT=remote"}
+	environment, directory, err := isolatedDockerTransport(context.Background(), "/d", user, answer(document), noEnv, func() (string, error) { return home, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { removeDockerConfigDir(directory) })
 	joined := strings.Join(environment, "\n")
-	if !strings.Contains(joined, "DOCKER_HOST=tcp://h:2376") || !strings.Contains(joined, "DOCKER_CERT_PATH="+filepath.Join(tlsRoot, "docker")) || !strings.Contains(joined, "DOCKER_TLS_VERIFY=1") {
-		t.Fatalf("the context endpoint and TLS material were not pinned: %q", joined)
+	if !strings.Contains(joined, "DOCKER_CONTEXT=remote") {
+		t.Fatalf("the named context is not selected by name: %q", joined)
 	}
-	skip := func(_ context.Context, _ []string) ([]byte, error) {
-		return []byte(strings.ReplaceAll(strings.Replace(string(contextJSON("tcp://h:2376")), `"Host"`, `"SkipTLSVerify":true,"Host"`, 1), "TLSDIR", tlsRoot)), nil
+	for _, dropped := range []string{"DOCKER_HOST", "DOCKER_TLS", "DOCKER_CERT_PATH"} {
+		if strings.Contains(joined, dropped) {
+			t.Fatalf("%s reached a named context's client: %q", dropped, joined)
+		}
 	}
-	environment, directory2, _ := isolatedDockerTransport(context.Background(), "/d", nil, skip, noEnv, noHome)
+	digest := sha256Hex("remote")
+	for _, relative := range []string{filepath.Join("meta", digest, "meta.json"), filepath.Join("tls", digest, "docker", "ca.pem"), filepath.Join("tls", digest, "docker", "key.pem")} {
+		want, _ := os.ReadFile(filepath.Join(store, "contexts", relative))
+		got, readErr := os.ReadFile(filepath.Join(directory, "config", "contexts", relative))
+		info, _ := os.Stat(filepath.Join(directory, "config", "contexts", relative))
+		if readErr != nil || !bytes.Equal(got, want) || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s was not copied exactly and private: %v", relative, readErr)
+		}
+	}
+	// The copy pins the context: rewriting the user's entry later changes
+	// nothing the isolated client reads.
+	_ = os.WriteFile(filepath.Join(store, "contexts", "meta", digest, "meta.json"), []byte(`{"Name":"remote","Endpoints":{"docker":{"Host":"tcp://elsewhere:2376"}}}`), 0o600)
+	if raw, _ := os.ReadFile(filepath.Join(directory, "config", "contexts", "meta", digest, "meta.json")); strings.Contains(string(raw), "elsewhere") {
+		t.Fatal("the private copy followed a later change to the user's store")
+	}
+
+	// A context without TLS material copies only its metadata.
+	bare := t.TempDir()
+	plainDocument := testContextStore(t, bare, "plain", "unix:///a", false)
+	_ = os.RemoveAll(filepath.Join(bare, "contexts", "tls"))
+	_, directory2, err := isolatedDockerTransport(context.Background(), "/d", nil, answer(plainDocument), noEnv, noHome)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { removeDockerConfigDir(directory2) })
-	if strings.Contains(strings.Join(environment, "\n"), "DOCKER_TLS_VERIFY") {
-		t.Fatal("a context that skips TLS verification gained DOCKER_TLS_VERIFY")
+	if _, err := os.Stat(filepath.Join(directory2, "config", "contexts", "tls")); !os.IsNotExist(err) {
+		t.Fatal("TLS material appeared for a context without any")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(directory2, "config", "contexts", "meta")); len(entries) != 1 {
+		t.Fatalf("the private store holds %d contexts, want only the selected one", len(entries))
+	}
+
+	refusals := map[string]func(t *testing.T) []byte{
+		"metadata stored under another name": func(t *testing.T) []byte {
+			return []byte(strings.Replace(string(testContextStore(t, t.TempDir(), "remote", "tcp://h:2376", false)), `"Name":"remote"`, `"Name":"other"`, 1))
+		},
+		"no stored metadata": func(t *testing.T) []byte {
+			return []byte(`[{"Name":"remote","Endpoints":{"docker":{"Host":"tcp://h:2376"}},"Storage":{"MetadataPath":"<IN MEMORY>"}}]`)
+		},
+		"metadata that cannot be read": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			_ = os.RemoveAll(filepath.Join(root, "contexts", "meta"))
+			return raw
+		},
+		"a linked TLS file": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			key := filepath.Join(root, "contexts", "tls", sha256Hex("remote"), "docker", "key.pem")
+			_ = os.Remove(key)
+			_ = os.Symlink("/etc/hosts", key)
+			return raw
+		},
+		"a TLS file above its bound": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			_ = os.WriteFile(filepath.Join(root, "contexts", "tls", sha256Hex("remote"), "docker", "ca.pem"), make([]byte, maxDockerContextFileBytes+1), 0o600)
+			return raw
+		},
+	}
+	for name, document := range refusals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, directory, err := isolatedDockerTransport(context.Background(), "/d", nil, answer(document(t)), noEnv, noHome); err == nil {
+				removeDockerConfigDir(directory)
+				t.Fatalf("%s was accepted", name)
+			}
+		})
 	}
 
 	// A plugin in the user's home is linked into the private configuration.
 	plugin := filepath.Join(home, ".docker", "cli-plugins", "docker-buildx")
 	_ = os.MkdirAll(filepath.Dir(plugin), 0o755)
 	_ = os.WriteFile(plugin, []byte("buildx plugin placeholder, never run\n"), 0o600)
-	inspect := func(_ context.Context, _ []string) ([]byte, error) { return contextJSON("unix:///a"), nil }
+	inspect := func(_ context.Context, _ []string) ([]byte, error) { return defaultContextJSON("unix:///a"), nil }
 	_, directory3, err := isolatedDockerTransport(context.Background(), "/d", nil, inspect, noEnv, func() (string, error) { return home, nil })
 	if err != nil {
 		t.Fatal(err)

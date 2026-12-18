@@ -4,9 +4,15 @@ package agents
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,8 +108,9 @@ func TestE2EImageProbeDisablesTheImageHealthcheck(t *testing.T) {
 }
 
 // The isolated client never runs a credential helper from the user's PATH or
-// configuration, for a build that pulls and for verify; the same helpers fire
-// for the user's own client (the positive control).
+// configuration, for a build that pulls and for verify, when the engine is
+// reached through a named context; the same helpers fire for the user's own
+// client (the positive control).
 //
 //nolint:paralleltest // sets PATH and DOCKER_CONFIG for the production client with t.Setenv
 func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
@@ -135,7 +142,14 @@ func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	}
 	t.Setenv("PATH", helpers+string(os.PathListSeparator)+filepath.Dir(dockerPath)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("DOCKER_CONFIG", userConfig)
-	t.Setenv("DOCKER_HOST", host)
+	// The engine is reached through a named context in the user's store, so
+	// the isolated client selects it from its private copy of that store.
+	t.Setenv("DOCKER_HOST", "")
+	_ = os.Unsetenv("DOCKER_HOST")
+	t.Setenv("DOCKER_CONTEXT", "wb-e2e-helpers")
+	if out, err := exec.Command(dockerPath, "context", "create", "wb-e2e-helpers", "--docker", "host="+host).CombinedOutput(); err != nil {
+		t.Fatalf("docker context create: %v\n%s", err, out)
+	}
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(directory, "xdg"))
 	t.Setenv("DEEPSEEK_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -175,5 +189,84 @@ func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	}
 	if ran, err := os.ReadFile(markers); err == nil {
 		t.Fatalf("the isolated client ran a credential helper: %s", ran)
+	}
+}
+
+// writeE2ECertificate writes a self-signed CA certificate, which docker
+// context create checks before it stores TLS material.
+func writeE2ECertificate(t *testing.T, path string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "wb-e2e-ca"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A named context's TLS settings reach the isolated client unchanged: the
+// real Docker CLI, run with the isolated environment, reports the same
+// endpoint, SkipTLSVerify and TLS material as the user's own client. Nothing
+// here needs a daemon.
+func TestE2EIsolatedClientKeepsANamedContextsTLSSettings(t *testing.T) {
+	t.Parallel()
+	dockerPath, err := exec.LookPath("docker")
+	if err != nil {
+		t.Skip("no docker client on PATH")
+	}
+	directory := t.TempDir()
+	userConfig := filepath.Join(directory, "docker-config")
+	ca := filepath.Join(directory, "ca.pem")
+	writeE2ECertificate(t, ca)
+	user := []string{"DOCKER_CONFIG=" + userConfig, "HOME=" + directory, "PATH=" + filepath.Dir(dockerPath), "DOCKER_CONTEXT=wb-e2e-tls"}
+	create := exec.Command(dockerPath, "context", "create", "wb-e2e-tls", "--docker", "host=tcp://127.0.0.1:9,ca="+ca+",skip-tls-verify=true")
+	create.Env = user
+	if out, err := create.CombinedOutput(); err != nil {
+		t.Fatalf("docker context create: %v\n%s", err, out)
+	}
+	userInspect := func(ctx context.Context, args []string) ([]byte, error) {
+		command := exec.CommandContext(ctx, dockerPath, args...)
+		command.Env = user
+		return command.Output()
+	}
+	environment, private, err := isolatedDockerTransport(context.Background(), dockerPath, user, userInspect, func(string) (string, bool) { return "", false }, func() (string, error) { return directory, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeDockerConfigDir(private) })
+	isolated := exec.Command(dockerPath, "context", "inspect")
+	isolated.Env = environment
+	raw, err := isolated.Output()
+	if err != nil {
+		t.Fatalf("the isolated client's context inspect: %v", err)
+	}
+	var reported []struct {
+		Name      string
+		Endpoints struct {
+			Docker struct {
+				Host          string
+				SkipTLSVerify bool
+			} `json:"docker"`
+		}
+		TLSMaterial map[string][]string
+		Storage     struct{ MetadataPath string }
+	}
+	if err := json.Unmarshal(raw, &reported); err != nil || len(reported) != 1 {
+		t.Fatalf("the isolated client reported %s", raw)
+	}
+	got := reported[0]
+	if got.Name != "wb-e2e-tls" || got.Endpoints.Docker.Host != "tcp://127.0.0.1:9" || !got.Endpoints.Docker.SkipTLSVerify ||
+		len(got.TLSMaterial["docker"]) != 1 || got.TLSMaterial["docker"][0] != "ca.pem" || !strings.HasPrefix(got.Storage.MetadataPath, private) {
+		t.Fatalf("the isolated client sees %+v; want the user's endpoint, SkipTLSVerify and TLS material from its private copy", got)
 	}
 }
