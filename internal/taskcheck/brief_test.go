@@ -49,8 +49,8 @@ func TestParseBriefReadsTopLevelCriteriaScopeAndChecks(t *testing.T) {
 
 func TestParseBriefTakesOneCriterionPerSubHeading(t *testing.T) {
 	t.Parallel()
-	brief := ParseBrief("# Task\r\n## Acceptance criteria (all must hold)\r\nintro\r\n### AC1 Deterministic\r\nTwo runs agree.\r\n### AC2 Large diffs ###\r\n\r\n## Notes\r\nnone\r\n")
-	if want := []string{"AC1 Deterministic\nTwo runs agree.", "AC2 Large diffs"}; !reflect.DeepEqual(brief.Criteria, want) {
+	brief := ParseBrief("# Task\r\n## Acceptance criteria (all must hold)\r\nintro\r\n### AC1 Deterministic\r\nTwo runs agree:\r\n- on Linux\r\n- on macOS\r\n### AC2 Large diffs ###\r\n\r\n## Notes\r\nnone\r\n")
+	if want := []string{"AC1 Deterministic\nTwo runs agree:\n- on Linux\n- on macOS", "AC2 Large diffs"}; !reflect.DeepEqual(brief.Criteria, want) {
 		t.Fatalf("criteria = %q", brief.Criteria)
 	}
 	if brief.Scope != nil || brief.Checks != nil {

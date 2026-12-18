@@ -102,7 +102,7 @@ func (doc document) section(want string) ([]ast.Node, int, bool) {
 		var blocks []ast.Node
 		for next := node.NextSibling(); next != nil; next = next.NextSibling() {
 			if other, _ := doc.heading(next); other > 0 && other <= level {
-				return blocks, doc.lineStart(next.Pos()), true
+				return blocks, next.Pos(), true
 			}
 			blocks = append(blocks, next)
 		}
