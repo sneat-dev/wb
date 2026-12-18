@@ -312,7 +312,7 @@ func rewriteExecutionImage(ctx context.Context, configPath, imageID string, now 
 		err = errors.New("wb.yaml changed while the image was being applied; rerun with --apply")
 	}
 	if err == nil {
-		err = os.Rename(temporary, configPath)
+		err = filewrite.Rename(temporary, configPath, nil)
 	}
 	if err != nil {
 		return "", fmt.Errorf("write wb.yaml: %w; nothing was changed", err)

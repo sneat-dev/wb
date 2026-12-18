@@ -236,18 +236,15 @@ func (store imageReceiptStore) key(create bool) ([]byte, error) {
 	fresh := make([]byte, imageFingerprintKeyBytes)
 	// crypto/rand.Read never returns an error.
 	_, _ = rand.Read(fresh)
-	temporary, err := os.CreateTemp(store.root, ".fingerprint-*")
-	if err != nil {
-		return nil, fmt.Errorf("write the image fingerprint key: %w", err)
+	temporary, err := filewrite.CreateScratch(store.root, ".fingerprint-*", 0, fresh, nil)
+	if temporary != "" {
+		defer func() { _ = os.Remove(temporary) }()
 	}
-	defer func() { _ = os.Remove(temporary.Name()) }()
-	_, writeErr := temporary.Write(fresh)
-	err = errors.Join(writeErr, temporary.Close())
-	if store.beforeKeyPublish != nil {
+	if store.beforeKeyPublish != nil && err == nil {
 		store.beforeKeyPublish()
 	}
 	if err == nil {
-		err = os.Link(temporary.Name(), path)
+		err = filewrite.LinkPath(temporary, path, nil)
 	}
 	if err == nil {
 		return fresh, nil
