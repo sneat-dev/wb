@@ -162,6 +162,22 @@ func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing
 	}
 }
 
+func TestTaskCheckRefusesADiffNoVoterCouldMostlySee(t *testing.T) {
+	t.Parallel()
+	h := newTaskHarness(t)
+	h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
+	raw := "diff --git a/big.go b/big.go\n--- a/big.go\n+++ b/big.go\n@@ -1 +1,2000 @@\n" + strings.Repeat("+a line of new code\n", 2000)
+	diff, err := taskcheck.ParseDiff(raw, []string{"big.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.gathered.Inputs.Diff = diff
+	stdout, _, err := h.runTask("")
+	if exitCode(err) != shared.ExitFindings || !strings.Contains(stdout, "diff-too-large: jev would see 0 of 2000 changed lines within its 32768-byte limit") {
+		t.Fatalf("err = %v stdout =\n%s", err, stdout)
+	}
+}
+
 func TestTaskCheckReadyRecordsEveryInputAndRequestDigest(t *testing.T) {
 	t.Parallel()
 	h := newTaskHarness(t)

@@ -64,25 +64,29 @@ The context is built only from what WB recorded and Git holds:
 - **Base and head.** The base is the claim's `base_sha`; the head is resolved
   to a full commit SHA.
 - **Diff.** `git diff <base> <head>` with every option that changes its text
-  pinned on the command line (`--no-color --no-ext-diff --no-textconv
+  pinned on the command line (`--no-color --text --no-ext-diff --no-textconv
   --no-renames --no-relative --ignore-submodules=none -O/dev/null
   --submodule=short --unified=3 --inter-hunk-context=0 --full-index
   --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/`,
   `-c core.quotepath=false -c core.bigFileThreshold=2g -c
-  diff.suppressBlankEmpty=false`), and Git run without `GIT_DIFF_OPTS`,
-  `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
-  `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_SYSTEM` and with
-  `GIT_CONFIG_NOSYSTEM=1`, so no environment, user or repository diff
-  setting changes it. Each hunk header keeps only its line ranges: the
+  diff.suppressBlankEmpty=false -c core.attributesFile=/dev/null`), and Git
+  run without `GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*`,
+  `GIT_CONFIG_SYSTEM` and `GIT_ATTR_SOURCE` and with `GIT_CONFIG_NOSYSTEM=1`
+  and `GIT_ATTR_NOSYSTEM=1`, so no environment, user or repository diff
+  setting changes it. `--text` keeps every attribute source
+  (`$GIT_DIR/info/attributes`, `.gitattributes`, `core.attributesFile`:
+  `-diff`, `binary`, a diff driver's `binary`, `textconv`, `command` or
+  `algorithm`) from changing or hiding a patch; WB itself summarises a patch
+  holding a NUL byte as a binary file, by name and line counts. Each hunk header keeps only its line ranges: the
   function name Git appends depends on attributes and is dropped. Files are
   sorted by path; a path whose type changed has two patches, kept in Git's
   order. A lockfile (`go.sum`, `go.work.sum`, `package-lock.json`,
   `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
   `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `poetry.lock`, `uv.lock`,
-  `flake.lock`) or a generated file (its head version carries Go's `// Code
-  generated ... DO NOT EDIT.` line, found with `git grep` at the head; a
-  failed search marks no file generated) is summarised by name and line
-  counts, never shown.
+  `flake.lock`) is summarised by name and line counts, never shown. Generated
+  files are shown like any other; a large one is bounded by
+  task-check#req:large-diffs.
 - **Telemetry.** The `wb run` telemetry recorded at the head (see
   task-check#req:run-telemetry): for each distinct command, its latest
   finished run and its exit code, labelled with the brief's command text when
@@ -174,8 +178,8 @@ the diff and the telemetry?). Each request is decided as a brief check is
 quorum, consensus rule and arbiter, except that every request's voters are
 asked before any arbiter: in `decisive` mode no arbiter is asked once
 another request has made READY impossible (a question agreed no, or too few
-voters). The arbiter receives the full context of
-its request, never truncated, under a prompt for finished work rather than
+voters). The arbiter receives the context of its request, its diff bounded
+as task-check#req:large-diffs says, under a prompt for finished work rather than
 for a brief.
 
 ### REQ: verdict
@@ -194,10 +198,15 @@ the brief, prompt, report or telemetry text.
 Each decision profile may set `max_input_bytes` in `wb.yaml`; unset means
 32768 bytes, the size at which Jev answered accurately. When the canonical
 diff is larger than a voter's limit, that voter is sent the diffstat (`path |
-+added -deleted` per file) followed by whole changed hunks, each with its
-file's header, in path order, stopping before the first hunk that would pass
-the limit, and a final line saying how many hunks were shown. The record
-marks that voter's request `truncated: true`.
++added -deleted` per file), then, in path order, each changed hunk that still
+fits with its file's header and, in place of each that does not, the line
+`[<path>: hunk of N lines omitted]`, and a final line saying how many hunks
+were shown. The record marks that voter's request `truncated: true`. The
+arbiter is sent the diff bounded the same way to the largest voter limit;
+no request is unbounded. When a voter's bounded diff would show less than
+half of the changed lines (files summarised by name not counted), the check
+is the finding `diff-too-large`, naming the voter, the lines it would see,
+its limit and the diff's size, and no model is asked.
 
 ### REQ: run-telemetry
 
@@ -273,8 +282,10 @@ respectively.
 
 **Given** a diff larger than one voter's `max_input_bytes`
 **When** the requests are built
-**Then** that voter receives the diffstat and the hunks that fit, the other
-voter the whole diff, and the record marks only the first `truncated: true`.
+**Then** that voter receives the diffstat, the hunks that fit and a note for
+each that does not, the other voter the whole diff, and the record marks only
+the first `truncated: true`; a voter that would see less than half the
+changed lines makes the finding `diff-too-large`.
 
 ### AC: store-and-stats
 

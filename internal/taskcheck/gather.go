@@ -48,7 +48,8 @@ func runGit(ctx context.Context, environ []string, dir string, args ...string) (
 }
 
 // gitEnvironment is environ without the variables that change Git's diff
-// output or add configuration, plus GIT_CONFIG_NOSYSTEM=1.
+// output, add configuration or choose attributes, with the system
+// configuration and attributes ignored.
 func gitEnvironment(environ []string) []string {
 	clean := make([]string, 0, len(environ)+1)
 	for _, entry := range environ {
@@ -56,12 +57,13 @@ func gitEnvironment(environ []string) []string {
 		switch {
 		case name == "GIT_DIFF_OPTS", name == "GIT_EXTERNAL_DIFF", name == "GIT_CONFIG_PARAMETERS",
 			name == "GIT_CONFIG_COUNT", name == "GIT_CONFIG_NOSYSTEM", name == "GIT_CONFIG_SYSTEM",
+			name == "GIT_ATTR_NOSYSTEM", name == "GIT_ATTR_SOURCE",
 			strings.HasPrefix(name, "GIT_CONFIG_KEY_"), strings.HasPrefix(name, "GIT_CONFIG_VALUE_"):
 		default:
 			clean = append(clean, entry)
 		}
 	}
-	return append(clean, "GIT_CONFIG_NOSYSTEM=1")
+	return append(clean, "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1")
 }
 
 // Request names what to check.
@@ -221,18 +223,7 @@ func canonicalDiff(ctx context.Context, deps Deps, dir, base, head string) (Diff
 	if err != nil {
 		return Diff{}, fmt.Errorf("diff %s..%s: %w", base, head, err)
 	}
-	generated := map[string]bool{}
-	if len(paths) > 0 {
-		// git grep exits 1 when nothing matches; any failure means no file is
-		// treated as generated.
-		listed, _ := deps.Git(ctx, dir, append([]string{"grep", "-l", "-z", "-E", GeneratedPattern, head, "--"}, paths...)...)
-		for _, entry := range strings.Split(listed, "\x00") {
-			if name, ok := strings.CutPrefix(entry, head+":"); ok {
-				generated[name] = true
-			}
-		}
-	}
-	return ParseDiff(raw, paths, generated)
+	return ParseDiff(raw, paths)
 }
 
 // digestPattern is a well-formed argument digest; telemetry with any other

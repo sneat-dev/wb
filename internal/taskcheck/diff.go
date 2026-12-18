@@ -10,9 +10,9 @@ import (
 )
 
 // diffConfig is the configuration every canonical diff command overrides:
-// path quoting, the size above which Git calls a file binary, and blank
-// context lines.
-var diffConfig = []string{"-c", "core.quotepath=false", "-c", "core.bigFileThreshold=2g", "-c", "diff.suppressBlankEmpty=false"}
+// path quoting, the size above which Git calls a file binary, blank context
+// lines and the user's attributes file.
+var diffConfig = []string{"-c", "core.quotepath=false", "-c", "core.bigFileThreshold=2g", "-c", "diff.suppressBlankEmpty=false", "-c", "core.attributesFile=/dev/null"}
 
 // diffSelection pins which files a diff lists and in what order, overriding
 // diff.renames, diff.relative, diff.ignoreSubmodules, diff.external and
@@ -21,9 +21,11 @@ var diffSelection = []string{"--no-renames", "--no-relative", "--ignore-submodul
 
 // DiffArgs are the `git diff` arguments of the canonical diff: every option
 // that changes its text is pinned, so a user's or repository's diff
-// configuration cannot change what the models are sent. Git runs with the
-// environment overrides removed (gitEnvironment).
-var DiffArgs = slices.Concat(diffConfig, []string{"diff", "--no-color"}, diffSelection, []string{
+// configuration cannot change what the models are sent. --text keeps the
+// repository's attributes (-diff, binary, a diff driver's binary setting)
+// from hiding a file's content; WB detects binary content itself. Git runs
+// with the environment overrides removed (gitEnvironment).
+var DiffArgs = slices.Concat(diffConfig, []string{"diff", "--no-color", "--text"}, diffSelection, []string{
 	"--submodule=short", "--unified=3", "--inter-hunk-context=0", "--full-index", "--diff-algorithm=myers",
 	"--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
 })
@@ -41,10 +43,6 @@ var lockfiles = []string{
 	"uv.lock", "flake.lock",
 }
 
-// GeneratedPattern is the line Go's convention puts in a generated file; it
-// is searched for at the head with `git grep`.
-const GeneratedPattern = `^// Code generated .* DO NOT EDIT\.$`
-
 // FileDiff is one patch of the canonical diff. A path has two patches when
 // its type changed (a file replaced by a symlink, say).
 type FileDiff struct {
@@ -55,7 +53,7 @@ type FileDiff struct {
 	Hunks   []string
 	Added   int
 	Deleted int
-	// Summary says why the content is omitted ("lockfile", "generated"), or
+	// Summary says why the content is omitted ("lockfile", "binary"), or
 	// is empty when the file is shown.
 	Summary string
 }
@@ -68,9 +66,8 @@ type Diff struct {
 // ParseDiff splits the output of `git diff` (DiffArgs) into its patches.
 // paths are the files `git diff --name-only -z` listed, in the same order as
 // the diff; every patch must belong to one of them, in order, and every path
-// must have a patch. generated names the files whose head version is
-// generated.
-func ParseDiff(raw string, paths []string, generated map[string]bool) (Diff, error) {
+// must have a patch.
+func ParseDiff(raw string, paths []string) (Diff, error) {
 	raw = hunkHeaderPattern.ReplaceAllString(raw, "$1")
 	var chunks []string
 	if raw != "" {
@@ -95,8 +92,10 @@ func ParseDiff(raw string, paths []string, generated map[string]bool) (Diff, err
 		switch {
 		case slices.Contains(lockfiles, path.Base(file.Path)):
 			file.Summary = "lockfile"
-		case generated[file.Path]:
-			file.Summary = "generated"
+		case strings.IndexByte(chunk, 0) >= 0:
+			// A NUL byte anywhere in the patch: binary content, which
+			// --text would otherwise show.
+			file.Summary = "binary"
 		}
 		diff.Files = append(diff.Files, file)
 	}
@@ -217,50 +216,74 @@ func (diff Diff) Stat() string {
 	return fmt.Sprintf("diffstat: %d files, +%d -%d\n", len(diff.Files), added, deleted) + lines.String()
 }
 
-// Render is the diff as one model receives it under a byte limit
-// (spec/features/task-check#req:large-diffs): whole when it fits; otherwise
-// the diffstat, then whole hunks with their file headers in path order up to
-// the first that would pass the limit, then a line saying how many hunks
-// were shown. truncated reports the cut.
-func (diff Diff) Render(limit int) (text string, truncated bool) {
-	whole := diff.Text()
-	if len(whole) <= limit {
-		return whole, false
-	}
-	total := 0
+// Bounded is the diff as one model receives it under a byte limit.
+type Bounded struct {
+	Text      string
+	Truncated bool
+	// Shown and Changed count the added and deleted lines the text shows and
+	// the diff has, files summarised by name excepted.
+	Shown, Changed int
+}
+
+// Render bounds the diff to limit bytes (spec/features/task-check#req:large-diffs):
+// whole when it fits; otherwise the diffstat, then, in path order, each hunk
+// that fits with its file's header, and a one-line note in place of each that
+// does not, then a line saying how many hunks were shown.
+func (diff Diff) Render(limit int) Bounded {
+	total, changed := 0, 0
 	for _, file := range diff.Files {
 		if file.Summary == "" {
 			total += len(file.Hunks)
+			changed += file.Added + file.Deleted
 		}
 	}
+	if whole := diff.Text(); len(whole) <= limit {
+		return Bounded{Text: whole, Shown: changed, Changed: changed}
+	}
+	bounded := Bounded{Truncated: true, Changed: changed}
 	footer := func(shown int) string {
 		return fmt.Sprintf("[diff over %d bytes: diffstat and %d of %d hunks shown]\n", limit, shown, total)
 	}
 	if len(footer(total)) > limit {
 		// Not even the footer fits: the model is sent no diff at all.
-		return "", true
+		return bounded
 	}
 	var out strings.Builder
 	out.WriteString(cutToLines(diff.Stat(), limit-len(footer(total))))
 	shown := 0
-	room := func(piece string) bool { return out.Len()+len(piece)+len(footer(total)) <= limit }
-files:
+	fits := func(piece string) bool { return out.Len()+len(piece)+len(footer(total)) <= limit }
 	for _, file := range diff.Files {
 		if file.Summary != "" {
 			continue
 		}
 		header := file.Header
 		for _, hunk := range file.Hunks {
-			if !room(header + hunk) {
-				break files
+			lines, changes := hunkSize(hunk)
+			if fits(header + hunk) {
+				out.WriteString(header + hunk)
+				header = ""
+				shown++
+				bounded.Shown += changes
+			} else if note := fmt.Sprintf("[%s: hunk of %d lines omitted]\n", file.Path, lines); fits(note) {
+				out.WriteString(note)
 			}
-			out.WriteString(header + hunk)
-			header = ""
-			shown++
 		}
 	}
 	out.WriteString(footer(shown))
-	return out.String(), true
+	bounded.Text = out.String()
+	return bounded
+}
+
+// hunkSize counts a hunk's lines after its "@@" line and, of those, the added
+// and deleted ones.
+func hunkSize(hunk string) (lines, changes int) {
+	for _, text := range strings.Split(strings.TrimSuffix(hunk, "\n"), "\n")[1:] {
+		lines++
+		if strings.HasPrefix(text, "+") || strings.HasPrefix(text, "-") {
+			changes++
+		}
+	}
+	return lines, changes
 }
 
 // cutToLines keeps the whole lines of text that fit in limit bytes; limit

@@ -148,7 +148,7 @@ func TestTheReportIsAskedAboutOnlyInItsOwnRequest(t *testing.T) {
 	}
 }
 
-func TestAVoterOverItsByteLimitGetsTheCutDiffAndTheArbiterTheWholeOne(t *testing.T) {
+func TestEachModelGetsTheDiffBoundedToItsLimitAndTheArbiterToTheLargest(t *testing.T) {
 	t.Parallel()
 	inputs := sampleInputs(t, "")
 	plan, requests := Plan(inputs, samplePlan())
@@ -165,6 +165,26 @@ func TestAVoterOverItsByteLimitGetsTheCutDiffAndTheArbiterTheWholeOne(t *testing
 	}
 	if strings.Contains(plan.Criteria.Voters["tiny"], whole) || !strings.Contains(plan.Criteria.Voters["tiny"], "[diff over 200 bytes") {
 		t.Fatalf("tiny voter body:\n%s", plan.Criteria.Voters["tiny"])
+	}
+	// With every voter tiny, the arbiter is bounded too: no prompt is unbounded.
+	tiny := briefcheck.Plan{Voters: samplePlan().Voters[1:]}
+	if bounded, _ := Plan(inputs, tiny); strings.Contains(bounded.Criteria.Arbiter, whole) || !strings.Contains(bounded.Criteria.Arbiter, "[diff over 200 bytes") || ArbiterLimit(tiny) != 200 {
+		t.Fatalf("arbiter body:\n%s", bounded.Criteria.Arbiter)
+	}
+}
+
+func TestTooLargeNamesAVoterThatWouldSeeLessThanHalfTheChangedLines(t *testing.T) {
+	t.Parallel()
+	diff := sampleInputs(t, "").Diff
+	if findings := TooLarge(diff, samplePlan()); len(findings) != 1 || !strings.HasPrefix(findings[0], "diff-too-large: tiny would see 0 of 3 changed lines within its 200-byte limit") {
+		t.Fatalf("findings = %q", findings)
+	}
+	half := briefcheck.Plan{Voters: []briefcheck.Voter{{Name: "half", Profile: wbconfig.DecisionProfile{MaxInputBytes: len(diff.Text()) - 1}}}}
+	if bounded := diff.Render(len(diff.Text()) - 1); bounded.Shown*2 < bounded.Changed {
+		t.Fatalf("fixture shows too little: %+v", bounded)
+	}
+	if findings := TooLarge(diff, half); findings != nil {
+		t.Fatalf("a voter seeing half the lines: %q", findings)
 	}
 }
 
@@ -241,7 +261,7 @@ func TestSecretInputsNamesEachInputHoldingAKeyValue(t *testing.T) {
 	if got := sampleInputs(t, "").SecretInputs([]string{"fix-login"}); !reflect.DeepEqual(got, []string{"task"}) {
 		t.Fatalf("leaked = %q", got)
 	}
-	if got := inputs.SecretInputs([]string{"zz.pb.go"}); !reflect.DeepEqual(got, []string{"diff"}) {
+	if got := inputs.SecretInputs([]string{"zz.bin"}); !reflect.DeepEqual(got, []string{"diff"}) {
 		t.Fatalf("leaked = %q", got)
 	}
 }

@@ -42,7 +42,7 @@ WB builds the context itself, deterministically: the brief archived for the
 worktree, verified against its sha256 (a worktree without one is a finding);
 the original prompt when it matches the claim's digest; the base and head
 commits; the canonical diff from base to head (files sorted, 3 lines of
-context, lockfiles and generated files by name only); and the exit code of
+context, lockfiles by name only); and the exit code of
 the latest wb run of each command at the head.
 
 Mechanical checks run first: a configured API key in no input, a clean
@@ -55,7 +55,10 @@ acceptance criterion of the brief, plus whether each new test exercises its
 criterion. The agent's report never reaches those questions: --report adds
 one separate request asking whether the report's claims match the diff. A
 diff over a voter's decisions.profiles.<name>.max_input_bytes (default
-32768) is sent to that voter as the diffstat and the hunks that fit.
+32768) is sent to that voter as the diffstat, the hunks that fit and a note
+per omitted hunk; one that would show under half the changed lines is a
+finding (diff-too-large). The arbiter gets the diff bounded to the largest
+voter limit.
 
 Every check is recorded in the brief-check store as kind task, with the
 sha256 of each input and request body and the inputs changed since the
@@ -119,6 +122,7 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if previous, ok := records.LatestTask(record.Task, record.Repository); ok {
 		record.PreviousCheck, record.ChangedInputs = previous.CheckID, briefcheck.ChangedInputs(previous.Inputs, record.Inputs)
 	}
+	record.Findings = append(record.Findings, taskcheck.TooLarge(gathered.Inputs.Diff, plan)...)
 	var secrets []string
 	for _, name := range voterKeyNames(state.decisions) {
 		secrets = append(secrets, deps.Getenv(name))

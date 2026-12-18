@@ -82,5 +82,6 @@ the sha256 of every input and request body and the inputs changed since the
 previous check of the task; `wb brief show task-<id>` prints it and `wb
 brief stats` reports task checks in their own section. Set
 `max_input_bytes` on a decision profile to the diff size it judges well
-(default 32768); a larger diff reaches it as the diffstat plus the hunks that
-fit.
+(default 32768); a larger diff reaches it as the diffstat, the hunks that fit
+and a one-line note per omitted hunk, and one that would show less than half
+its changed lines is the finding `diff-too-large`.
