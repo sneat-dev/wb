@@ -358,7 +358,10 @@ remove them with `docker image rm <id>` when you no longer need them.
   credential if it could have been exposed.
 - **A credential that cannot be resolved.** `credential.unresolved
   provider=<name>`: export that provider's credential in the shell you verify
-  and run from. `credential.config`: `wb.yaml` cannot be read; fix it first.
+  and run from. `credential.undeclared provider=<name>`: a `dsh` profile uses
+  that provider (a profile without `provider:` uses `deepseek-official`), but
+  `agents.providers` does not declare it; add it as in setup step 3.
+  `credential.config`: `wb.yaml` cannot be read; fix it first.
 - **An unexpected container variable.** `container.env-unexpected`: the engine
   or a proxy adds an environment variable to every container. Remove that setting
   from the engine; only the SHA-256 of the name is shown.

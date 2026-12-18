@@ -576,7 +576,8 @@ The credential check is a closed, mechanical list:
 
 The scan **fails closed.** Verification is `invalid`, with no receipt, when the
 credential a contained run needs cannot be resolved (the finding
-`credential.unresolved provider=<name>` names that provider, never a value), when the `docker image save` stream
+`credential.unresolved provider=<name>` names that provider, never a value, and
+`credential.undeclared provider=<name>` says the provider is not declared), when the `docker image save` stream
 is truncated, malformed or missing a layer the configuration lists, or when any
 layer cannot be read to its end.
 
@@ -678,8 +679,13 @@ check that:
 - its credential fingerprint equals the fingerprint of the credentials
   configured now. A mismatch is refused with "stale: credentials changed, run
   verify". When the credential a contained run needs cannot be resolved, the
-  refusal names that provider ("the credential for provider <name> cannot be
-  resolved; export it, then run: wb agent image verify").
+  refusal names that provider: an unset credential variable gives "the
+  credential for provider <name> cannot be resolved; export it, then run: wb
+  agent image verify", and a provider that `agents.providers` does not declare
+  at all (for example a legacy `dsh` profile with no `provider:`, which
+  resolves to `deepseek-official`) gives "provider <name> is not declared under
+  agents.providers; declare it (setup step 3 in docs/agent-container-image.md),
+  then run: wb agent image verify".
 
 Any failure is a preflight refusal that names the expected and found digests
 (per REQ: safe-diagnostics) and the next command:

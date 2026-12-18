@@ -101,14 +101,16 @@ func TestLoadCredentialSnapshotCoversTheEffectiveBuiltinProviders(t *testing.T) 
 	padded := filepath.Join(directory, "padded.yaml")
 	_ = os.WriteFile(padded, []byte("agents:\n  providers:\n"+official+"  profiles:\n    lane:\n      harness: \" dsh \"\n      provider: \"  deepseek-official  \"\n      model: deepseek-chat\n"), 0o600)
 	var unresolved *unresolvedCredentialError
-	if _, err := loadCredentialSnapshot(padded); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" {
+	if _, err := loadCredentialSnapshot(padded); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" || unresolved.Undeclared {
 		t.Fatalf("a padded contained provider reference that cannot resolve = %v; want a fail-closed error naming it", err)
 	}
 
+	// A legacy dsh profile with no provider: and no agents.execution resolves
+	// to deepseek-official, which is not declared at all.
 	unconfigured := filepath.Join(directory, "unconfigured.yaml")
 	_ = os.WriteFile(unconfigured, []byte("agents:\n  profiles:\n    lane:\n      harness: dsh\n      model: deepseek-chat\n"), 0o600)
-	if _, err := loadCredentialSnapshot(unconfigured); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" {
-		t.Fatalf("a contained provider with no entry = %v; want a fail-closed error naming it", err)
+	if _, err := loadCredentialSnapshot(unconfigured); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" || !unresolved.Undeclared {
+		t.Fatalf("a contained provider with no entry = %v; want a fail-closed error saying it is not declared", err)
 	}
 }
 
@@ -455,6 +457,9 @@ func TestCheckImageReceiptRefusesEveryMismatch(t *testing.T) {
 	check("an unresolved contained credential", &pass, facts, func() (credentialSnapshot, error) {
 		return nil, &unresolvedCredentialError{Provider: "deepseek-official"}
 	}, "the credential for provider deepseek-official cannot be resolved; export it, then run: wb agent image verify")
+	check("an undeclared contained provider", &pass, facts, func() (credentialSnapshot, error) {
+		return nil, &unresolvedCredentialError{Provider: "deepseek-official", Undeclared: true}
+	}, "provider deepseek-official is not declared under agents.providers; declare it (setup step 3 in docs/agent-container-image.md), then run: wb agent image verify")
 	changed := credentialSnapshot{{Name: "p/KEY", Value: "v2"}}
 	check("changed credentials", &pass, facts, func() (credentialSnapshot, error) { return changed, nil }, "stale: credentials changed, run verify")
 

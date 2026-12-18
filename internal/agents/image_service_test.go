@@ -351,6 +351,12 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusInvalid || !hasFinding(result, "credential.unresolved provider=deepseek-official") {
 			t.Fatalf("verify with the contained credential unresolved = %+v", result)
 		}
+		service.deps.loadCredentials = func() (credentialSnapshot, error) {
+			return nil, &unresolvedCredentialError{Provider: "deepseek-official", Undeclared: true}
+		}
+		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusInvalid || !hasFinding(result, "credential.undeclared provider=deepseek-official") {
+			t.Fatalf("verify with the contained provider undeclared = %+v", result)
+		}
 	})
 	t.Run("a receipt from another recipe is stale", func(t *testing.T) {
 		t.Parallel()

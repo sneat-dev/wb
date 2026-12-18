@@ -52,12 +52,35 @@ func (entry credentialEntry) GoString() string { return entry.String() }
 type credentialSnapshot []credentialEntry
 
 // unresolvedCredentialError names the provider whose credential a contained
-// run needs and cannot resolve. It carries no value and not the resolver's own
-// message.
-type unresolvedCredentialError struct{ Provider string }
+// run needs and cannot resolve: either the provider is not declared under
+// agents.providers at all (Undeclared), or its credential variable is unset.
+// It carries no value and not the resolver's own message.
+type unresolvedCredentialError struct {
+	Provider   string
+	Undeclared bool
+}
 
 func (err *unresolvedCredentialError) Error() string {
+	if err.Undeclared {
+		return "provider " + err.Provider + " is not declared under agents.providers"
+	}
 	return "the credential for provider " + err.Provider + " cannot be resolved"
+}
+
+// remedy is what the operator does next, before running verify again.
+func (err *unresolvedCredentialError) remedy() string {
+	if err.Undeclared {
+		return "declare it (setup step 3 in docs/agent-container-image.md)"
+	}
+	return "export it"
+}
+
+// finding is the verify finding: it names the provider, never a value.
+func (err *unresolvedCredentialError) finding() string {
+	if err.Undeclared {
+		return "credential.undeclared provider=" + err.Provider
+	}
+	return "credential.unresolved provider=" + err.Provider
 }
 
 // loadCredentialSnapshot resolves every credential the user's agent
@@ -81,7 +104,7 @@ func loadCredentialSnapshot(configPath string) (credentialSnapshot, error) {
 	}
 	for name := range required {
 		if _, ok := config.Providers[name]; !ok {
-			return nil, &unresolvedCredentialError{Provider: name}
+			return nil, &unresolvedCredentialError{Provider: name, Undeclared: true}
 		}
 	}
 	names := make([]string, 0, len(config.Providers))
@@ -383,7 +406,7 @@ func checkImageReceipt(store imageReceiptStore, facts imageAdmissionFacts, loadC
 	}
 	snapshot, err := loadCredentials()
 	if unresolved := (*unresolvedCredentialError)(nil); errors.As(err, &unresolved) {
-		return fmt.Errorf("image admission: %s; export it, then %s", unresolved.Error(), verify)
+		return fmt.Errorf("image admission: %s; %s, then %s", unresolved.Error(), unresolved.remedy(), verify)
 	}
 	if err != nil {
 		return fmt.Errorf("image admission: the agent configuration cannot be read; %s", verify)
