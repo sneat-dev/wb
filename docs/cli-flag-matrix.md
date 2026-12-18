@@ -124,7 +124,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `cockpit status`, `cockpit task-key export` | rejected | rejected | rejected | yes |
 | `peers invite`, `join`, `list`, `get`, `block`, `unblock`, `disconnect` | yes | rejected | rejected | yes |
 | `session register`, `list`, `prune`, `move`, `receive`, `park`, `resume` (`pickup` alias), `recall` (`request-handoff` alias), `send`, `receive-message` | yes | rejected | rejected | yes |
-| `task offload`, `task park`, `task pickup` | yes | rejected | rejected | yes |
+| `task offload`, `task park`, `task pickup`, `task check` | yes | rejected | rejected | yes |
 | `agent dispatch`, `run`, `compare`, `experiment`, `profiles`, `task-types`, `diff`, `review`, `prune`, `status`, `await`, `list`, `stats`, `logs`, `stop` | yes | rejected | rejected | yes |
 | `agent image build`, `agent image verify` | yes | rejected | rejected | yes |
 | `brief check`, `checks`, `show`, `stats`, `label` | yes | rejected | rejected | yes |

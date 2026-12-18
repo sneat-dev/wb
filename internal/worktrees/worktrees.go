@@ -2181,15 +2181,18 @@ func cleanWorktree(ctx context.Context, root string) (bool, error) {
 	return output == "", nil
 }
 
+// Safe on the shared runner: it reads only git's exit status, never stdout.
 func localBranchExists(ctx context.Context, root, branch string) (bool, error) {
-	command := exec.CommandContext(ctx, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	command.Env = console.Env()
-	err := command.Run()
+	return localBranchExistsWith(ctx, runner.New(), root, branch)
+}
+
+func localBranchExistsWith(ctx context.Context, run runner.Runner, root, branch string) (bool, error) {
+	result, err := run.RunOpts(ctx, "", runner.RunOptions{Env: console.Env(), DiscardStderr: true}, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	if err == nil {
 		return true, nil
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+	if errors.As(err, &exitErr) && result.ExitCode == 1 {
 		return false, nil
 	}
 	return false, fmt.Errorf("inspect branch %q in %s: %w", branch, root, err)
@@ -2221,6 +2224,10 @@ func branchWorktreeCanonical(ctx context.Context, canonical *canonicalRepository
 }
 
 func validBranch(ctx context.Context, branch string) bool {
+	return validBranchWith(ctx, runner.New(), branch)
+}
+
+func validBranchWith(ctx context.Context, run runner.Runner, branch string) bool {
 	if cached, ok := validBranchMemo.Load(branch); ok {
 		return cached.(bool)
 	}
@@ -2229,14 +2236,12 @@ func validBranch(ctx context.Context, branch string) bool {
 		return false
 	}
 	for attempt := 0; attempt < 3; attempt++ {
-		command := exec.CommandContext(ctx, gitPath, "check-ref-format", "--branch", branch)
 		// This syntax-only Git command must not inherit a worktree that cleanup has
 		// just removed. A final local-branch retirement persists its durable
 		// backlog stage after removing that checkout; using a stable directory keeps
-		// validation independent of the caller's current directory.
-		command.Dir = os.TempDir()
-		command.Env = console.Env()
-		if command.Run() == nil {
+		// validation independent of the caller's current directory. Safe on the
+		// shared runner: it reads only git's exit status, never stdout.
+		if _, err := run.RunOpts(ctx, os.TempDir(), runner.RunOptions{Env: console.Env(), DiscardStderr: true}, gitPath, "check-ref-format", "--branch", branch); err == nil {
 			validBranchMemo.Store(branch, true)
 			return true
 		}

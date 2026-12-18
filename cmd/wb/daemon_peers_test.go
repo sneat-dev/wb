@@ -102,7 +102,7 @@ func TestNewPeerAdminClientStartsTheLocalDaemonAndAuthenticates(t *testing.T) {
 		t.Cleanup(func() {
 			_ = server.Close()
 			if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-				t.Errorf("the peer server stopped with %v", err)
+				t.Errorf("serve = %v", err)
 			}
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

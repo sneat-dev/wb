@@ -23,9 +23,11 @@ type Operations struct {
 	Pickup  func(context.Context, taskrun.PickupRequest, func([]secretscan.Finding), func(sessionrun.MoveResult) error) (taskrun.Result, error)
 }
 
-func New(runtime shared.Runtime, operations Operations) *cobra.Command {
-	command := &cobra.Command{Use: "task", Short: "Park, pick up, or offload a portion of work as its own successor session"}
-	command.AddCommand(NewOffload(runtime, operations.Offload, false), NewOffload(runtime, operations.Offload, true), NewPickup(runtime, operations.Pickup))
+// New constructs the task family; check is `wb task check`, built by the
+// brief-check package whose decision models it asks.
+func New(runtime shared.Runtime, operations Operations, check *cobra.Command) *cobra.Command {
+	command := &cobra.Command{Use: "task", Short: "Park, pick up, offload or check a portion of work"}
+	command.AddCommand(NewOffload(runtime, operations.Offload, false), NewOffload(runtime, operations.Offload, true), NewPickup(runtime, operations.Pickup), check)
 	return command
 }
 func NewOffload(runtime shared.Runtime, offload func(context.Context, taskrun.Request, func([]secretscan.Finding), func(sessionrun.MoveResult) error) (taskrun.Result, error), parkOnly bool) *cobra.Command {

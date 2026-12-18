@@ -193,4 +193,5 @@ and the writer lease; [compare.md](references/compare.md) for experiment
 semantics; [dispatch.md](references/dispatch.md) for the low-level
 `dispatch`/`status`/`await`/`logs`/`stop` reference this skill replaces; and
 [brief-check.md](references/brief-check.md) to check a brief with decision
-models before you dispatch it.
+models before you dispatch it, and finished work against it with `wb task
+check`.
