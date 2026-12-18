@@ -8,7 +8,6 @@ package taskcheck
 import (
 	"bytes"
 	"fmt"
-	"html"
 	"path"
 	"regexp"
 	"slices"
@@ -80,13 +79,14 @@ func (doc document) text(node ast.Node) string {
 	return text.String()
 }
 
-// rendered is a node's text exactly as CommonMark shows it: goldmark's HTML
-// for it with the tags stripped and the entities decoded, so `Ch&#101;cks`
-// and `Sc\ope` read as the headings a reader sees.
+// rendered is a node's text as CommonMark shows it: goldmark's HTML for it
+// with the tags stripped, so `Ch&#101;cks` reads as the Checks heading a
+// reader sees. goldmark decodes entities itself and escapes only & < > and ",
+// none of which a section name holds, so nothing needs unescaping.
 func (doc document) rendered(node ast.Node) string {
 	var out bytes.Buffer
 	_ = goldmark.New().Renderer().Render(&out, doc.source, node)
-	return html.UnescapeString(tagPattern.ReplaceAllString(out.String(), ""))
+	return tagPattern.ReplaceAllString(out.String(), "")
 }
 
 // heading is a node's heading level, 0 for no heading, and the section it

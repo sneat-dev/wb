@@ -120,7 +120,7 @@ no extensions); sections, list items, code spans and fenced code blocks are
 read from its syntax tree, so the brief means to task check what it means to
 any CommonMark renderer. Headings are goldmark's heading nodes at any level,
 ATX and setext alike, named by their rendered text (goldmark's HTML for the
-heading, tags stripped and entities decoded, so `Ch&#101;cks` is Checks).
+heading with its tags stripped, so `Ch&#101;cks` is Checks).
 Acceptance criteria runs from its heading to the next heading of the same
 or a higher level among the document's top-level blocks; Scope and Checks
 end at the next top-level heading of any level, so a `### Out of scope`
