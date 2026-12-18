@@ -64,9 +64,11 @@ The context is built only from what WB recorded and Git holds:
 - **Base and head.** The base is the claim's `base_sha`; the head is resolved
   to a full commit SHA.
 - **Diff.** `git diff <fork point> <head>`, where the fork point is `git
-  merge-base <claim base> <head>` and is what the record keeps as `base`, so
-  commits the base branch gained after the worktree was cut are not counted
-  as the agent's work; with every option that changes its text
+  merge-base <claim base> <head>` and is what the record keeps as `base`.
+  For a head that descends from the claim's base (the usual case) the fork
+  point is that base; it differs only when the head does not (a rebase onto
+  newer work, a reset, or `--head` naming another line), and then commits
+  on the base side are not counted as the agent's work. With every option that changes its text
   pinned on the command line (`--no-color --text --no-ext-diff --no-textconv
   --no-renames --no-relative --ignore-submodules=none -O/dev/null
   --submodule=short --unified=3 --inter-hunk-context=0 --full-index
@@ -97,7 +99,8 @@ The context is built only from what WB recorded and Git holds:
   argument digest. An event whose argument digest is not 64 lowercase hex
   characters is ignored, and a line of the event log that is not valid JSON
   or uses a newer schema is skipped and counted (`(N malformed telemetry
-  line(s) skipped)` in the context) rather than failing the check. No
+  line(s) skipped)` in the context, and a warning on standard error in text
+  and JSON mode) rather than failing the check. No
   command output is read. Times and operation IDs are never part of the
   context.
 
@@ -173,7 +176,9 @@ replaces every other finding with these, and its record keeps the input
 digests but no input text, task, repository, previous check or changed
 inputs. Before anything reads or echoes an argument, every flag value given
 (the `--report` path, `--head`, `--task`, `--config` and the rest), the
-current directory and the projects root are scanned the same way; a key
+current directory and the projects root are scanned the same way, right
+after the configuration loads (it names the keys, so its path is the one
+argument read first) and before any flag is validated or echoed; a key
 there exits 1 with nothing read, sent or recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,

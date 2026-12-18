@@ -85,16 +85,11 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	usage := func(format string, values ...any) error {
 		return runtime.ExitError(shared.ExitUsage, fmt.Sprintf(format, values...))
 	}
-	if err := validateDecisionOptions(cmd, options.checkOptions); err != nil {
-		return usage("%v", err)
-	}
+	// The configuration names the keys, so it loads first; its path is the
+	// one argument read before the scan.
 	state, err := openSession(runtime, deps, options.configPath)
 	if err != nil {
 		return err
-	}
-	plan, err := buildDecisions(cmd, deps, state, options.checkOptions)
-	if err != nil {
-		return usage("%v", err)
 	}
 	request := taskcheck.Request{ProjectsRoot: runtime.Flags().ProjectsRoot, Task: options.task, Head: options.head}
 	if request.Dir, err = task.Getwd(); err != nil {
@@ -105,9 +100,16 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 		secrets = append(secrets, deps.Getenv(name))
 	}
 	// Before anything can echo an argument: a key in a flag value or a path
-	// would reach an error message, a finding or the record.
+	// would reach a usage error, a finding or the record.
 	if taskcheck.HoldsSecret(argumentText(cmd, request.Dir, request.ProjectsRoot), secrets) {
 		return runtime.ExitError(shared.ExitFindings, "task check: a configured API key value appears in the arguments or the current directory; nothing was sent or kept")
+	}
+	if err := validateDecisionOptions(cmd, options.checkOptions); err != nil {
+		return usage("%v", err)
+	}
+	plan, err := buildDecisions(cmd, deps, state, options.checkOptions)
+	if err != nil {
+		return usage("%v", err)
 	}
 	if options.report != "" {
 		raw, err := readInput(cmd.InOrStdin(), deps.ReadFile, options.report, "report")
@@ -123,6 +125,11 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	}
 	if err != nil {
 		return runtime.ExitError(shared.ExitFindings, "task check: "+err.Error())
+	}
+	if skipped := gathered.Inputs.SkippedTelemetry; skipped > 0 {
+		// A skipped line can be the run a check needs: say so beside any
+		// check-missing finding.
+		_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("wb task check: warning: %d malformed line(s) in the wb run telemetry were skipped", skipped))
 	}
 	records, err := state.store.Read()
 	if err != nil {

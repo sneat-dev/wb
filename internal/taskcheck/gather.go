@@ -182,9 +182,11 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 		gathered.Inputs = inputs
 		return gathered, nil
 	}
-	// The work is what the head added since it forked from the base: a base
-	// that moved on (or a head merged with newer work) must not count the
-	// other side's commits.
+	// The work is what the head added since it forked from the base. The
+	// claim's base is a fixed commit, so for a head that descends from it the
+	// fork point is the base itself; it differs only when the head does not
+	// (a rebase onto newer work, a reset, or --head naming another line), and
+	// then the base's own later commits are not counted as the agent's.
 	forkPoint, err := deps.Git(ctx, view.Worktree, "merge-base", inputs.Base, inputs.Head)
 	if err != nil {
 		gathered.Findings = append(gathered.Findings, fmt.Sprintf("base-unrelated: the base %s and the head %s share no history", inputs.Base, inputs.Head))

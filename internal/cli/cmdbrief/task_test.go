@@ -160,6 +160,9 @@ func TestTaskCheckRefusesAKeyInItsArgumentsBeforeReadingAnything(t *testing.T) {
 		"head":        {"--head", "a-set-b"},
 		"report path": {"--report", "/work/set.md"},
 		"task":        {"--task", "set"},
+		"profile":     {"--profile", "jev,set"},
+		"consensus":   {"--consensus", "set"},
+		"arbitrate":   {"--arbitrate", "set"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -184,6 +187,23 @@ func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing
 	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", strings.Repeat("x", 52<<20))
 	if _, _, err := h.runTask(""); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "line limit; no model was asked") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTaskCheckWarnsOfSkippedTelemetryLinesInEveryOutputMode(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{nil, {"--json"}} {
+		h := newTaskHarness(t)
+		h.gathered.Inputs.SkippedTelemetry = 3
+		h.gathered.Findings = []string{"check-missing: `go test ./...` has no finished wb run at the head"}
+		_, stderr, err := h.runTask("", args...)
+		if exitCode(err) != shared.ExitFindings || !strings.Contains(stderr, "warning: 3 malformed line(s) in the wb run telemetry were skipped") {
+			t.Fatalf("%q: err = %v stderr = %q", args, err, stderr)
+		}
+	}
+	h := newTaskHarness(t)
+	if _, stderr, err := h.runTask(""); err != nil || strings.Contains(stderr, "malformed") {
+		t.Fatalf("err = %v stderr = %q", err, stderr)
 	}
 }
 
