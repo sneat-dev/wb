@@ -717,9 +717,14 @@ var fangHelpRenderer = sync.OnceValue(func() func(*cobra.Command, []string) {
 	probe.SetErr(io.Discard)
 	_ = fang.Execute(context.Background(), probe, fang.WithoutVersion(), fang.WithoutManpage(), fang.WithoutCompletions(),
 		fang.WithColorSchemeFunc(recordFangScheme),
-		fang.WithErrorHandler(func(io.Writer, fang.Styles, error) {}))
+		fang.WithErrorHandler(discardFangError))
 	return probe.HelpFunc()
 })
+
+// discardFangError is the throwaway probe's error handler. The probe runs
+// only to capture Fang's help renderer, so it has nothing to report; WB's own
+// fang.Execute keeps reporting real command errors, once.
+func discardFangError(io.Writer, fang.Styles, error) {}
 
 // exitCodeFor maps the outcome of cobra's Execute onto a documented exit code.
 // A command that ran and found problems reports its own code; anything rejected
