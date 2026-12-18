@@ -1,0 +1,253 @@
+{
+  "generated_by": "go test ./cmd/wb -run '^TestFeatureSpecManifestIsFresh$' -update-feature-manifest",
+  "features": [
+    {
+      "id": "agent-container-image",
+      "status": "Draft"
+    },
+    {
+      "id": "agent-dispatch",
+      "status": "Draft"
+    },
+    {
+      "id": "agent-execution",
+      "status": "Draft"
+    },
+    {
+      "id": "agent-sdlc-throughput",
+      "status": "Draft"
+    },
+    {
+      "id": "agent-session-move",
+      "status": "Approved"
+    },
+    {
+      "id": "archived-clone-cleanup",
+      "status": "Implementing"
+    },
+    {
+      "id": "branch-hygiene",
+      "status": "Implementing"
+    },
+    {
+      "id": "brief-check",
+      "status": "Draft"
+    },
+    {
+      "id": "canonical-claim-admission",
+      "status": "Approved"
+    },
+    {
+      "id": "canonical-claim-landing",
+      "status": "Approved"
+    },
+    {
+      "id": "canonical-clone-branch-independence",
+      "status": "Draft"
+    },
+    {
+      "id": "cleanup-orchestration",
+      "status": "In Review"
+    },
+    {
+      "id": "cockpit",
+      "status": "Approved"
+    },
+    {
+      "id": "cockpit-actions",
+      "status": "Approved"
+    },
+    {
+      "id": "cockpit-connect",
+      "status": "Draft"
+    },
+    {
+      "id": "cockpit-views",
+      "status": "Approved"
+    },
+    {
+      "id": "code-index-freshness",
+      "status": "Draft"
+    },
+    {
+      "id": "daemon-lifecycle",
+      "status": "Draft"
+    },
+    {
+      "id": "default-branch-migration",
+      "status": "Draft"
+    },
+    {
+      "id": "dependency-bump-waves",
+      "status": "Implementing"
+    },
+    {
+      "id": "dependency-drift",
+      "status": "Draft"
+    },
+    {
+      "id": "dependency-graph",
+      "status": "Implementing"
+    },
+    {
+      "id": "dependency-policy",
+      "status": "Implementing"
+    },
+    {
+      "id": "dependency-set",
+      "status": "Implementing"
+    },
+    {
+      "id": "dependency-streams",
+      "status": "Draft"
+    },
+    {
+      "id": "disk-prune",
+      "status": "Draft"
+    },
+    {
+      "id": "expert-tool-routing",
+      "status": "Draft"
+    },
+    {
+      "id": "fleet-quality",
+      "status": "Implementing"
+    },
+    {
+      "id": "fleet-status",
+      "status": "Implementing"
+    },
+    {
+      "id": "git-write-commands",
+      "status": "Implementing"
+    },
+    {
+      "id": "github-app-repository-events",
+      "status": "Draft"
+    },
+    {
+      "id": "go-directive-policy",
+      "status": "Approved"
+    },
+    {
+      "id": "herdr-session-transport",
+      "status": "Draft"
+    },
+    {
+      "id": "hierarchical-migration-campaigns",
+      "status": "Implementing"
+    },
+    {
+      "id": "install",
+      "status": "Implementing"
+    },
+    {
+      "id": "integration-branch-batches",
+      "status": "Draft"
+    },
+    {
+      "id": "machine-setup",
+      "status": "Draft"
+    },
+    {
+      "id": "managed-job-cache",
+      "status": "Stable"
+    },
+    {
+      "id": "mechanical-worktree-merge",
+      "status": "Stable"
+    },
+    {
+      "id": "modern-cli-help-discovery",
+      "status": "Stable"
+    },
+    {
+      "id": "npm-peer-compatibility",
+      "status": "Implementing"
+    },
+    {
+      "id": "npm-release-propagation",
+      "status": "Stable"
+    },
+    {
+      "id": "operations-journal",
+      "status": "Draft"
+    },
+    {
+      "id": "park-and-resume-agent-sessions",
+      "status": "Approved"
+    },
+    {
+      "id": "peer-connectivity",
+      "status": "Draft"
+    },
+    {
+      "id": "pr-land-waivers",
+      "status": "Approved"
+    },
+    {
+      "id": "pre-push-tiering-and-remote-checkpoints",
+      "status": "Implementing"
+    },
+    {
+      "id": "projects-root-layout",
+      "status": "Approved"
+    },
+    {
+      "id": "quiet-verbs-and-masked-status-guard",
+      "status": "Draft"
+    },
+    {
+      "id": "remote-claims",
+      "status": "Implementing"
+    },
+    {
+      "id": "remote-state",
+      "status": "Implementing"
+    },
+    {
+      "id": "self-hosted-bench",
+      "status": "Implementing"
+    },
+    {
+      "id": "self-update",
+      "status": "Implementing"
+    },
+    {
+      "id": "shared-worktree-coordination",
+      "status": "Implementing"
+    },
+    {
+      "id": "sync-analysis-records",
+      "status": "Implemented"
+    },
+    {
+      "id": "task-check",
+      "status": "Draft"
+    },
+    {
+      "id": "task-offload",
+      "status": "Approved"
+    },
+    {
+      "id": "tool-plugins",
+      "status": "Deprecated"
+    },
+    {
+      "id": "trusted-repository-update-hooks",
+      "status": "Implementing"
+    },
+    {
+      "id": "work-log",
+      "status": "Approved"
+    },
+    {
+      "id": "work-loss-risk",
+      "status": "Approved"
+    },
+    {
+      "id": "worktree-lifecycle",
+      "status": "Implementing"
+    }
+  ]
+}

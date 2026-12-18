@@ -16,6 +16,22 @@ is_zero_sha() {
   [[ $1 =~ ^0+$ ]]
 }
 
+# embed_matches reports whether a //go:embed pattern selects the file at
+# relative (both relative to the package directory) with Go's semantics: each
+# pattern element matches exactly one path element, so * never crosses /, and
+# a pattern that names a directory embeds everything below it.
+embed_matches() {
+  local relative=$1 pattern=$2 i
+  local -a path_parts pattern_parts
+  IFS=/ read -r -a path_parts <<< "$relative"
+  IFS=/ read -r -a pattern_parts <<< "$pattern"
+  (( ${#pattern_parts[@]} <= ${#path_parts[@]} )) || return 1
+  for (( i = 0; i < ${#pattern_parts[@]}; i++ )); do
+    # Unquoted on the right: a glob over one element.
+    [[ ${path_parts[i]} == ${pattern_parts[i]} ]] || return 1
+  done
+}
+
 go_input() {
   # Assets (including Markdown embeds) and fixtures can change package
   # behavior without a Go source diff. Walk to the nearest package owner.
@@ -26,14 +42,17 @@ go_input() {
       if [[ $1 != *.md ]]; then return 0; fi
       # Ordinary package prose stays cheap; Markdown embedded by Go is a
       # runtime input. Quoted patterns conservatively require validation.
-      local source line pattern relative=${1#"$owner/"}
+      local source line pattern patterns relative=${1#"$owner/"}
       for source in "$owner"/*.go; do
         while IFS= read -r line; do
           if [[ $line =~ ^[[:space:]]*//go:embed[[:space:]]+(.+) ]]; then
             if [[ ${BASH_REMATCH[1]} == *'"'* || ${BASH_REMATCH[1]} == *'`'* ]]; then return 0; fi
-            for pattern in ${BASH_REMATCH[1]}; do
+            # Split without pathname expansion: an unquoted `*` would expand
+            # against the working directory instead of matching $relative.
+            read -r -a patterns <<< "${BASH_REMATCH[1]}"
+            for pattern in "${patterns[@]}"; do
               pattern=${pattern#all:}
-              if [[ $relative == $pattern || $relative == $pattern/* ]]; then return 0; fi
+              if embed_matches "$relative" "$pattern"; then return 0; fi
             done
           fi
         done < "$source"

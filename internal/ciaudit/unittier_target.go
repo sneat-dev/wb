@@ -132,8 +132,9 @@ type targetComparator func(root, target string) ([]Finding, error)
 
 // CompareAgainstTarget runs every `wb ci audit --target` cross-branch
 // comparison this package owns -- CompareCoverageFloors,
-// CompareUnitTierPendingTotal, CompareExecSitesPendingTotal and
-// CompareCampaignTestNamesPendingTotal -- against root and target, and
+// CompareUnitTierPendingTotal, CompareExecSitesPendingTotal,
+// CompareCampaignTestNamesPendingTotal and CompareCommandDocsPending --
+// against root and target, and
 // returns their findings combined and sorted the same way cmd/wb/ci.go
 // already sorts a target comparison's findings (by Code, then File).
 // Callers that want all four comparisons call this one function instead of
@@ -143,7 +144,7 @@ type targetComparator func(root, target string) ([]Finding, error)
 // unchanged; task-8 and task-21 both reuse the same seam for their own
 // ratchets rather than adding a parallel call site).
 func CompareAgainstTarget(root, target string) ([]Finding, error) {
-	return compareAgainstTarget(root, target, CompareCoverageFloors, CompareUnitTierPendingTotal, CompareExecSitesPendingTotal, CompareCampaignTestNamesPendingTotal)
+	return compareAgainstTarget(root, target, CompareCoverageFloors, CompareUnitTierPendingTotal, CompareExecSitesPendingTotal, CompareCampaignTestNamesPendingTotal, CompareCommandDocsPending)
 }
 
 // compareAgainstTarget is CompareAgainstTarget's comparator-agnostic core.
