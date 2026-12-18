@@ -59,7 +59,7 @@ func e2eImageIDs(t *testing.T, dockerPath, host string) map[string]bool {
 func e2eKeepOrRemoveBuiltImage(t *testing.T, dockerPath, host string, existing map[string]bool, imageID string) {
 	t.Helper()
 	if !existing[imageID] {
-		t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", imageID) })
+		t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--no-prune", imageID) })
 		return
 	}
 	t.Logf("the build returned the pre-existing image %s; it is left in place", imageID)
@@ -82,7 +82,7 @@ func TestE2EBuiltImageCleanupLeavesAPreExistingImageAndRemovesOnlyANewOne(t *tes
 		want     string
 	}{
 		"a cached build's pre-existing image": {existing: map[string]bool{imageID: true}, want: "--host h image inspect --format {{.Id}} " + imageID + "\n"},
-		"a new image":                         {existing: map[string]bool{}, want: "--host h image rm " + imageID + "\n"},
+		"a new image":                         {existing: map[string]bool{}, want: "--host h image rm --no-prune " + imageID + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -193,7 +193,7 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 		source, tag); err != nil {
 		t.Fatalf("commit the healthcheck child: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", tag) })
+	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--no-prune", tag) })
 	if out, err := e2eDocker(t, dockerPath, host, "", "rm", source); err != nil {
 		t.Fatalf("remove the source container: %v\n%s", err, out)
 	}

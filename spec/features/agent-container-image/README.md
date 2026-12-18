@@ -546,6 +546,9 @@ the same rule against the engine ID the build read before it started, and a
 build passes its engine ID into verification, which reads the engine again
 and reports `engine.changed`, writing no receipt, when the ID differs, so a
 switch between the build and verification never verifies on the other engine.
+A known engine ID is compared before any other engine error (an unsupported
+replacement still reports its ID), and a build-triggered failure revokes the
+building engine's receipt for the image, never the replacement's.
 
 The probe does not repeat contained preflight's model and provider proof; that
 still runs on every contained run.
@@ -1010,7 +1013,9 @@ automated verification does not make; it is covered by the
 never tags, untags or removes an image it did not create: the healthcheck
 child is committed from a container of the built image's ID under a unique
 tag, so the built image itself is never tagged; cleanup removes only image IDs
-that did not exist before the build, by ID and without `--force`. A cached
+that did not exist before the build, by ID, without `--force` and with
+`--no-prune`, and removes the child with `--no-prune`, so no untagged parent
+the user held is pruned with it. A cached
 build that returns an image the engine already held leaves it in place: a
 subtest exercises that case and the test asserts the image survives, and
 `TestE2EBuiltImageCleanupLeavesAPreExistingImageAndRemovesOnlyANewOne` checks
