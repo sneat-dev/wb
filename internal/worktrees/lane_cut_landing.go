@@ -1,6 +1,7 @@
 package worktrees
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -87,12 +88,9 @@ func (i *lifecycleInspection) laneMergedIntoTrunk(cut LaneCut) (string, string, 
 	if in, err := isAncestor(i.ctx, i.canonical, cut.LaneSHA, trunk); err != nil || !in {
 		return "", notLanded, err
 	}
-	merges, err := git(i.ctx, i.canonical, "rev-list", "--merges", "--ancestry-path", "--parents", cut.LaneSHA+".."+trunk)
-	if err != nil {
-		return "", "", err
-	}
-	want, err := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", cut.LaneSHA+"^", cut.LaneSHA)
-	if err != nil {
+	merges, listErr := git(i.ctx, i.canonical, "rev-list", "--merges", "--ancestry-path", "--parents", cut.LaneSHA+".."+trunk)
+	want, diffErr := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", cut.LaneSHA+"^", cut.LaneSHA)
+	if err := errors.Join(listErr, diffErr); err != nil {
 		return "", "", err
 	}
 	for _, line := range strings.Split(merges, "\n") {
@@ -101,13 +99,10 @@ func (i *lifecycleInspection) laneMergedIntoTrunk(cut LaneCut) (string, string, 
 			continue
 		}
 		got, err := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", fields[1], fields[0])
-		if err != nil {
-			return "", "", err
-		}
-		if got == want {
+		if err == nil && got == want {
 			return fields[0], "", nil
 		}
-		return "", fmt.Sprintf("merge %s of the last cut %s does not carry the lane's own diff; a conflict resolution changed it", shortSHA(fields[0]), cut.Lane), nil
+		return "", fmt.Sprintf("merge %s of the last cut %s does not carry the lane's own diff; a conflict resolution changed it", shortSHA(fields[0]), cut.Lane), err
 	}
 	return "", notLanded, nil
 }

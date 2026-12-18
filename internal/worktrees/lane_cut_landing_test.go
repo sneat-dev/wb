@@ -187,6 +187,12 @@ func TestLaneCutLandingRefusesWhatIsNotExactlyTheLastCut(t *testing.T) {
 			target := repo.promote("main", false, func() { repo.write(repo.canonical, "b.txt", "resolved differently\n") })
 			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: target}}
 		}, "does not carry the lane's own diff"},
+		// Main fast-forwarded to the lane: no merge commit brought it in.
+		"fast-forwarded": {func(repo *landingRepo) *lifecycleInspection {
+			repo.record(repo.cut())
+			landingGit(repo.t, repo.work, "push", "--quiet", "origin", repo.laneSHA+":refs/heads/main")
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: repo.laneSHA}}
+		}, "has not reached origin's default branch through a merge commit"},
 		// A squashed promotion is not supported.
 		"squashed": {func(repo *landingRepo) *lifecycleInspection {
 			repo.record(repo.cut())
@@ -293,6 +299,19 @@ func TestLaneCutLandingSurfacesGitFailures(t *testing.T) {
 	}
 	if _, err := repo.inspect(repo.workHead, strings.Repeat("f", 40)); err == nil {
 		t.Fatal("a target this clone does not have was accepted")
+	}
+	// A recorded lane with no parent has no diff of its own to compare.
+	root := newLandingRepo(t)
+	root.record(LaneCut{Lane: "lane/task/1", LaneSHA: root.base, WorkHead: root.workHead})
+	if _, err := root.inspect(root.workHead, root.base); err == nil {
+		t.Fatal("a lane diff that cannot be read was swallowed")
+	}
+	// Origin's HEAD names no branch, so its default branch is unknown.
+	headless := newLandingRepo(t)
+	headless.record(headless.cut())
+	landingGit(t, headless.origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	if _, err := headless.inspect(headless.workHead, headless.base); err == nil {
+		t.Fatal("an unknown default branch was swallowed")
 	}
 	// The canonical clone has no origin to read main's name from.
 	landingGit(t, repo.canonical, "remote", "set-head", "origin", "--delete")

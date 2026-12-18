@@ -609,3 +609,28 @@ func TestE2EIntegrationEveryGitOrGitHubFailureIsReportedNotSwallowed(t *testing.
 		}
 	}
 }
+
+// TestE2EIntegrationMergeGatesAHandMadeRecordedMerge is Opus M3: a merge made
+// by hand with valid Wb-Lane trailers, whose review says land=no, is refused
+// before any check runs or anything is pushed.
+func TestE2EIntegrationMergeGatesAHandMadeRecordedMerge(t *testing.T) {
+	t.Parallel()
+	fixture := newIntegrationFixture(t)
+	pin, sha := fixture.lane(fixture.base, "b.go", "package a\n", "reviewer")
+	comment := fixture.gh.comments[101]
+	comment.Body = strings.Replace(comment.Body, "land=yes", "land=no", 1)
+	fixture.gh.comments[101] = comment
+	_, review, _ := strings.Cut(pin, "=")
+	lane := LaneMerge{Branch: "lane-1", SHA: sha, Review: review, ReviewDigest: ReviewDigest(comment.Body), Reviewer: "opus@codex@reviewer"}
+	trailers := laneTrailers(lane, ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"})
+	igit(t, fixture.work, "fetch", "--quiet", "origin")
+	igit(t, fixture.work, "merge", "--quiet", "--no-ff", "-m", "Merge lane-1", "-m", trailers, sha)
+	before := igit(t, fixture.origin, "rev-parse", "refs/heads/public-demo")
+	refused := mustIntegration(t, LandRefused)(MergeIntegration(context.Background(), fixture.options()))
+	if refused.RefusalCode != BatchRefusalSourceNotLandable || len(refused.Refusals) != 1 || fixture.verified != 0 || refused.Pushed {
+		t.Fatalf("refused = %+v", refused)
+	}
+	if after := igit(t, fixture.origin, "rev-parse", "refs/heads/public-demo"); after != before {
+		t.Fatalf("the gated merge was pushed: %s -> %s", before, after)
+	}
+}

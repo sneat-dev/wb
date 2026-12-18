@@ -218,13 +218,13 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:refs/heads/public-demo")
 	gateGit(t, repo.work, "fetch", "--quiet", "origin")
 	merge("lane/good/1", "b.txt", "VERDICT: blockers=0 majors=0 land=yes")
-	if issues, err := options.localLaneGateIssues(ctx, options.checkoutGit()); err != nil || len(issues) != 0 {
+	if unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main"); err != nil || unrecorded != "" || len(issues) != 0 {
 		t.Fatalf("a landable local merge was refused: %+v %v", issues, err)
 	}
 	merge("lane/refused/1", "c.txt", "VERDICT: blockers=0 majors=0 land=no")
 	merge("lane/self/1", "d.txt", "VERDICT: blockers=0 majors=0 land=yes")
-	issues, err := options.localLaneGateIssues(ctx, options.checkoutGit())
-	if err != nil || len(issues) != 2 || issues[0].Code != BatchRefusalSourceSelfReview || issues[1].Code != BatchRefusalSourceNotLandable {
+	unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main")
+	if err != nil || unrecorded != "" || len(issues) != 2 || issues[0].Code != BatchRefusalSourceSelfReview || issues[1].Code != BatchRefusalSourceNotLandable {
 		t.Fatalf("issues = %+v err = %v", issues, err)
 	}
 	if !strings.HasPrefix(issues[0].Source, "lane/self/1@") || !strings.Contains(issues[0].Reason, "local merge ") {
@@ -232,11 +232,11 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 	}
 	failing := options
 	failing.run = failOn("log --first-parent --merges", 0)
-	if _, err := failing.localLaneGateIssues(ctx, failing.checkoutGit()); err == nil {
+	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main"); err == nil {
 		t.Fatal("a failed log was swallowed")
 	}
 	failing.run = failOn("rev-list --parents", 0)
-	if _, err := failing.localLaneGateIssues(ctx, failing.checkoutGit()); err == nil {
+	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main"); err == nil {
 		t.Fatal("a failed shape read was swallowed")
 	}
 }

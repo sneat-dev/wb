@@ -570,33 +570,6 @@ func (options IntegrationOptions) laneGate(ctx context.Context, git batchGit, gi
 	return "", "", comment, reviewer, nil
 }
 
-// localLaneGateIssues applies laneGate to every recorded lane merge in HEAD
-// that is not yet on origin/<integration>, so a merge made by hand, or one a
-// rerun recognised as already merged, is gated before it is pushed. Merges
-// already published are history and are not judged again.
-func (options IntegrationOptions) localLaneGateIssues(ctx context.Context, git batchGit) ([]BatchIssue, error) {
-	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	github, operator := options.resolveGitHub(), options.resolveOperator()
-	var issues []BatchIssue
-	for _, entry := range strings.Split(raw, "\x1e") {
-		merge, record, ok := laneMergeEntry(entry)
-		if !ok {
-			continue
-		}
-		code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, record.CommentID, record.Review)
-		if err != nil {
-			return nil, err
-		}
-		if code != "" {
-			issues = append(issues, BatchIssue{Code: code, Source: record.Branch + "@" + record.SHA, Reason: fmt.Sprintf("local merge %s: %s", shortMergeRevision(merge), reason)})
-		}
-	}
-	return issues, nil
-}
-
 // laneShapeRefusal applies REQ batch-lane-gates' shape rule: the pinned commit
 // has exactly one parent, and that parent is history of origin/<integration>.
 // It returns why not, or "".
@@ -718,35 +691,46 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 	return ref, tip, nil, nil
 }
 
-// unrecordedLocalMerge returns the first local first-parent merge, not yet on
-// origin/<integration>, that neither names its own second parent in Wb-Lane
-// trailers nor brings in target history.
-func (options IntegrationOptions) unrecordedLocalMerge(ctx context.Context, git batchGit, target string) (string, error) {
+// localMerges walks every local first-parent merge not yet on
+// origin/<integration>. It returns the first that neither names its own
+// second parent in Wb-Lane trailers nor brings in target history, and the
+// lane-gate issues (REQ batch-lane-gates) of the recorded lane merges, so a
+// merge made by hand, or one a rerun recognised as already merged, is gated
+// before it is pushed. Merges already published are not judged again.
+func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit, target string) (string, []BatchIssue, error) {
 	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	github, operator := options.resolveGitHub(), options.resolveOperator()
+	var issues []BatchIssue
 	for _, entry := range strings.Split(raw, "\x1e") {
+		if merge, record, ok := laneMergeEntry(entry); ok {
+			code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, record.CommentID, record.Review)
+			if err != nil {
+				return "", nil, err
+			}
+			if code != "" {
+				issues = append(issues, BatchIssue{Code: code, Source: record.Branch + "@" + record.SHA, Reason: fmt.Sprintf("local merge %s: %s", shortMergeRevision(merge), reason)})
+			}
+			continue
+		}
 		fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
 		if len(fields) != 3 {
 			continue
 		}
-		parents := strings.Fields(fields[1])
-		if record, ok := parseLaneTrailers(fields[2]); ok && len(parents) == 2 && parents[1] == record.SHA {
-			continue
-		}
-		if len(parents) == 2 {
+		if parents := strings.Fields(fields[1]); len(parents) == 2 {
 			refresh, err := git.test(ctx, "merge-base", "--is-ancestor", parents[1], target)
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
 			if refresh {
 				continue
 			}
 		}
-		return fields[0], nil
+		return fields[0], issues, nil
 	}
-	return "", nil
+	return "", issues, nil
 }
 
 // laneRecord is what a lane merge commit's trailers claim.
@@ -943,15 +927,14 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 	}
 	// Whatever is pushed must be what WB merged: every local merge carries
 	// trailers naming its own second parent.
-	if unrecorded, err := options.unrecordedLocalMerge(ctx, git, target); err != nil {
+	unrecorded, issues, err := options.localMerges(ctx, git, target)
+	switch {
+	case err != nil:
 		return result, err
-	} else if unrecorded != "" {
+	case unrecorded != "":
 		return result.refuse(BatchRefusalUnrecordedMerge,
 			fmt.Sprintf("local merge %s carries no Wb-Lane trailers naming its second parent; nothing was checked or pushed", shortMergeRevision(unrecorded)), ""), nil
-	}
-	if issues, err := options.localLaneGateIssues(ctx, git); err != nil {
-		return result, err
-	} else if len(issues) > 0 {
+	case len(issues) > 0:
 		result.Refusals = issues
 		return result.refuse(issues[0].Code, fmt.Sprintf("%d local lane merge(s) fail the lane gates; nothing was checked or pushed", len(issues)), ""), nil
 	}
