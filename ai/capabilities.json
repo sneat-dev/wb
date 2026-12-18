@@ -14645,7 +14645,7 @@
               ],
               "modes": [
                 "Builds the context deterministically from the worktree: the archived brief verified against its sha256, the original prompt verified against the claim, the base and head commits, the canonical diff and the exit code of the latest wb run of each command at the head",
-                "Mechanical checks first (an archived brief, no configured API key value in any input, clean tree, head commit, changed paths inside the brief's Scope, the brief's Checks passed through wb run at the head, a record that fits the store); any finding exits 1 and no model is asked",
+                "Mechanical checks first (an archived brief with non-empty sections, no configured API key value in any argument or input, clean tree, head commit sharing history with the base, a non-empty diff from their merge-base, changed paths inside the brief's Scope, the brief's Checks passed through wb run at the head, a record that fits the store); any finding exits 1 and no model is asked",
                 "Asks the brief-check voters and arbiter one question per acceptance criterion plus whether each new test exercises its criterion; --report adds one separate request on whether the report's claims match the diff",
                 "A diff over a voter's max_input_bytes (default 32768) is sent as the diffstat, the hunks that fit and a note per omitted hunk, and the record marks it truncated; under half the changed lines visible is the finding diff-too-large",
                 "Records kind task in the brief-check store with every input and request-body sha256 and the inputs changed since the previous check of the task; exit 0 READY, 1 FIX, findings or error, 2 usage"

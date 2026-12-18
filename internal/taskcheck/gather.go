@@ -2,6 +2,7 @@ package taskcheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -22,7 +23,9 @@ type Deps struct {
 	Git           func(ctx context.Context, dir string, args ...string) (string, error)
 	LoadWorkLog   func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error)
 	TaskWorktrees func(projectsRoot, task string) ([]string, error)
-	ReadEvents    func(root string) ([]runlog.Event, error)
+	// ReadEvents returns the worktree's `wb run` events and how many lines
+	// it skipped as malformed.
+	ReadEvents func(root string) ([]runlog.Event, int, error)
 }
 
 // DefaultDeps are the production effects.
@@ -33,8 +36,36 @@ func DefaultDeps() Deps {
 		},
 		LoadWorkLog:   worktrees.LoadWorkLogView,
 		TaskWorktrees: worktrees.ActiveTaskWorktrees,
-		ReadEvents:    func(root string) ([]runlog.Event, error) { return runlog.Read(runlog.EventsPath(root)) },
+		ReadEvents:    func(root string) ([]runlog.Event, int, error) { return ReadTelemetry(runlog.EventsPath(root)) },
 	}
+}
+
+// ReadTelemetry reads a `wb run` event log, skipping and counting each line
+// that is not an event this WB can read (malformed JSON or a newer schema):
+// one bad line must not hide every other result. A missing log has no
+// events.
+func ReadTelemetry(path string) ([]runlog.Event, int, error) {
+	contents, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	var events []runlog.Event
+	skipped := 0
+	for _, line := range strings.Split(string(contents), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var event runlog.Event
+		if json.Unmarshal([]byte(line), &event) != nil || event.SchemaVersion > runlog.EventSchemaVersion {
+			skipped++
+			continue
+		}
+		events = append(events, event)
+	}
+	return events, skipped, nil
 }
 
 // runGit runs git with every environment variable that changes a diff or
@@ -150,18 +181,32 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 		gathered.Inputs = inputs
 		return gathered, nil
 	}
+	// The work is what the head added since it forked from the base: a base
+	// that moved on (or a head merged with newer work) must not count the
+	// other side's commits.
+	forkPoint, err := deps.Git(ctx, view.Worktree, "merge-base", inputs.Base, inputs.Head)
+	if err != nil {
+		gathered.Findings = append(gathered.Findings, fmt.Sprintf("base-unrelated: the base %s and the head %s share no history", inputs.Base, inputs.Head))
+		gathered.Inputs = inputs
+		return gathered, nil
+	}
+	inputs.Base = strings.TrimSpace(forkPoint)
 	if inputs.Diff, err = canonicalDiff(ctx, deps, view.Worktree, inputs.Base, inputs.Head); err != nil {
 		return Gathered{}, err
+	}
+	if len(inputs.Diff.Files) == 0 {
+		gathered.Findings = append(gathered.Findings, fmt.Sprintf("empty-diff: the head %s changes nothing since the base %s", inputs.Head, inputs.Base))
 	}
 	for _, file := range inputs.Diff.Paths() {
 		if len(parsed.Scope) > 0 && !InScope(parsed.Scope, file) {
 			gathered.Findings = append(gathered.Findings, "out-of-scope: "+file)
 		}
 	}
-	events, err := deps.ReadEvents(view.Worktree)
+	events, skipped, err := deps.ReadEvents(view.Worktree)
 	if err != nil {
 		return Gathered{}, fmt.Errorf("read wb run telemetry: %w", err)
 	}
+	inputs.SkippedTelemetry = skipped
 	inputs.Telemetry = telemetry(inputs.Head, events, parsed.Checks)
 	gathered.Findings = append(gathered.Findings, checkFindings(inputs.Telemetry, parsed.Checks)...)
 	gathered.Inputs = inputs

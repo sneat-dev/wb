@@ -63,7 +63,10 @@ The context is built only from what WB recorded and Git holds:
   without that final newline also verifies.
 - **Base and head.** The base is the claim's `base_sha`; the head is resolved
   to a full commit SHA.
-- **Diff.** `git diff <base> <head>` with every option that changes its text
+- **Diff.** `git diff <fork point> <head>`, where the fork point is `git
+  merge-base <claim base> <head>` and is what the record keeps as `base`, so
+  commits the base branch gained after the worktree was cut are not counted
+  as the agent's work; with every option that changes its text
   pinned on the command line (`--no-color --text --no-ext-diff --no-textconv
   --no-renames --no-relative --ignore-submodules=none -O/dev/null
   --submodule=short --unified=3 --inter-hunk-context=0 --full-index
@@ -92,8 +95,11 @@ The context is built only from what WB recorded and Git holds:
   finished run and its exit code, labelled with the brief's command text when
   the brief names it (task-check#req:brief-parse), else with its kind and
   argument digest. An event whose argument digest is not 64 lowercase hex
-  characters is ignored. No command output is read. Times and operation IDs
-  are never part of the context.
+  characters is ignored, and a line of the event log that is not valid JSON
+  or uses a newer schema is skipped and counted (`(N malformed telemetry
+  line(s) skipped)` in the context) rather than failing the check. No
+  command output is read. Times and operation IDs are never part of the
+  context.
 
 The context is plain text in a fixed order, each part between markers. It
 holds no path of the machine, time, latency or ID, so two runs over the same
@@ -146,11 +152,13 @@ Before any model is asked, in this order:
    criterion (a worktree created without `--brief-file` has none to find);
 2. the worktree has no staged, unstaged or untracked change (ignored files
    excepted);
-3. the head commit and the claim's base commit exist (when either does not,
-   no diff is built and the next two checks are not run);
-4. every path changed between base and head matches a scope pattern, when the
-   brief declares a scope;
-5. every check the brief names has a finished `wb run` at the head that exited
+3. the head commit and the claim's base commit exist and share history (when
+   either does not, or they do not, no diff is built and the next checks are
+   not run);
+4. the diff changes something;
+5. every path changed between the fork point and head matches a scope
+   pattern, when the brief declares a scope;
+6. every check the brief names has a finished `wb run` at the head that exited
    0.
 
 Independently, no configured API key value (`decisions.profiles.<name>.api_key_env`
@@ -165,8 +173,9 @@ current directory and the projects root are scanned the same way; a key
 there exits 1 with nothing read, sent or recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,
-`no-criteria`, `brief-section-empty`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
-<path>`, `check-missing` naming the command, `check-failed` naming the command
+`no-criteria`, `brief-section-empty`, `dirty-tree`, `head-missing`,
+`base-missing`, `base-unrelated`, `empty-diff`, `diff-too-large`,
+`out-of-scope: <path>`, `check-missing` naming the command, `check-failed` naming the command
 and its exit code). Any finding exits 1, is
 recorded as status `fix` with its findings, and no model is asked. A missing
 voter key or a store that cannot take the record also exits 1 before any
@@ -327,6 +336,13 @@ them, and stats prints them in their own section.
 - A command matches a named check only by its exact argument vector: `go test
   ./...` run as `go test -count=1 ./...` is a different command and leaves
   the check missing.
+- Task check guards an honest agent's mistakes, not a hostile agent. The
+  `wb run` telemetry lives inside the worktree the agent controls, so an
+  agent can forge a passing run by writing the event log; nothing signs it.
+- A check's result depends on the environment it ran in (environment
+  variables, tool versions, caches, network); the same argument vector at the
+  same head may pass for the agent and fail elsewhere. Task check records
+  what ran, not that it would pass again.
 
 ## Open Questions
 

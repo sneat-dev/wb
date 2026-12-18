@@ -217,6 +217,10 @@ func TestTelemetryTextListsEachCommandWithItsExit(t *testing.T) {
 	if got := (Inputs{}).TelemetryText(); got != "(no wb run result recorded at the head)\n" {
 		t.Fatalf("empty telemetry = %q", got)
 	}
+	inputs.SkippedTelemetry = 2
+	if got := inputs.TelemetryText(); got != "(2 malformed telemetry line(s) skipped)\n"+want {
+		t.Fatalf("telemetry with skipped lines =\n%s", got)
+	}
 }
 
 func TestRequestDigestsCopyEachSentBodyDigest(t *testing.T) {

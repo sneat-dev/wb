@@ -34,7 +34,12 @@ type fakeWorld struct {
 	missing   map[string]bool
 	failing   map[string]error
 	events    []runlog.Event
+	skipped   int
 	eventsErr error
+	// forkPoint is what merge-base answers; empty means the base itself.
+	forkPoint string
+	// unchanged makes the diff and its name list empty.
+	unchanged bool
 	gitCalls  [][]string
 }
 
@@ -84,6 +89,11 @@ func (world *fakeWorld) deps() Deps {
 			switch verb {
 			case "status":
 				return world.status, nil
+			case "merge-base":
+				if world.forkPoint != "" {
+					return world.forkPoint + "\n", nil
+				}
+				return args[len(args)-2] + "\n", nil
 			case "rev-parse":
 				revision := strings.TrimSuffix(args[3], "^{commit}")
 				if world.missing[revision] {
@@ -94,9 +104,15 @@ func (world *fakeWorld) deps() Deps {
 				}
 				return revision + "\n", nil
 			case "names":
+				if world.unchanged {
+					return "", nil
+				}
 				return "b/main.go\x00a/go.sum\x00a/zz.bin\x00", nil
 			}
-			if args[len(args)-3] == baseSHA && args[len(args)-2] == headSHA {
+			if world.unchanged {
+				return "", nil
+			}
+			if from := args[len(args)-3]; (from == baseSHA || from == world.forkPoint) && args[len(args)-2] == headSHA {
 				return rawDiff, nil
 			}
 			return "", errors.New("unexpected git " + strings.Join(args, " "))
@@ -110,7 +126,7 @@ func (world *fakeWorld) deps() Deps {
 		TaskWorktrees: func(root, task string) ([]string, error) {
 			return world.worktrees, world.listErr
 		},
-		ReadEvents: func(root string) ([]runlog.Event, error) { return world.events, world.eventsErr },
+		ReadEvents: func(root string) ([]runlog.Event, int, error) { return world.events, world.skipped, world.eventsErr },
 	}
 }
 
@@ -178,6 +194,10 @@ func TestGatherNamesEveryMechanicalFinding(t *testing.T) {
 	outside.view.Brief.Body = strings.Replace(gatherBrief, "`b/`", "`c/`", 1)
 	failed := newWorld()
 	failed.events = failed.events[:1]
+	unchanged := newWorld()
+	unchanged.unchanged = true
+	unrelated := newWorld()
+	unrelated.failing = map[string]error{"merge-base": errors.New("exit status 1")}
 	for name, test := range map[string]struct {
 		world *fakeWorld
 		want  []string
@@ -188,6 +208,8 @@ func TestGatherNamesEveryMechanicalFinding(t *testing.T) {
 			"check-failed: `go test ./...` exited 1 at the head",
 			"check-missing: `go vet ./...` has no finished wb run at the head",
 		}},
+		"empty diff":     {unchanged, []string{"empty-diff: the head " + headSHA + " changes nothing since the base " + baseSHA}},
+		"unrelated base": {unrelated, []string{"base-unrelated: the base " + baseSHA + " and the head " + headSHA + " share no history"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -364,8 +386,46 @@ func TestDefaultDepsRunTheRealGit(t *testing.T) {
 	if out, err := deps.Git(context.Background(), dir, "rev-parse", "--is-inside-work-tree"); err != nil || out != "true\n" {
 		t.Fatalf("out %q, err %v", out, err)
 	}
-	if events, err := deps.ReadEvents(dir); err != nil || len(events) != 0 {
-		t.Fatalf("events %v, err %v", events, err)
+	if events, skipped, err := deps.ReadEvents(dir); err != nil || len(events) != 0 || skipped != 0 {
+		t.Fatalf("events %v, skipped %d, err %v", events, skipped, err)
+	}
+}
+
+// One malformed line must not hide every other result: it is skipped,
+// counted and shown to the voters.
+func TestReadTelemetrySkipsAndCountsLinesItCannotRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.jsonl")
+	contents := `{"operation_id":"op-1","state":"succeeded"}` + "\nnot json\n\n" +
+		fmt.Sprintf(`{"schema_version":%d,"operation_id":"op-new"}`, runlog.EventSchemaVersion+1) + "\n" + `{"operation_id":"op-2"}` + "\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	events, skipped, err := ReadTelemetry(path)
+	if err != nil || skipped != 2 || len(events) != 2 || events[0].OperationID != "op-1" || events[1].OperationID != "op-2" {
+		t.Fatalf("events %+v, skipped %d, err %v", events, skipped, err)
+	}
+	if _, _, err := ReadTelemetry(dir); err == nil {
+		t.Fatal("a directory read as a log")
+	}
+}
+
+// The diff starts where the head forked from the base, so commits the base
+// gained since are not counted as the agent's work.
+func TestGatherDiffsFromWhereTheHeadForkedFromTheBase(t *testing.T) {
+	t.Parallel()
+	world := newWorld()
+	fork := strings.Repeat("f", 40)
+	world.forkPoint = fork
+	world.view.Claim.BaseSHA = strings.Repeat("e", 40)
+	gathered, err := gather(t, world, Request{})
+	if err != nil || gathered.Inputs.Base != fork {
+		t.Fatalf("gathered = %+v, err %v", gathered.Inputs, err)
+	}
+	last := world.gitCalls[len(world.gitCalls)-1]
+	if last[len(last)-3] != fork || last[len(last)-2] != headSHA {
+		t.Fatalf("diffed %q", last)
 	}
 }
 
