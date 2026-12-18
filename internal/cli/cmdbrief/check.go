@@ -107,6 +107,18 @@ that cannot be opened, 2 usage.
 	}
 	flags := command.Flags()
 	flags.StringVar(&options.standard, "standard", "", "questions file (default: briefs.standard in wb.yaml)")
+	addDecisionFlags(command, &options)
+	flags.StringVar(&options.originalPrompt, "original-prompt", "", "file (or -) holding the request the brief was written from (default: the brief's WB worktree's original prompt)")
+	flags.StringVar(&options.worktree, "worktree", "", "WB worktree whose original prompt to record (default: the one containing the brief)")
+	flags.StringVar(&options.source, "source", "", "where the brief came from, recorded for analysis")
+	flags.StringArrayVar(&options.tags, "tag", nil, "label recorded with the check (repeatable)")
+	return command
+}
+
+// addDecisionFlags registers the flags that choose and bound the decision
+// models, shared by wb brief check and wb task check.
+func addDecisionFlags(command *cobra.Command, options *checkOptions) {
+	flags := command.Flags()
 	flags.StringSliceVar(&options.profiles, "profile", nil, "voting decision profiles, comma-separated (default: briefs.check.profiles, else every voting profile)")
 	flags.StringVar(&options.consensus, "consensus", briefcheck.RuleUnanimous, "consensus rule: unanimous or majority")
 	flags.IntVar(&options.minResponses, "min-responses", 0, "distinct voters that must answer before READY; the arbiter never counts (default: briefs.check.min_responses, else 2)")
@@ -114,32 +126,15 @@ that cannot be opened, 2 usage.
 	flags.DurationVar(&options.timeout, "timeout", DefaultTimeout, "bound on each voter call (default: the profile's timeout, else 1m)")
 	flags.DurationVar(&options.arbiterTimeout, "arbiter-timeout", 0, "bound on the arbiter call (default: the arbiter profile's timeout, else 2m)")
 	flags.StringVar(&options.configPath, "config", "", "path to wb.yaml (default: ~/.config/wb/wb.yaml)")
-	flags.StringVar(&options.originalPrompt, "original-prompt", "", "file (or -) holding the request the brief was written from (default: the brief's WB worktree's original prompt)")
-	flags.StringVar(&options.worktree, "worktree", "", "WB worktree whose original prompt to record (default: the one containing the brief)")
-	flags.StringVar(&options.source, "source", "", "where the brief came from, recorded for analysis")
-	flags.StringArrayVar(&options.tags, "tag", nil, "label recorded with the check (repeatable)")
 	shared.AddJSONFormatFlags(command, &options.jsonOut)
-	return command
 }
 
 func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, options checkOptions, briefArg string) error {
 	usage := func(format string, values ...any) error {
 		return runtime.ExitError(shared.ExitUsage, fmt.Sprintf(format, values...))
 	}
-	if options.timeout <= 0 {
-		return usage("--timeout must be positive, got %s", options.timeout)
-	}
-	if cmd.Flags().Changed("arbiter-timeout") && options.arbiterTimeout <= 0 {
-		return usage("--arbiter-timeout must be positive, got %s", options.arbiterTimeout)
-	}
-	if (cmd.Flags().Changed("arbitrate") || options.arbitrate != "") && !slices.Contains(wbconfig.BriefArbitrateModes(), options.arbitrate) {
-		return usage("--arbitrate must be one of %s, got %q", strings.Join(wbconfig.BriefArbitrateModes(), ", "), options.arbitrate)
-	}
-	if options.consensus != briefcheck.RuleUnanimous && options.consensus != briefcheck.RuleMajority {
-		return usage("--consensus must be unanimous or majority, got %q", options.consensus)
-	}
-	if cmd.Flags().Changed("min-responses") && options.minResponses < 1 {
-		return usage("--min-responses must be at least 1, got %d", options.minResponses)
+	if err := validateDecisionOptions(cmd, options); err != nil {
+		return usage("%v", err)
 	}
 	if briefArg == "-" && options.originalPrompt == "-" {
 		return usage("the brief and --original-prompt cannot both be read from stdin")
@@ -166,13 +161,8 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	}
 	// Nothing is paid for until every voter has its key and the store can
 	// take the record.
-	for _, voter := range plan.Voters {
-		if strings.TrimSpace(deps.Getenv(voter.Profile.APIKeyEnv)) == "" {
-			return runtime.ExitError(shared.ExitFindings, fmt.Sprintf("decision profile %q: %s is not set; no model was asked", voter.Name, voter.Profile.APIKeyEnv))
-		}
-	}
-	if err := state.store.Preflight(); err != nil {
-		return runtime.ExitError(shared.ExitFindings, err.Error()+"; no model was asked")
+	if err := payable(runtime, deps, state, plan); err != nil {
+		return err
 	}
 	outcome := deps.Run(cmd.Context(), plan, deps.Now)
 	record := briefcheck.CheckRecord{
@@ -196,6 +186,40 @@ func runCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies, opt
 	default:
 		return runtime.ExitError(shared.ExitFindings, "brief check failed: "+outcome.Error)
 	}
+}
+
+// payable refuses, with exit 1, a check that would pay for nothing: a voter
+// without its key, or a store that cannot take the record.
+func payable(runtime shared.Runtime, deps Dependencies, state session, plan briefcheck.Plan) error {
+	for _, voter := range plan.Voters {
+		if strings.TrimSpace(deps.Getenv(voter.Profile.APIKeyEnv)) == "" {
+			return runtime.ExitError(shared.ExitFindings, fmt.Sprintf("decision profile %q: %s is not set; no model was asked", voter.Name, voter.Profile.APIKeyEnv))
+		}
+	}
+	if err := state.store.Preflight(); err != nil {
+		return runtime.ExitError(shared.ExitFindings, err.Error()+"; no model was asked")
+	}
+	return nil
+}
+
+// validateDecisionOptions checks the decision flags before anything is read.
+func validateDecisionOptions(cmd *cobra.Command, options checkOptions) error {
+	if options.timeout <= 0 {
+		return fmt.Errorf("--timeout must be positive, got %s", options.timeout)
+	}
+	if cmd.Flags().Changed("arbiter-timeout") && options.arbiterTimeout <= 0 {
+		return fmt.Errorf("--arbiter-timeout must be positive, got %s", options.arbiterTimeout)
+	}
+	if (cmd.Flags().Changed("arbitrate") || options.arbitrate != "") && !slices.Contains(wbconfig.BriefArbitrateModes(), options.arbitrate) {
+		return fmt.Errorf("--arbitrate must be one of %s, got %q", strings.Join(wbconfig.BriefArbitrateModes(), ", "), options.arbitrate)
+	}
+	if options.consensus != briefcheck.RuleUnanimous && options.consensus != briefcheck.RuleMajority {
+		return fmt.Errorf("--consensus must be unanimous or majority, got %q", options.consensus)
+	}
+	if cmd.Flags().Changed("min-responses") && options.minResponses < 1 {
+		return fmt.Errorf("--min-responses must be at least 1, got %d", options.minResponses)
+	}
+	return nil
 }
 
 type standardFile struct {
@@ -226,6 +250,18 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 	}
 	sum := sha256.Sum256(raw)
 	standard := standardFile{path: standardPath, sha256: hex.EncodeToString(sum[:])}
+	plan, err := buildDecisions(cmd, deps, state, options)
+	if err != nil {
+		return briefcheck.Plan{}, standardFile{}, err
+	}
+	plan.Questions = questions
+	return plan, standard, nil
+}
+
+// buildDecisions resolves the voters, the arbiter and the thresholds a check
+// asks; the questions and what is asked about are the caller's. Every error
+// is a usage error.
+func buildDecisions(cmd *cobra.Command, deps Dependencies, state session, options checkOptions) (briefcheck.Plan, error) {
 	names := options.profiles
 	if len(names) == 0 {
 		names = state.briefs.CheckProfiles
@@ -234,7 +270,7 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 		names = state.decisions.VoterNames()
 	}
 	if len(names) == 0 {
-		return briefcheck.Plan{}, standardFile{}, fmt.Errorf("no voting decision profile is configured in %s; configured profiles: %s", state.configPath, describe(state.decisions.ProfileNames()))
+		return briefcheck.Plan{}, fmt.Errorf("no voting decision profile is configured in %s; configured profiles: %s", state.configPath, describe(state.decisions.ProfileNames()))
 	}
 	voterTimeout := func(profile wbconfig.DecisionProfile) time.Duration {
 		if profile.Timeout > 0 && !cmd.Flags().Changed("timeout") {
@@ -242,7 +278,7 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 		}
 		return options.timeout
 	}
-	plan := briefcheck.Plan{Questions: questions, Rule: options.consensus, MinResponses: state.briefs.MinResponses, Arbitrate: state.briefs.Arbitrate}
+	plan := briefcheck.Plan{Rule: options.consensus, MinResponses: state.briefs.MinResponses, Arbitrate: state.briefs.Arbitrate}
 	switch {
 	case options.arbitrate != "":
 		plan.Arbitrate = options.arbitrate
@@ -253,21 +289,21 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 	for _, name := range names {
 		name = strings.TrimSpace(name)
 		if err := wbconfig.RequireVoter(state.decisions, name); err != nil {
-			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("--profile: %w", err)
+			return briefcheck.Plan{}, fmt.Errorf("--profile: %w", err)
 		}
 		trimmed = append(trimmed, name)
 	}
 	distinct, aliases := state.decisions.DistinctVoters(trimmed)
 	for _, name := range trimmed {
 		if first, ok := aliases[name]; ok {
-			_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("wb brief check: note: profile %q is the same model as %q; asked once", name, first))
+			_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("%s: note: profile %q is the same model as %q; asked once", cmd.CommandPath(), name, first))
 		}
 	}
 	for _, name := range distinct {
 		profile := state.decisions.Profiles[name]
 		provider, err := deps.NewProvider(profile)
 		if err != nil {
-			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("decision profile %q: %w", name, err)
+			return briefcheck.Plan{}, fmt.Errorf("decision profile %q: %w", name, err)
 		}
 		plan.Voters = append(plan.Voters, briefcheck.Voter{Name: name, Profile: profile, Provider: provider, Timeout: voterTimeout(profile)})
 	}
@@ -275,7 +311,7 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 		profile := state.decisions.Profiles[name]
 		arbiter, err := deps.NewArbiter(profile, voterKeyNames(state.decisions))
 		if err != nil {
-			return briefcheck.Plan{}, standardFile{}, fmt.Errorf("arbiter %q: %w", name, err)
+			return briefcheck.Plan{}, fmt.Errorf("arbiter %q: %w", name, err)
 		}
 		timeout := DefaultArbiterTimeout
 		switch {
@@ -291,12 +327,12 @@ func buildPlan(cmd *cobra.Command, deps Dependencies, state session, options che
 		plan.MinResponses, explicitMin = options.minResponses, true
 	}
 	if plan.MinResponses > len(plan.Voters) {
-		return briefcheck.Plan{}, standardFile{}, fmt.Errorf("min_responses %d can never be met by %d distinct voter(s); the arbiter never counts. Lower --min-responses or add a profile", plan.MinResponses, len(plan.Voters))
+		return briefcheck.Plan{}, fmt.Errorf("min_responses %d can never be met by %d distinct voter(s); the arbiter never counts. Lower --min-responses or add a profile", plan.MinResponses, len(plan.Voters))
 	}
 	if plan.MinResponses == 1 && explicitMin {
-		_ = shared.WriteLine(cmd.ErrOrStderr(), "wb brief check: warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
+		_ = shared.WriteLine(cmd.ErrOrStderr(), cmd.CommandPath()+": warning: min_responses 1 lets one voter decide; its answer is never arbitrated")
 	}
-	return plan, standard, nil
+	return plan, nil
 }
 
 // voterKeyNames lists every configured profile's key variable, sorted.

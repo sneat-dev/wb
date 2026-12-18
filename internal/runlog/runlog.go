@@ -63,6 +63,16 @@ type Event struct {
 	// receipts, which surface this alongside QueueWaitMS on stderr.
 	AdmittedAt *time.Time `json:"admitted_at,omitempty"`
 	ExitCode   *int       `json:"exit_code,omitempty"`
+	// HeadSHA is the worktree's HEAD commit sampled just before the child
+	// started, after CPU admission, so a result is tied to the code it ran
+	// against (spec/features/task-check#req:run-telemetry).
+	HeadSHA string `json:"head_sha,omitempty"`
+	// Cwd is the directory the command ran in, relative to the worktree root
+	// with forward slashes ("." for the root), so a task check matches a
+	// brief's check only to a run from the directory it names
+	// (spec/features/task-check#req:run-telemetry). Additive: an older event
+	// has none.
+	Cwd string `json:"cwd,omitempty"`
 
 	// Provenance fields (wb#631, SDLC logging-gap analysis 2026-09-18): IDs
 	// only, stamped by Begin from the environment at zero cost, never a
@@ -164,6 +174,8 @@ type Recorder struct {
 	Path        string
 	StartedAt   time.Time
 	event       Event
+	// root is the managed worktree the command runs in; empty outside one.
+	root string
 }
 
 type Summary struct {
@@ -204,7 +216,7 @@ func Begin(cwd string, argv []string, now time.Time) (Recorder, error) {
 		OperationID:      id,
 		State:            "requested",
 		Kind:             classify(argv),
-		ArgsSHA256:       digestArgs(argv),
+		ArgsSHA256:       ArgsDigest(argv),
 		ArgumentCount:    len(argv),
 		HarnessSessionID: fields.HarnessSessionID, Harness: fields.Harness,
 		EffortLevel: fields.EffortLevel, AgentID: fields.AgentID,
@@ -216,10 +228,12 @@ func Begin(cwd string, argv []string, now time.Time) (Recorder, error) {
 	if !found {
 		return recorder, nil
 	}
-	recorder.Path = filepath.Join(root, ".wb", "local", "run", "events.jsonl")
+	recorder.Path = EventsPath(root)
 	recorder.event.Repository = manifest.Repository
 	recorder.event.EffortID = manifest.EffortID
 	recorder.event.RunID = manifest.RunID
+	recorder.event.Cwd = relativeCwd(root, cwd)
+	recorder.root = root
 	if err := Append(recorder.Path, recorder.event); err != nil {
 		return recorder, err
 	}
@@ -306,13 +320,18 @@ func Read(path string) ([]Event, error) {
 	return events, nil
 }
 
+// EventsPath is the run event log of the managed worktree at root.
+func EventsPath(root string) string {
+	return filepath.Join(root, ".wb", "local", "run", "events.jsonl")
+}
+
 // ReadCurrent returns telemetry for the managed worktree containing cwd.
 func ReadCurrent(cwd string) ([]Event, string, error) {
 	root, _, found := managedWorktree(cwd)
 	if !found {
 		return nil, "", fmt.Errorf("%s is not inside a managed WB worktree", cwd)
 	}
-	path := filepath.Join(root, ".wb", "local", "run", "events.jsonl")
+	path := EventsPath(root)
 	events, err := Read(path)
 	return events, path, err
 }
@@ -402,6 +421,18 @@ func managedWorktree(cwd string) (string, worktrees.Manifest, bool) {
 	}
 }
 
+// relativeCwd is cwd relative to root, an ancestor managedWorktree found for
+// it, with forward slashes; "." is root itself.
+func relativeCwd(root, cwd string) string {
+	// managedWorktree resolved the same path, so Abs cannot fail here.
+	current, _ := filepath.Abs(cwd)
+	relative := strings.TrimPrefix(strings.TrimPrefix(current, root), string(filepath.Separator))
+	if relative == "" {
+		return "."
+	}
+	return filepath.ToSlash(relative)
+}
+
 func newOperationID() string {
 	value := make([]byte, 16)
 	// Go 1.27 guarantees Read never returns an error.
@@ -409,7 +440,9 @@ func newOperationID() string {
 	return "wbo-" + hex.EncodeToString(value)
 }
 
-func digestArgs(argv []string) string {
+// ArgsDigest is the sha256 of the JSON argument vector: the only form in
+// which a command's arguments are recorded.
+func ArgsDigest(argv []string) string {
 	encoded, _ := json.Marshal(argv)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])

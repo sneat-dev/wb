@@ -59,6 +59,10 @@ func TestListActiveClaimSummariesIncludesLegacyHomeClaims(t *testing.T) {
 	if got := listed[0]; got.Task != "legacy-claim" || got.Repository != "acme/legacy" {
 		t.Fatalf("legacy claim summary = %#v", got)
 	}
+	// wb task check --task finds a legacy-home claim's checkout too.
+	if found, err := ActiveTaskWorktrees(projectsRoot, "legacy-claim"); err != nil || strings.Join(found, ",") != legacyWorktree {
+		t.Fatalf("ActiveTaskWorktrees = %v, err = %v; want the legacy checkout", found, err)
+	}
 
 	// A claim recorded in the write home for the same projects root must also
 	// still be visible alongside the legacy one.
@@ -83,5 +87,25 @@ func TestListActiveClaimSummariesIncludesLegacyHomeClaims(t *testing.T) {
 	}
 	if len(both) != 2 {
 		t.Fatalf("expected claims from both homes, got %#v", both)
+	}
+}
+
+// onlyHome visits exactly home, as forEachReadHome visits a resolved read set.
+func onlyHome(home string) func(func(string) error) error {
+	return func(visit func(string) error) error { return visit(home) }
+}
+
+func TestActiveTaskWorktreesReportsAnUnreadableWorkLog(t *testing.T) {
+	t.Parallel()
+	home := filepath.Join(t.TempDir(), ".wb")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the worklogs directory belongs cannot be walked.
+	if err := os.WriteFile(filepath.Join(home, "worklogs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := activeTaskWorktrees(onlyHome(home), resolveSettledRelocationChain, "ship-it"); err == nil {
+		t.Fatalf("worktrees = %v from an unreadable work log", got)
 	}
 }
