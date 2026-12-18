@@ -144,6 +144,7 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	// later build, the image just built is such an image; the subtest's
 	// cleanup must leave it in place.
 	held := e2eImageIDs(t, dockerPath, host)
+	//nolint:paralleltest // the parent sets process environment with t.Setenv
 	t.Run("a cached build keeps the pre-existing image", func(t *testing.T) {
 		e2eKeepOrRemoveBuiltImage(t, dockerPath, host, held, built.ImageID)
 	})
