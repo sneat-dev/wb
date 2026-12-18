@@ -109,7 +109,9 @@ later appended is the previous one.
 The brief is Markdown, read as CommonMark reads it: a fence closes only on a
 fence of its own character (`` ` `` or `~`) at least as long, with nothing
 after it; headings inside fences are ignored; ATX (`## Scope`) and setext
-(a text line underlined with `===` or `---`) headings both count; for each
+(a text line underlined with `===` or `---`) headings both count, but an
+underline after a paragraph that belongs to a list item, or that is indented
+deeper than the underline, is a thematic break, as in CommonMark; for each
 section only the first matching heading counts.
 
 - **Acceptance criteria.** The section whose heading starts with `Acceptance
@@ -124,10 +126,15 @@ section only the first matching heading counts.
 - **Scope.** The section headed exactly `Scope`. Each inline code span in it
   is a path pattern: one ending in `/` or `/**` matches every path below that
   directory; any other is a `path.Match` glob on the whole repository-relative
-  path. A brief with no Scope section declares no scope.
-- **Checks.** The section headed exactly `Checks`. Each inline code span in
-  it is a command; a leading `wb run --` is dropped, and the rest is split on
-  white space into the argument vector `wb run --` would receive. A command
+  path. A brief with no Scope section declares no scope; a Scope section that
+  names nothing is the finding `brief-section-empty`.
+- **Checks.** The section headed exactly `Checks`. The first inline code span
+  of each list item (its continuation lines included) is a command, and so
+  is each non-blank line of a fenced block; any other code span is prose. A
+  command is split into words as a POSIX shell does (quotes and backslashes,
+  no expansion), a leading `wb run` or `wb run --` is dropped, and the rest
+  is the argument vector `wb run --` would receive. A Checks section that
+  yields no command is the finding `brief-section-empty`. A command
   matches telemetry whose argument digest (the sha256 of the JSON argument
   vector) is equal; nothing else is compared.
 
@@ -154,7 +161,7 @@ replaces every other finding with these, and its record keeps the input
 digests but no input text, task or repository.
 
 Every failure is a finding that starts with its name (`no-brief`,
-`no-criteria`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
+`no-criteria`, `brief-section-empty`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
 <path>`, `check-missing` naming the command, `check-failed` naming the command
 and its exit code). Any finding exits 1, is
 recorded as status `fix` with its findings, and no model is asked. A missing

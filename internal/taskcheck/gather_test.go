@@ -22,7 +22,7 @@ const (
 	headSHA = "2222222222222222222222222222222222222222"
 )
 
-const gatherBrief = "## Acceptance criteria\n- It works.\n\n## Scope\n`b/`\n`a/go.sum`\n`a/zz.bin`\n\n## Checks\n`go test ./...`\n`go vet ./...`\n"
+const gatherBrief = "## Acceptance criteria\n- It works.\n\n## Scope\n`b/`\n`a/go.sum`\n`a/zz.bin`\n\n## Checks\n- `go test ./...`\n- `go vet ./...`\n"
 
 // fakeWorld answers Gather's effects from fields a test changes.
 type fakeWorld struct {
@@ -225,6 +225,8 @@ func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 	tampered.view.Brief = nil
 	noCriteria := newWorld()
 	noCriteria.view.Brief.Body = "Fix it.\n"
+	emptyChecks := newWorld()
+	emptyChecks.view.Brief.Body = "## Acceptance criteria\n- It works.\n## Checks\nRun the tests.\n"
 	for name, test := range map[string]struct {
 		world *fakeWorld
 		want  string
@@ -232,6 +234,7 @@ func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 		"prompt with criteria":   {promptOnly, "no-brief: the worktree was created without --brief-file; task check needs its archived brief"},
 		"tampered brief archive": {tampered, "no-brief: the archived brief " + digestOf(gatherBrief) + " is missing or does not match its digest"},
 		"brief without criteria": {noCriteria, "no-criteria: the brief has no Acceptance criteria section with items"},
+		"checks naming nothing":  {emptyChecks, "brief-section-empty: the brief's Checks section names nothing; list each entry as a list item's first `code span`"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

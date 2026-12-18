@@ -70,6 +70,31 @@ model. Then the same voters and arbiter
 answer one question per acceptance criterion. A report, if given, is asked
 about in its own request, never beside the criteria.
 
+The brief is the file given to `wb worktree create --brief-file`. Task
+check reads three sections from it:
+
+```markdown
+## Acceptance criteria
+1. The 403 is gone.
+   *Verify:* a test logs in with a fresh token.
+2. The log names the rejected scope.
+
+## Scope
+- `internal/login/` (a directory: everything below it)
+- `cmd/*.go` (a glob on the whole path)
+
+## Checks
+- `go test ./internal/login/...`
+- Lint the module: `golangci-lint run` (only the first code span counts)
+```
+
+Each top-level item (or `###` sub-heading) of Acceptance criteria is one
+question, with every line up to the next item. Every code span in Scope is a
+path pattern. In Checks, each list item's first code span, and each line of
+a fenced block, is one command, split like a shell command line, with a
+leading `wb run --` dropped; each must have passed through `wb run --` at
+the head. A Scope or Checks heading that names nothing is a finding.
+
 ```sh
 wb run -- go test ./internal/app/...
 wb task check

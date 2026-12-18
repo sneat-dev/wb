@@ -122,6 +122,9 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 		if len(parsed.Criteria) == 0 {
 			gathered.Findings = append(gathered.Findings, "no-criteria: the brief has no Acceptance criteria section with items")
 		}
+		for _, name := range parsed.Empty {
+			gathered.Findings = append(gathered.Findings, "brief-section-empty: the brief's "+name+" section names nothing; list each entry as a list item's first `code span`")
+		}
 	}
 	status, err := deps.Git(ctx, view.Worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
