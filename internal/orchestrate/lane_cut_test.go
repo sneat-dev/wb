@@ -273,6 +273,13 @@ func TestCutLaneUsesTheNewestMergedCutsWorkHead(t *testing.T) {
 	if third.Lane != "lane/wb-task/3" || third.MergeBase != first.WorkHead {
 		t.Fatalf("third = %+v, want merge base %s", third, first.WorkHead)
 	}
+	// The skipped cut 2's content is carried with the fix.
+	if got := gateGit(t, fixture.origin, "show", third.LaneSHA+":d.txt"); got != "d" {
+		t.Fatalf("lane 3 d.txt = %q", got)
+	}
+	if got := gateGit(t, fixture.origin, "show", third.LaneSHA+":b.txt"); got != "b, fixed" {
+		t.Fatalf("lane 3 b.txt = %q", got)
+	}
 	// Once cut 3 merges too, the newest merged cut gives the base.
 	fixture.integrate(third.LaneSHA)
 	fixture.commit("e.txt", "e\n", "fix: round four")
