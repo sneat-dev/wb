@@ -221,7 +221,7 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(plugin), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(plugin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(plugin, []byte("buildx plugin placeholder, never run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	user := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin", "DOCKER_CONFIG=" + userConfig, "DOCKER_HOST=unix:///var/run/test.sock"}

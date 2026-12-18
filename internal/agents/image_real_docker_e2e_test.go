@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/testenv"
 )
 
 // e2eBaseImage is a small public image pinned by its index digest; the real
@@ -114,7 +116,7 @@ func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	}
 	for _, name := range []string{"osxkeychain", "desktop", "pass", "secretservice"} {
 		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + markers + "'\necho 'credentials not found in native keychain'\nexit 1\n"
-		if err := os.WriteFile(filepath.Join(helpers, "docker-credential-"+name), []byte(script), 0o755); err != nil {
+		if err := testenv.WriteExecutableFile(filepath.Join(helpers, "docker-credential-"+name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

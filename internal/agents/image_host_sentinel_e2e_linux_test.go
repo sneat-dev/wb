@@ -1,4 +1,4 @@
-//go:build linux
+//go:build e2e && linux
 
 package agents
 
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/testenv"
 )
 
 // sentinelHost puts a logging fake docker and a dsh that records any run
@@ -30,7 +32,7 @@ func sentinelHost(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	for name, script := range map[string]string{"docker": docker, "dsh": dsh} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		if err := testenv.WriteExecutableFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -50,7 +52,7 @@ func sentinelHost(t *testing.T) (string, string) {
 // admission: dsh runs only inside the admitted image.
 //
 //nolint:paralleltest // sentinelHost sets PATH and HOME with t.Setenv
-func TestImageCommandsNeverRunTheHostsDsh(t *testing.T) {
+func TestE2EImageCommandsNeverRunTheHostsDsh(t *testing.T) {
 	marker, calls := sentinelHost(t)
 	service := NewImageService()
 	if result, err := service.Build(context.Background(), false, nil); err != nil || result.ImageID != "" {
@@ -112,7 +114,7 @@ func runPID1(t *testing.T, lifetime string, closeStdin bool) (int, time.Duration
 
 // The PID1 watchdog ends the container when its lifetime expires with stdin
 // still open, and ends it at once when the controller closes stdin.
-func TestContainerPID1EndsOnWatchdogExpiryAndOnStdinClosure(t *testing.T) {
+func TestE2EContainerPID1EndsOnWatchdogExpiryAndOnStdinClosure(t *testing.T) {
 	t.Parallel()
 	t.Run("the watchdog expires", func(t *testing.T) {
 		t.Parallel()

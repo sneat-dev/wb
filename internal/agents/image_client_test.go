@@ -127,7 +127,7 @@ func TestIsolatedDockerTransportPinsANamedContextAndItsTLSMaterial(t *testing.T)
 	// A plugin in the user's home is linked into the private configuration.
 	plugin := filepath.Join(home, ".docker", "cli-plugins", "docker-buildx")
 	_ = os.MkdirAll(filepath.Dir(plugin), 0o755)
-	_ = os.WriteFile(plugin, []byte("#!/bin/sh\n"), 0o755)
+	_ = os.WriteFile(plugin, []byte("buildx plugin placeholder, never run\n"), 0o600)
 	inspect := func(_ context.Context, _ []string) ([]byte, error) { return contextJSON("unix:///a"), nil }
 	_, directory3, err := isolatedDockerTransport(context.Background(), "/d", nil, inspect, noEnv, func() (string, error) { return home, nil })
 	if err != nil {
@@ -172,7 +172,7 @@ func TestIsolatedDockerTransportRefusesWhatItCannotPin(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	pluginDir := filepath.Join(tmp, "plugins", "cli-plugins")
 	_ = os.MkdirAll(pluginDir, 0o755)
-	_ = os.WriteFile(filepath.Join(pluginDir, "docker-buildx"), []byte("x"), 0o755)
+	_ = os.WriteFile(filepath.Join(pluginDir, "docker-buildx"), []byte("x"), 0o600)
 	user := []string{"DOCKER_CONFIG=" + filepath.Join(tmp, "plugins")}
 	environment, directory, err := isolatedDockerTransport(context.Background(), "/d", user, plain, noEnv, noHome)
 	if err != nil {
