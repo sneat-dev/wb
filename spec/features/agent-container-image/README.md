@@ -928,6 +928,13 @@ wb agent status <run-id> --json
 - the recipe digest changes when any recipe file's path or content changes, including a rename that keeps the content;
 - the two builds report the same recipe digest and the same `/opt` inventory digest in their receipts, even though their image IDs differ.
 
+The unit tests prove the inventory calculation only (files outside `/opt` do
+not move its digest). The real two-build comparison, on the final recipe with
+the build cache pruned before each build, is recorded on
+[#1122](https://github.com/sneat-dev/wb/issues/1122) with the recipe digest,
+both image IDs, the inventory and manifest digests, the host architecture and
+the date.
+
 ### AC: image-meets-the-runtime-contract
 
 **Requirements:** agent-container-image#req:contract-pid1-watchdog, agent-container-image#req:contract-worker-identity, agent-container-image#req:contract-paths, agent-container-image#req:contract-path, agent-container-image#req:contract-no-volume, agent-container-image#req:verify-command

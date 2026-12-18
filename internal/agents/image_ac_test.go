@@ -233,7 +233,9 @@ func flattenCalls(calls [][]string) []string {
 	return out
 }
 
-func TestAC_recipe_is_pinned_keyless_and_reproducible(t *testing.T) {
+// The recipe is pinned and keyless, its digest follows every file, and its
+// /opt inventory digest ignores what differs outside /opt between builds.
+func TestAC_recipe_is_pinned_and_keyless_and_its_inventory_digest_ignores_paths_outside_opt(t *testing.T) {
 	t.Parallel()
 	dockerfile := agentimage.Dockerfile()
 	// Pinned: the one FROM is the multi-platform index digest; the lockfile is
@@ -306,8 +308,11 @@ func TestAC_recipe_is_pinned_keyless_and_reproducible(t *testing.T) {
 		}
 	}
 
-	// Two builds report the same recipe digest and /opt inventory digest while
-	// their image IDs differ; the build context holds only embedded files.
+	// Two fake builds that differ only outside /opt record the same recipe
+	// digest and /opt inventory digest under different image IDs. This proves
+	// the inventory calculation only, not that real builds reproduce: that
+	// evidence is the two-build --no-cache comparison recorded on #1122. The
+	// build context holds only embedded files.
 	engine := newFakeEngine()
 	first := newGoodImage(goodID("e"), "arm64")
 	first.layers = append(first.layers, buildTar([]tarEntry{fileEntry("var/build-time", "one")}))

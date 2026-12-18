@@ -434,7 +434,7 @@
           "references": [
             {
               "path": "internal/agents/image_ac_test.go",
-              "name": "TestAC_recipe_is_pinned_keyless_and_reproducible",
+              "name": "TestAC_recipe_is_pinned_and_keyless_and_its_inventory_digest_ignores_paths_outside_opt",
               "kind": "unit"
             },
             {
