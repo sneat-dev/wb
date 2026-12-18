@@ -94,9 +94,9 @@ func TestParseBriefKeepsAnUnindentedVerifyParagraphInItsItem(t *testing.T) {
 
 func TestParseBriefReadsAListItemsCommandPastAThematicBreak(t *testing.T) {
 	t.Parallel()
-	brief := ParseBrief("## Checks\n- Run this command:\n  `go test ./...`\n---\n" +
-		"- `go build ./...`\n---\n" + // the list item itself
-		"- `go vet ./...`\n\n  para\n---\n" + // an indented paragraph of the item
+	brief := ParseBrief("## Checks\n- Run this command:\n  `go test ./...`\n---\n\n" +
+		"- `go build ./...`\n---\n\n" + // the list item itself
+		"- `go vet ./...`\n\n  para\n---\n\n" + // an indented paragraph of the item
 		"- `gofmt -l .`\n")
 	if want := [][]string{{"go", "test", "./..."}, {"go", "build", "./..."}, {"go", "vet", "./..."}, {"gofmt", "-l", "."}}; !reflect.DeepEqual(brief.Checks, want) {
 		t.Fatalf("checks = %q", brief.Checks)
