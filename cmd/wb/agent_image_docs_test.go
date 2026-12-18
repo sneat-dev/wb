@@ -26,7 +26,7 @@ func TestAC_docs_and_website_match_the_release(t *testing.T) {
 	text := strings.Join(strings.Fields(strings.ToLower(docs)), " ")
 	for _, want := range []string{
 		"credentials", "host home", "only the worktree", "cgroup limits", // the four differences
-		"cup1ai", "mounted content is readable", "not network-isolated", // the example and both limits
+		"shared build host", "mounted content is readable", "not network-isolated", // the example and both limits
 		"https://sneat.dev/workbench/agent-containers/", // the link to the website page
 		"does not prove an image is secret-free", "no registry",
 		"the receipt", "docker-buildx", "container.env-unexpected", "`missing`", "`stale`", "`invalid`",
@@ -39,6 +39,13 @@ func TestAC_docs_and_website_match_the_release(t *testing.T) {
 	for _, banned := range []string{"only one credential", "the worker sees only"} {
 		if strings.Contains(text, banned) {
 			t.Errorf("docs/agent-container-image.md claims %q", banned)
+		}
+	}
+	// The published page uses an anonymised example host: no real fleet host,
+	// address, user home or secret file.
+	for _, private := range []string{"cup1ai", "62.83.103.112", "/home/ai", "secrets/deepseek"} {
+		if strings.Contains(text, private) {
+			t.Errorf("docs/agent-container-image.md names private host detail %q", private)
 		}
 	}
 

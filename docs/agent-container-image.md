@@ -12,10 +12,9 @@ The website has the short version of this page:
 ## Why a lane runs in a container
 
 A native `codex` or `opencode` lane is a host process. It runs as your user and
-inherits everything that user can reach. On cup1ai, for example, the `ai` user is
-in the `docker` and `sudo` groups and holds the fleet's provider keys in
-`~/.config/secrets`. A native lane started there can read every one of those
-keys, read the `gh` and `ssh` credentials in that home, start a privileged
+inherits everything that user can reach. Take, for example, a shared build host
+where the agent user is in the `docker` group and keeps provider key files in its
+home directory. A native lane started there can read every one of those keys, read the `gh` and `ssh` credentials in that home, start a privileged
 container through the Docker socket (equivalent to root on the host), and write
 anywhere the user can write. A prompt-injected task, or a model that misreads its
 brief, has all of that within reach.
@@ -25,7 +24,7 @@ A `dsh` lane under `agents.execution` differs from a native lane in four ways:
 | | Native `codex`/`opencode` lane | Contained `dsh` lane |
 |---|---|---|
 | Credentials | Every variable and file the host user can read | WB injects exactly one provider credential, by variable name. The worker can also read whatever the mounted worktree, Git common directory and scoped input directory contain |
-| Host home, `~/.config/secrets`, `gh`/`ssh` credentials, Docker socket | Reachable | Not mounted |
+| Host home and the key files in it, `gh`/`ssh` credentials, Docker socket | Reachable | Not mounted |
 | Where it can write on the host | Anywhere the user can write | Only the worktree. The Git common directory and the scoped input directory are read-only |
 | Resource limits | None beyond the operating system's | Memory, swap, CPUs and PIDs are kernel cgroup limits, and WB reads them back and checks them before the worker starts |
 

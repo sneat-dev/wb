@@ -16,8 +16,7 @@ status: Draft
 When `agents.execution.mode: linux-container` is set, every admitted `dsh` run
 executes inside a capped Linux container started from an immutable, keyless
 image. Today that image exists only as one hand-built arm64 image on the
-founder's Mac. Nobody can rebuild it, and it cannot run on an x86_64 host such
-as cup1ai.
+founder's Mac. Nobody can rebuild it, and it cannot run on an x86_64 host.
 
 This feature specifies the image:
 
@@ -39,19 +38,19 @@ image, and each host's own `wb.yaml` names that host's own image ID.
 A native `codex` or `opencode` lane is a host process. It runs as the operator's
 user and inherits everything that user can reach.
 
-On cup1ai, for example, the `ai` user is in the `docker` and `sudo` groups. It
-also holds the fleet's provider keys in `~/.config/secrets` (`deepseek.env`,
-`gemini.env`, `jev.env`). A native lane started there can:
+Take, for example, a shared build host where the agent user is in the `docker`
+group and keeps provider key files in its home directory. A native lane started
+there can:
 
 - read every one of those keys;
 - read the `gh` and `ssh` credentials in that home;
 - start a privileged container through the Docker socket, which is equivalent
   to root on the host;
-- write anywhere the `ai` user can write.
+- write anywhere that user can write.
 
 A prompt-injected task, or a model that misreads its brief, has all of that
-within reach. Until a contained path exists on cup1ai, no unattended native
-lane may run there (sneat-dev/wb#1122).
+within reach. Until a contained path exists on such a host, no unattended
+native lane may run there (sneat-dev/wb#1122).
 
 The container runtime that closes this gap is in this repository's
 `internal/agents/container_*.go` (see the
@@ -72,7 +71,7 @@ Each exists in the runtime today; this image is what lets a host use them.
 | | Native `codex`/`opencode` lane | Contained `dsh` lane |
 |---|---|---|
 | Credentials | Every variable and file the host user can read | WB injects exactly one provider credential, by variable *name*. The worker can also read whatever the mounted worktree, Git common directory and scoped input directory contain |
-| Host home, `~/.config/secrets`, `gh`/`ssh` credentials, Docker socket | Reachable | Not mounted |
+| Host home and the key files in it, `gh`/`ssh` credentials, Docker socket | Reachable | Not mounted |
 | Where it can write on the host | Anywhere the user can write | Only the worktree. The Git common directory and the scoped input directory are read-only |
 | Resource limits | None beyond the operating system's | Memory, swap, CPUs and PIDs are kernel cgroup limits, and WB reads them back and checks them before the worker starts |
 
@@ -90,8 +89,12 @@ home and identity, the Docker socket, and every path outside the worktree.
 
 #### REQ: why-is-documented
 The [documentation page](#docs-and-website) and the website page MUST state the
-four differences in the table above, the cup1ai example, and both limits, in
-plain language. Neither page may claim the worker sees only one credential.
+four differences in the table above, an anonymised example host (a shared build
+host whose agent user is in the `docker` group and keeps provider key files in
+its home), and both limits, in plain language. Neither page may claim the worker
+sees only one credential. Neither page, nor any other published text, may name a
+real fleet host, its address, its users or its secret paths; the real-host
+acceptance criteria below name their host only as the place they are verified.
 
 ### What the existing image contains
 
@@ -168,7 +171,7 @@ image. *#1122 adds:* the architecture check, in verify and again at admission.
 The ID is whatever `docker image inspect --format '{{.Id}}'` reports on **that
 host's** Docker Engine, because that is the value WB compares. With the
 containerd image store (the Mac, Docker Engine 29.8.2) it is the manifest
-digest. With the classic `overlay2` store (cup1ai, Docker Engine 26.1.5) it is
+digest. With the classic `overlay2` store (the amd64 test host, Docker Engine 26.1.5) it is
 normally the config digest. An ID is therefore only meaningful on the host that
 built it.
 
@@ -185,7 +188,7 @@ watchdog, so a broken watchdog fails verification.
 #### REQ: contract-worker-identity
 Every path the worker needs MUST be usable by an arbitrary positive numeric
 UID:GID that has no `/etc/passwd` entry. The Mac's worker runs as 501:20 and
-cup1ai's as 1000:1000. `/tmp` MUST be mode `1777`, because WB creates the
+the amd64 test host's as 1000:1000. `/tmp` MUST be mode `1777`, because WB creates the
 worker's home, `DSH_HOME`, temporary, configuration and cache directories under
 `/tmp` at run time. The image MUST NOT need any other writable path. *Today:*
 the worker runs with the caller's UID:GID. *#1122 adds:* verify's probe runs as
@@ -272,9 +275,8 @@ The recipe MUST live in `images/agent/` in this repository. It contains:
 
 Because the recipe ships inside the binary, any host with an installed `wb` can
 build without a checkout, and the image always matches the binary that will
-admit it. cup1ai runs an installed sneat-dev/wb 0.228.0 binary at
-`~/.local/bin/wb`; the build MUST NOT read its clone at
-`~/projects/github.com/sneat-dev/wb`.
+admit it. A host may run an installed `wb` binary next to a clone of this
+repository; the build MUST NOT read that clone.
 
 #### REQ: recipe-pinned-inputs
 Every input MUST be pinned:
@@ -414,7 +416,7 @@ platform:
 
 1. It refuses, with a finding, an engine whose platform is not linux/arm64 or
    linux/amd64, or an engine without BuildKit. Debian's `docker.io` needs the
-   `docker-buildx` package; cup1ai has 0.13.1 installed.
+   `docker-buildx` package; the amd64 test host has 0.13.1 installed.
 2. It builds into the local engine only, with no `--push`, through the isolated
    client (REQ: isolated-docker-client).
 3. It runs the full verification (REQ: verify-command) on the result, which
@@ -658,8 +660,7 @@ own `~/.config/wb/wb.yaml` under `agents.execution.image`. An ID is never copied
 between hosts. An arm64 Mac ID does not exist on an amd64 host and is refused
 there as `missing`.
 
-The fleet's hosts are: the Mac (linux/arm64), and cup1ai, ovh-vm1 and Hetzner
-(linux/amd64).
+Hosts can be linux/arm64 (for example an Apple silicon Mac) or linux/amd64.
 
 #### REQ: recipe-change-flow
 When a sneat-dev/wb release changes the recipe, the new binary's recipe digest
@@ -677,7 +678,7 @@ tells that a host is stale from `wb agent image verify` (status `stale`, exit
 ### Host `dsh` collisions
 
 #### REQ: image-dsh-only
-`/usr/bin/dsh` on cup1ai is Debian's unrelated "Distributed Shell" (package
+On Debian, `/usr/bin/dsh` is the unrelated "Distributed Shell" (package
 `dsh`), which runs commands on remote machines. On the Mac, `~/.local/bin/dsh`
 is a refusal shim that exits `126`.
 
@@ -689,7 +690,7 @@ runs no host `dsh` probe.
 A test MUST put a fake `dsh` first on the host `PATH` and show that it is never
 executed.
 
-A native, uncontained `dsh` profile on cup1ai would resolve Debian's `dsh`.
+A native, uncontained `dsh` profile on such a Debian host would resolve Debian's `dsh`.
 That hazard belongs to the native `dsh` adapter, not to the image, and is out of
 scope here.
 
@@ -739,8 +740,8 @@ not a hard-coded host.
 
 The page MUST explain:
 
-- why agent lanes run in a container, including the cup1ai example and both
-  limits;
+- why agent lanes run in a container, including the anonymised example host and
+  both limits, with no real hostname, username or secret path;
 - setup in four steps, in this order: install `wb`, Docker and BuildKit;
   configure the provider, profile and task type and export the provider's
   credential (build and verify fail closed without it); `wb agent image build`
@@ -815,9 +816,13 @@ wb agent status <run-id> --json
 
 ### AC: cup1ai-amd64-build-runs-a-real-task
 
+cup1ai is an operator test host: this criterion is verified there, and the
+host is never named on the website or in the published docs, which use the
+anonymised example host instead.
+
 **Requirements:** agent-container-image#req:build-command, agent-container-image#req:recipe-multi-arch, agent-container-image#req:per-host-id, agent-container-image#req:recipe-location, agent-container-image#req:image-dsh-only, agent-container-image#req:verification-receipt
 
-**Given** cup1ai (Debian 13, Docker Engine 26.1.5 with `docker-buildx` 0.13.1, x86_64), with an installed `wb` binary, with `/usr/bin/dsh` being Debian's Distributed Shell, with `DEEPSEEK_API_KEY` exported from `~/.config/secrets/deepseek.env`, and with the configuration above
+**Given** cup1ai (Debian 13, Docker Engine 26.1.5 with `docker-buildx` 0.13.1, x86_64), with an installed `wb` binary, with `/usr/bin/dsh` being Debian's Distributed Shell, with `DEEPSEEK_API_KEY` exported in the operator's shell, and with the configuration above
 **When** the operator runs `wb agent image build`, sets the printed ID in cup1ai's own `wb.yaml`, and runs the task with `--wait`
 **Then**:
 - the image's real architecture is `amd64` and its ID differs from the Mac's;
@@ -935,7 +940,7 @@ wb agent status <run-id> --json
 - both addresses serve the page; the site's docs page links to it, and it and the wb `docs/` page link to each other;
 - the four setup steps produce a `current` image and a completed contained run;
 - every `wb` command on both pages parses against that release's command tree;
-- both pages state the four differences, the cup1ai example and both limits, and neither claims the worker sees only one credential or that the scan proves an image secret-free;
+- both pages state the four differences, the anonymised example host and both limits, name no real fleet host, address, user or secret path, and neither claims the worker sees only one credential or that the scan proves an image secret-free;
 - the README no longer says WB has no image-build steps;
 - both leaves have capability rows and flag-matrix lines.
 
