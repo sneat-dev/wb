@@ -297,8 +297,12 @@ func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, 
 		return result
 	}
 	snapshot, credentialErr := service.deps.loadCredentials()
-	if credentialErr != nil {
-		findings.add("credential.unresolved")
+	if unresolved := (*unresolvedCredentialError)(nil); errors.As(credentialErr, &unresolved) {
+		// A provider name is a validated lowercase identifier or a WB
+		// constant, never a value.
+		findings.add("credential.unresolved provider=%s", unresolved.Provider)
+	} else if credentialErr != nil {
+		findings.add("credential.config")
 	} else {
 		service.verifyStatic(ctx, engine, facts, image, raw, snapshot, findings, &result)
 	}

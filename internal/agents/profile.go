@@ -103,14 +103,9 @@ type Config struct {
 	// ConfiguredTaskTypes records which task types came from the operator, so
 	// discovery can tell an override from a built-in.
 	ConfiguredTaskTypes map[string]bool
-	// ConfiguredCredentials records which providers name their credential
-	// source in the operator's wb.yaml, so the agent image's credential scan
-	// can fail closed on those and skip an unused built-in whose variable is
-	// not exported.
-	ConfiguredCredentials map[string]bool
-	Validations           map[string][]ValidationStep
-	Defaults              Defaults
-	Fallback              []string
+	Validations         map[string][]ValidationStep
+	Defaults            Defaults
+	Fallback            []string
 	// Execution is the operator's mandatory execution sandbox, read only from
 	// the user's wb.yaml. Nil means the operator configured none, which keeps
 	// WB's existing host execution unchanged; a declared policy is never
@@ -207,8 +202,6 @@ func LoadConfigFile(path string) (Config, error) {
 		Profiles:    map[string]Profile{},
 		TaskTypes:   builtinTaskTypes(),
 		Validations: map[string][]ValidationStep{},
-		// Always non-nil, so a reader never needs a nil check.
-		ConfiguredCredentials: map[string]bool{},
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -234,9 +227,6 @@ func LoadConfigFile(path string) (Config, error) {
 		merged := config.Providers[name]
 		if strings.TrimSpace(provider.BaseURL) != "" {
 			merged.BaseURL = strings.TrimSpace(provider.BaseURL)
-		}
-		if strings.TrimSpace(provider.CredentialEnv) != "" || strings.TrimSpace(provider.CredentialFile) != "" {
-			config.ConfiguredCredentials[name] = true
 		}
 		if strings.TrimSpace(provider.CredentialEnv) != "" {
 			merged.CredentialEnv = strings.TrimSpace(provider.CredentialEnv)

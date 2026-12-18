@@ -18,8 +18,9 @@ const (
 )
 
 // acCredentialHost writes a wb.yaml with one credential_env and one
-// credential_file provider and returns a service that resolves them through the
-// real loader.
+// credential_file provider, and a dsh profile that makes the env provider the
+// one a contained run needs, and returns a service that resolves them through
+// the real loader.
 func acCredentialHost(t *testing.T, engine *fakeEngine) (*ImageService, string, string) {
 	t.Helper()
 	directory := t.TempDir()
@@ -30,7 +31,7 @@ func acCredentialHost(t *testing.T, engine *fakeEngine) (*ImageService, string, 
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(directory, "wb.yaml")
-	document := fmt.Sprintf("agents:\n  providers:\n    deepseek-official:\n      base_url: https://api.deepseek.com\n      credential_env: DEEPSEEK_API_KEY\n      wire_api: chat\n    filecred:\n      base_url: https://api.deepseek.com\n      credential_file: %s\n      wire_api: chat\n", credentialFile)
+	document := fmt.Sprintf("agents:\n  providers:\n    deepseek-official:\n      base_url: https://api.deepseek.com\n      credential_env: DEEPSEEK_API_KEY\n      wire_api: chat\n    filecred:\n      base_url: https://api.deepseek.com\n      credential_file: %s\n      wire_api: chat\n  profiles:\n    lane:\n      harness: dsh\n      model: deepseek-chat\n", credentialFile)
 	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -174,16 +175,14 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 	})
 
 	//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
-	t.Run("a removed credential file and a truncated save stream are invalid", func(t *testing.T) {
+	t.Run("an unset contained credential and a truncated save stream are invalid", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.add(base)
-		service, credentialFile, _ := acCredentialHost(t, engine)
-		if err := os.Remove(credentialFile); err != nil {
-			t.Fatal(err)
-		}
+		service, _, _ := acCredentialHost(t, engine)
+		t.Setenv("DEEPSEEK_API_KEY", "")
 		result, _ := service.Verify(context.Background(), base.id)
-		if result.Status != ImageStatusInvalid || result.Findings[0] != "credential.unresolved" {
-			t.Fatalf("verify with the credential file removed = %+v", result)
+		if result.Status != ImageStatusInvalid || result.Findings[0] != "credential.unresolved provider=deepseek-official" {
+			t.Fatalf("verify with the contained provider's credential unset = %+v", result)
 		}
 		service, _, _ = acCredentialHost(t, engine)
 		engine.saveCut = 3000

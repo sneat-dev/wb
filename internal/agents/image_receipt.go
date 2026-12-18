@@ -51,23 +51,38 @@ func (entry credentialEntry) GoString() string { return entry.String() }
 // credentialSnapshot is the whole configured credential set, resolved once.
 type credentialSnapshot []credentialEntry
 
+// unresolvedCredentialError names the provider whose credential a contained
+// run needs and cannot resolve. It carries no value and not the resolver's own
+// message.
+type unresolvedCredentialError struct{ Provider string }
+
+func (err *unresolvedCredentialError) Error() string {
+	return "the credential for provider " + err.Provider + " cannot be resolved"
+}
+
 // loadCredentialSnapshot resolves every credential the user's agent
-// configuration can hand a worker, from the providers LoadConfigFile merges:
-// the built-in registry overlaid with wb.yaml. A provider whose credential
-// source wb.yaml names, or that a profile references, must resolve: the scan
-// fails closed. A built-in nobody configured is included when its source
-// resolves and skipped when it does not.
+// configuration names, from the providers LoadConfigFile merges: the built-in
+// registry overlaid with wb.yaml. Every one that resolves is scanned for and
+// fingerprinted. Only a provider a contained run can use must resolve: the one
+// a dsh profile resolves to, found through the same profile resolution a run
+// uses. Any other provider, such as a codex profile's, is skipped when its
+// credential cannot be resolved, so it never blocks contained dsh runs.
 func loadCredentialSnapshot(configPath string) (credentialSnapshot, error) {
 	config, err := LoadConfigFile(configPath)
 	if err != nil {
 		return nil, err
 	}
 	required := map[string]bool{}
-	for name := range config.ConfiguredCredentials {
-		required[name] = true
+	for name, profile := range config.Profiles {
+		// A profile that does not resolve cannot run, contained or not.
+		if resolved, err := config.resolveProfile(name, profile); err == nil && resolved.Harness == HarnessDSH {
+			required[resolved.Provider] = true
+		}
 	}
-	for _, profile := range config.Profiles {
-		required[profile.Provider] = true
+	for name := range required {
+		if _, ok := config.Providers[name]; !ok {
+			return nil, &unresolvedCredentialError{Provider: name}
+		}
 	}
 	names := make([]string, 0, len(config.Providers))
 	for name := range config.Providers {
@@ -81,7 +96,7 @@ func loadCredentialSnapshot(configPath string) (credentialSnapshot, error) {
 		credential, err := ResolveCredential(config.Providers[name])
 		if err != nil {
 			if required[name] {
-				return nil, fmt.Errorf("provider %s: %w", name, err)
+				return nil, &unresolvedCredentialError{Provider: name}
 			}
 			continue
 		}
@@ -367,8 +382,11 @@ func checkImageReceipt(store imageReceiptStore, facts imageAdmissionFacts, loadC
 		return fmt.Errorf("image admission: image architecture does not match the engine architecture %s; %s", facts.EngineArchitecture, build)
 	}
 	snapshot, err := loadCredentials()
+	if unresolved := (*unresolvedCredentialError)(nil); errors.As(err, &unresolved) {
+		return fmt.Errorf("image admission: %s; export it, then %s", unresolved.Error(), verify)
+	}
 	if err != nil {
-		return fmt.Errorf("image admission: stale: credentials changed, run verify (a configured credential cannot be resolved); %s", verify)
+		return fmt.Errorf("image admission: the agent configuration cannot be read; %s", verify)
 	}
 	key, err := store.key(false)
 	if err != nil {

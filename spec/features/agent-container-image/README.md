@@ -547,8 +547,9 @@ The credential check is a closed, mechanical list:
    - anything under `.config/secrets/`;
    - any `*.env` file under a home or configuration directory.
 
-The scan **fails closed.** Verification is `invalid`, with no receipt, when a
-configured credential cannot be resolved, when the `docker image save` stream
+The scan **fails closed.** Verification is `invalid`, with no receipt, when the
+credential a contained run needs cannot be resolved (the finding
+`credential.unresolved provider=<name>` names that provider, never a value), when the `docker image save` stream
 is truncated, malformed or missing a layer the configuration lists, or when any
 layer cannot be read to its end.
 
@@ -608,10 +609,13 @@ A receipt records:
   never creates one.
 
 The credential set is the providers `LoadConfigFile` merges: the built-in
-registry overlaid with `wb.yaml`. A provider whose credential source `wb.yaml`
-names, or that a profile references, MUST resolve, or the scan fails closed. A
-built-in nobody configured is included when its source resolves and skipped
-when it does not.
+registry overlaid with `wb.yaml`. Every provider whose credential resolves is
+scanned for and fingerprinted. Only a provider a contained run can use MUST
+resolve, or the scan fails closed: the provider a `dsh` profile resolves to,
+found through the same profile resolution a run uses (so a padded reference is
+read exactly as a run reads it). Any other provider, such as the one a `codex`
+profile names, is skipped when its credential cannot be resolved; it never
+blocks contained `dsh` runs.
 
 Receipt state is refused, never repaired, when the receipt root, the engine
 directory, a receipt or the key is a symlink, of the wrong type, accessible to
@@ -645,8 +649,10 @@ check that:
 - its architecture equals the engine's architecture, and also the image's real
   `Architecture` as inspected now;
 - its credential fingerprint equals the fingerprint of the credentials
-  configured now. A mismatch, or a configured credential that cannot be
-  resolved, is refused with "stale: credentials changed, run verify".
+  configured now. A mismatch is refused with "stale: credentials changed, run
+  verify". When the credential a contained run needs cannot be resolved, the
+  refusal names that provider ("the credential for provider <name> cannot be
+  resolved; export it, then run: wb agent image verify").
 
 Any failure is a preflight refusal that names the expected and found digests
 (per REQ: safe-diagnostics) and the next command:

@@ -126,7 +126,7 @@ applied: agents.execution.image updated (backup <wb.yaml>.bak-20261218T140102Z-3
 A build whose verification fails prints no ID and removes the image it built:
 
 ```text
-not built: verify.invalid, credential.unresolved
+not built: verify.invalid, credential.unresolved provider=deepseek-official
 rejected image removed: true
 ```
 
@@ -224,9 +224,11 @@ better rebuilt with `wb agent image build`.
 ## What the credential scan does and does not prove
 
 Verify resolves the credential of every provider WB knows: the built-in
-providers overlaid with `agents.providers`. A provider your `wb.yaml` names a
-credential for, or that a profile uses, must resolve or verify fails closed; a
-built-in you never configured counts when its variable is set. It looks for each
+providers overlaid with `agents.providers`. Every credential that resolves is
+looked for. Only the provider a contained `dsh` run uses must resolve, or
+verify fails closed with `credential.unresolved provider=<name>`; any other
+provider, for example the one a `codex` profile uses, is skipped when its
+credential is not available, so it never blocks contained runs. It looks for each
 exact value in the image
 configuration JSON (including `\u`-escaped forms), in every layer's file names,
 link targets and file contents, including layers whose content a later layer
@@ -234,7 +236,7 @@ deleted. It also refuses forbidden paths in any layer (`~/.dsh/.credentials*`,
 `.git-credentials`, `.netrc`, `.ssh/id_*`, `.config/gh/hosts.yml`,
 `.config/secrets/`, `.env` files in home-like directories, `.npmrc` with an
 auth token and a Docker `config.json` with `auths`) and `ENV` names that look
-like credentials. It fails closed: a configured credential that cannot be
+like credentials. It fails closed: the contained run's credential that cannot be
 resolved, or a save stream that cannot be read, is `invalid`.
 
 This is a check for **known** values and **known** paths. It does not prove an
@@ -252,9 +254,10 @@ WB-configured credential names, layer digests and SHA-256 values WB computed.
    the `docker-buildx` plugin in `~/.docker/cli-plugins`). `docker info` must
    work for your user.
 2. **Export the provider credential** in the shell you will build, verify and
-   run from, for example `export DEEPSEEK_API_KEY=…`. Build and verify resolve
-   every configured credential and fail closed without it (the build then
-   reports `credential.unresolved` and removes its image).
+   run from, for example `export DEEPSEEK_API_KEY=…`. Build and verify fail
+   closed without the credential a contained `dsh` run uses (the build then
+   reports `credential.unresolved provider=deepseek-official` and removes its
+   image), and admission refuses a run with the same provider named.
 3. **Configure the provider, profile and task type** in
    `~/.config/wb/wb.yaml`:
 
@@ -345,6 +348,9 @@ remove them with `docker image rm <id>` when you no longer need them.
   example `deepseek-official/DEEPSEEK_API_KEY`) and a layer digest, never the
   value. Rebuild with `wb agent image build` from the recipe, and rotate the
   credential if it could have been exposed.
+- **A credential that cannot be resolved.** `credential.unresolved
+  provider=<name>`: export that provider's credential in the shell you verify
+  and run from. `credential.config`: `wb.yaml` cannot be read; fix it first.
 - **An unexpected container variable.** `container.env-unexpected`: the engine
   or a proxy adds an environment variable to every container. Remove that setting
   from the engine; only the SHA-256 of the name is shown.

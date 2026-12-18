@@ -339,8 +339,14 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, _ := newTestService(t, engine, nil)
 		service.deps.loadCredentials = func() (credentialSnapshot, error) { return nil, errors.New("no") }
-		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusInvalid || !hasFinding(result, "credential.unresolved") {
-			t.Fatalf("verify = %+v", result)
+		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusInvalid || !hasFinding(result, "credential.config") {
+			t.Fatalf("verify with an unreadable configuration = %+v", result)
+		}
+		service.deps.loadCredentials = func() (credentialSnapshot, error) {
+			return nil, &unresolvedCredentialError{Provider: "deepseek-official"}
+		}
+		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusInvalid || !hasFinding(result, "credential.unresolved provider=deepseek-official") {
+			t.Fatalf("verify with the contained credential unresolved = %+v", result)
 		}
 	})
 	t.Run("a receipt from another recipe is stale", func(t *testing.T) {

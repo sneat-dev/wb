@@ -35,8 +35,8 @@ func TestLoadCredentialSnapshotReadsEveryConfiguredCredential(t *testing.T) {
 	t.Setenv("WB_TEST_UNSET_CREDENTIAL", "")
 	unresolved := filepath.Join(directory, "unresolved.yaml")
 	_ = os.WriteFile(unresolved, []byte("agents:\n  providers:\n    p:\n      base_url: https://x.invalid\n      credential_env: WB_TEST_UNSET_CREDENTIAL\n      wire_api: chat\n"), 0o600)
-	if _, err := loadCredentialSnapshot(unresolved); err == nil || !strings.Contains(err.Error(), "provider p") {
-		t.Fatalf("an unresolved credential = %v; want a fail-closed error naming the provider", err)
+	if snapshot, err := loadCredentialSnapshot(unresolved); err != nil || len(snapshot) != 0 {
+		t.Fatalf("an unresolved provider no contained run uses = %v, %v; want it skipped", snapshot, err)
 	}
 	t.Setenv("WB_TEST_SET_CREDENTIAL", "value-1")
 	good := filepath.Join(directory, "good.yaml")
@@ -55,8 +55,10 @@ func TestLoadCredentialSnapshotReadsEveryConfiguredCredential(t *testing.T) {
 
 // The scan and the fingerprint see the providers LoadConfigFile merges: an
 // exported built-in credential counts even when wb.yaml only overrides its
-// base URL, an unused built-in whose variable is unset is skipped, and a
-// built-in that a profile references fails closed when it cannot resolve.
+// base URL, and an unused built-in whose variable is unset is skipped. Only
+// the provider a contained dsh run uses fails closed: a codex profile on an
+// unresolved provider never blocks, and a padded provider reference on a dsh
+// profile is required exactly as profile resolution reads it.
 //
 //nolint:paralleltest // sets the built-in providers' variables with t.Setenv
 func TestLoadCredentialSnapshotCoversTheEffectiveBuiltinProviders(t *testing.T) {
@@ -86,10 +88,27 @@ func TestLoadCredentialSnapshotCoversTheEffectiveBuiltinProviders(t *testing.T) 
 		t.Fatalf("an unused built-in with its variable unset = %v, %v; want it skipped", snapshot, err)
 	}
 
-	referenced := filepath.Join(directory, "referenced.yaml")
-	_ = os.WriteFile(referenced, []byte("agents:\n  profiles:\n    lane:\n      provider: openrouter\n      harness: dsh\n      model: m\n"), 0o600)
-	if _, err := loadCredentialSnapshot(referenced); err == nil || !strings.Contains(err.Error(), "provider openrouter") {
-		t.Fatalf("a profile-referenced built-in that cannot resolve = %v; want a fail-closed error", err)
+	official := "    deepseek-official:\n      base_url: https://api.deepseek.com\n      credential_env: WB_TEST_CONTAINED_CREDENTIAL\n      wire_api: chat\n"
+	t.Setenv("WB_TEST_CONTAINED_CREDENTIAL", "contained-secret-3")
+	codex := filepath.Join(directory, "codex.yaml")
+	_ = os.WriteFile(codex, []byte("agents:\n  providers:\n"+official+"  profiles:\n    review:\n      harness: codex\n      provider: openrouter\n      model: m\n    lane:\n      harness: dsh\n      model: deepseek-chat\n"), 0o600)
+	snapshot, err = loadCredentialSnapshot(codex)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("a codex profile on an unresolved provider = %v, %v; want it skipped and the contained provider read", snapshot, err)
+	}
+
+	t.Setenv("WB_TEST_CONTAINED_CREDENTIAL", "")
+	padded := filepath.Join(directory, "padded.yaml")
+	_ = os.WriteFile(padded, []byte("agents:\n  providers:\n"+official+"  profiles:\n    lane:\n      harness: \" dsh \"\n      provider: \"  deepseek-official  \"\n      model: deepseek-chat\n"), 0o600)
+	var unresolved *unresolvedCredentialError
+	if _, err := loadCredentialSnapshot(padded); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" {
+		t.Fatalf("a padded contained provider reference that cannot resolve = %v; want a fail-closed error naming it", err)
+	}
+
+	unconfigured := filepath.Join(directory, "unconfigured.yaml")
+	_ = os.WriteFile(unconfigured, []byte("agents:\n  profiles:\n    lane:\n      harness: dsh\n      model: deepseek-chat\n"), 0o600)
+	if _, err := loadCredentialSnapshot(unconfigured); !errors.As(err, &unresolved) || unresolved.Provider != "deepseek-official" {
+		t.Fatalf("a contained provider with no entry = %v; want a fail-closed error naming it", err)
 	}
 }
 
@@ -432,7 +451,10 @@ func TestCheckImageReceiptRefusesEveryMismatch(t *testing.T) {
 	receiptArch := pass
 	receiptArch.Architecture = "amd64"
 	check("another receipt architecture", &receiptArch, facts, load, "architecture")
-	check("unresolvable credentials", &pass, facts, func() (credentialSnapshot, error) { return nil, os.ErrNotExist }, "stale: credentials changed, run verify")
+	check("an unreadable configuration", &pass, facts, func() (credentialSnapshot, error) { return nil, os.ErrNotExist }, "configuration cannot be read")
+	check("an unresolved contained credential", &pass, facts, func() (credentialSnapshot, error) {
+		return nil, &unresolvedCredentialError{Provider: "deepseek-official"}
+	}, "the credential for provider deepseek-official cannot be resolved; export it, then run: wb agent image verify")
 	changed := credentialSnapshot{{Name: "p/KEY", Value: "v2"}}
 	check("changed credentials", &pass, facts, func() (credentialSnapshot, error) { return changed, nil }, "stale: credentials changed, run verify")
 
