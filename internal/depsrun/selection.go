@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"github.com/sneat-dev/wb/internal/deps"
 	"github.com/sneat-dev/wb/internal/progress"
 	"github.com/sneat-dev/wb/internal/repofilter"
+	"github.com/sneat-dev/wb/internal/runner"
 )
 
 func (service *Service) Select(_ context.Context, request Selection) ([]deps.Repository, error) {
@@ -101,9 +101,15 @@ func matchesDependencyRepository(slug, glob string, expression *regexp.Regexp) b
 }
 
 func repositoryIdentity(repositoryPath, root string) (string, string, error) {
-	output, err := exec.Command("git", "-C", repositoryPath, "remote", "get-url", "origin").Output()
+	return repositoryIdentityWith(runner.New(), repositoryPath, root)
+}
+
+// repositoryIdentityWith is repositoryIdentity reading the origin remote
+// through run; git's standard error is discarded, as Output() left it unread.
+func repositoryIdentityWith(run runner.Runner, repositoryPath, root string) (string, string, error) {
+	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", repositoryPath, "remote", "get-url", "origin")
 	if err == nil {
-		remote := strings.TrimSpace(string(output))
+		remote := strings.TrimSpace(result.Stdout)
 		if slug := githubSlug(remote); slug != "" {
 			return slug, remote, nil
 		}

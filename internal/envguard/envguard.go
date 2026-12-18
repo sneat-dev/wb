@@ -22,12 +22,15 @@
 package envguard
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // AgentVarPrefix is the prefix every ambient agent-identity variable carries.
@@ -226,8 +229,13 @@ func TracksOwnGoWork(repoRoot string) (bool, error) {
 // gitTopLevel resolves the git top-level directory containing dir, or ""
 // (with a nil error) when dir is not inside a git repository at all.
 func gitTopLevel(dir string) (string, error) {
-	command := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
-	output, err := command.Output()
+	return gitTopLevelWith(runner.New(), dir)
+}
+
+// gitTopLevelWith is gitTopLevel running git through run; git's standard
+// error is discarded, as Output() left it unread.
+func gitTopLevelWith(run runner.Runner, dir string) (string, error) {
+	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -235,7 +243,7 @@ func gitTopLevel(dir string) (string, error) {
 		}
 		return "", err
 	}
-	return strings.TrimSpace(string(output)), nil
+	return strings.TrimSpace(result.Stdout), nil
 }
 
 // GoEnvOverrides returns the environment overrides a Go check against dir

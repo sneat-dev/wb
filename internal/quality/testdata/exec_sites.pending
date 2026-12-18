@@ -24,9 +24,8 @@ internal/daemonruntime/process_windows.go	1	task-16
 internal/daemonruntime/runtime.go	1	task-22
 internal/defaultbranch/policy.go	6	task-22
 internal/deps/command.go	1	task-14
-internal/depsrun/selection.go	1	task-16
 internal/diskprune/env.go	1	task-15
-internal/envguard/envguard.go	3	task-15
+internal/envguard/envguard.go	2	task-15
 internal/githubobserver/observer.go	1	task-15
 internal/gitops/gitops.go	2	task-8
 internal/graduation/observe.go	1	task-16
@@ -38,7 +37,6 @@ internal/hooks/pushtier_classify.go	1	task-15
 internal/hooks/run.go	1	task-15
 internal/hostload/hostload.go	1	task-15
 internal/hostload/loadavg_darwin.go	1	task-15
-internal/layout/layout.go	1	task-14
 internal/lifecyclehooks/dispatch.go	1	task-15
 internal/locallink/execports.go	2	task-15
 internal/locallink/guard.go	1	task-15
@@ -46,7 +44,6 @@ internal/migrate/campaign.go	1	task-15
 internal/npmrelease/release.go	1	task-15
 internal/quality/changed_packages.go	2	task-15
 internal/quality/ratchet.go	6	task-15
-internal/qualityrun/batch.go	1	task-16
 internal/recipe/command.go	1	task-15
 internal/remoterun/enroll.go	1	task-16
 internal/remotessh/remotessh.go	1	task-8
