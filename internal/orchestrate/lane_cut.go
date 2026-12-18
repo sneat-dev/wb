@@ -165,7 +165,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if err != nil {
 		return result, err
 	}
-	if reason, err := syncNeeded(ctx, git, cuts, integration, options.Integration, worktree.Branch); err != nil || reason != "" {
+	if reason, err := syncNeeded(ctx, git, cuts, integration, options.Integration, worktree.Branch, result.WorkHead); err != nil || reason != "" {
 		return result.finding(LaneCutSync, reason), err
 	}
 	tree, conflicts, err := laneTree(ctx, git, integration, result.WorkHead)
@@ -189,7 +189,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 		return result, err
 	}
 	result.Lane = "lane/" + worktree.Task + "/" + strconv.Itoa(nextLaneNumber(worktree.Task, lanes, cuts))
-	subject, err := firstCommitSubject(ctx, git, worktree.BaseSHA, integration)
+	subject, err := firstCommitSubject(ctx, git, worktree.BaseSHA, integration, result.WorkHead)
 	if err != nil {
 		return result, err
 	}
@@ -235,7 +235,7 @@ func workHeadPushed(ctx context.Context, git batchGit, branch, head string) (str
 // after it. A lane that reached origin's default branch but not the
 // integration branch needs the integration branch refreshed first. It returns
 // why the cut must wait, or "".
-func syncNeeded(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration, integrationName, branch string) (string, error) {
+func syncNeeded(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration, integrationName, branch, head string) (string, error) {
 	trunk, fetched := "", false
 	for index := len(cuts) - 1; index >= 0; index-- {
 		cut := cuts[index]
@@ -244,7 +244,7 @@ func syncNeeded(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, int
 			return "", err
 		}
 		if merged {
-			synced, err := laneIn(ctx, git, cut.LaneSHA, "HEAD")
+			synced, err := laneIn(ctx, git, cut.LaneSHA, head)
 			if err != nil {
 				return "", err
 			}
@@ -376,10 +376,10 @@ func nextLaneNumber(task string, lanes []int, cuts []worktrees.LaneCut) int {
 	return highest + 1
 }
 
-// firstCommitSubject is the subject of the work branch's first commit: the
-// oldest first-parent commit after its recorded base, else after its merge
-// base with the integration branch.
-func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration string) (string, error) {
+// firstCommitSubject is the subject of the work branch's first commit at
+// head, the work head the cut captured: the oldest first-parent commit after
+// its recorded base, else after its merge base with the integration branch.
+func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration, head string) (string, error) {
 	base, known := strings.ToLower(baseSHA), false
 	if fullSHAPattern.MatchString(base) {
 		var err error
@@ -389,17 +389,17 @@ func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration 
 	}
 	if !known {
 		var err error
-		if base, err = git.out(ctx, "merge-base", "HEAD", integration); err != nil {
+		if base, err = git.out(ctx, "merge-base", head, integration); err != nil {
 			return "", err
 		}
 	}
-	commits, err := git.out(ctx, "rev-list", "--reverse", "--first-parent", base+"..HEAD")
+	commits, err := git.out(ctx, "rev-list", "--reverse", "--first-parent", base+".."+head)
 	if err != nil {
 		return "", err
 	}
 	first, _, _ := strings.Cut(commits, "\n")
 	if first == "" {
-		first = "HEAD"
+		first = head
 	}
 	return git.out(ctx, "log", "-1", "--format=%s", first, "--")
 }

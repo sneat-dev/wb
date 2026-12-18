@@ -1574,7 +1574,7 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 		if isPromotion(view) && !options.Keep {
 			result.LaneCleanup = retireLandedLaneTasks(ctx, options.resolveRunner(), resolveLaneCleanupPorts(options.laneCleanup), landedRange{
 				projectsRoot: options.ProjectsRoot, repository: options.Repository, canonical: canonical,
-				base: view.Base.Ref, old: landed.MergeCommitSHA + "^1", new: landed.MergeCommitSHA,
+				base: view.Base.Ref, landed: landed.MergeCommitSHA,
 			})
 		}
 		result.Evidence["head_branch"] = "retained " + view.Head.Ref + ": " + result.HeadRetained

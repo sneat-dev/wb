@@ -21,6 +21,7 @@ import (
 // boundary. It never reconstructs identity from a branch name and never
 // force-pushes either the candidate or target branch.
 func LandWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions) (WorktreeMergeReceipt, error) {
+	options.laneCleanup = options.Cleanup
 	return landWorktreeMerge(ctx, options, persistWorktreeMergeReceipt)
 }
 
@@ -120,6 +121,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			if !terminalized {
 				return receipt, fmt.Errorf("missing-cleanup acknowledgement %s did not prove every cleanup asset terminal", ackPath)
 			}
+			retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
 			receipt.Status = WorktreeMergeComplete
 			receipt.Failure = ""
 			receipt.UpdatedAt = time.Now().UTC()
@@ -412,7 +414,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 				}
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, ancestorErr, save)
 			}
-			receipt.LandingSHA = remoteTarget
+			receipt.LandingSHA, receipt.ServerLandingSHA = remoteTarget, serverLanding
 			// Candidate PR checks prove the pre-merge head only. Force the
 			// recursive landed pass to obtain fresh target-check evidence.
 			receipt.Checks = githubchecks.PullRequestWaitResult{}
@@ -473,6 +475,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if terminalized, terminalErr := recoverAlreadyTerminalizedWorktreeMergeCleanup(ctx, options.ProjectsRoot, &receipt, options.Timeout, options.Retry); terminalErr != nil {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeLanded, terminalErr, save)
 		} else if terminalized {
+			retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
 			reportWorktreeMergeProgress(options.Progress, "cleanup", progress.Completed, strings.Join(receipt.CleanedTasks, ", "))
 			receipt.Status = WorktreeMergeComplete
 			receipt.Failure = ""
@@ -489,6 +492,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if err := cleanupWorktreeMergeAssets(ctx, options.ProjectsRoot, &receipt); err != nil {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeLanded, err, save)
 		}
+		retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
 		reportWorktreeMergeProgress(options.Progress, "cleanup", progress.Completed, strings.Join(receipt.CleanedTasks, ", "))
 		receipt.Status = WorktreeMergeComplete
 		receipt.Failure = ""
@@ -898,7 +902,10 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 	if receipt.ValidationDeferral != nil && receipt.ValidationDeferral.Route == WorktreeMergeRouteDirect && landing != receipt.Candidate.SHA {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("direct CI deferral requires exact remote target %s, found %s", receipt.Candidate.SHA, landing), save)
 	}
-	receipt.LandingSHA = landing
+	receipt.LandingSHA, receipt.ServerLandingSHA = landing, serverLanding
+	if decision.Route == WorktreeMergeRouteDirect {
+		receipt.ServerLandingBase = receipt.PushGate.PreviousRemoteSHA
+	}
 	reportWorktreeMergeProgress(options.Progress, "verify_remote_landing", progress.Completed, receipt.Target+"@"+shortMergeRevision(landing))
 	receipt.Status = WorktreeMergeLanded
 	receipt.UpdatedAt = time.Now().UTC()
@@ -952,6 +959,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 	if err := cleanupWorktreeMergeAssets(ctx, options.ProjectsRoot, &receipt); err != nil {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeLanded, err, save)
 	}
+	retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
 	reportWorktreeMergeProgress(options.Progress, "cleanup", progress.Completed, strings.Join(receipt.CleanedTasks, ", "))
 	receipt.Status = WorktreeMergeComplete
 	receipt.Failure = ""

@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -130,51 +131,70 @@ func RecordLaneCut(ctx context.Context, projectsRoot, worktree string, cut LaneC
 }
 
 // LaneCutTask is an active task on this machine whose Work Log records lane
-// cuts, oldest first.
+// cuts, oldest first, at the checkout its settled relocations lead to. Err is
+// why its Work Log or relocation chain could not be read; such a task has no
+// cuts and must be kept, never judged.
 type LaneCutTask struct {
 	Task     string
 	Worktree string
 	Cuts     []LaneCut
+	Err      error
 }
 
-// LaneCutTasks lists every active task on repository on this machine whose
-// Work Log records a lane cut.
-func LaneCutTasks(projectsRoot, repository string) ([]LaneCutTask, error) {
-	claims, err := ListActiveClaimSummaries(projectsRoot, "")
-	if err != nil {
-		return nil, err
-	}
+// LaneCutTasks lists every active task on repository on this machine (only
+// task, when it is not empty) whose Work Log records a lane cut, and every one
+// whose Work Log could not be read. One unreadable Work Log never hides the
+// others.
+func LaneCutTasks(projectsRoot, repository, task string) ([]LaneCutTask, error) {
+	eachHome := func(visit func(home string) error) error { return forEachReadHome(projectsRoot, visit) }
+	return laneCutTasks(eachHome, resolveClaimRelocation, repository, task)
+}
+
+func laneCutTasks(eachHome func(visit func(home string) error) error, resolve func(string, workLogClaim) (settledRelocation, error), repository, task string) ([]LaneCutTask, error) {
 	var tasks []LaneCutTask
-	for _, claim := range claims {
-		if !strings.EqualFold(claim.Repository, repository) {
-			continue
-		}
-		cuts, err := LaneCuts(claim.Worktree)
-		if err != nil {
-			return nil, err
-		}
-		if len(cuts) > 0 {
-			tasks = append(tasks, LaneCutTask{Task: claim.Task, Worktree: claim.Worktree, Cuts: cuts})
-		}
-	}
-	return tasks, nil
+	seen := map[string]bool{}
+	err := eachHome(func(home string) error {
+		return walkActiveWorkLogClaims(home, func(_ *os.File, _ string, claim workLogClaim) {
+			if !strings.EqualFold(claim.Repository, repository) || task != "" && claim.Task != task || seen[claim.ClaimID] {
+				return
+			}
+			seen[claim.ClaimID] = true
+			entry := LaneCutTask{Task: claim.Task, Worktree: claim.Worktree}
+			resolved, err := resolve(home, claim)
+			if err == nil {
+				entry.Worktree = resolved.worktree
+				entry.Cuts, err = LaneCuts(resolved.worktree)
+			}
+			if err != nil {
+				entry.Err = fmt.Errorf("claim %s: %w", claim.ClaimID, err)
+			}
+			if entry.Err != nil || len(entry.Cuts) > 0 {
+				tasks = append(tasks, entry)
+			}
+		})
+	})
+	return tasks, err
 }
 
 // RecordedLaneCut reports whether the task a lane lane/<task>/<n> names has an
 // active claim on repository on this machine whose Work Log records a cut of
-// exactly that lane at sha. Any other branch names no task.
+// exactly that lane at sha. Any other branch names no task, and only that
+// task's Work Log is read.
 func RecordedLaneCut(projectsRoot, repository, lane, sha string) (bool, error) {
 	parts := strings.Split(lane, "/")
-	if len(parts) != 3 || parts[0] != "lane" {
+	if len(parts) != 3 || parts[0] != "lane" || parts[1] == "" {
 		return false, nil
 	}
-	tasks, err := LaneCutTasks(projectsRoot, repository)
+	tasks, err := LaneCutTasks(projectsRoot, repository, parts[1])
 	if err != nil {
 		return false, err
 	}
 	for _, task := range tasks {
+		if task.Err != nil {
+			return false, task.Err
+		}
 		for _, cut := range task.Cuts {
-			if task.Task == parts[1] && cut.Lane == lane && cut.LaneSHA == sha {
+			if cut.Lane == lane && cut.LaneSHA == sha {
 				return true, nil
 			}
 		}

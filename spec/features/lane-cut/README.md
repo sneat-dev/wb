@@ -147,45 +147,98 @@ ref, or a ref WB does not accept exits `1` with `history-line-invalid`.
 Founder, 2026-12-18: "yes, I want automatic cleanup in PR or branch merge to
 main". A verb that merges into origin's default branch MUST, only after that
 landing is confirmed on origin, judge every task that has a recorded lane cut
-among the commits the landing brought in (`git rev-list <old>..<new>`), and
-retire a task only when all of these hold:
+among the commits that exact landing brought in (`<boundary>..<landing>`,
+both recorded by the landing verb, never a tip observed later). It judges
+against origin's default branch, freshly fetched and pinned whatever the
+canonical clone has checked out, and only when the pinned tip holds the
+landing. It retires a task only when all of these hold:
 
 1. its local work branch head and its origin work branch head both equal the
    `work_head` its last recorded cut names;
-2. that last cut's lane SHA is an ancestor of the new default branch;
+2. that last cut's lane SHA is an ancestor of the pinned tip;
 3. that lane entered history as the second parent of a merge whose tree is
    byte-for-byte the first line of `git merge-tree --write-tree <first
    parent> <lane>` with the integration verbs' merge options (the B5 gate's
    function); a conflicted merge-tree never matches;
-4. the task lock a cut takes (REQ lane-cut, step 1) is held for the whole
+4. the work survives, judged under the task lock against the pinned tip:
+   the tip does not revert the lane merge (the revert detection branch
+   cleanup uses for a landing), and on every path any of the task's lanes in
+   the tip changed (the whole tree when none is) the tip equals the last
+   lane. A lane merged after a later one, a revert on the integration or the
+   default branch, a later merge that drops the lane's content, or any later
+   edit keeps the task;
+5. every recorded cut is `lane/<task>/<positive integer>` with no lane twice,
+   and its lane commit's `Wb-Work-Head` trailer is the recorded work head; one
+   that is not rejects the whole receipt;
+6. no live session (a recorded owner whose PID is running) holds the
+   checkout;
+7. the task lock a cut takes (REQ lane-cut, step 1) is held for the whole
    retirement.
 
-Retirement runs through WB's cleanup transaction with the proof as a
-receipt, which re-checks (1) and the last cut under that lock: a dirty
-checkout or an open pull request on the work branch keeps the task. It deletes the origin work branch and then every recorded lane, each
-under an exact lease on its recorded SHA (a lane already gone is done; one at
-another SHA, or one origin refuses, stays and is reported), then removes the
-checkout and the local branch. A task that fails any proof is kept, its
-reason reported in the landing output; landing never fails because of
-cleanup, and a cleanup error is reported, not returned. A landing into any
-other branch, or when origin names no default branch, judges no task.
-`wb clean` never receives such a receipt, so it never judges lane-cut work
-landed.
+Retirement runs through WB's cleanup transaction with the proof as a receipt
+that pins the default branch, its tip and origin's URL. Under that lock it
+re-checks (1), (5), (6) and the last cut; a dirty checkout or an open pull
+request on the work branch keeps the task. Then, while the claim and the
+work branch still exist and before the seal, it binds origin (every
+configured and effective fetch and push URL must be the pinned URL, naming
+the task's repository by its GitHub URL or by a local path ending in it),
+requires origin's default branch to be still at the pinned tip, and
+classifies every recorded lane: one already gone is done; one at another
+SHA, one heading or based by an open pull request, or one it cannot read
+keeps the task, each named, and nothing is deleted. Only then does it delete
+each lane still on origin under an exact lease on its recorded SHA through
+the retained canonical handle, record the outcome on the cleanup backlog, and
+continue as ordinary cleanup: seal, origin work branch, checkout and local
+branch. A task whose Work Log or relocation chain cannot be read is kept and
+reported, and the others are still judged. A task that fails any proof is
+kept, its reason reported in the landing output; landing never fails because
+of cleanup, and a cleanup error is reported, not returned. A landing into any
+other branch, one the pinned tip does not hold, one with no recorded server
+commit, or one when origin names no default branch judges no task. `wb clean`
+never receives such a receipt, so it never judges lane-cut work landed.
 
 In WB today two verbs merge into the default branch, and both run it:
 
 - `wb pr land` of a promotion pull request (also when it resumes one already
   merged), over `<merge>^1..<merge>`; `--keep` skips it. `wb integration
   promote` only opens the pull request.
-- `wb worktree land` (and `wb land`) of any branch, over the target's
-  previous head to its landing SHA, after its own cleanup of the landed
-  tasks; `--cleanup=false` skips it. A landing that squashes or rebases the
-  lane merge away fails proof (3) and keeps the task.
+- `wb worktree land` (and `wb land`) of any branch, over the exact server
+  landing it recorded (`server_landing_sha`): from the target tip the direct
+  route's push replaced (`server_landing_base`), or from the server commit's
+  first parent on the pull-request route. It runs after the verb's own
+  cleanup of the landed tasks, including a resumed cleanup that was already
+  terminal, and only on a call that itself asks for cleanup: the cleanup
+  intent a receipt retains from an earlier call does not run it, so
+  `--cleanup=false` skips it (the printed resume command carries
+  `--cleanup`). A landing that squashes or rebases the lane merge away fails
+  proof (3) and keeps the task.
 
 **Decision (2026-12-18, this build): a failed receipt is final.** When the
 receipt is rejected the checkout is not landed, even if ordinary cleanup
 evidence (a merged pull request listing the commit) would say so: a squashed
 lane breaks history, so only the receipt can prove lane-cut work landed.
+
+**Decision (2026-12-18, coordinator, round 5): stop a stale lane where lanes
+enter integration, not where they are cut.** Astra B8: "Two individually
+exact lane merges can lose a work-branch revert". Work adds F and cuts L1,
+then removes F and cuts L2 from the same base; integration merges L1, then
+L2, and keeps F. A cut-time refusal while an earlier lane is unmerged was
+rejected: a lane reviewed `land=no` never merges, so it would deadlock the
+fix loop, and WB cannot delete a single lane to abandon it. Instead `wb
+integration merge` refuses a lane that a later lane of its task supersedes
+([Integration Branch Batches](../integration-branch-batches/README.md), REQ
+batch-lane-gates), and the sync refusal covers the other order. Proof (4)
+stays as defence in depth for lanes merged outside WB and for reverts on the
+integration branch.
+
+**Decision (2026-12-18, coordinator, round 5): fail closed, lanes before the
+seal.** Keeping a task is always acceptable (`wb clean` can retire it later);
+a wrong deletion never is. So any lane that cannot go keeps the whole task,
+and lanes go while the claim and work branch still exist: an interruption
+there leaves the task active and judgeable again, and a rerun finds the
+deleted lanes gone. The seal, origin work branch, checkout and local branch
+then follow ordinary cleanup's journaled order. The seal is not last because
+that is the order its backlog recovery resumes.
 
 ## Acceptance Criteria
 
@@ -283,25 +336,78 @@ are gone and the output says so.
 **Given** separately a task with a commit after its last cut (local only, then
 pushed), a task whose origin work branch moved alone, a task whose lane merge
 committed a tree other than merge-tree's, a task whose last cut is not in the
-promotion, a task a cut holds locked, a task with a dirty checkout, and a task
-whose work branch heads an open pull request
+promotion, a task a cut holds locked, a task with a dirty checkout, a task
+whose work branch heads an open pull request, a task whose earlier lane
+merged after its later one and lost a deletion, a task whose lane merge
+was reverted on the integration branch, a task whose lane content a later
+`-s ours` merge dropped, and a promotion main reverted before `wb pr land`
+resumed it
 **When** `wb pr land` lands the promotion
 **Then** each task is kept with its reason in the output, its checkout, work
 branch and lanes untouched, and the landing succeeds; a task none of whose
 lanes the promotion carried is not judged, and neither is any task when the
-promotion went into a branch other than origin's default.
+promotion went into a branch other than origin's default; a canonical clone
+with another branch checked out and a stale `origin/<default>` still judges
+the freshly fetched tip. `--keep` judges no task.
+
+### AC: worktree-land-lane-cleanup-follows-the-call
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** a branch that merged a task's lane exactly and then reverted it,
+and separately a landing whose first call asked for cleanup and stopped
+before landing
+**When** `wb worktree land` lands the first, and lands the second with
+`--cleanup=false`
+**Then** the first keeps the task because its lane merge was reverted, the
+second judges no task, and a later call asking for cleanup retires it.
 
 ### AC: lane-cut-retirement-holds-the-cut-lock
 
 **Requirements:** lane-cut#req:lane-cut-cleanup, lane-cut#req:lane-cut
 
-**Given** a lane-cut receipt for a task, a recorded lane moved on origin, one
-already gone and one origin refuses to delete
+**Given** a lane-cut receipt for a task with one recorded lane already gone
 **When** the cleanup transaction retires the task
 **Then** a cut attempted mid-retirement is refused with the lock held, the
-matching lane is deleted, the moved and refused ones are reported, and a
-receipt naming another repository or a cut that is no longer the last keeps
-the checkout.
+lanes still on origin are deleted, and a receipt naming another repository,
+a cut that is no longer the last, or no pinned tip keeps the checkout.
+
+### AC: lane-cleanup-keeps-the-task-rather-than-guess
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** separately a recorded lane moved on origin and another heading an
+open pull request; a push URL diverging from the pinned origin; a default
+branch moved since the judgement; a canonical clone substituted at the lane
+deletion; a live session owning the checkout; and a Work Log recording a
+foreign lane, a lane twice, or a lane whose trailer names another work
+head; and a default tip that reverted the lane merge, edited what the lane
+changed, or dropped its content in a later merge
+**When** the cleanup transaction runs the receipt
+**Then** each keeps the task with its reason and deletes no lane and no work
+branch.
+
+### AC: interrupted-lane-cleanup-resumes
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** a lane deletion origin refuses after an earlier lane was deleted,
+and separately a task whose lanes are all already gone
+**When** cleanup runs, and runs again once origin accepts
+**Then** the first run keeps the task with the deleted lane gone, the rerun
+retires it deleting only the remaining lane, and the task with no lanes left
+retires.
+
+### AC: lane-cut-tasks-are-judged-one-by-one
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** tasks whose Work Log or relocation chain cannot be read beside one
+moved by a settled relocation and an ordinary one
+**When** the landing lists lane-cut tasks
+**Then** the unreadable ones are kept and reported, the relocated one is
+judged at its current checkout, and verifying a lane reads only its own
+task's Work Log.
 
 ## Out of Scope
 
@@ -325,6 +431,19 @@ the checkout.
   run: the Work Log it reads is local.
 - Self-review of a cut lane compares the reviewer only with the task's
   current claim session, not every session that authored the work branch.
+- Lane cleanup sees a live session only by a recorded owner whose PID is
+  running. GC's activity window is not applied: the landing's own commits
+  are minutes old, so it would keep every task. A session that never recorded
+  a PID is not seen.
+- A lane squashed or cherry-picked into the integration branch is not an
+  ancestor of it, so the next cut asks no sync; cleanup still keeps the task,
+  since that lane never entered as an exact merge (proof 3).
+- `wb integration promote` accepts any single-parent commit on the
+  integration branch as a fix, including a revert of a lane merge; cleanup's
+  proof (4) keeps that task.
+- A lane merged by hand, outside `wb integration merge`, is not held to the
+  superseded-lane refusal; cleanup's proof (4) keeps the task when that lost
+  work, but the default branch already carries the loss.
 
 ## Open Questions
 

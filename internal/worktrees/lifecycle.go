@@ -352,6 +352,8 @@ type ListResult struct {
 	// laneCuts are the recorded cuts a verified lane-cut receipt retires with
 	// the checkout.
 	laneCuts []LaneCut
+	// laneReceipt is the verified lane-cut receipt laneCuts came from.
+	laneReceipt *LaneCutReceipt
 	// RecordedBase preserves the immutable manifest/claim target in a cleanup
 	// receipt when exact landing evidence authorizes another target.
 	RecordedBase string `json:"recorded_base,omitempty"`
@@ -748,10 +750,9 @@ type CleanupResult struct {
 	// Log both distinguish this from an ordinary pushed/merged landing.
 	Proof string `json:"proof,omitempty"`
 
-	// LanesRetired and LaneResidue name the recorded lanes a lane-cut receipt
-	// deleted from origin, and those it left with the reason.
+	// LanesRetired names the recorded lanes a lane-cut receipt deleted from
+	// origin; a lane it could not delete keeps the task instead.
 	LanesRetired []string `json:"lanes_retired,omitempty"`
-	LaneResidue  []string `json:"lane_residue,omitempty"`
 }
 
 // cleanupResultProof names the landing-proof mechanism a CleanupResult should
@@ -3006,7 +3007,7 @@ func (run *cleanupRun) gatherInventory() error {
 	}
 	for index := range run.listed.Results {
 		applyMergeReceiptCleanupProof(run.ctx, run.normalized.MergeReceiptProofs, &run.listed.Results[index])
-		applyLaneCutReceipts(run.normalized.LaneCutReceipts, &run.listed.Results[index])
+		applyLaneCutReceipts(run.ctx, run.normalized.LaneCutReceipts, &run.listed.Results[index])
 		if err := applyAbsorbedConflictAcknowledgementCleanupProof(run.ctx, run.resolution.Write.Home, &run.listed.Results[index]); err != nil {
 			return err
 		}

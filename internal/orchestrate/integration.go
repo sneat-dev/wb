@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,10 @@ const (
 	// verified pin this run names a lane that no task's Work Log here
 	// records at that SHA (REQ batch-lane-gates).
 	BatchRefusalLaneUnrecorded = "batch-lane-unrecorded"
+	// IntegrationRefusalLaneSuperseded: origin holds a later lane of the same
+	// task, cut from the same work branch; only the newest may enter, so a
+	// stale lane can never land after a later one (REQ lane-cut-cleanup).
+	IntegrationRefusalLaneSuperseded = "integration-lane-superseded"
 )
 
 // Lane merge states.
@@ -564,6 +569,9 @@ func (options IntegrationOptions) laneGate(ctx context.Context, git batchGit, gi
 	if reason, err := options.laneShapeRefusal(ctx, git, sha); err != nil || reason != "" {
 		return BatchRefusalLaneNotSingleCommit, reason, CommitComment{}, ReviewerIdentity{}, err
 	}
+	if reason, err := laneSupersededRefusal(ctx, git, branch); err != nil || reason != "" {
+		return IntegrationRefusalLaneSuperseded, reason, CommitComment{}, ReviewerIdentity{}, err
+	}
 	comment, err := github.CommitComment(ctx, options.Repository, commentID)
 	if err != nil {
 		return BatchRefusalSourceUnreviewed, err.Error(), comment, ReviewerIdentity{}, nil
@@ -585,6 +593,29 @@ func (options IntegrationOptions) laneGate(ctx context.Context, git batchGit, gi
 		return BatchRefusalSourceNotLandable, fmt.Sprintf("review %s does not end with a VERDICT: line saying blockers=0 majors=0 land=yes", reviewURL), comment, reviewer, nil
 	}
 	return "", "", comment, reviewer, nil
+}
+
+// laneSupersededRefusal says why lane/<task>/<n> may not enter: origin, read
+// directly so it holds across machines, has a lane of the task numbered above
+// n. Any other branch name is not a lane and passes.
+func laneSupersededRefusal(ctx context.Context, git batchGit, branch string) (string, error) {
+	parts := strings.Split(branch, "/")
+	if len(parts) != 3 || parts[0] != "lane" {
+		return "", nil
+	}
+	number, err := strconv.Atoi(parts[2])
+	if err != nil || number <= 0 {
+		return "", nil
+	}
+	numbers, err := remoteLaneNumbers(ctx, git, parts[1])
+	if err != nil {
+		return "", err
+	}
+	newest := slices.Max(append(numbers, number))
+	if newest == number {
+		return "", nil
+	}
+	return fmt.Sprintf("%s is superseded by lane/%s/%d, cut later from the same work branch; merge lane/%s/%d instead", branch, parts[1], newest, parts[1], newest), nil
 }
 
 // laneShapeRefusal applies REQ batch-lane-gates' shape rule: the pinned commit

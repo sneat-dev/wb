@@ -290,6 +290,53 @@ func TestCutLaneAfterAMergedLaneRefusesUntilTheWorkBranchSyncs(t *testing.T) {
 	}
 }
 
+// TestCutLaneJudgesTheWorkHeadItCapturedWhenHEADMovesMidCut moves HEAD to a
+// synced commit right after the cut captured the work head: the sync rule
+// and the lane must still judge the captured head, which never merged the
+// lane, so the cut is refused.
+func TestCutLaneJudgesTheWorkHeadItCapturedWhenHEADMovesMidCut(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fixture := newCutFixture(t)
+	first := mustCut(t)(CutLane(ctx, fixture.options()))
+	fixture.integrate(first.LaneSHA)
+	fixture.commit("d.txt", "d\n", "fix: review round")
+	fixture.push()
+	options := fixture.options()
+	options.run = headMover{Runner: runner.New(), move: func() { gateGit(t, fixture.work, "merge", "--quiet", "--no-edit", "origin/integration/d") }}
+	result, err := CutLane(ctx, options)
+	if err != nil || result.Finding != LaneCutSync || !strings.Contains(result.Reason, first.Lane) {
+		t.Fatalf("a cut whose HEAD moved mid-cut: result = %+v err = %v", result, err)
+	}
+	if len(fixture.cuts) != 1 {
+		t.Fatalf("a refused cut was recorded: %+v", fixture.cuts)
+	}
+	// HEAD moved back to the base: the lane is still named after the
+	// captured work head's first commit.
+	fresh := newCutFixture(t)
+	options = fresh.options()
+	options.run = headMover{Runner: runner.New(), move: func() { gateGit(t, fresh.work, "switch", "--quiet", "--detach", fresh.base) }}
+	cut := mustCut(t)(CutLane(ctx, options))
+	if subject := gateGit(t, fresh.work, "log", "-1", "--format=%s", cut.LaneSHA); subject != "feat: the first work commit" {
+		t.Fatalf("lane subject = %q", subject)
+	}
+}
+
+// headMover runs move right after the cut fetches the integration branch,
+// moving HEAD away from the work head the cut captured.
+type headMover struct {
+	runner.Runner
+	move func()
+}
+
+func (mover headMover) Run(ctx context.Context, dir, name string, args ...string) (runner.Result, error) {
+	result, err := mover.Runner.Run(ctx, dir, name, args...)
+	if strings.Contains(strings.Join(args, " "), "fetch --quiet origin +refs/heads/integration/d") {
+		mover.move()
+	}
+	return result, err
+}
+
 func TestCutLaneAfterTheSyncCarriesAFixAndARevert(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -507,6 +554,7 @@ func TestCutLaneSurfacesEachGitFailure(t *testing.T) {
 	fixture.commit("b.txt", "b, fixed\n", "fix: review round")
 	fixture.push()
 	recorded := append([]worktrees.LaneCut(nil), fixture.cuts...)
+	workHead := gateGit(t, fixture.work, "rev-parse", "HEAD")
 	for _, failure := range []struct {
 		match string
 		nth   int
@@ -517,7 +565,7 @@ func TestCutLaneSurfacesEachGitFailure(t *testing.T) {
 		{"rev-parse --verify --quiet " + first.LaneSHA, 0},
 		{"merge-base --is-ancestor " + first.LaneSHA + " " + tip, 0},
 		{"rev-parse --verify --quiet " + first.LaneSHA, 1},
-		{"merge-base --is-ancestor " + first.LaneSHA + " HEAD", 0},
+		{"merge-base --is-ancestor " + first.LaneSHA + " " + workHead, 0},
 		{"merge-tree --write-tree", 0},
 		{"^{tree}", 0},
 		{"ls-remote origin refs/heads/lane/wb-task/*", 0},
@@ -550,7 +598,7 @@ func TestSyncNeededReadsOnlyOriginsDefaultBranch(t *testing.T) {
 	gateGit(t, fixture.work, "push", "--quiet", "origin", "HEAD:refs/heads/main", fixture.base+":refs/heads/trunk")
 	gateGit(t, fixture.work, "switch", "--quiet", "wb-task")
 	gateGit(t, fixture.origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
-	if reason, err := syncNeeded(ctx, git, cuts, fixture.base, "integration/d", "wb-task"); err != nil || reason != "" {
+	if reason, err := syncNeeded(ctx, git, cuts, fixture.base, "integration/d", "wb-task", first.WorkHead); err != nil || reason != "" {
 		t.Fatalf("a lane outside the default branch needed a sync: %q %v", reason, err)
 	}
 	for _, failure := range []struct {
@@ -562,13 +610,13 @@ func TestSyncNeededReadsOnlyOriginsDefaultBranch(t *testing.T) {
 		{"rev-parse --verify --quiet " + first.LaneSHA, 1},
 	} {
 		failing := batchGit{run: failOn(failure.match, failure.nth), dir: fixture.work}
-		if _, err := syncNeeded(ctx, failing, cuts, fixture.base, "integration/d", "wb-task"); err == nil {
+		if _, err := syncNeeded(ctx, failing, cuts, fixture.base, "integration/d", "wb-task", first.WorkHead); err == nil {
 			t.Errorf("a failing %q was swallowed", failure.match)
 		}
 	}
 	// An origin whose HEAD is detached names no default: nothing merged.
 	gateGit(t, fixture.origin, "update-ref", "--no-deref", "HEAD", fixture.base)
-	if reason, err := syncNeeded(ctx, git, cuts, fixture.base, "integration/d", "wb-task"); err != nil || reason != "" {
+	if reason, err := syncNeeded(ctx, git, cuts, fixture.base, "integration/d", "wb-task", first.WorkHead); err != nil || reason != "" {
 		t.Fatalf("an origin without a default branch needed a sync: %q %v", reason, err)
 	}
 }
@@ -578,23 +626,23 @@ func TestFirstCommitSubjectFallsBackToTheMergeBase(t *testing.T) {
 	ctx := context.Background()
 	fixture := newCutFixture(t)
 	git := batchGit{run: runner.New(), dir: fixture.work}
+	head := gateGit(t, fixture.work, "rev-parse", "HEAD")
 	for _, base := range []string{"", strings.Repeat("f", 40)} {
-		subject, err := firstCommitSubject(ctx, git, base, "refs/remotes/origin/main")
+		subject, err := firstCommitSubject(ctx, git, base, "refs/remotes/origin/main", head)
 		if err != nil || subject != "feat: the first work commit" {
 			t.Fatalf("base %q: subject = %q err = %v", base, subject, err)
 		}
 	}
-	head := gateGit(t, fixture.work, "rev-parse", "HEAD")
-	if subject, err := firstCommitSubject(ctx, git, head, "refs/remotes/origin/main"); err != nil || subject != "fix: a follow-up" {
+	if subject, err := firstCommitSubject(ctx, git, head, "refs/remotes/origin/main", head); err != nil || subject != "fix: a follow-up" {
 		t.Fatalf("no commits after base: subject = %q err = %v", subject, err)
 	}
 	for _, failure := range []struct{ base, match string }{
 		{head, "rev-parse --verify"},
-		{"", "merge-base HEAD"},
+		{"", "merge-base " + head},
 		{"", "rev-list --reverse"},
 	} {
 		failing := batchGit{run: failOn(failure.match, 0), dir: fixture.work}
-		if _, err := firstCommitSubject(ctx, failing, failure.base, "refs/remotes/origin/main"); err == nil {
+		if _, err := firstCommitSubject(ctx, failing, failure.base, "refs/remotes/origin/main", head); err == nil {
 			t.Errorf("a failing %q was swallowed", failure.match)
 		}
 	}

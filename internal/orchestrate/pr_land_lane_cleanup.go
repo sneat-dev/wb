@@ -12,7 +12,9 @@ import (
 // Automatic lane-cut cleanup (spec/features/lane-cut, REQ lane-cut-cleanup):
 // once a landing into the default branch is confirmed on origin, the verb
 // that landed it (wb pr land, wb worktree land) retires each task whose last
-// lane cut that landing carried in exactly. A task any proof fails is kept with the reason, and
+// lane cut that landing carried in exactly and whose work the default
+// branch still carries (proved under the task lock by worktrees). A task any
+// proof fails is kept with the reason, and
 // cleanup never fails the landing.
 
 // LaneCleanup is one task a promotion landing judged for retirement, or, with
@@ -22,7 +24,6 @@ type LaneCleanup struct {
 	Retired bool     `json:"retired"`
 	Reason  string   `json:"reason,omitempty"`
 	Lanes   []string `json:"lanes_retired,omitempty"`
-	Residue []string `json:"lane_residue,omitempty"`
 }
 
 // Line is the text report of one judgement.
@@ -36,9 +37,6 @@ func (judged LaneCleanup) Line() string {
 	line := "retired lane-cut task " + judged.Task
 	if len(judged.Lanes) > 0 {
 		line += " and " + strings.Join(judged.Lanes, ", ")
-	}
-	if len(judged.Residue) > 0 {
-		line += "; left " + strings.Join(judged.Residue, "; ")
 	}
 	if judged.Reason != "" {
 		line += "; " + judged.Reason
@@ -58,11 +56,14 @@ func resolveLaneCleanupPorts(ports *laneCleanupPorts) laneCleanupPorts {
 	if ports != nil {
 		return *ports
 	}
-	return laneCleanupPorts{tasks: worktrees.LaneCutTasks, cleanup: worktrees.Cleanup}
+	return laneCleanupPorts{tasks: func(projectsRoot, repository string) ([]worktrees.LaneCutTask, error) {
+		return worktrees.LaneCutTasks(projectsRoot, repository, "")
+	}, cleanup: worktrees.Cleanup}
 }
 
-// retireWorktreeLandLaneTasks is automatic lane cleanup for wb worktree land:
-// the landing moved receipt.Target from PreviousTargetSHA to LandingSHA.
+// retireWorktreeLandLaneTasks is automatic lane cleanup for wb worktree land,
+// over the exact server landing the receipt recorded, never the target tip
+// observed after it.
 func retireWorktreeLandLaneTasks(ctx context.Context, projectsRoot string, receipt WorktreeMergeReceipt) []LaneCleanup {
 	canonical, err := worktrees.CanonicalRepositoryPath(projectsRoot, receipt.Repository)
 	if err != nil {
@@ -70,48 +71,68 @@ func retireWorktreeLandLaneTasks(ctx context.Context, projectsRoot string, recei
 	}
 	return retireLandedLaneTasks(ctx, runner.New(), resolveLaneCleanupPorts(nil), landedRange{
 		projectsRoot: projectsRoot, repository: receipt.Repository, canonical: canonical,
-		base: receipt.Target, old: receipt.PreviousTargetSHA, new: receipt.LandingSHA,
+		base: receipt.Target, landed: receipt.ServerLandingSHA, boundary: receipt.ServerLandingBase,
 	})
 }
 
-// landedRange is a confirmed landing of the commits old..new into base,
-// read in canonical.
+// retireWorktreeLandLaneTasksFor runs automatic lane cleanup for a wb
+// worktree land call that asked for cleanup itself: the cleanup intent a
+// receipt retained from an earlier call does not (`--cleanup=false` skips it).
+func retireWorktreeLandLaneTasksFor(ctx context.Context, options WorktreeMergeLandOptions, receipt *WorktreeMergeReceipt) {
+	if options.laneCleanup {
+		receipt.LaneCleanup = retireWorktreeLandLaneTasks(ctx, options.ProjectsRoot, *receipt)
+	}
+}
+
+// landedRange is a confirmed landing into base of the exact server commit
+// landed, which brought in boundary..landed (landed^1..landed when boundary
+// is not a commit), read in canonical.
 type landedRange struct {
-	projectsRoot, repository, canonical, base, old, new string
+	projectsRoot, repository, canonical, base, landed, boundary string
 }
 
 // retireLandedLaneTasks judges every task with a recorded cut among the
-// commits a landing brought into base, when base is origin's default branch:
-// a landing into any other branch retires nothing.
+// commits a landing brought into base, when base is origin's default branch
+// and the landing is still in its freshly fetched tip: a landing into any
+// other branch, or one the default branch no longer holds, retires nothing.
 func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCleanupPorts, landing landedRange) []LaneCleanup {
 	git := batchGit{run: run, dir: landing.canonical}
+	nobody := func(reason string) []LaneCleanup {
+		return []LaneCleanup{{Reason: reason + "; no lane-cut task was judged"}}
+	}
+	if !fullSHAPattern.MatchString(landing.landed) {
+		return nobody("the landing's exact server commit was not recorded")
+	}
 	trunk, err := originDefaultBranch(ctx, git)
+	switch {
+	case err != nil:
+		return nobody("origin's default branch could not be read: " + err.Error())
+	case trunk == "":
+		return nobody("origin names no default branch")
+	case trunk != landing.base:
+		return nobody(fmt.Sprintf("the landing went into %s, not origin's default branch %s", landing.base, trunk))
+	}
+	origin, tip, landed, err := pinLandedDefault(ctx, git, trunk, landing.landed, landing.boundary)
 	if err != nil {
-		return []LaneCleanup{{Reason: "origin's default branch could not be read; no lane-cut task was judged: " + err.Error()}}
+		return nobody("the landing could not be read against origin/" + trunk + ": " + err.Error())
 	}
-	if trunk == "" {
-		return []LaneCleanup{{Reason: "origin names no default branch; no lane-cut task was judged"}}
-	}
-	if trunk != landing.base {
-		return []LaneCleanup{{Reason: fmt.Sprintf("the landing went into %s, not origin's default branch %s; no lane-cut task was judged", landing.base, trunk)}}
-	}
-	listed, err := git.out(ctx, "rev-list", landing.old+".."+landing.new)
-	if err != nil {
-		return []LaneCleanup{{Reason: "the landed commits could not be read: " + err.Error()}}
-	}
-	landed := map[string]bool{}
-	for _, sha := range strings.Fields(listed) {
-		landed[sha] = true
+	if landed == nil {
+		return nobody(fmt.Sprintf("landing %s is not in origin/%s at %s", shortMergeRevision(landing.landed), trunk, shortMergeRevision(tip)))
 	}
 	tasks, err := ports.tasks(landing.projectsRoot, landing.repository)
 	if err != nil {
-		return []LaneCleanup{{Reason: "the lane-cut tasks could not be listed: " + err.Error()}}
+		return nobody("the lane-cut tasks could not be listed: " + err.Error())
 	}
 	var judged []LaneCleanup
 	for _, task := range tasks {
+		if task.Err != nil {
+			judged = append(judged, LaneCleanup{Task: task.Task, Reason: "its Work Log could not be read: " + task.Err.Error()})
+			continue
+		}
 		for _, cut := range task.Cuts {
 			if landed[cut.LaneSHA] {
-				judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, landing.repository, git, ports, task, landing.new))
+				pinned := worktrees.LaneCutReceipt{Repository: landing.repository, Task: task.Task, Worktree: task.Worktree, DefaultBranch: trunk, DefaultTip: tip, OriginURL: origin}
+				judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, git, ports, task, pinned))
 				break
 			}
 		}
@@ -119,13 +140,48 @@ func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCle
 	return judged
 }
 
-// retireLaneTask proves the task's last cut landed exactly and hands the
-// proof to the cleanup transaction, which re-checks the work heads under the
-// task lock a cut takes and keeps a dirty, claimed or open-PR checkout.
-func retireLaneTask(ctx context.Context, projectsRoot, repository string, git batchGit, ports laneCleanupPorts, task worktrees.LaneCutTask, merge string) LaneCleanup {
+// pinLandedDefault fetches origin's default branch trunk whatever the
+// canonical clone has checked out and returns origin's URL, the pinned tip,
+// and the commits landed brought in after boundary, nil when the tip does not
+// hold landed.
+func pinLandedDefault(ctx context.Context, git batchGit, trunk, landed, boundary string) (string, string, map[string]bool, error) {
+	origin, err := git.out(ctx, "remote", "get-url", "origin")
+	if err != nil {
+		return "", "", nil, err
+	}
+	ref := "refs/remotes/origin/" + trunk
+	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+trunk+":"+ref); err != nil {
+		return "", "", nil, err
+	}
+	tip, err := git.out(ctx, "rev-parse", "--verify", ref+"^{commit}")
+	if err != nil {
+		return "", "", nil, err
+	}
+	if in, err := laneIn(ctx, git, landed, tip); err != nil || !in {
+		return origin, tip, nil, err
+	}
+	if !fullSHAPattern.MatchString(boundary) {
+		boundary = landed + "^1"
+	}
+	listed, err := git.out(ctx, "rev-list", boundary+".."+landed)
+	if err != nil {
+		return "", "", nil, err
+	}
+	commits := map[string]bool{}
+	for _, sha := range strings.Fields(listed) {
+		commits[sha] = true
+	}
+	return origin, tip, commits, nil
+}
+
+// retireLaneTask proves the task's last cut reached the pinned default tip
+// exactly, then hands the proof to the cleanup transaction, which re-checks
+// the receipt and proves the work survives at that tip under the task lock a
+// cut takes.
+func retireLaneTask(ctx context.Context, projectsRoot string, git batchGit, ports laneCleanupPorts, task worktrees.LaneCutTask, receipt worktrees.LaneCutReceipt) LaneCleanup {
 	judged := LaneCleanup{Task: task.Task}
-	last := task.Cuts[len(task.Cuts)-1]
-	laneMerge, reason, err := exactLaneMerge(ctx, git, last, merge)
+	receipt.Cut = task.Cuts[len(task.Cuts)-1]
+	laneMerge, reason, err := exactLaneMerge(ctx, git, receipt.Cut, receipt.DefaultTip)
 	if err != nil {
 		reason = err.Error()
 	}
@@ -133,14 +189,14 @@ func retireLaneTask(ctx context.Context, projectsRoot, repository string, git ba
 		judged.Reason = reason
 		return judged
 	}
+	receipt.Merge = laneMerge
 	outcome, err := ports.cleanup(ctx, worktrees.CleanupOptions{
-		ProjectsRoot: projectsRoot, Tasks: []string{task.Task}, ExactRepository: repository,
-		DeleteRemote: true, Apply: true, Workers: 1,
-		LaneCutReceipts: []worktrees.LaneCutReceipt{{Repository: repository, Task: task.Task, Worktree: task.Worktree, Cut: last, Merge: laneMerge}},
+		ProjectsRoot: projectsRoot, Tasks: []string{task.Task}, ExactRepository: receipt.Repository,
+		DeleteRemote: true, Apply: true, Workers: 1, LaneCutReceipts: []worktrees.LaneCutReceipt{receipt},
 	})
 	for _, entry := range outcome.Results {
 		if entry.Applied {
-			judged.Retired, judged.Lanes, judged.Residue = true, entry.LanesRetired, entry.LaneResidue
+			judged.Retired, judged.Lanes = true, entry.LanesRetired
 		} else if judged.Reason == "" {
 			judged.Reason = entry.Reason
 		}
@@ -149,7 +205,7 @@ func retireLaneTask(ctx context.Context, projectsRoot, repository string, git ba
 		judged.Reason = err.Error()
 	}
 	if !judged.Retired && judged.Reason == "" {
-		judged.Reason = "cleanup retired no checkout of " + repository
+		judged.Reason = "cleanup retired no checkout of " + receipt.Repository
 	}
 	return judged
 }

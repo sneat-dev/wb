@@ -188,6 +188,60 @@ func TestVerifyPinsAppliesTheLaneGates(t *testing.T) {
 	}
 }
 
+// TestVerifyPinsRefusesALaneALaterLaneOfItsTaskSupersedes refuses a lane
+// while origin holds a later lane of the same task, so a stale lane can never
+// enter after a later one was cut (Astra B8): numbers compare numerically,
+// other tasks' lanes and non-lane branches are not compared.
+func TestVerifyPinsRefusesALaneALaterLaneOfItsTaskSupersedes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := newLaneGateRepo(t)
+	gh := &fakeLaneGateGitHub{comments: map[int64]CommitComment{}}
+	landable := "VERDICT: blockers=0 majors=0 minors=0 land=yes"
+	pin := func(branch, file string) string {
+		gateGit(t, repo.work, "switch", "--quiet", "--detach", repo.base)
+		return repo.lane(gh, branch, repo.commit(file, branch+"\n", branch), landable)
+	}
+	first, ninth, tenth, other := pin("lane/t/1", "one.txt"), pin("lane/t/9", "nine.txt"), pin("lane/t/10", "ten.txt"), pin("lane/u/1", "u.txt")
+	gateGit(t, repo.work, "switch", "--quiet", "--detach", "origin/public-demo")
+	options := IntegrationOptions{Repository: "acme/app", Integration: "public-demo", Worktree: repo.work, GitHub: gh, run: runner.New(),
+		checkout:    func(string) (string, error) { return "acme/app", nil },
+		laneSession: func(string, string, string) string { return "lane-session" },
+		operator: func() ReviewerIdentity {
+			return ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"}
+		}}
+	options.Pins = []string{first, ninth, tenth, other}
+	pins, issue := options.parsePins()
+	if issue != nil {
+		t.Fatalf("parse: %+v", issue)
+	}
+	lanes, issues, err := options.verifyPins(ctx, options.checkoutGit(), pins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes) != 2 || lanes[0].Branch != "lane/t/10" || lanes[1].Branch != "lane/u/1" {
+		t.Fatalf("accepted lanes = %+v", lanes)
+	}
+	if len(issues) != 2 {
+		t.Fatalf("issues = %+v", issues)
+	}
+	for _, issue := range issues {
+		if issue.Code != IntegrationRefusalLaneSuperseded || !strings.Contains(issue.Reason, "superseded by lane/t/10") || !strings.Contains(issue.Reason, "merge lane/t/10 instead") {
+			t.Errorf("issue = %+v", issue)
+		}
+	}
+	// A branch that is not lane/<task>/<positive integer> reads no lanes.
+	failing := batchGit{run: failOn("ls-remote", 0), dir: repo.work}
+	for _, branch := range []string{"feature", "lane/t", "lane/t/x", "lane/t/0", "lane/t/1/x"} {
+		if reason, err := laneSupersededRefusal(ctx, failing, branch); reason != "" || err != nil {
+			t.Errorf("%s: reason %q err %v", branch, reason, err)
+		}
+	}
+	if _, err := laneSupersededRefusal(ctx, failing, "lane/t/1"); err == nil {
+		t.Error("a failing ls-remote was swallowed")
+	}
+}
+
 func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

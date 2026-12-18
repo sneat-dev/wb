@@ -26,6 +26,16 @@ func newLaneCleanupFixture(t *testing.T) *laneCleanupFixture {
 	t.Helper()
 	land, opts := landPromotionFixture(t)
 	opts.Keep = false
+	// Lane cleanup binds origin to the task's repository: name it by a path
+	// ending in acme/app.git.
+	named := filepath.Join(land.root, "named", "acme", "app.git")
+	if err := os.MkdirAll(filepath.Dir(named), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(land.remote, named); err != nil {
+		t.Fatal(err)
+	}
+	runEngineGit(t, land.canonical, "remote", "set-url", "origin", named)
 	created, err := worktrees.Create(context.Background(), []string{"acme/app"}, worktrees.CreateOptions{
 		ProjectsRoot: land.projects, Operation: "lane-task", WorkLog: worktrees.WorkLogOptions{Model: "unknown"},
 	})
@@ -264,4 +274,102 @@ func TestE2ELandPromotionKeepsAnExactTaskWhoseCheckoutIsDirtyOrHasAnOpenPullRequ
 	fixture.writeState(t, "open-pulls", `[{"number":9,"html_url":"https://example.test/9","state":"open","head":{"ref":"`+fixture.branch+`","sha":"`+fixture.cut.WorkHead+`","repo":{"full_name":"acme/app"}},"base":{"ref":"main","repo":{"full_name":"acme/app"}}}]`)
 	fixture.writeState(t, "merged", "true")
 	fixture.assertKept(t, fixture.land(t), "the head of open pull request https://example.test/9")
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskWhoseLaterLaneLostADeletionToAStaleLane(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Astra B8: lanes 1 and 2 cut from the same base, both merged outside
+	// wb. Lane 2's work deletes the file lane 1 added; merged after lane 1,
+	// the deletion is lost and the default branch keeps the file.
+	first := fixture.cut
+	runEngineGit(t, fixture.worktree, "rm", "--quiet", "feature.txt")
+	fixture.commit(t, "more.txt", "more\n")
+	fixture.cut = fixture.cutLane(t)
+	fixture.integrate(t, first.LaneSHA, nil)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	fixture.assertKept(t, fixture.land(t), "differs from "+fixture.cut.Lane+" on feature.txt")
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskWhoseLaneMergeWasRevertedOnIntegration(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Astra B8 and Opus R1: the integration branch reverts the exact lane
+	// merge before the promotion; the default branch no longer carries the
+	// work.
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	runEngineGit(t, fixture.canonical, "fetch", "--quiet", "origin")
+	runEngineGit(t, fixture.canonical, "checkout", "--quiet", "-B", "public-demo", "origin/public-demo")
+	runEngineGit(t, fixture.canonical, "revert", "--no-edit", "-m", "1", "HEAD")
+	runEngineGit(t, fixture.canonical, "push", "--quiet", "origin", "public-demo")
+	fixture.writeState(t, "head", strings.TrimSpace(runEngineGit(t, fixture.canonical, "rev-parse", "HEAD")))
+	runEngineGit(t, fixture.canonical, "checkout", "--quiet", "main")
+	fixture.promote(t)
+	fixture.assertKept(t, fixture.land(t), "reverted lane merge")
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionResumedAfterMainRevertedItKeepsTheTask(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Opus R2: main reverted the promotion before wb pr land resumed it.
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	promotion := strings.TrimSpace(runEngineGit(t, fixture.canonical, "rev-parse", "HEAD"))
+	runEngineGit(t, fixture.canonical, "revert", "--no-edit", "-m", "1", "HEAD")
+	runEngineGit(t, fixture.canonical, "push", "--quiet", "origin", "main")
+	fixture.writeState(t, "merge-sha", promotion)
+	fixture.assertKept(t, fixture.land(t), "reverted lane merge")
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskALaterMergeDroppedTheLaneContentFrom(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Opus R3: a later merge on the integration branch keeps "ours" from
+	// before the lane, so the lane's content is gone while its merge stays
+	// exact.
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	canonical := fixture.canonical
+	runEngineGit(t, canonical, "fetch", "--quiet", "origin")
+	exact := strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "origin/public-demo"))
+	runEngineGit(t, canonical, "checkout", "--quiet", "-B", "dropped", exact+"^1")
+	runEngineGit(t, canonical, "merge", "--quiet", "-s", "ours", "--no-edit", exact)
+	runEngineGit(t, canonical, "push", "--quiet", "origin", "dropped:public-demo")
+	fixture.writeState(t, "head", strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "HEAD")))
+	runEngineGit(t, canonical, "checkout", "--quiet", "main")
+	fixture.promote(t)
+	fixture.assertKept(t, fixture.land(t), "reverted lane merge")
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionWithKeepJudgesNoTask(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	fixture.opts.Keep = true
+	result, err := LandPullRequest(context.Background(), fixture.opts)
+	if err != nil || result.Outcome != LandSuccess {
+		t.Fatalf("result %+v err %v", result, err)
+	}
+	if len(result.LaneCleanup) != 0 {
+		t.Fatalf("--keep judged %+v", result.LaneCleanup)
+	}
+	if _, err := os.Stat(fixture.worktree); err != nil || !fixture.originHas(t, fixture.branch) || !fixture.originHas(t, fixture.cut.Lane) {
+		t.Fatalf("--keep retired the task (%v)", err)
+	}
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionJudgesTheDefaultTipWhateverTheCanonicalCloneHasCheckedOut(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	// M16: the canonical clone has another branch checked out, and its
+	// origin/main is stale; the judgement fetches and pins origin's tip.
+	runEngineGit(t, fixture.canonical, "checkout", "--quiet", "-B", "elsewhere", fixture.baseSHA)
+	runEngineGit(t, fixture.canonical, "update-ref", "refs/remotes/origin/main", fixture.baseSHA)
+	result := fixture.land(t)
+	if len(result.LaneCleanup) != 1 || !result.LaneCleanup[0].Retired {
+		t.Fatalf("lane cleanup = %+v", result.LaneCleanup)
+	}
 }

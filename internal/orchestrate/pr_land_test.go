@@ -196,6 +196,8 @@ case "$*" in
     fi
     merge_sha=""
     if [ "$merged" = true ]; then merge_sha=$(git --git-dir="$WB_LAND_REMOTE" rev-parse refs/heads/main); fi
+    # A test may pin the merge commit to one main has since moved past.
+    if [ "$merged" = true ] && [ -f "$S/merge-sha" ]; then merge_sha=$(cat "$S/merge-sha"); fi
     # body is JSON-escaped already; a test may replace it through state.
     body='Summary line.\n\n## Details\nhidden'
     if [ -f "$S/body" ]; then body=$(cat "$S/body"); fi

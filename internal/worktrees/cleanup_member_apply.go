@@ -77,6 +77,22 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
 			return err
 		}
+		// A lane-cut receipt's lanes go just before the seal, while the claim
+		// and the work branch still exist: an interruption leaves the task
+		// active and judgeable again, and lanes, derived from the work
+		// branch, are safe to lose early (REQ lane-cut-cleanup).
+		if refreshed.laneReceipt != nil {
+			retired, err := retireReceiptLanes(run.ctx, refreshed, func() error { return ports.ValidateCanonical(canonical) }, func(args ...string) error {
+				if run.normalized.afterCleanupGitAuthorization != nil {
+					run.normalized.afterCleanupGitAuthorization("delete lane")
+				}
+				return ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, args...)
+			})
+			run.outcome.Results[index].LanesRetired = retired
+			if err != nil {
+				return fmt.Errorf("lane cleanup kept %s: %w", refreshed.Task, err)
+			}
+		}
 		var sealErr error
 		if refreshed.SupersededAtOrigin && refreshed.supersessionReceipt != nil {
 			sealErr = ports.SealSupersession(run.resolution.Write.Home, refreshed.WorktreeDir, refreshed.HeadSHA, refreshed.supersessionReceipt)
@@ -87,7 +103,11 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 			return fmt.Errorf("seal work log before removing %s: %w", refreshed.WorktreeDir, sealErr)
 		}
 	}
+	if missingHistory && refreshed.laneReceipt != nil {
+		return fmt.Errorf("lane cleanup kept %s: its Work Log history is missing, so its lanes cannot be retired with it", refreshed.Task)
+	}
 	backlogRecord := ports.NewBacklog(run.normalized.ProjectsRoot, refreshed, "removed")
+	backlogRecord.LanesRetired = run.outcome.Results[index].LanesRetired
 	backlogRecord.GCFreshness = cleanupGCFreshness(run.normalized, refreshed)
 	if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageSealed); err != nil {
 		return err
@@ -142,7 +162,6 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageRemoteRetired); err != nil {
 			return err
 		}
-		run.outcome.Results[index].LanesRetired, run.outcome.Results[index].LaneResidue = retireRecordedLanes(run.ctx, refreshed.CanonicalDir, refreshed.laneCuts)
 	}
 	if err := ports.ValidateWorktree(worktree); err != nil {
 		return err

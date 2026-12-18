@@ -20,6 +20,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 	}{
 		{fault: "success"},
 		{fault: "missing history success"},
+		{fault: "missing history success with a lane receipt", want: "lane cleanup kept task: its Work Log history is missing"},
 		{fault: "missing history error", want: "attest missing historical Work Log before removing /worktree: denied"},
 		{fault: "open", want: "denied"},
 		{fault: "recheck", want: "denied"},
@@ -86,6 +87,9 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 			if tc.fault == "external bad identity" {
 				refreshed.Repository = "bad"
 			}
+			if tc.fault == "missing history success with a lane receipt" {
+				refreshed.laneReceipt = &LaneCutReceipt{}
+			}
 			if tc.fault == "detached success" {
 				refreshed.Branch = ""
 				refreshed.RemoteHeadSHA = ""
@@ -147,7 +151,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 					if tc.fault == "missing history error" {
 						return false, func() {}, denied
 					}
-					if tc.fault == "missing history success" {
+					if strings.HasPrefix(tc.fault, "missing history success") {
 						fenceHeld = true
 						return true, func() { fenceHeld, fenceReleased = false, true }, nil
 					}
@@ -187,7 +191,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 					return nil
 				},
 				PreflightWorkLog: func(string, string, string) error {
-					if tc.fault == "missing history success" {
+					if strings.HasPrefix(tc.fault, "missing history success") {
 						t.Fatal("missing history used ordinary claim corroboration")
 					}
 					if strings.HasPrefix(tc.fault, "work log recovery") {
@@ -208,7 +212,7 @@ func TestCleanupMemberApplyPhaseFaultMatrix(t *testing.T) {
 					return nil
 				},
 				SealCleanup: func(_, worktree, head string, landed *worktreeclaims.LandedEvidence) error {
-					if tc.fault == "missing history success" {
+					if strings.HasPrefix(tc.fault, "missing history success") {
 						t.Fatal("missing history synthesized ordinary terminal")
 					}
 					if worktree != "/worktree" || head != "abc" || !worktreeclaims.SameLandedEvidence(landed, wantLanded) {

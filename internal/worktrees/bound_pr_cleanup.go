@@ -72,15 +72,22 @@ func boundCleanupOrigins(ctx context.Context, proof MergeReceiptCleanupProof) er
 	if _, _, err := splitRepository(proof.RemoteRepository); err != nil {
 		return err
 	}
-	configured, err := git(ctx, proof.CanonicalDir, "config", "--null", "--get-regexp", `^remote\.origin\.(url|pushurl)$`)
+	return originsAgree(ctx, proof.CanonicalDir, "bound cleanup origin", func(raw string) error { return boundCleanupURL(proof, raw) })
+}
+
+// originsAgree requires exactly one configured fetch URL and at most one push
+// URL for origin in dir, and every configured and effective (insteadOf
+// rewritten) fetch and push URL to pass accept.
+func originsAgree(ctx context.Context, dir, what string, accept func(string) error) error {
+	configured, err := git(ctx, dir, "config", "--null", "--get-regexp", `^remote\.origin\.(url|pushurl)$`)
 	if err != nil {
-		return fmt.Errorf("read configured bound cleanup origins: %w", err)
+		return fmt.Errorf("read configured %ss: %w", what, err)
 	}
 	fetches, pushes := 0, 0
 	for _, record := range strings.Split(strings.TrimSuffix(configured, "\x00"), "\x00") {
 		key, value, found := strings.Cut(record, "\n")
 		if !found {
-			return fmt.Errorf("bound cleanup origin configuration is malformed")
+			return fmt.Errorf("%s configuration is malformed", what)
 		}
 		switch key {
 		case "remote.origin.url":
@@ -88,21 +95,21 @@ func boundCleanupOrigins(ctx context.Context, proof MergeReceiptCleanupProof) er
 		case "remote.origin.pushurl":
 			pushes++
 		default:
-			return fmt.Errorf("bound cleanup origin configuration has an unexpected key")
+			return fmt.Errorf("%s configuration has an unexpected key", what)
 		}
-		if err := boundCleanupURL(proof, value); err != nil {
+		if err := accept(value); err != nil {
 			return err
 		}
 	}
 	if fetches != 1 || pushes > 1 {
-		return fmt.Errorf("bound cleanup origin configuration is ambiguous")
+		return fmt.Errorf("%s configuration is ambiguous", what)
 	}
 	for _, args := range [][]string{{"remote", "get-url", "--all", "origin"}, {"remote", "get-url", "--push", "--all", "origin"}} {
-		raw, err := git(ctx, proof.CanonicalDir, args...)
+		raw, err := git(ctx, dir, args...)
 		if err != nil {
-			return fmt.Errorf("read bound cleanup origin: %w", err)
+			return fmt.Errorf("read %s: %w", what, err)
 		}
-		if err := boundCleanupURL(proof, strings.TrimSpace(raw)); err != nil {
+		if err := accept(strings.TrimSpace(raw)); err != nil {
 			return err
 		}
 	}

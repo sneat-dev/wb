@@ -69,9 +69,13 @@ type lifecycleBacklogRecord struct {
 	RemoteHeadSHA       string `json:"remote_head_sha,omitempty"`
 	// Retain the GC-only inactivity fence when a late refusal leaves recovery.
 	GCFreshness *time.Duration `json:"gc_session_freshness,omitempty"`
-	Stage       string         `json:"stage"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
+	// LanesRetired is the lane-cut receipt's lane cleanup outcome, recorded
+	// before the seal: every recorded lane was gone from origin, these
+	// deleted by this cleanup (REQ lane-cut-cleanup).
+	LanesRetired []string  `json:"lanes_retired,omitempty"`
+	Stage        string    `json:"stage"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // DiscardedLifecycleBacklogProof is WB's durable proof that one exact

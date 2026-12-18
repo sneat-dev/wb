@@ -98,7 +98,15 @@ before its checks and refuses, checking and pushing nothing, when any fails.
 1. **one commit:** the lane commit has exactly one parent, and that parent
    is an ancestor of `origin/<integration>` — the shape `wb lane cut`
    produces ([Lane Cut](../lane-cut/README.md)). Otherwise
-   `batch-lane-not-single-commit`.
+   `batch-lane-not-single-commit`. A lane `lane/<task>/<n>` must also be the
+   newest of its task: when origin, listed with `git ls-remote origin
+   refs/heads/lane/<task>/*` (the remote, not a journal, so it holds across
+   machines), has a lane of `<task>` numbered above n (numbers compare as
+   integers), the lane refuses `integration-lane-superseded`, naming the
+   newest lane to merge instead. A lane cut later from the same work branch
+   carries everything the earlier one did; letting the earlier one enter
+   after it would bring back what the work branch deleted in between ([Lane
+   Cut](../lane-cut/README.md), REQ lane-cut-cleanup).
 2. **landable verdict:** the review comment's last line starting `VERDICT:`
    is well formed and carries `blockers=0`, `majors=0` and `land=yes`. Well
    formed: `key=value` tokens separated by spaces or commas, with no space
@@ -331,6 +339,16 @@ comment declares session S
 **When** `wb integration merge` runs
 **Then** it refuses `batch-lane-not-single-commit` for the first two and
 `batch-source-not-landable` for the others, and merges nothing.
+
+### AC: superseded-lane-is-refused
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** pins of `lane/t/1`, `lane/t/9` and `lane/t/10` of one task and
+`lane/u/1` of another, all on origin
+**When** `wb integration merge` verifies the pins
+**Then** it refuses `integration-lane-superseded` for `lane/t/1` and
+`lane/t/9`, naming `lane/t/10`, and accepts `lane/t/10` and `lane/u/1`.
 
 ### AC: local-merge-gates-refuse-unrecorded-and-altered-merges
 

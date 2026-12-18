@@ -396,14 +396,20 @@ wb lane cut --integration <integration>
 - Review pins the lane SHA. A pin that is not one commit on the integration
   branch refuses `batch-lane-not-single-commit`, and a review whose last
   `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses
-  `batch-source-not-landable`. Before pushing, a local lane merge WB did not
+  `batch-source-not-landable`. Only the newest lane of a task may enter:
+  merging `lane/<task>/<n>` while origin holds a higher-numbered lane of the
+  task refuses `integration-lane-superseded`; merge the newest instead.
+  Before pushing, a local lane merge WB did not
   make from a pin in the same run must name a cut this machine's Work Log
   records (`batch-lane-unrecorded`), and a conflict-free one must carry
   exactly the plain merge of its parents (`batch-merge-tree-mismatch`).
 - Promote with a merge commit (a squashed promotion is not supported). When
   `wb pr land` lands the promotion into the default branch it retires each
-  task whose last lane it carried in exactly (checkout, work branch, every
-  `lane/<task>/*`) and reports every task it kept and why; `--keep` skips
+  task whose last lane it carried in exactly and whose work the default
+  branch still carries (checkout, work branch, every `lane/<task>/*`). It
+  keeps the whole task, and reports why, whenever anything is in doubt: a
+  live session in the checkout, a lane moved or under an open pull request,
+  origin or the default branch changed since the judgement; `--keep` skips
   this. `wb worktree land` into the default branch does the same for a lane
   its branch merged (`--cleanup=false` skips it). `wb clean` never
   judges lane-cut work landed, and the branch sweep never deletes a lane.

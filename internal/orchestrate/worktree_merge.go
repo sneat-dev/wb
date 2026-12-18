@@ -284,7 +284,15 @@ type WorktreeMergeReceipt struct {
 	CleanedTasks   []string      `json:"cleaned_tasks,omitempty"`
 	// LaneCleanup is what the landing retired or kept of the lane-cut tasks
 	// it carried in (spec/features/lane-cut, REQ lane-cut-cleanup).
-	LaneCleanup        []LaneCleanup                                  `json:"lane_cleanup,omitempty"`
+	LaneCleanup []LaneCleanup `json:"lane_cleanup,omitempty"`
+	// ServerLandingSHA is the exact commit this landing put on the target
+	// (the pushed candidate or the server's merge), never a later tip that
+	// contains it. Automatic lane cleanup judges only what it brought in.
+	ServerLandingSHA string `json:"server_landing_sha,omitempty"`
+	// ServerLandingBase is the target tip the direct route's fast-forward
+	// push replaced, bounding what ServerLandingSHA brought in; empty on the
+	// pull-request route, whose server commit's first parent bounds it.
+	ServerLandingBase  string                                         `json:"server_landing_base,omitempty"`
 	SourceRefreshes    []WorktreeMergeSourceRefresh                   `json:"source_refreshes,omitempty"`
 	TargetRefreshes    []WorktreeMergeTargetRefresh                   `json:"target_refreshes,omitempty"`
 	SourcePullRequests []WorktreeMergeSourcePullRequestReconciliation `json:"source_pull_requests,omitempty"`
@@ -394,6 +402,10 @@ type WorktreeMergeLandOptions struct {
 	// uses defaultRunner. A unit test sets this to a runnertest.Fake for the
 	// same reason as git above.
 	run runner.Runner
+	// laneCleanup is whether this call itself asked for cleanup, before a
+	// receipt's retained intent widened Cleanup: automatic lane cleanup runs
+	// only for a call that asked (REQ lane-cut-cleanup).
+	laneCleanup bool
 }
 
 // resolveGit returns options.git, falling back to defaultGit (ports.go) when
@@ -1836,7 +1848,6 @@ func cleanupWorktreeMergeAssets(ctx context.Context, projectsRoot string, receip
 			return err
 		}
 	}
-	receipt.LaneCleanup = retireWorktreeLandLaneTasks(ctx, projectsRoot, *receipt)
 	return nil
 }
 
