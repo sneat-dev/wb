@@ -247,6 +247,7 @@ func TestPrintPullRequestLandPropagatesAWriteFailureAtEveryPrintInSuccess(t *tes
 		Outcome: orchestrate.LandSuccess, MergeSHA: "abc", BaseRef: "main",
 		BranchDeleted: true, HeadRef: "feature",
 		CleanedTasks: []string{"task-a"},
+		LaneCleanup:  []orchestrate.LaneCleanup{{Task: "lane-a", Retired: true}},
 		Kept:         true,
 		Reviewer:     "gpt-5@codex",
 		Evidence:     map[string]string{"review": "no findings", "closes": "Closes #7"},
@@ -255,9 +256,9 @@ func TestPrintPullRequestLandPropagatesAWriteFailureAtEveryPrintInSuccess(t *tes
 		WaivedChecks: []orchestrate.WaivedCheck{{Name: "waived-chk", Conclusion: "failure", TargetSHA: "abc", Reason: "reason"}},
 	}
 	// call order: 1 header, 2 landed, 3 retired origin, 4 retired task,
-	// 5 kept worktree, 6 reviewer, 7 finding, 8 closes, 9 kept commit,
-	// 10 waived check.
-	for callIndex := 2; callIndex <= 10; callIndex++ {
+	// 5 lane cleanup, 6 kept worktree, 7 reviewer, 8 finding, 9 closes,
+	// 10 kept commit, 11 waived check.
+	for callIndex := 2; callIndex <= 11; callIndex++ {
 		callIndex := callIndex
 		t.Run(fmt.Sprintf("call-%d", callIndex), func(t *testing.T) {
 			t.Parallel()

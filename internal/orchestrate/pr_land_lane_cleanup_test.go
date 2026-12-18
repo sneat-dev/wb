@@ -76,7 +76,7 @@ func TestRetireLandedLaneTasksReportsWhatItCouldNotJudge(t *testing.T) {
 		{options(runner.New(), listed, worktrees.CleanupOutcome{Results: []worktrees.CleanupResult{{Reason: "worktree has local changes"}}}, nil), "kept lane-cut task wb-task: worktree has local changes"},
 		{options(runner.New(), listed, worktrees.CleanupOutcome{Results: []worktrees.CleanupResult{{Applied: true, LaneResidue: []string{"lane/wb-task/1: refused"}}}}, nil), "retired lane-cut task wb-task; left lane/wb-task/1: refused"},
 	} {
-		judged := retireLandedLaneTasks(ctx, probe.options.run, *probe.options.ports, into("main"))
+		judged := retireLandedLaneTasks(ctx, probe.options.run, resolveLaneCleanupPorts(probe.options.ports), into("main"))
 		if len(judged) != 1 || judged[0].Line() != probe.want && !strings.HasPrefix(judged[0].Line(), probe.want) {
 			t.Errorf("judged %+v, want %q", judged, probe.want)
 		}

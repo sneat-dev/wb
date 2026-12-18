@@ -212,6 +212,23 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 			t.Fatalf("receipt %+v: outcome %+v err %v", rejected.receipt, outcome.Results, err)
 		}
 	}
+	// The heads cleanup lists must both equal the last cut's work head.
+	listed := ListResult{Repository: "acme/app", Task: "receipt-task", WorktreeDir: worktree, Branch: branch, HeadSHA: head, RemoteHeadSHA: head}
+	for _, moved := range []struct {
+		local, remote, reason string
+	}{
+		{created[0].BaseSHA, head, "the work branch is at"},
+		{head, created[0].BaseSHA, "origin/" + branch + " is at"},
+	} {
+		entry := listed
+		entry.HeadSHA, entry.RemoteHeadSHA = moved.local, moved.remote
+		if _, rejection := laneCutReceiptRejection(receipt, entry); !strings.Contains(rejection, moved.reason) {
+			t.Errorf("heads %s/%s: rejection %q", moved.local, moved.remote, rejection)
+		}
+	}
+	if cuts, rejection := laneCutReceiptRejection(receipt, listed); rejection != "" || len(cuts) != 4 {
+		t.Fatalf("an exact receipt was rejected: %q", rejection)
+	}
 	var midCut error
 	outcome, err := cleanup(receipt, func(string) {
 		_, midCut = LockLaneCutTask(resolved.LockRoots, resolved.Task)
@@ -236,6 +253,12 @@ func TestLaneCutReceiptRejectsAnUnreadableWorkLogAndRetiresNoLaneUnreachable(t *
 	t.Parallel()
 	if _, rejection := laneCutReceiptRejection(LaneCutReceipt{}, ListResult{WorktreeDir: filepath.Join(t.TempDir(), "gone")}); !strings.Contains(rejection, "Work Log is unreadable") {
 		t.Fatalf("rejection = %q", rejection)
+	}
+	// A receipt for another checkout leaves the entry's own evidence alone.
+	entry := ListResult{WorktreeDir: t.TempDir(), IntegratedAtOrigin: true}
+	applyLaneCutReceipts([]LaneCutReceipt{{Worktree: t.TempDir()}}, &entry)
+	if !entry.IntegratedAtOrigin || entry.AbsorbedByRejection != "" {
+		t.Fatalf("another checkout's receipt changed the entry: %+v", entry)
 	}
 	retired, residue := retireRecordedLanes(context.Background(), t.TempDir(), []LaneCut{{Lane: "lane/t/1", LaneSHA: strings.Repeat("a", 40)}})
 	if len(retired) != 0 || len(residue) != 1 || !strings.HasPrefix(residue[0], "lane/t/1: ") {
