@@ -34,7 +34,7 @@ type Brief struct {
 var (
 	headingPattern = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
 	setextPattern  = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
-	// blanks are the only characters a check is split on.
+	// blanks are the only white space a check may hold.
 	blanks            = " \t"
 	assignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	fencePattern      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
@@ -190,10 +190,11 @@ func checkCommands(body []line) []line {
 }
 
 // CommandArgv is the argument vector `wb run --` receives for a command the
-// brief names: split on ASCII spaces and tabs, a leading `wb run` or `wb
-// run --` dropped, also after a leading `cd DIR &&`.
+// brief names: split on white space, a leading `wb run` or `wb run --`
+// dropped, also after a leading `cd DIR &&`. A check holding white space
+// other than spaces and tabs is refused before it is split (unsupported).
 func CommandArgv(command string) []string {
-	words := strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(blanks, r) })
+	words := strings.Fields(command)
 	if len(words) >= 4 && words[0] == "cd" && words[2] == "&&" {
 		return append(words[:3:3], withoutWBRun(words[3:])...)
 	}
