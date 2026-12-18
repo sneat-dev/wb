@@ -72,6 +72,25 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
+// A line that looks blank to Go but not to Markdown (here a lone no-break
+// space between a heading and its underline) is refused for the whole brief,
+// so the setext heading it would hide is never read as Scope.
+func TestParseBriefRefusesUnicodeWhiteSpaceAnywhere(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("## Scope\n- `internal/login/`\n\nOut of scope\n\u00a0\n------------\n- `internal/admin/`\nend\x1b\r\n")
+	want := []string{
+		"brief-unsupported-whitespace: line 5 holds white space other than spaces and tabs, or a control character",
+		"brief-unsupported-whitespace: line 8 holds white space other than spaces and tabs, or a control character",
+		"setext-heading: line 5 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
+	}
+	if !reflect.DeepEqual(brief.Findings, want) {
+		t.Fatalf("findings = %q", brief.Findings)
+	}
+	if clean := ParseBrief("## Scope\r\n- `a/`\r\n"); len(clean.Findings) != 0 {
+		t.Fatalf("CRLF line ends are findings: %q", clean.Findings)
+	}
+}
+
 // Only ATX headings count, so any setext heading would hide a section
 // boundary (here, Scope would swallow internal/admin/): each is a finding,
 // and a thematic break directly under text is refused too.
@@ -112,7 +131,7 @@ func TestParseBriefNamesAScopeOrChecksSectionThatNamesNothing(t *testing.T) {
 // syntax that split would misread is named by line, never echoed.
 func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 	t.Parallel()
-	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`, "python scripts/check\u00a0all.py", "go test\v./...", "go test \x1b[0m./..."}
+	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`}
 	body := "## Checks\n"
 	for _, command := range refused {
 		body += "- `" + command + "`\n"
@@ -129,8 +148,8 @@ func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 			t.Fatalf("finding %d = %q", index, finding)
 		}
 	}
-	if fenced := ParseBrief("## Checks\n```\n\tgo test\u00a0\n```\n"); len(fenced.Findings) != 1 || !strings.HasPrefix(fenced.Findings[0], "check-unsupported: the check on line 3") {
-		t.Fatalf("a fenced check ending in a non-breaking space = %q, checks %q", fenced.Findings, fenced.Checks)
+	if fenced := ParseBrief("## Checks\n```\n\tgo test\u00a0\n```\n- `python scripts/check\u00a0all.py`\n"); len(fenced.Findings) != 2 || !strings.HasPrefix(fenced.Findings[0], "brief-unsupported-whitespace: line 3") || !strings.HasPrefix(fenced.Findings[1], "brief-unsupported-whitespace: line 5") {
+		t.Fatalf("checks holding a non-breaking space = %q, checks %q", fenced.Findings, fenced.Checks)
 	}
 	if findings := ParseBrief("## Checks\n- `go vet; go test`\n").Findings; len(findings) != 1 || strings.HasPrefix(findings[0], "brief-section-empty") {
 		t.Fatalf("an unsupported check alone = %q", findings)

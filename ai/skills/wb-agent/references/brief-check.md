@@ -93,9 +93,9 @@ question, with every line up to the next item. Every code span in Scope is a
 path pattern. In Checks, each list item's first code span, and each line of
 a fenced block (`#` lines skipped), is one command, split on spaces and
 tabs, with a leading `wb run --` dropped; quotes, `\`, `$`, `;`, `|`, `&&`,
-a leading `NAME=value` and any other white space or control character are
+and a leading `NAME=value` are
 refused, except a leading `cd DIR &&`; every heading must be ATX (`## Out
-of scope`): any underlined (setext) heading is refused; each must have passed through `wb run --` at
+of scope`): any underlined (setext) heading is refused, and so is any white space but spaces and tabs anywhere in the brief; each must have passed through `wb run --` at
 the head, run from the worktree root. Write `cd DIR && cmd` for a command
 that must run from a subdirectory; a run from any other directory does not
 count. A Scope or Checks heading that names nothing is a finding.

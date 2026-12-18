@@ -108,11 +108,20 @@ func section(lines []line, matches func(heading string) bool) ([]line, int, bool
 func ParseBrief(text string) Brief {
 	lines := scan(text)
 	var brief Brief
+	// Markdown and the shell treat Unicode white space differently from Go's
+	// string trimming, so a brief holding any white space but spaces, tabs
+	// and line ends, or any other control character, is refused rather than
+	// read one way here and another way by its author.
+	for _, current := range lines {
+		if strings.ContainsFunc(strings.TrimRight(current.text, "\r"), unsupportedRune) {
+			brief.Findings = append(brief.Findings, fmt.Sprintf("brief-unsupported-whitespace: line %d holds white space other than spaces and tabs, or a control character", current.number))
+		}
+	}
 	// Only ATX headings count, so any setext heading would hide a section
 	// boundary: it is refused rather than guessed at. A thematic break
 	// directly under text is refused too, which fails safe.
 	for index := 1; index < len(lines); index++ {
-		if !lines[index].fenced && setextPattern.MatchString(lines[index].text) && strings.TrimSpace(lines[index-1].text) != "" {
+		if !lines[index].fenced && setextPattern.MatchString(lines[index].text) && strings.Trim(lines[index-1].text, blanks) != "" {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-heading: line %d is underlined as a setext heading; write headings in ATX form such as ## Out of scope", lines[index-1].number))
 		}
 	}
@@ -131,7 +140,7 @@ func ParseBrief(text string) Brief {
 		named := len(brief.Findings)
 		for _, command := range checkCommands(body) {
 			if unsupported(command.text) {
-				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, a leading NAME=value, or white space other than spaces and tabs)", command.number))
+				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)", command.number))
 			} else if argv := CommandArgv(command.text); len(argv) > 0 {
 				brief.Checks = append(brief.Checks, argv)
 			}
@@ -149,12 +158,10 @@ func emptySection(name string) string {
 
 // unsupported reports whether a check uses syntax its split on spaces and
 // tabs would misread: quoting, escapes, expansion, sequencing, pipes, an &&
-// other than a leading `cd DIR &&`, a leading environment assignment, or
-// any other white space or control character.
+// other than a leading `cd DIR &&`, or a leading environment assignment.
+// Other white space never reaches here: the whole brief is refused for it.
 func unsupported(command string) bool {
-	if strings.ContainsAny(command, `'"\$;|`) || strings.ContainsFunc(command, func(r rune) bool {
-		return r != ' ' && r != '\t' && (unicode.IsSpace(r) || unicode.IsControl(r))
-	}) {
+	if strings.ContainsAny(command, `'"\$;|`) {
 		return true
 	}
 	argv := CommandArgv(command)
@@ -191,8 +198,8 @@ func checkCommands(body []line) []line {
 
 // CommandArgv is the argument vector `wb run --` receives for a command the
 // brief names: split on white space, a leading `wb run` or `wb run --`
-// dropped, also after a leading `cd DIR &&`. A check holding white space
-// other than spaces and tabs is refused before it is split (unsupported).
+// dropped, also after a leading `cd DIR &&`. A brief holding white space
+// other than spaces and tabs is refused before any check is read.
 func CommandArgv(command string) []string {
 	words := strings.Fields(command)
 	if len(words) >= 4 && words[0] == "cd" && words[2] == "&&" {
@@ -302,4 +309,10 @@ func directoryPrefix(pattern string) (string, bool) {
 		return dir + "/", true
 	}
 	return pattern, strings.HasSuffix(pattern, "/")
+}
+
+// unsupportedRune reports white space other than a space or a tab, and any
+// other control character.
+func unsupportedRune(r rune) bool {
+	return (unicode.IsSpace(r) || unicode.IsControl(r)) && !strings.ContainsRune(blanks, r)
 }
