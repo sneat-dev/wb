@@ -123,6 +123,9 @@ func TestMechanicalFindingsExitOneWithoutAskingAModel(t *testing.T) {
 func TestTaskCheckRefusesAnInputHoldingAConfiguredKeyAndKeepsNoText(t *testing.T) {
 	t.Parallel()
 	h := newTaskHarness(t)
+	if _, _, err := h.runTask(""); exitCode(err) != 0 {
+		t.Fatal(err)
+	}
 	h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
 	h.files["/work/report.md"] = "Done; the key is set."
 	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", "## Acceptance criteria\n- Use the key: set\n")
@@ -140,13 +143,35 @@ func TestTaskCheckRefusesAnInputHoldingAConfiguredKeyAndKeepsNoText(t *testing.T
 			t.Fatalf("stdout lacks %q:\n%s", finding, stdout)
 		}
 	}
-	record := h.records().Tasks[0]
-	if !reflect.DeepEqual(record.Findings, want) || record.Brief.Text != "" || record.Report != nil || record.OriginalPrompt != nil || record.Task != "" || record.Brief.SHA256 == "" {
+	record := h.records().Tasks[1]
+	if !reflect.DeepEqual(record.Findings, want) || record.PreviousCheck != "" || len(record.ChangedInputs) != 0 || record.Brief.Text != "" || record.Report != nil || record.OriginalPrompt != nil || record.Task != "" || record.Brief.SHA256 == "" {
 		t.Fatalf("record = %+v", record)
 	}
 	raw, err := os.ReadFile(briefcheck.Store{Dir: h.store}.Path())
 	if err != nil || bytes.Contains(raw, []byte("Use the key")) || bytes.Contains(raw, []byte("set/key.pem")) {
 		t.Fatalf("store = %s, %v", raw, err)
+	}
+}
+
+// A key in a flag value or path is refused before anything can echo it.
+func TestTaskCheckRefusesAKeyInItsArgumentsBeforeReadingAnything(t *testing.T) {
+	t.Parallel()
+	for name, args := range map[string][]string{
+		"head":        {"--head", "a-set-b"},
+		"report path": {"--report", "/work/set.md"},
+		"task":        {"--task", "set"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newTaskHarness(t)
+			_, _, err := h.runTask("", args...)
+			if exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "appears in the arguments or the current directory; nothing was sent or kept") || strings.Contains(err.Error(), "set.md") {
+				t.Fatalf("err = %v", err)
+			}
+			if len(h.gatherIn) != 0 || len(h.records().Tasks) != 0 {
+				t.Fatalf("gathered %d times, recorded %d", len(h.gatherIn), len(h.records().Tasks))
+			}
+		})
 	}
 }
 

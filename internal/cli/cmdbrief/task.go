@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/sneat-dev/wb/internal/briefcheck"
 	"github.com/sneat-dev/wb/internal/cli/shared"
@@ -96,6 +97,18 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 		return usage("%v", err)
 	}
 	request := taskcheck.Request{ProjectsRoot: runtime.Flags().ProjectsRoot, Task: options.task, Head: options.head}
+	if request.Dir, err = task.Getwd(); err != nil {
+		return runtime.ExitError(shared.ExitFindings, "read the current directory: "+err.Error())
+	}
+	var secrets []string
+	for _, name := range voterKeyNames(state.decisions) {
+		secrets = append(secrets, deps.Getenv(name))
+	}
+	// Before anything can echo an argument: a key in a flag value or a path
+	// would reach an error message, a finding or the record.
+	if taskcheck.HoldsSecret(argumentText(cmd, request.Dir, request.ProjectsRoot), secrets) {
+		return runtime.ExitError(shared.ExitFindings, "task check: a configured API key value appears in the arguments or the current directory; nothing was sent or kept")
+	}
 	if options.report != "" {
 		raw, err := readInput(cmd.InOrStdin(), deps.ReadFile, options.report, "report")
 		if err != nil {
@@ -103,9 +116,6 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 		}
 		report := briefcheck.NewText(options.report, string(raw))
 		request.Report = &report
-	}
-	if request.Dir, err = task.Getwd(); err != nil {
-		return runtime.ExitError(shared.ExitFindings, "read the current directory: "+err.Error())
 	}
 	gathered, err := task.Gather(cmd.Context(), request)
 	if taskcheck.IsUsage(err) {
@@ -123,10 +133,6 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 		record.PreviousCheck, record.ChangedInputs = previous.CheckID, briefcheck.ChangedInputs(previous.Inputs, record.Inputs)
 	}
 	record.Findings = append(record.Findings, taskcheck.TooLarge(gathered.Inputs.Diff, plan)...)
-	var secrets []string
-	for _, name := range voterKeyNames(state.decisions) {
-		secrets = append(secrets, deps.Getenv(name))
-	}
 	if leaked := gathered.Inputs.SecretInputs(secrets); len(leaked) > 0 {
 		record = withoutTexts(record, leaked)
 	}
@@ -176,11 +182,23 @@ func newTaskRecord(deps Dependencies, task TaskDependencies, gathered taskcheck.
 	return record
 }
 
+// argumentText is every flag value the command was given, the working
+// directory and the projects root.
+func argumentText(cmd *cobra.Command, dir, projectsRoot string) string {
+	var text strings.Builder
+	visit := func(flag *pflag.Flag) { text.WriteString(flag.Value.String() + "\n") }
+	cmd.Flags().Visit(visit)
+	cmd.InheritedFlags().Visit(visit)
+	text.WriteString(dir + "\n" + projectsRoot)
+	return text.String()
+}
+
 // withoutTexts is record with no input text, task name or finding kept: a
 // configured key value appeared in each input leaked names, so only digests
 // and the names are recorded and printed, never the value.
 func withoutTexts(record briefcheck.TaskRecord, leaked []string) briefcheck.TaskRecord {
 	record.Task, record.Repository, record.Telemetry = "", "", ""
+	record.PreviousCheck, record.ChangedInputs = "", []string{}
 	record.Brief.Text, record.OriginalPrompt, record.Report = "", nil, nil
 	record.Findings = make([]string, len(leaked))
 	for index, name := range leaked {

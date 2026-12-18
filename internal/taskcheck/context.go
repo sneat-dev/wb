@@ -78,14 +78,22 @@ func (inputs Inputs) SecretInputs(secrets []string) []string {
 	}
 	var leaked []string
 	for _, input := range named {
-		for _, secret := range secrets {
-			if secret = strings.TrimSpace(secret); secret != "" && strings.Contains(input.text, secret) {
-				leaked = append(leaked, input.name)
-				break
-			}
+		if HoldsSecret(input.text, secrets) {
+			leaked = append(leaked, input.name)
 		}
 	}
 	return leaked
+}
+
+// HoldsSecret reports whether text contains one of secrets, each trimmed;
+// an empty secret matches nothing.
+func HoldsSecret(text string, secrets []string) bool {
+	for _, secret := range secrets {
+		if secret = strings.TrimSpace(secret); secret != "" && strings.Contains(text, secret) {
+			return true
+		}
+	}
+	return false
 }
 
 // Digests are the sha256 of each input, by name, in a fixed order; an

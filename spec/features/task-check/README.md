@@ -158,7 +158,11 @@ of every profile, trimmed) may appear in the task, repository, brief,
 original prompt, diff, telemetry or report. Each input holding one is a
 `secret-in-input` finding naming the input, never the value; such a check
 replaces every other finding with these, and its record keeps the input
-digests but no input text, task or repository.
+digests but no input text, task, repository, previous check or changed
+inputs. Before anything reads or echoes an argument, every flag value given
+(the `--report` path, `--head`, `--task`, `--config` and the rest), the
+current directory and the projects root are scanned the same way; a key
+there exits 1 with nothing read, sent or recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,
 `no-criteria`, `brief-section-empty`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
