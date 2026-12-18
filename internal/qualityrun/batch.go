@@ -3,12 +3,11 @@ package qualityrun
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
-
 	"github.com/sneat-dev/wb/internal/quality"
 	"github.com/sneat-dev/wb/internal/reposelection"
-	"github.com/sneat-dev/wb/internal/runner"
+	"os/exec"
+	"regexp"
+	"strings"
 )
 
 type batchOperations struct {
@@ -82,16 +81,9 @@ func (ops batchOperations) runOptionsForTarget(options quality.RunOptions, targe
 }
 
 func verificationGitSnapshot(repositoryPath string) GitState {
-	return snapshotWith(repositoryPath, gitOutputThrough(runner.New()))
-}
-
-// gitOutputThrough runs git in a directory through run and returns its
-// standard output; standard error is discarded, as Output() left it unread.
-func gitOutputThrough(run runner.Runner) func(string, ...string) ([]byte, error) {
-	return func(path string, args ...string) ([]byte, error) {
-		result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", append([]string{"-C", path}, args...)...)
-		return []byte(result.Stdout), err
-	}
+	return snapshotWith(repositoryPath, func(path string, args ...string) ([]byte, error) {
+		return exec.Command("git", append([]string{"-C", path}, args...)...).Output()
+	})
 }
 func snapshotWith(repositoryPath string, output func(string, ...string) ([]byte, error)) GitState {
 	revisionOutput, err := output(repositoryPath, "rev-parse", "--verify", "HEAD")
