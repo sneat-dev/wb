@@ -219,7 +219,7 @@ func TestStreamBoundedDockerCommandAndBytesStream(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := streamBoundedDockerCommand(ctx, "/bin/sh", nil, []string{"-c", "sleep 5"}, nil, &stdout, nil); err == nil {
 		t.Fatal("a cancelled command succeeded")
 	}

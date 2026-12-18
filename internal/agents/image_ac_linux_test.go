@@ -232,7 +232,7 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer removeDockerConfigDir(directory)
+	t.Cleanup(func() { removeDockerConfigDir(directory) })
 	joined := strings.Join(environment, "\n")
 	if strings.Contains(joined, proxySecret) || strings.Contains(joined, userConfig) || strings.Contains(strings.ToLower(joined), "proxy") {
 		t.Fatalf("the isolated environment carries the user's client configuration: %s", joined)
