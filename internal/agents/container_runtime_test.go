@@ -33,6 +33,7 @@ type fakeContainerDocker struct {
 	imageInspect     []byte
 	imageErr         error
 	contextName      string
+	contextHost      string
 	contextErr       error
 	daemonID         string
 	daemonErr        error
@@ -73,12 +74,14 @@ func (fake *fakeContainerDocker) run(_ context.Context, args []string) ([]byte, 
 	fake.calls = append(fake.calls, append([]string(nil), args...))
 	switch args[0] {
 	case "context":
-		output, failure := fake.contextName, fake.contextErr
+		output, host, failure := fake.contextName, fake.contextHost, fake.contextErr
 		fake.mutex.Unlock()
 		if failure != nil {
 			return nil, failure
 		}
-		host := "unix:///var/run/" + output + ".sock"
+		if host == "" {
+			host = "unix:///var/run/" + output + ".sock"
+		}
 		if output == "badhost" {
 			host = "ssh://user@example.invalid"
 		}
@@ -373,9 +376,16 @@ func testContainerRuntimeDocument(t *testing.T, containerID, name, runID, nonce,
 		status = "running"
 		pid = 4242
 	}
+	// The container reports the immutable image ID it was created from: the
+	// policy's own ID when it names one, else the ID the fake image resolves to.
+	image := testContainerRuntimeImageID
+	if strings.HasPrefix(policy.Image, "sha256:") {
+		image = policy.Image
+	}
 	raw, err := json.Marshal([]any{map[string]any{
-		"Id":   containerID,
-		"Name": "/" + name,
+		"Id":    containerID,
+		"Name":  "/" + name,
+		"Image": image,
 		"Config": map[string]any{
 			"User":        "0:0",
 			"Env":         []string{"PATH=/usr/bin"},
@@ -730,7 +740,10 @@ func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T
 	}
 }
 
-func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *testing.T) {
+// Docker, not wb, decides which endpoint an explicit DOCKER_HOST selects: wb
+// asks the user's client once and pins the endpoint and TLS settings it
+// reports (the default context, for DOCKER_HOST).
+func TestContainerRuntimePinsTheEndpointDockerReportsForAnExplicitDockerHost(t *testing.T) {
 	t.Parallel()
 	policy := executionTestPolicy()
 	stateDir := testContainerSlotStateDir(t)
@@ -739,6 +752,7 @@ func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *
 	options := testContainerWorkspaceOptions(stateDir, newFakeContainerDocker(), workspace)
 	plan := testContainerWorkspacePlan(t, options, workspace)
 	fake := newContainerWorkspaceReadyFake(t, policy, plan)
+	fake.contextName, fake.contextHost = "default", "tcp://docker.example:2376"
 	options.commands = fake.commands()
 	options.host.lookupEnv = func(name string) (string, bool) {
 		switch name {
@@ -758,8 +772,8 @@ func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *
 	if err != nil {
 		t.Fatalf("OpenContainerRuntime: %v", err)
 	}
-	if got := fake.callCount("context"); got != 0 {
-		t.Fatalf("an explicit DOCKER_HOST must not be replaced by a resolved context: %d context probes", got)
+	if got := fake.callCount("context"); got != 1 {
+		t.Fatalf("the user's client must be asked once which endpoint DOCKER_HOST selects: %d context probes", got)
 	}
 	command, err := runtime.WorkerCommand(context.Background(), Credential{}, []string{"/bin/true"})
 	if err != nil {

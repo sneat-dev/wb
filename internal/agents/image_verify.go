@@ -75,6 +75,8 @@ type imageDeps struct {
 	probeLifetime   time.Duration
 	probeMargin     time.Duration
 	probeReap       time.Duration
+	// receiptOwned is the receipt store's ownership seam; nil is production.
+	receiptOwned func(os.FileInfo) bool
 }
 
 // ImageService builds and verifies the agent container image.
@@ -126,7 +128,7 @@ func openProductionImageEngine(ctx context.Context) (*imageEngine, error) {
 	}
 	user := containerTransportEnvironment(host.lookupEnvironment)
 	userCommands := defaultContainerCommands(dockerPath, user)
-	environment, directory, err := isolatedDockerTransport(ctx, user, userCommands.command, host.lookupEnvironment, host.homeDirectory)
+	environment, directory, err := isolatedDockerTransport(ctx, dockerPath, user, userCommands.command, host.lookupEnvironment, host.homeDirectory)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +174,10 @@ type imageInspectDocument struct {
 	} `json:"Config"`
 }
 
-// Verify verifies one image, or the configured one when ref is empty.
+// Verify verifies one image, or the configured one when ref is empty. Its
+// error is a usage error only: no configured image, or a reference that is not
+// immutable. Every operational failure is an invalid result with a fixed
+// finding.
 func (service *ImageService) Verify(ctx context.Context, ref string) (ImageVerifyResult, error) {
 	result := ImageVerifyResult{RecipeDigest: agentimage.RecipeDigest, Contract: agentimage.ContractRevision, Findings: []string{}}
 	if ref == "" {
@@ -187,51 +192,108 @@ func (service *ImageService) Verify(ctx context.Context, ref string) (ImageVerif
 	}
 	engine, err := service.deps.openEngine(ctx)
 	if err != nil {
-		result.Status = ImageStatusInvalid
-		result.Findings = []string{"engine.unavailable"}
-		return result, nil
+		return service.invalid(result, findingSet{"engine.unavailable": {}}, "", requestedImageID(ref), false), nil
 	}
 	defer engine.close()
-	return service.verifyOn(ctx, engine, ref, result)
+	return service.verifyOn(ctx, engine, ref, result), nil
 }
 
-func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, ref string, result ImageVerifyResult) (ImageVerifyResult, error) {
+// requestedImageID is the image ID a reference names by itself: a full config
+// ID does, a name@sha256 reference does not until the engine resolves it.
+func requestedImageID(ref string) string {
+	if validContainerImageID(ref) {
+		return ref
+	}
+	return ""
+}
+
+// invalid ends a verification as invalid. Whenever the engine and the image
+// are both known it revokes any earlier receipt for them first, so a failed
+// re-verification can never leave an earlier pass usable; when they are not
+// known, or the revocation fails, a finding says so. locked reports that the
+// caller already holds the engine's receipt lock.
+func (service *ImageService) invalid(result ImageVerifyResult, findings findingSet, engineID, imageID string, locked bool) ImageVerifyResult {
+	result.Status = ImageStatusInvalid
+	switch {
+	case engineID == "" || imageID == "":
+		findings.add("receipt.revoke-impossible")
+	default:
+		if err := service.revoke(engineID, imageID, locked); err != nil {
+			findings.add("receipt.revoke-failed")
+		}
+	}
+	result.Findings = findings.sorted()
+	return result
+}
+
+// revoke deletes any receipt for the image on the engine, under the engine's
+// receipt lock. It uses its own bounded context, so a cancelled verify still
+// revokes.
+func (service *ImageService) revoke(engineID, imageID string, locked bool) error {
+	store, err := service.store()
+	if err != nil {
+		return err
+	}
+	if !locked {
+		ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
+		defer cancel()
+		unlock, err := store.lockEngine(ctx, engineID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	return store.revoke(engineID, imageID)
+}
+
+// store is the receipt store below the configured root.
+func (service *ImageService) store() (imageReceiptStore, error) {
+	root, err := service.deps.receiptRoot()
+	if err != nil {
+		return imageReceiptStore{}, err
+	}
+	return imageReceiptStore{root: root, owned: service.deps.receiptOwned}, nil
+}
+
+func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, ref string, result ImageVerifyResult) ImageVerifyResult {
+	findings := findingSet{}
 	facts, err := readImageEngine(ctx, engine)
 	if err != nil {
-		result.Status = ImageStatusInvalid
-		result.Findings = []string{err.Error()}
-		return result, nil
+		findings.add("%s", err.Error())
+		return service.invalid(result, findings, "", requestedImageID(ref), false)
 	}
 	raw, err := engine.commands.command(ctx, []string{"image", "inspect", ref})
-	if err != nil {
-		if containerNoSuchImage(err, ref) {
-			result.Status = ImageStatusMissing
-			return result, nil
-		}
-		result.Status = ImageStatusInvalid
-		result.Findings = []string{"engine.image-inspect"}
-		return result, nil
+	if err != nil && containerNoSuchImage(err, ref) {
+		result.Status = ImageStatusMissing
+		return result
 	}
 	var inspected []imageInspectDocument
-	if len(raw) > maxImageInspectBytes || json.Unmarshal(raw, &inspected) != nil || len(inspected) != 1 || !validContainerImageID(inspected[0].ID) {
-		result.Status = ImageStatusInvalid
-		result.Findings = []string{"engine.image-inspect"}
-		return result, nil
+	if err != nil || len(raw) > maxImageInspectBytes || json.Unmarshal(raw, &inspected) != nil || len(inspected) != 1 || !validContainerImageID(inspected[0].ID) {
+		findings.add("engine.image-inspect")
+		return service.invalid(result, findings, facts.ID, requestedImageID(ref), false)
 	}
 	image := inspected[0]
 	result.ImageID = image.ID
-	root, err := service.deps.receiptRoot()
+	store, err := service.store()
 	if err != nil {
-		return result, err
+		findings.add("receipt.root")
+		return service.invalid(result, findings, facts.ID, image.ID, false)
 	}
-	store := imageReceiptStore{root: root}
-	if receipt, found, readErr := store.read(facts.ID, image.ID); readErr == nil && found && receipt.Result == imageReceiptResultPass &&
-		(receipt.RecipeDigest != agentimage.RecipeDigest || receipt.Contract != agentimage.ContractRevision) {
+	unlock, err := store.lockEngine(ctx, facts.ID)
+	if err != nil {
+		findings.add("receipt.lock")
+		return service.invalid(result, findings, facts.ID, image.ID, false)
+	}
+	defer unlock()
+	receipt, found, err := store.read(facts.ID, image.ID)
+	if err != nil {
+		findings.add("receipt.read")
+		return service.invalid(result, findings, facts.ID, image.ID, true)
+	}
+	if found && receipt.bindsTo(facts.ID, image.ID) && (receipt.RecipeDigest != agentimage.RecipeDigest || receipt.Contract != agentimage.ContractRevision) {
 		result.Status = ImageStatusStale
-		return result, nil
+		return result
 	}
-	findings := findingSet{}
-	result.Platform = image.OS + "/" + image.Architecture
 	snapshot, credentialErr := service.deps.loadCredentials()
 	if credentialErr != nil {
 		findings.add("credential.unresolved")
@@ -239,36 +301,40 @@ func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, 
 		service.verifyStatic(ctx, engine, facts, image, raw, snapshot, findings, &result)
 	}
 	if len(findings) == 0 {
-		service.probeImage(ctx, engine, image.ID, findings)
+		service.probeImage(ctx, engine, facts.ID, image.ID, findings)
 	}
-	result.Findings = findings.sorted()
-	if len(findings) != 0 {
-		result.Status = ImageStatusInvalid
-		if err := store.revoke(facts.ID, image.ID); err != nil {
-			return result, err
+	var key []byte
+	if len(findings) == 0 {
+		if key, err = store.key(true); err != nil {
+			findings.add("receipt.key")
 		}
-		return result, nil
 	}
-	key, err := store.key()
-	if err != nil {
-		return result, err
+	if len(findings) == 0 {
+		if err := store.write(imageReceipt{
+			ImageID: image.ID, EngineID: facts.ID, OS: "linux", Architecture: facts.Architecture,
+			RecipeDigest: agentimage.RecipeDigest, Contract: agentimage.ContractRevision,
+			InventoryDigest: result.InventoryDigest, WBRevision: service.deps.revision(), Result: imageReceiptResultPass,
+			Time: imageReceiptNow(), CredentialFingerprint: snapshot.fingerprint(key),
+		}); err != nil {
+			findings.add("receipt.write")
+		}
 	}
-	if err := store.write(imageReceipt{
-		ImageID: image.ID, EngineID: facts.ID, OS: image.OS, Architecture: image.Architecture,
-		RecipeDigest: agentimage.RecipeDigest, Contract: agentimage.ContractRevision,
-		InventoryDigest: result.InventoryDigest, WBRevision: service.deps.revision(), Result: imageReceiptResultPass,
-		Time: imageReceiptNow(), CredentialFingerprint: snapshot.fingerprint(key),
-	}); err != nil {
-		return result, err
+	if len(findings) != 0 {
+		return service.invalid(result, findings, facts.ID, image.ID, true)
 	}
 	result.Status = ImageStatusCurrent
-	return result, nil
+	return result
 }
 
-// verifyStatic runs the inspect checks and the layer scan.
+// verifyStatic runs the inspect checks and the layer scan. The platform is
+// reported only from the engine's own facts, and only after the image's real
+// Os and Architecture equal them: an image-controlled string never reaches the
+// result.
 func (service *ImageService) verifyStatic(ctx context.Context, engine *imageEngine, facts imageEngineFacts, image imageInspectDocument, raw []byte, snapshot credentialSnapshot, findings findingSet, result *ImageVerifyResult) {
 	if image.OS != "linux" || image.Architecture != facts.Architecture {
 		findings.add("contract.platform")
+	} else {
+		result.Platform = "linux/" + facts.Architecture
 	}
 	if len(image.Config.Volumes) != 0 {
 		findings.add("contract.volume")
@@ -309,6 +375,7 @@ func (service *ImageService) verifyStatic(ctx context.Context, engine *imageEngi
 	}
 	inventory := mergeInventory(layers)
 	checkContractPaths(inventory, findings)
+	checkTmpDirectory(inventory, findings)
 	result.InventoryDigest = inventoryDigest(inventory)
 	checkManifestPins(inventory, facts.Architecture, findings, result)
 }
@@ -446,34 +513,33 @@ func probeCreateArgs(name, nonce, imageID string, lifetime time.Duration) []stri
 	}
 }
 
-// probeImage runs the one probe container and records findings.
-func (service *ImageService) probeImage(ctx context.Context, engine *imageEngine, imageID string, findings findingSet) {
+// probeImage runs the one probe container and records findings. Cleanup is
+// armed before create is issued, so a create whose outcome is lost still ends
+// with the reserved name removed and proven absent.
+func (service *ImageService) probeImage(ctx context.Context, engine *imageEngine, engineID, imageID string, findings findingSet) {
 	random := make([]byte, 16)
 	_, _ = rand.Read(random)
 	nonce := hex.EncodeToString(random)
 	lifetime := service.deps.probeLifetime
-	raw, err := engine.commands.command(ctx, probeCreateArgs("wb-agent-image-probe-"+nonce[:16], nonce, imageID, lifetime))
-	if err != nil {
-		findings.add("probe.create")
-		return
-	}
-	containerID := strings.TrimSpace(string(raw))
-	if !imageDigestHashPattern.MatchString(containerID) {
-		findings.add("probe.create")
-		return
-	}
-	probe := &imageProbe{engine: engine, containerID: containerID, reap: service.deps.probeReap}
+	probe := &imageProbe{engine: engine, name: "wb-agent-image-probe-" + nonce[:16], nonce: nonce, reap: service.deps.probeReap}
 	defer func() {
 		if !probe.cleanup() {
 			findings.add("probe.cleanup")
 		}
 	}()
-	document, err := probe.inspect(ctx)
+	raw, err := engine.commands.command(ctx, probeCreateArgs(probe.name, nonce, imageID, lifetime))
+	containerID := strings.TrimSpace(string(raw))
+	if err != nil || !imageDigestHashPattern.MatchString(containerID) {
+		findings.add("probe.create")
+		return
+	}
+	probe.containerID = containerID
+	document, err := probe.inspect(ctx, containerID)
 	if err != nil {
 		findings.add("probe.inspect")
 		return
 	}
-	if !probeEnvironmentAllowed(document, findings) {
+	if !probeContainerAllowed(ctx, engine, engineID, imageID, document, findings) {
 		return
 	}
 	if err := probe.start(ctx); err != nil {
@@ -485,16 +551,39 @@ func (service *ImageService) probeImage(ctx context.Context, engine *imageEngine
 	probe.exec(execCtx, findings)
 }
 
-// probeEnvironmentAllowed refuses a container whose real Config.Env holds a
-// name the recipe does not declare, reporting only the SHA-256 of each name.
-func probeEnvironmentAllowed(document containerInspectDocument, findings findingSet) bool {
-	if unexpected := unexpectedContainerEnvironment(document); len(unexpected) != 0 {
-		for _, name := range unexpected {
-			findings.add("container.env-unexpected name-sha256=%s", sha256Hex(name))
-		}
+// probeContainerAllowed is the probe's check before PID1 starts: the engine is
+// still the one verify read, and the created container passes the shared
+// pre-start check (the verified image ID, no healthcheck, only recipe-declared
+// environment names, reported by SHA-256).
+func probeContainerAllowed(ctx context.Context, engine *imageEngine, engineID, imageID string, document containerInspectDocument, findings findingSet) bool {
+	if facts, err := readImageEngine(ctx, engine); err != nil || facts.ID != engineID {
+		findings.add("engine.changed")
 		return false
 	}
-	return true
+	problems := createdContainerProblems(document, imageID)
+	for _, problem := range problems {
+		findings.add("%s", problem)
+	}
+	return len(problems) == 0
+}
+
+// createdContainerProblems is the pre-start check contained execution and the
+// verify probe share. The created container must run exactly the admitted
+// image ID, must have its healthcheck disabled, and must hold no environment
+// name outside the recipe's declared set. Each problem is a fixed identifier;
+// an unexpected name is reported only by its SHA-256.
+func createdContainerProblems(document containerInspectDocument, imageID string) []string {
+	var problems []string
+	if document.Image != imageID {
+		problems = append(problems, "container.image-mismatch")
+	}
+	if check := document.Config.Healthcheck; check == nil || len(check.Test) != 1 || check.Test[0] != "NONE" {
+		problems = append(problems, "container.healthcheck-enabled")
+	}
+	for _, name := range unexpectedContainerEnvironment(document) {
+		problems = append(problems, "container.env-unexpected name-sha256="+sha256Hex(name))
+	}
+	return problems
 }
 
 // unexpectedContainerEnvironment lists the Config.Env names outside the
@@ -516,7 +605,11 @@ func unexpectedContainerEnvironment(document containerInspectDocument) []string 
 
 // imageProbe is one probe container.
 type imageProbe struct {
-	engine      *imageEngine
+	engine *imageEngine
+	// name and nonce are fixed before create; containerID is known only once
+	// create reports it.
+	name        string
+	nonce       string
 	containerID string
 	writer      *os.File
 	attach      containerAttachProcess
@@ -524,8 +617,8 @@ type imageProbe struct {
 	reap        time.Duration
 }
 
-func (probe *imageProbe) inspect(ctx context.Context) (containerInspectDocument, error) {
-	raw, err := probe.engine.commands.command(ctx, []string{"inspect", probe.containerID})
+func (probe *imageProbe) inspect(ctx context.Context, identity string) (containerInspectDocument, error) {
+	raw, err := probe.engine.commands.command(ctx, []string{"inspect", identity})
 	if err != nil {
 		return containerInspectDocument{}, err
 	}
@@ -558,7 +651,7 @@ func (probe *imageProbe) start(ctx context.Context) error {
 	waitCtx, stop := context.WithTimeout(ctx, imageProbeStartWait)
 	defer stop()
 	for {
-		document, err := probe.inspect(waitCtx)
+		document, err := probe.inspect(waitCtx, probe.containerID)
 		if err != nil {
 			return err
 		}
@@ -619,8 +712,10 @@ func (probe *imageProbe) exec(ctx context.Context, findings findingSet) {
 }
 
 // cleanup closes the stdin pipe (which ends the watchdog), reaps the attach
-// client, removes the container and proves it absent. It reports success only
-// when absence is proven.
+// client, removes the container and proves it absent. When create never
+// reported an ID, the reserved name is looked up: absence there is proof that
+// nothing was created, and a container under that name is removed only when it
+// carries this probe's nonce. It reports success only when absence is proven.
 func (probe *imageProbe) cleanup() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
 	defer cancel()
@@ -639,7 +734,18 @@ func (probe *imageProbe) cleanup() bool {
 	if probe.cancel != nil {
 		probe.cancel()
 	}
-	_, removeErr := probe.engine.commands.command(ctx, []string{"rm", "--force", probe.containerID})
-	_, inspectErr := probe.engine.commands.command(ctx, []string{"inspect", probe.containerID})
-	return (removeErr == nil || containerRemoveMissing(removeErr, probe.containerID)) && containerNoSuchObject(inspectErr, probe.containerID)
+	identity := probe.containerID
+	if identity == "" {
+		document, err := probe.inspect(ctx, probe.name)
+		if err != nil {
+			return containerNoSuchObject(err, probe.name)
+		}
+		if document.Config.Labels[imageProbeLabel] != probe.nonce || !imageDigestHashPattern.MatchString(document.ID) {
+			return false
+		}
+		identity = document.ID
+	}
+	_, removeErr := probe.engine.commands.command(ctx, []string{"rm", "--force", identity})
+	_, inspectErr := probe.engine.commands.command(ctx, []string{"inspect", identity})
+	return (removeErr == nil || containerRemoveMissing(removeErr, identity)) && containerNoSuchObject(inspectErr, identity)
 }

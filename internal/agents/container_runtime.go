@@ -399,8 +399,8 @@ func (runtime *ContainerRuntime) open(ctx context.Context) error {
 	}
 	// The resolved context is pinned before any command that reads or writes the
 	// daemon, so a `docker context use` elsewhere cannot redirect a later exec,
-	// reconcile or cleanup. An explicit DOCKER_HOST transport is already the
-	// authority and is respected instead of being replaced by a context.
+	// reconcile or cleanup. The user's own Docker client decides which engine
+	// that is; WB asks it once and never reimplements its precedence.
 	injectedCommands := runtime.commands != nil && runtime.commandsInjected
 	if err := runtime.pinDockerContext(ctx); err != nil {
 		return err
@@ -435,6 +435,9 @@ func (runtime *ContainerRuntime) open(ctx context.Context) error {
 	runtime.reserved = true
 	runtime.reservation = reservation
 	if err := runtime.createContainer(ctx); err != nil {
+		return err
+	}
+	if err := runtime.verifyCreatedContainer(ctx); err != nil {
 		return err
 	}
 	if err := runtime.attachContainer(); err != nil {
@@ -482,7 +485,7 @@ func (runtime *ContainerRuntime) probeDocker() error {
 // container. A resolution failure is a refusal: guessing an endpoint could
 // reach a daemon that does not own the durable reservation.
 func (runtime *ContainerRuntime) pinDockerContext(ctx context.Context) error {
-	environment, directory, err := isolatedDockerTransport(ctx, runtime.transportEnv, runtime.commands.command, runtime.host.lookupEnvironment, runtime.host.homeDirectory)
+	environment, directory, err := isolatedDockerTransport(ctx, runtime.dockerPath, runtime.transportEnv, runtime.commands.command, runtime.host.lookupEnvironment, runtime.host.homeDirectory)
 	if err != nil {
 		return err
 	}
@@ -531,16 +534,6 @@ func (runtime *ContainerRuntime) confirmDaemonIdentity(ctx context.Context, rese
 		return fmt.Errorf("the current Docker daemon (Engine ID %s) does not match the Docker Engine with recorded ID %s that owns the container reservation for run %s; refusing to remove or clear it. Restore or reach that Docker daemon and let the next contained run verify and recover the container; the durable reservation is %s and must never be deleted by hand", identity, reservation.DaemonID, reservation.RunID, runtime.slot.reservationPath())
 	}
 	return nil
-}
-
-func environmentHas(environment []string, name string) bool {
-	prefix := name + "="
-	for _, entry := range environment {
-		if strings.HasPrefix(entry, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func (runtime *ContainerRuntime) inspectImage(ctx context.Context) (string, string, error) {
@@ -677,6 +670,23 @@ func (runtime *ContainerRuntime) containerCreateArgs(reservation ContainerReserv
 	return args
 }
 
+// verifyCreatedContainer is the check before PID1 starts. The engine must
+// still be the one admission read the receipt for, and the created container
+// must be the owned one, run the admitted image ID, carry the bounds Docker
+// applied, have its healthcheck disabled and hold only recipe-declared
+// environment names. Nothing has been attached or started yet, so a refusal
+// here means no image code ran.
+func (runtime *ContainerRuntime) verifyCreatedContainer(ctx context.Context) error {
+	if err := runtime.confirmDaemonIdentity(ctx, runtime.reservation); err != nil {
+		return fmt.Errorf("the Docker Engine changed after image admission: %w", err)
+	}
+	document, err := runtime.inspectContainer(ctx, runtime.containerID)
+	if err != nil {
+		return fmt.Errorf("inspect the created container %s: %w", runtime.containerID, err)
+	}
+	return runtime.verifyInspect(document)
+}
+
 // lifetime is the finite duration passed to the PID1 supervisor. It is stored
 // separately from the policy so a later Close path never depends on a caller's
 // mutable option value.
@@ -779,6 +789,7 @@ func parseContainerCgroupValues(raw []byte) (ContainerCgroupValues, error) {
 type containerInspectDocument struct {
 	ID     string `json:"Id"`
 	Name   string `json:"Name"`
+	Image  string `json:"Image"`
 	Config struct {
 		User        string            `json:"User"`
 		Labels      map[string]string `json:"Labels"`
@@ -852,26 +863,20 @@ func (runtime *ContainerRuntime) verifyInspect(document containerInspectDocument
 	if err := verifyContainerPID1User(document); err != nil {
 		return err
 	}
-	if err := verifyContainerImageConfig(document); err != nil {
+	if err := verifyContainerImageConfig(document, runtime.imageID); err != nil {
 		return err
 	}
 	return verifyContainerHostConfig(runtime.policy, document, runtime.workspace.mounts)
 }
 
-// verifyContainerImageConfig refuses a container whose real Config.Env holds a
-// name the recipe does not declare (for example one an engine proxy setting
-// added) or whose healthcheck is not disabled. It reports only the SHA-256 of
-// each unexpected name (agent-container-image REQ: safe-diagnostics).
-func verifyContainerImageConfig(document containerInspectDocument) error {
-	if unexpected := unexpectedContainerEnvironment(document); len(unexpected) != 0 {
-		hashes := make([]string, 0, len(unexpected))
-		for _, name := range unexpected {
-			hashes = append(hashes, sha256Hex(name))
-		}
-		return fmt.Errorf("container %s has environment names outside the image recipe (name-sha256 %s); the engine or the image added them", document.ID, strings.Join(hashes, ","))
-	}
-	if check := document.Config.Healthcheck; check == nil || len(check.Test) != 1 || check.Test[0] != "NONE" {
-		return fmt.Errorf("container %s does not have its healthcheck disabled", document.ID)
+// verifyContainerImageConfig applies the pre-start check the verify probe
+// shares: the container runs exactly the admitted image ID, its healthcheck is
+// disabled, and its real Config.Env holds no name the recipe does not declare
+// (for example one an engine proxy setting added). An unexpected name is
+// reported only by its SHA-256 (agent-container-image REQ: safe-diagnostics).
+func verifyContainerImageConfig(document containerInspectDocument, imageID string) error {
+	if problems := createdContainerProblems(document, imageID); len(problems) != 0 {
+		return fmt.Errorf("container %s is refused before any command runs: %s", document.ID, strings.Join(problems, ", "))
 	}
 	return nil
 }

@@ -153,9 +153,8 @@ func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
 	scenario := newACRuntime(t, stale, loader)
 	service := scenario.service(engine, loader)
 	store := imageReceiptStore{root: filepath.Join(scenario.stateDir, imageReceiptDirName)}
-	key, _ := store.key()
-	if err := store.write(imageReceipt{ImageID: stale.id, EngineID: testEngineID, OS: "linux", Architecture: "arm64", RecipeDigest: "previous", Contract: agentimage.ContractRevision,
-		Result: imageReceiptResultPass, CredentialFingerprint: testImageCredentials.fingerprint(key)}); err != nil {
+	key, _ := store.key(true)
+	if err := store.write(testReceipt(stale.id, "arm64", "previous", testImageCredentials.fingerprint(key))); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -193,8 +192,7 @@ func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
 
 	t.Run("a receipt whose architecture is not the image's real one", func(t *testing.T) {
 		real := newGoodImage(goodID("e"), "amd64")
-		if err := store.write(imageReceipt{ImageID: real.id, EngineID: testEngineID, OS: "linux", Architecture: "arm64", RecipeDigest: agentimage.RecipeDigest,
-			Contract: agentimage.ContractRevision, Result: imageReceiptResultPass, CredentialFingerprint: testImageCredentials.fingerprint(key)}); err != nil {
+		if err := store.write(testReceipt(real.id, "arm64", agentimage.RecipeDigest, testImageCredentials.fingerprint(key))); err != nil {
 			t.Fatal(err)
 		}
 		run := newACRuntime(t, real, loader)
@@ -220,7 +218,10 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := []string{"HOME=" + t.TempDir(), "PATH=/usr/bin", "DOCKER_CONFIG=" + userConfig, "DOCKER_HOST=unix:///var/run/test.sock"}
-	environment, directory, err := isolatedDockerTransport(context.Background(), user, nil, os.LookupEnv, os.UserHomeDir)
+	plain := func(context.Context, []string) ([]byte, error) {
+		return defaultContextJSON("unix:///var/run/test.sock"), nil
+	}
+	environment, directory, err := isolatedDockerTransport(context.Background(), "/usr/bin/docker", user, plain, os.LookupEnv, os.UserHomeDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,17 +230,18 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	if strings.Contains(joined, proxySecret) || strings.Contains(joined, userConfig) || strings.Contains(strings.ToLower(joined), "proxy") {
 		t.Fatalf("the isolated environment carries the user's client configuration: %s", joined)
 	}
-	if !strings.Contains(joined, "DOCKER_CONFIG="+directory) {
+	configDir := filepath.Join(directory, "config")
+	if !strings.Contains(joined, "DOCKER_CONFIG="+configDir) {
 		t.Fatalf("the isolated environment does not use its private DOCKER_CONFIG: %s", joined)
 	}
-	entries, _ := os.ReadDir(directory)
+	entries, _ := os.ReadDir(configDir)
 	if len(entries) != 1 || entries[0].Name() != "cli-plugins" {
 		t.Fatalf("the private DOCKER_CONFIG holds %v, want only the plugin link", entries)
 	}
-	if _, err := os.Stat(filepath.Join(directory, "config.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(configDir, "config.json")); !os.IsNotExist(err) {
 		t.Fatal("the private DOCKER_CONFIG has a config.json, so proxies and credential helpers could apply")
 	}
-	if target, err := os.Readlink(filepath.Join(directory, "cli-plugins", "docker-buildx")); err != nil || target != plugin {
+	if target, err := os.Readlink(filepath.Join(configDir, "cli-plugins", "docker-buildx")); err != nil || target != plugin {
 		t.Fatalf("the buildx link = %q, %v", target, err)
 	}
 
@@ -306,7 +308,7 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	if !strings.Contains(strings.Join(healthy.fake.createCall(t), " "), "--no-healthcheck") {
 		t.Fatal("the container is created without --no-healthcheck")
 	}
-	if err := verifyContainerImageConfig(containerInspectDocument{}); err == nil {
+	if err := verifyContainerImageConfig(containerInspectDocument{Image: image.id}, image.id); err == nil {
 		t.Fatal("a container with an image healthcheck still running was accepted")
 	}
 }
@@ -345,12 +347,14 @@ func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
 	t.Run("the user's own wb.yaml supplies the credentials when none are injected", func(t *testing.T) {
 		config := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", config)
+		// The built-in providers' variables, unset, so no built-in resolves.
+		t.Setenv("DEEPSEEK_API_KEY", "")
+		t.Setenv("OPENROUTER_API_KEY", "")
 		scenario := newACRuntime(t, image, nil)
 		scenario.options.host.configuredCredentials = nil
 		store := imageReceiptStore{root: filepath.Join(scenario.stateDir, imageReceiptDirName)}
-		key, _ := store.key()
-		if err := store.write(imageReceipt{ImageID: image.id, EngineID: testEngineID, OS: "linux", Architecture: "arm64", RecipeDigest: agentimage.RecipeDigest,
-			Contract: agentimage.ContractRevision, Result: imageReceiptResultPass, CredentialFingerprint: credentialSnapshot{}.fingerprint(key)}); err != nil {
+		key, _ := store.key(true)
+		if err := store.write(testReceipt(image.id, "arm64", agentimage.RecipeDigest, credentialSnapshot{}.fingerprint(key))); err != nil {
 			t.Fatal(err)
 		}
 		runtime, err := OpenContainerRuntime(context.Background(), scenario.options)

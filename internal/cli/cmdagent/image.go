@@ -43,8 +43,10 @@ or linux/amd64), verify the result and print its image ID. Nothing is pushed
 and no registry is used.
 
 To use the image, set agents.execution.image in ~/.config/wb/wb.yaml to the
-printed ID, or pass --apply, which rewrites only that key after copying
-wb.yaml to a timestamped backup beside it. Check the image later with:
+printed ID. Once that key exists, a later rebuild can pass --apply, which
+rewrites only that key after copying wb.yaml to a timestamped backup beside
+it; --apply refuses a wb.yaml without agents.execution.image. Check the image
+later with:
 
   wb agent image verify
 
@@ -79,6 +81,9 @@ wb agent image build --apply`,
 func printImageBuild(writer io.Writer, result agents.ImageBuildResult) error {
 	if len(result.Findings) != 0 {
 		_, err := fmt.Fprintf(writer, "not built: %s\n", strings.Join(result.Findings, ", "))
+		if err == nil && result.RejectedImageRemoved != nil {
+			_, err = fmt.Fprintf(writer, "rejected image removed: %t\n", *result.RejectedImageRemoved)
+		}
 		return err
 	}
 	_, err := fmt.Fprintf(writer, "image: %s\nplatform: %s\nrecipe: %s\ncontract: %s\n", result.ImageID, result.Platform, result.RecipeDigest, result.Contract)
@@ -120,6 +125,8 @@ wb agent image verify sha256:<64 hex>`,
 			}
 			result, err := deps.Image.Verify(command.Context(), reference)
 			if err != nil {
+				// Verify reports only usage errors this way; every operational
+				// failure is an invalid status with a fixed finding.
 				return runtime.ExitError(shared.ExitUsage, err.Error())
 			}
 			if jsonOut {

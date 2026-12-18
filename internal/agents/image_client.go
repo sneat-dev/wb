@@ -17,16 +17,26 @@ import (
 // This file owns the isolated Docker client (agent-container-image
 // REQ: isolated-docker-client). The user's Docker client configuration can add
 // proxies and registry credentials to builds and containers, so every Docker
-// child WB starts for the agent image runs with a fresh private DOCKER_CONFIG
-// whose only content is a link to the docker-buildx plugin, and with the engine
-// endpoint resolved once from the user's own context.
+// child WB starts for the agent image runs with a fresh private directory:
+//
+//   - config/ is DOCKER_CONFIG; its only content is a link to docker-buildx;
+//   - home/ is HOME, empty, so nothing in the user's home is read;
+//   - bin/ is the whole PATH and holds only a link to the docker binary.
+//
+// With no docker-credential-* program on PATH and no credsStore or credHelpers
+// in the configuration, the client cannot find or run a credential helper, so
+// the base image is always pulled anonymously. The engine endpoint is the one
+// the user's own Docker client selects, asked of that client once.
 
 const (
-	// dockerConfigDirPrefix names the private client configuration directory.
+	// dockerConfigDirPrefix names the private client directory.
 	dockerConfigDirPrefix = "wb-docker-config-"
 	// maxContainerStreamDiagnosticBytes bounds the stderr kept from a streamed
 	// Docker command.
 	maxContainerStreamDiagnosticBytes = 8 << 10
+	// dockerDefaultContextName is the context the Docker client builds from
+	// the environment (DOCKER_HOST, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH).
+	dockerDefaultContextName = "default"
 )
 
 // dockerPluginDirectories are the system locations of Docker CLI plugins.
@@ -39,6 +49,7 @@ var dockerPluginDirectories = []string{
 
 // dockerContextInspect is the bounded subset of `docker context inspect`.
 type dockerContextInspect struct {
+	Name      string `json:"Name"`
 	Endpoints struct {
 		Docker struct {
 			Host          string `json:"Host"`
@@ -53,9 +64,9 @@ type dockerContextInspect struct {
 // isolatedDockerTransport turns the user's captured Docker client environment
 // into the isolated one. inspect runs `docker context inspect` with the user's
 // own environment. It returns the isolated environment and the private
-// configuration directory the caller must remove.
-func isolatedDockerTransport(ctx context.Context, user []string, inspect containerDockerCommand, lookup func(string) (string, bool), home func() (string, error)) ([]string, string, error) {
-	endpoint, err := resolveDockerEndpoint(ctx, user, inspect)
+// directory the caller must remove.
+func isolatedDockerTransport(ctx context.Context, dockerPath string, user []string, inspect containerDockerCommand, lookup func(string) (string, bool), home func() (string, error)) ([]string, string, error) {
+	endpoint, err := resolveDockerEndpoint(ctx, user, inspect, home)
 	if err != nil {
 		return nil, "", err
 	}
@@ -63,21 +74,34 @@ func isolatedDockerTransport(ctx context.Context, user []string, inspect contain
 	if err != nil {
 		return nil, "", fmt.Errorf("create the private Docker client configuration: %w", err)
 	}
+	configDir, homeDir, binDir := filepath.Join(dir, "config"), filepath.Join(dir, "home"), filepath.Join(dir, "bin")
+	for _, sub := range []string{configDir, homeDir, binDir} {
+		if err = os.Mkdir(sub, 0o700); err != nil {
+			break
+		}
+	}
+	if err == nil {
+		err = os.Symlink(dockerPath, filepath.Join(binDir, "docker"))
+	}
+	if err != nil {
+		removeDockerConfigDir(dir)
+		return nil, "", fmt.Errorf("create the private Docker client configuration: %w", err)
+	}
 	// A link that cannot be made only leaves buildx unavailable, which build
 	// reports as engine.buildkit-missing; nothing runs without it.
 	if plugin := resolveBuildxPlugin(user, lookup, home); plugin != "" {
-		linkBuildxPlugin(dir, plugin)
+		linkBuildxPlugin(configDir, plugin)
 	}
-	environment := make([]string, 0, len(user)+4)
+	environment := make([]string, 0, len(user)+6)
 	for _, entry := range user {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
+		case "HOME", "PATH", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
 			continue
 		}
 		environment = append(environment, entry)
 	}
-	environment = append(environment, "DOCKER_CONFIG="+dir)
+	environment = append(environment, "DOCKER_CONFIG="+configDir, "HOME="+homeDir, "PATH="+binDir)
 	environment = append(environment, endpoint...)
 	return environment, dir, nil
 }
@@ -91,20 +115,11 @@ func linkBuildxPlugin(dir, plugin string) {
 	}
 }
 
-// resolveDockerEndpoint reads the engine endpoint (and TLS material) exactly
-// once. An explicit DOCKER_HOST is already the authority.
-func resolveDockerEndpoint(ctx context.Context, user []string, inspect containerDockerCommand) ([]string, error) {
-	if environmentHas(user, "DOCKER_HOST") {
-		var kept []string
-		for _, entry := range user {
-			name, _, _ := strings.Cut(entry, "=")
-			switch name {
-			case "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
-				kept = append(kept, entry)
-			}
-		}
-		return kept, nil
-	}
+// resolveDockerEndpoint asks the user's own Docker client which engine it
+// would use: `docker context inspect` with the user's environment applies
+// Docker's own precedence of DOCKER_HOST, DOCKER_CONTEXT and the configured
+// current context, so WB never reimplements it. The answer is read once.
+func resolveDockerEndpoint(ctx context.Context, user []string, inspect containerDockerCommand, home func() (string, error)) ([]string, error) {
 	raw, err := inspect(ctx, []string{"context", "inspect"})
 	if err != nil {
 		return nil, fmt.Errorf("resolve the current Docker context: %w; refusing to touch the container slot without a pinned daemon", err)
@@ -119,6 +134,9 @@ func resolveDockerEndpoint(ctx context.Context, user []string, inspect container
 		return nil, errors.New("the selected Docker context does not use a unix:// or tcp:// endpoint; an isolated client cannot use it")
 	}
 	endpoint := []string{"DOCKER_HOST=" + host}
+	if document.Name == dockerDefaultContextName {
+		return append(endpoint, defaultContextTLS(user, home)...), nil
+	}
 	if tlsPath := strings.TrimSpace(document.Storage.TLSPath); tlsPath != "" {
 		certs := filepath.Join(tlsPath, "docker")
 		if info, statErr := os.Stat(certs); statErr == nil && info.IsDir() {
@@ -129,6 +147,39 @@ func resolveDockerEndpoint(ctx context.Context, user []string, inspect container
 		}
 	}
 	return endpoint, nil
+}
+
+// defaultContextTLS carries the TLS settings of the default context, which the
+// Docker client reads from the environment rather than from a context store.
+// A verified TLS endpoint without DOCKER_CERT_PATH uses the client's own
+// configuration directory for its certificates; that directory is pinned here,
+// because the isolated client runs with a different DOCKER_CONFIG and HOME.
+func defaultContextTLS(user []string, home func() (string, error)) []string {
+	var tls []string
+	verify, certs := environmentValue(user, "DOCKER_TLS_VERIFY"), environmentValue(user, "DOCKER_CERT_PATH")
+	if verify != "" {
+		tls = append(tls, "DOCKER_TLS_VERIFY="+verify)
+	}
+	if certs == "" && verify != "" {
+		certs = environmentValue(user, "DOCKER_CONFIG")
+		if dir, err := home(); certs == "" && err == nil && dir != "" {
+			certs = filepath.Join(dir, ".docker")
+		}
+	}
+	if certs != "" {
+		tls = append(tls, "DOCKER_CERT_PATH="+certs)
+	}
+	return tls
+}
+
+// environmentValue returns one variable's value from a captured environment.
+func environmentValue(environment []string, name string) string {
+	for _, entry := range environment {
+		if value, ok := strings.CutPrefix(entry, name+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // resolveBuildxPlugin finds the docker-buildx binary in the user's and the

@@ -75,14 +75,10 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = []string{err.Error()}
 		return result, nil
 	}
-	verified, err := service.verifyOn(ctx, engine, imageID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
-	if err != nil {
-		return result, err
-	}
+	verified := service.verifyOn(ctx, engine, imageID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
 	if verified.Status != ImageStatusCurrent {
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
-		_, removeErr := engine.commands.command(ctx, []string{"image", "rm", imageID})
-		removed := removeErr == nil
+		removed := removeRejectedImage(engine, imageID)
 		result.RejectedImageRemoved = &removed
 		if !removed {
 			result.Findings = append(result.Findings, "build.remove-failed")
@@ -92,7 +88,7 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 	result.ImageID = verified.ImageID
 	result.ManifestSHA256 = verified.ManifestSHA256
 	if apply {
-		backup, err := rewriteExecutionImage(service.deps.configPath(), result.ImageID, time.Now)
+		backup, err := rewriteExecutionImage(ctx, service.deps.configPath(), result.ImageID, time.Now)
 		if err != nil {
 			return result, err
 		}
@@ -100,6 +96,17 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Backup = backup
 	}
 	return result, nil
+}
+
+// removeRejectedImage removes an image that failed verification and proves it
+// gone. It runs on its own bounded context, so a cancelled build still removes
+// what it built.
+func removeRejectedImage(engine *imageEngine, imageID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
+	defer cancel()
+	_, removeErr := engine.commands.command(ctx, []string{"image", "rm", imageID})
+	_, inspectErr := engine.commands.command(ctx, []string{"image", "inspect", imageID})
+	return (removeErr == nil || containerNoSuchImage(removeErr, imageID)) && containerNoSuchImage(inspectErr, imageID)
 }
 
 // buildRecipe runs the one docker buildx build and returns the image ID.
@@ -229,13 +236,27 @@ func (progress *buildProgress) line(raw []byte) {
 }
 
 // rewriteExecutionImage rewrites only agents.execution.image in wb.yaml, after
-// copying the file to a timestamped backup beside it. Any failure leaves
-// wb.yaml untouched.
-func rewriteExecutionImage(configPath, imageID string, now func() time.Time) (string, error) {
-	info, err := os.Stat(configPath)
+// copying the file to a timestamped backup beside it. Concurrent applies are
+// serialized by an exclusive lock on wb.yaml itself; the file is read through
+// the locked descriptor, and the rewrite is refused when wb.yaml changed after
+// that read (another apply or an editor replaced it). Temporary and backup
+// files get unique names. Any failure leaves wb.yaml untouched.
+func rewriteExecutionImage(ctx context.Context, configPath, imageID string, now func() time.Time) (string, error) {
+	file, err := os.Open(configPath)
+	if err != nil {
+		return "", fmt.Errorf("read wb.yaml: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	lockCtx, cancel := context.WithTimeout(ctx, containerCleanupTimeout)
+	defer cancel()
+	if err := waitForLock(lockCtx, file, nil); err != nil {
+		return "", fmt.Errorf("lock wb.yaml: %w; nothing was changed", err)
+	}
+	defer func() { _ = unlockFile(file) }()
+	info, err := file.Stat()
 	var raw []byte
 	if err == nil {
-		raw, err = os.ReadFile(configPath)
+		raw, err = io.ReadAll(file)
 	}
 	if err != nil {
 		return "", fmt.Errorf("read wb.yaml: %w", err)
@@ -268,20 +289,69 @@ func rewriteExecutionImage(configPath, imageID string, now func() time.Time) (st
 		return "", errors.New("wb.yaml image value cannot be located exactly; nothing was changed")
 	}
 	lines[node.Line-1] = string(line[:start]) + imageID + string(line[start+len([]rune(token)):])
-	backup := configPath + ".bak-" + now().UTC().Format("20060102T150405Z")
-	if err := os.WriteFile(backup, raw, info.Mode().Perm()); err != nil {
-		return "", fmt.Errorf("write the wb.yaml backup: %w", err)
+	directory, base := filepath.Dir(configPath), filepath.Base(configPath)
+	var written []string
+	for _, file := range []struct {
+		pattern string
+		content []byte
+	}{
+		{base + ".bak-" + now().UTC().Format("20060102T150405Z") + "-*", raw},
+		{"." + base + ".tmp-*", []byte(strings.Join(lines, ""))},
+	} {
+		path, err := writeUniqueFile(directory, file.pattern, file.content, info.Mode().Perm())
+		if err != nil {
+			return "", fmt.Errorf("write the wb.yaml backup and its replacement: %w; nothing was changed", err)
+		}
+		written = append(written, path)
 	}
-	temporary := configPath + ".tmp"
-	err = os.WriteFile(temporary, []byte(strings.Join(lines, "")), info.Mode().Perm())
+	backup, temporary := written[0], written[1]
+	defer func() { _ = os.Remove(temporary) }()
+	current, err := os.ReadFile(configPath)
+	if err == nil && !bytes.Equal(current, raw) {
+		err = errors.New("wb.yaml changed while the image was being applied; rerun with --apply")
+	}
 	if err == nil {
 		err = os.Rename(temporary, configPath)
 	}
 	if err != nil {
-		_ = os.Remove(temporary)
-		return "", fmt.Errorf("write wb.yaml: %w", err)
+		return "", fmt.Errorf("write wb.yaml: %w; nothing was changed", err)
 	}
 	return backup, nil
+}
+
+// writeUniqueFile writes content to a new file with a unique name made from
+// pattern (as os.CreateTemp does) and the given mode, and returns its path.
+func writeUniqueFile(directory, pattern string, content []byte, mode os.FileMode) (string, error) {
+	file, err := os.CreateTemp(directory, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.Write(content)
+	err = errors.Join(writeErr, file.Chmod(mode), file.Close())
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
+// waitForLock takes an exclusive lock on file, waiting while another process
+// holds it, until ctx ends. A nil lock selects the platform lock.
+func waitForLock(ctx context.Context, file *os.File, lock func(*os.File) error) error {
+	if lock == nil {
+		lock = lockFile
+	}
+	for {
+		err := lock(file)
+		if err == nil || !isLockBusy(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(imageReceiptLockPoll):
+		}
+	}
 }
 
 // yamlChild returns the value of key in a mapping node, or nil.

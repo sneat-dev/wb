@@ -287,7 +287,9 @@ func TestContainerRuntimeWaitsForARunningVerifiedContainer(t *testing.T) {
 		}
 		fake.onInspect = func(identity string) {
 			inspections++
-			if inspections == 2 {
+			// The first inspection is the pre-start check of the created
+			// container; the second is the first readiness poll.
+			if inspections == 3 {
 				fake.setDocument(identity, testContainerRuntimeDocument(t, identity, name, runID, nonce, owner, policy, true))
 			}
 		}
@@ -327,7 +329,9 @@ func TestContainerRuntimeWaitsForARunningVerifiedContainer(t *testing.T) {
 		}
 		fake.onInspect = func(identity string) {
 			inspections++
-			if inspections == 2 {
+			// The first inspection is the pre-start check of the created
+			// container; the second is the first readiness poll.
+			if inspections == 3 {
 				fake.setDocument(identity, testContainerRuntimeDocument(t, identity, name, runID, nonce, owner, policy, true))
 			}
 		}
@@ -504,7 +508,7 @@ func TestContainerRuntimeCleanupRefusalsRetainTheDurableBlock(t *testing.T) {
 				return
 			}
 			inspections++
-			if inspections >= 3 {
+			if inspections >= 4 {
 				fake.mutex.Lock()
 				fake.inspectErrors[identity] = errors.New("absence proof transport failed")
 				fake.mutex.Unlock()
@@ -532,7 +536,7 @@ func TestContainerRuntimeCleanupRefusalsRetainTheDurableBlock(t *testing.T) {
 				return
 			}
 			inspections++
-			if inspections >= 4 {
+			if inspections >= 5 {
 				fake.mutex.Lock()
 				fake.inspectErrors[identity] = errors.New("clear proof transport failed")
 				fake.mutex.Unlock()

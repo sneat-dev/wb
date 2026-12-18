@@ -77,39 +77,168 @@ func TestImageVerifyRefusesBadArguments(t *testing.T) {
 	}
 }
 
-func TestImageVerifyPropagatesReceiptStateFailures(t *testing.T) {
+// Receipt state that cannot be used is an invalid result with a fixed
+// finding, never a usage error, and never a pass.
+func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
+	t.Parallel()
+	expect := func(t *testing.T, service *ImageService, id string, want ...string) {
+		t.Helper()
+		result := verifyFindings(t, service, id)
+		for _, finding := range want {
+			if result.Status != ImageStatusInvalid || !hasFinding(result, finding) {
+				t.Fatalf("verify = %+v, want %q", result, finding)
+			}
+		}
+	}
+	t.Run("no receipt directory", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, _ := newTestService(t, engine, testImageCredentials)
+		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
+		expect(t, service, goodID("a"), "receipt.root", "receipt.revoke-failed")
+	})
+	t.Run("a fingerprint key that cannot be read", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, root := newTestService(t, engine, testImageCredentials)
+		_ = os.MkdirAll(filepath.Join(root, imageFingerprintKeyName), 0o700)
+		expect(t, service, goodID("a"), "receipt.key")
+	})
+	t.Run("a receipt that cannot be written", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, root := newTestService(t, engine, testImageCredentials)
+		_ = os.MkdirAll(filepath.Join(imageReceiptStore{root: root}.path(testEngineID, goodID("a")), "x"), 0o700)
+		expect(t, service, goodID("a"), "receipt.read")
+	})
+	t.Run("a receipt directory that cannot be published into", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, root := newTestService(t, engine, testImageCredentials)
+		engineDir := filepath.Join(root, testEngineID)
+		_ = os.MkdirAll(engineDir, 0o700)
+		// Readable and lockable, but no new entry can be created in it.
+		_ = os.Chmod(engineDir, 0o500)
+		t.Cleanup(func() { _ = os.Chmod(engineDir, 0o700) })
+		expect(t, service, goodID("a"), "receipt.write")
+	})
+	t.Run("a lock that cannot be taken", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, root := newTestService(t, engine, testImageCredentials)
+		_ = os.MkdirAll(root, 0o700)
+		_ = os.WriteFile(filepath.Join(root, testEngineID), []byte("x"), 0o600)
+		expect(t, service, goodID("a"), "receipt.lock", "receipt.revoke-failed")
+	})
+	t.Run("a cancelled verify waiting for the lock still revokes", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		service, root := newTestService(t, engine, testImageCredentials)
+		store := imageReceiptStore{root: root}
+		_ = store.write(testReceipt(goodID("a"), "arm64", agentimage.RecipeDigest, "f"))
+		unlock, err := store.lockEngine(context.Background(), testEngineID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*imageReceiptLockPoll)
+		defer cancel()
+		go func() { <-ctx.Done(); time.Sleep(2 * imageReceiptLockPoll); unlock() }()
+		result, err := service.Verify(ctx, goodID("a"))
+		if err != nil || result.Status != ImageStatusInvalid || !hasFinding(result, "receipt.lock") || hasFinding(result, "receipt.revoke") {
+			t.Fatalf("verify = %+v, %v", result, err)
+		}
+		if _, found, _ := store.read(testEngineID, goodID("a")); found {
+			t.Fatal("the earlier receipt survived an invalid result")
+		}
+	})
+}
+
+// An invalid result revokes the earlier pass whenever the engine and image are
+// known, whatever check failed, and says so when it cannot.
+func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
+	t.Parallel()
+	failures := map[string]func(*fakeEngine){
+		"image inspect fails":       func(e *fakeEngine) { e.fail = map[string]error{"image inspect": errors.New("boom")} },
+		"image inspect is not JSON": func(e *fakeEngine) { e.images[goodID("a")].rawInspect = []byte("nope") },
+		"the save stream fails":     func(e *fakeEngine) { e.saveErr = errors.New("docker exited 1") },
+		"the probe fails":           func(e *fakeEngine) { e.execExit = 72 },
+	}
+	for name, fail := range failures {
+		t.Run(name, func(t *testing.T) {
+			engine := newFakeEngine()
+			image := engine.add(newGoodImage(goodID("a"), "arm64"))
+			service, root := newTestService(t, engine, testImageCredentials)
+			if result := verifyFindings(t, service, image.id); result.Status != ImageStatusCurrent {
+				t.Fatalf("the first verify = %+v", result)
+			}
+			fail(engine)
+			result := verifyFindings(t, service, image.id)
+			if result.Status != ImageStatusInvalid || hasFinding(result, "receipt.revoke") {
+				t.Fatalf("the failed re-verify = %+v", result)
+			}
+			if files := receiptFiles(t, root); len(files) != 0 {
+				t.Fatalf("the earlier receipt survived: %v", files)
+			}
+			// Admission now refuses the image.
+			err := checkImageReceipt(imageReceiptStore{root: root}, imageAdmissionFacts{EngineID: testEngineID, ImageID: image.id, ImageArchitecture: "arm64", EngineArchitecture: "arm64"},
+				func() (credentialSnapshot, error) { return testImageCredentials, nil })
+			if err == nil || !strings.Contains(err.Error(), "wb agent image verify") {
+				t.Fatalf("admission after the failed re-verify = %v", err)
+			}
+		})
+	}
+	t.Run("an unknown engine cannot revoke and says so", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.add(newGoodImage(goodID("a"), "arm64"))
+		engine.infoFail = true
+		service, _ := newTestService(t, engine, testImageCredentials)
+		if result := verifyFindings(t, service, goodID("a")); !hasFinding(result, "receipt.revoke-impossible") {
+			t.Fatalf("verify = %+v", result)
+		}
+	})
+	t.Run("an unresolved name reference cannot revoke and says so", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.fail = map[string]error{"image inspect": errors.New("boom")}
+		service, _ := newTestService(t, engine, testImageCredentials)
+		if result := verifyFindings(t, service, executionTestImage); !hasFinding(result, "receipt.revoke-impossible") {
+			t.Fatalf("verify = %+v", result)
+		}
+	})
+	t.Run("a revocation that fails is reported", func(t *testing.T) {
+		engine := newFakeEngine()
+		bad := engine.add(newGoodImage(goodID("b"), "arm64").derive(goodID("c"), fileEntry("home/u/n", "sk-test-credential-value-123456")))
+		service, root := newTestService(t, engine, testImageCredentials)
+		_ = os.MkdirAll(filepath.Join(imageReceiptStore{root: root}.path(testEngineID, bad.id), "x"), 0o700)
+		if result := verifyFindings(t, service, bad.id); result.Status != ImageStatusInvalid || !hasFinding(result, "receipt.revoke-failed") {
+			t.Fatalf("verify = %+v", result)
+		}
+	})
+}
+
+// Concurrent verifies of one image both finish with a usable receipt: they
+// are serialized on the engine, and neither revokes nor replaces the other's
+// receipt halfway.
+func TestImageVerifyConcurrentRunsLeaveOneUsableReceipt(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
-	engine.add(newGoodImage(goodID("a"), "arm64"))
+	image := engine.add(newGoodImage(goodID("a"), "arm64"))
 	service, root := newTestService(t, engine, testImageCredentials)
-	service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
-	if _, err := service.Verify(context.Background(), goodID("a")); err == nil {
-		t.Fatal("verify without a receipt directory succeeded")
+	results := make(chan ImageVerifyResult, 4)
+	for range 4 {
+		go func() { result, _ := service.Verify(context.Background(), image.id); results <- result }()
 	}
-	service.deps.receiptRoot = func() (string, error) { return root, nil }
-
-	// A key that cannot be read stops a verification that would pass.
-	_ = os.MkdirAll(filepath.Join(root, imageFingerprintKeyName), 0o700)
-	if _, err := service.Verify(context.Background(), goodID("a")); err == nil {
-		t.Fatal("verify without a usable fingerprint key succeeded")
+	for range 4 {
+		if result := <-results; result.Status != ImageStatusCurrent {
+			t.Fatalf("a concurrent verify = %+v", result)
+		}
 	}
-	_ = os.RemoveAll(filepath.Join(root, imageFingerprintKeyName))
-
-	// A receipt that cannot be written.
-	engineDir := filepath.Join(root, testEngineID)
-	_ = os.WriteFile(engineDir, []byte("x"), 0o600)
-	if _, err := service.Verify(context.Background(), goodID("a")); err == nil {
-		t.Fatal("verify that cannot write its receipt succeeded")
+	err := checkImageReceipt(imageReceiptStore{root: root}, imageAdmissionFacts{EngineID: testEngineID, ImageID: image.id, ImageArchitecture: "arm64", EngineArchitecture: "arm64"},
+		func() (credentialSnapshot, error) { return testImageCredentials, nil })
+	if err != nil {
+		t.Fatalf("admission after concurrent verifies = %v", err)
 	}
-	_ = os.Remove(engineDir)
-
-	// A receipt that cannot be revoked after a failed verification.
-	engine.infoFail = false
-	bad := newGoodImage(goodID("b"), "arm64").derive(goodID("c"), fileEntry("home/u/n", "sk-test-credential-value-123456"))
-	engine.add(bad)
-	store := imageReceiptStore{root: root}
-	_ = os.MkdirAll(filepath.Join(store.path(testEngineID, bad.id), "x"), 0o700)
-	if _, err := service.Verify(context.Background(), bad.id); err == nil {
-		t.Fatal("a receipt that cannot be revoked was ignored")
+	if leftovers, _ := filepath.Glob(filepath.Join(root, testEngineID, ".*")); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
 	}
 }
 
@@ -191,7 +320,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
 		store := imageReceiptStore{root: root}
-		_ = store.write(imageReceipt{ImageID: goodID("a"), EngineID: testEngineID, RecipeDigest: "old", Contract: agentimage.ContractRevision, Result: imageReceiptResultPass})
+		_ = store.write(testReceipt(goodID("a"), "arm64", "old", "f"))
 		if result := verifyFindings(t, service, goodID("a")); result.Status != ImageStatusStale {
 			t.Fatalf("verify = %+v", result)
 		}
@@ -206,6 +335,10 @@ func TestImageProbeFailures(t *testing.T) {
 	}{
 		{"create fails", func(e *fakeEngine) { e.fail = map[string]error{"create": errors.New("boom")} }, "probe.create"},
 		{"create prints no container ID", func(e *fakeEngine) { e.createOut = "not-an-id\n" }, "probe.create"},
+		{"create fails after creating the container", func(e *fakeEngine) { e.createErr = errors.New("connection reset") }, "probe.create"},
+		{"the engine changes after create", func(e *fakeEngine) { e.engineAfterCreate = "OTHER:ENGINE:0002" }, "engine.changed"},
+		{"the container runs another image", func(e *fakeEngine) { e.containerImage = goodID("f") }, "container.image-mismatch"},
+		{"the container keeps the image healthcheck", func(e *fakeEngine) { e.healthcheckKept = true }, "container.healthcheck-enabled"},
 		{"inspect fails", func(e *fakeEngine) { e.fail = map[string]error{"inspect": errors.New("boom")} }, "probe.inspect"},
 		{"attach fails", func(e *fakeEngine) { e.attachErr = errors.New("boom") }, "probe.start"},
 		{"the container exits before running", func(e *fakeEngine) { e.neverStart, e.status = true, "exited" }, "probe.start"},
@@ -232,8 +365,70 @@ func TestImageProbeFailures(t *testing.T) {
 			if result.Status != ImageStatusInvalid || !hasFinding(result, testCase.want) {
 				t.Fatalf("verify = %+v, want %q", result, testCase.want)
 			}
+			if testCase.want != "probe.cleanup" && engine.liveContainers() != 0 {
+				t.Fatalf("a probe container remains after %s", testCase.name)
+			}
 		})
 	}
+	t.Run("pre-start refusals start nothing", func(t *testing.T) {
+		for _, setup := range []func(*fakeEngine){
+			func(e *fakeEngine) { e.engineAfterCreate = "OTHER:ENGINE:0002" },
+			func(e *fakeEngine) { e.containerImage = goodID("f") },
+			func(e *fakeEngine) { e.healthcheckKept = true },
+			func(e *fakeEngine) { e.injectEnv = []string{"HTTP_PROXY=x"} },
+		} {
+			engine := newFakeEngine()
+			image := engine.add(newGoodImage(goodID("a"), "arm64"))
+			setup(engine)
+			service, _ := newTestService(t, engine, testImageCredentials)
+			if result := verifyFindings(t, service, image.id); result.Status != ImageStatusInvalid {
+				t.Fatalf("verify = %+v", result)
+			}
+			for _, container := range engine.containers {
+				if container.running {
+					t.Fatal("the probe container was started")
+				}
+			}
+			if len(engine.callsWith("exec")) != 0 {
+				t.Fatal("a probe command ran")
+			}
+		}
+	})
+	t.Run("a lost create outcome is cleaned up by the reserved name", func(t *testing.T) {
+		engine := newFakeEngine()
+		image := engine.add(newGoodImage(goodID("a"), "arm64"))
+		engine.createOut = "garbled"
+		service, _ := newTestService(t, engine, testImageCredentials)
+		result := verifyFindings(t, service, image.id)
+		if !hasFinding(result, "probe.create") || hasFinding(result, "probe.cleanup") || engine.liveContainers() != 0 {
+			t.Fatalf("verify = %+v, %d containers remain", result, engine.liveContainers())
+		}
+		removals := engine.callsWith("rm")
+		if len(removals) != 1 || !strings.HasPrefix(removals[0][len(removals[0])-1], strings.Repeat("0", 10)) {
+			t.Fatalf("removals = %v; want the container found under the reserved name", removals)
+		}
+	})
+	t.Run("a container under the reserved name with another nonce is left alone", func(t *testing.T) {
+		engine := newFakeEngine()
+		image := engine.add(newGoodImage(goodID("a"), "arm64"))
+		engine.createOut, engine.nameLabel = "garbled", "someone-else"
+		service, _ := newTestService(t, engine, testImageCredentials)
+		result := verifyFindings(t, service, image.id)
+		if !hasFinding(result, "probe.cleanup") || len(engine.callsWith("rm")) != 0 {
+			t.Fatalf("verify = %+v, removals %v", result, engine.callsWith("rm"))
+		}
+	})
+	t.Run("a create that made nothing is proven absent by name", func(t *testing.T) {
+		engine := newFakeEngine()
+		image := engine.add(newGoodImage(goodID("a"), "arm64"))
+		engine.fail = map[string]error{"create": errors.New("boom")}
+		service, _ := newTestService(t, engine, testImageCredentials)
+		result := verifyFindings(t, service, image.id)
+		inspects := engine.callsWith("inspect")
+		if hasFinding(result, "probe.cleanup") || len(inspects) != 1 || !strings.HasPrefix(inspects[0][1], "wb-agent-image-probe-") {
+			t.Fatalf("verify = %+v, inspects %v", result, inspects)
+		}
+	})
 	t.Run("a container that never reports running is bounded by the caller", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.neverStart, engine.status = true, "created"
@@ -287,13 +482,39 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a verification state failure is an error", func(t *testing.T) {
+	t.Run("a verification state failure removes the built image", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
 		service, _ := newTestService(t, engine, testImageCredentials)
 		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
-		if _, err := service.Build(context.Background(), false, nil); err == nil {
-			t.Fatal("build without receipt state succeeded")
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.ImageID != "" || !strings.Contains(strings.Join(result.Findings, ","), "receipt.root") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if result.RejectedImageRemoved == nil || !*result.RejectedImageRemoved || len(engine.images) != 0 {
+			t.Fatalf("the rejected image remains: %+v, images %v", result, engine.images)
+		}
+	})
+	t.Run("a cancelled build still removes what it built", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		service, _ := newTestService(t, engine, testImageCredentials)
+		ctx, cancel := context.WithCancel(context.Background())
+		service.deps.loadCredentials = func() (credentialSnapshot, error) { cancel(); return nil, context.Canceled }
+		result, err := service.Build(ctx, false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || !*result.RejectedImageRemoved || len(engine.images) != 0 {
+			t.Fatalf("build = %+v, %v; images %v", result, err, engine.images)
+		}
+	})
+	t.Run("a removal that leaves the image is reported", func(t *testing.T) {
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		engine.buildImage.env = append(engine.buildImage.env, "FOO=")
+		engine.rmImageErr = errors.New("conflict")
+		service, _ := newTestService(t, engine, testImageCredentials)
+		result, _ := service.Build(context.Background(), false, nil)
+		if result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !strings.Contains(strings.Join(result.Findings, ","), "build.remove-failed") {
+			t.Fatalf("build = %+v", result)
 		}
 	})
 }
@@ -301,8 +522,8 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 func TestImageBuildApplyRewritesOnlyTheImageLine(t *testing.T) {
 	engine := newFakeEngine()
 	engine.buildImage = newGoodImage(goodID("a"), "arm64")
-	engine.progress = `{"vertexes":[{"digest":"d1","name":"[1/13] FROM node","started":"t"}]}` + "\n" +
-		`{"vertexes":[{"digest":"d1","name":"[1/13] FROM node","started":"t","completed":"t"},{"digest":"d2","name":"[2/13] RUN x","started":"t","error":"boom"}]}` + "\n"
+	engine.progress = `{"vertexes":[{"digest":"d1","name":"[1/12] FROM node","started":"t"}]}` + "\n" +
+		`{"vertexes":[{"digest":"d1","name":"[1/12] FROM node","started":"t","completed":"t"},{"digest":"d2","name":"[2/12] RUN x","started":"t","error":"boom"}]}` + "\n"
 	service, _ := newTestService(t, engine, testImageCredentials)
 	configPath := service.deps.configPath()
 	original := "agents:\n  execution:\n    mode: linux-container\n    image: sha256:" + strings.Repeat("0", 64) + " # keep this comment\n    memory_bytes: 1\n"
@@ -320,7 +541,7 @@ func TestImageBuildApplyRewritesOnlyTheImageLine(t *testing.T) {
 	if backup, _ := os.ReadFile(result.Backup); string(backup) != original {
 		t.Fatal("the backup is not the original")
 	}
-	for _, want := range []string{"step 1/13 ", ": running", ": done", ": failed"} {
+	for _, want := range []string{"step 1/12 ", ": running", ": done", ": failed"} {
 		if !strings.Contains(progress.String(), want) {
 			t.Fatalf("progress %q lacks %q", progress.String(), want)
 		}
@@ -336,6 +557,7 @@ func TestImageBuildApplyRewritesOnlyTheImageLine(t *testing.T) {
 }
 
 func TestRewriteExecutionImageRefusesWhatItCannotRewriteExactly(t *testing.T) {
+	t.Parallel()
 	now := func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	image := goodID("b")
 	dir := t.TempDir()
@@ -351,8 +573,8 @@ func TestRewriteExecutionImageRefusesWhatItCannotRewriteExactly(t *testing.T) {
 		"plain":         "agents:\n  execution:\n    image: sha256:" + strings.Repeat("0", 64) + "\n",
 	} {
 		path := write(content)
-		backup, err := rewriteExecutionImage(path, image, now)
-		if err != nil || !strings.HasSuffix(backup, ".bak-20260102T030405Z") {
+		backup, err := rewriteExecutionImage(context.Background(), path, image, now)
+		if err != nil || !strings.HasPrefix(filepath.Base(backup), "wb.yaml.bak-20260102T030405Z-") {
 			t.Fatalf("%s: %q, %v", name, backup, err)
 		}
 		got, _ := os.ReadFile(path)
@@ -361,6 +583,9 @@ func TestRewriteExecutionImageRefusesWhatItCannotRewriteExactly(t *testing.T) {
 		}
 		if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
 			t.Fatalf("%s: mode %v", name, info.Mode().Perm())
+		}
+		if saved, _ := os.ReadFile(backup); string(saved) != content {
+			t.Fatalf("%s: the backup is not the original", name)
 		}
 		_ = os.Remove(backup)
 	}
@@ -377,7 +602,7 @@ func TestRewriteExecutionImageRefusesWhatItCannotRewriteExactly(t *testing.T) {
 	for name, content := range refused {
 		path := write(content)
 		before, _ := os.ReadFile(path)
-		_, err := rewriteExecutionImage(path, image, now)
+		_, err := rewriteExecutionImage(context.Background(), path, image, now)
 		after, _ := os.ReadFile(path)
 		if name == "a flow mapping header" || name == "an anchored alias" {
 			continue // these are rewritten at their exact position or refused; the file is never corrupted
@@ -386,23 +611,100 @@ func TestRewriteExecutionImageRefusesWhatItCannotRewriteExactly(t *testing.T) {
 			t.Fatalf("%s: err=%v, wb.yaml changed=%v", name, err, string(before) != string(after))
 		}
 	}
-	if _, err := rewriteExecutionImage(filepath.Join(dir, "absent.yaml"), image, now); err == nil {
+	if _, err := rewriteExecutionImage(context.Background(), filepath.Join(dir, "absent.yaml"), image, now); err == nil {
 		t.Fatal("a missing wb.yaml was accepted")
 	}
-	// A backup or temporary file that cannot be written leaves wb.yaml alone.
-	path := write("agents:\n  execution:\n    image: sha256:" + strings.Repeat("0", 64) + "\n")
-	_ = os.Remove(path + ".bak-20260102T030405Z")
-	_ = os.MkdirAll(path+".bak-20260102T030405Z", 0o700)
-	if _, err := rewriteExecutionImage(path, image, now); err == nil {
-		t.Fatal("an unwritable backup was accepted")
+	if _, err := rewriteExecutionImage(context.Background(), dir, image, now); err == nil {
+		t.Fatal("a wb.yaml that is a directory was accepted")
 	}
-	_ = os.Remove(path + ".bak-20260102T030405Z")
-	_ = os.MkdirAll(path+".tmp", 0o700)
-	if _, err := rewriteExecutionImage(path, image, now); err == nil {
-		t.Fatal("an unwritable temporary file was accepted")
+
+	valid := "agents:\n  execution:\n    image: sha256:" + strings.Repeat("0", 64) + "\n"
+	// A directory that takes no new file leaves wb.yaml alone.
+	path := write(valid)
+	_ = os.Chmod(dir, 0o500)
+	_, err := rewriteExecutionImage(context.Background(), path, image, now)
+	_ = os.Chmod(dir, 0o700)
+	if after, _ := os.ReadFile(path); err == nil || string(after) != valid {
+		t.Fatalf("an unwritable directory = %v", err)
 	}
-	_ = os.Remove(path + ".tmp")
-	_ = os.Remove(path + ".bak-20260102T030405Z")
+	// wb.yaml replaced between the locked read and the rename is not clobbered.
+	path = write(valid)
+	edited := "agents:\n  execution:\n    image: sha256:" + strings.Repeat("e", 64) + "\n"
+	sneaky := func() time.Time {
+		_ = os.WriteFile(path+".edit", []byte(edited), 0o640)
+		_ = os.Rename(path+".edit", path)
+		return now()
+	}
+	if _, err := rewriteExecutionImage(context.Background(), path, image, sneaky); err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("a concurrent edit = %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != edited {
+		t.Fatal("the concurrent edit was overwritten")
+	}
+	// wb.yaml held by another apply: the caller's deadline ends the wait.
+	path = write(valid)
+	holder, _ := os.Open(path)
+	t.Cleanup(func() { _ = holder.Close() })
+	if err := lockFile(holder); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*imageReceiptLockPoll)
+	t.Cleanup(cancel)
+	if _, err := rewriteExecutionImage(ctx, path, image, now); err == nil || !strings.Contains(err.Error(), "lock wb.yaml") {
+		t.Fatalf("a held wb.yaml = %v", err)
+	}
+	_ = unlockFile(holder)
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".wb.yaml.tmp-*")); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
+}
+
+// Concurrent applies never interleave: each one that succeeds made its own
+// backup, wb.yaml ends up with exactly one of the IDs, and nothing temporary
+// is left.
+func TestRewriteExecutionImageSerializesConcurrentApplies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "wb.yaml")
+	_ = os.WriteFile(path, []byte("agents:\n  execution:\n    image: sha256:"+strings.Repeat("0", 64)+"\n"), 0o600)
+	now := func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+	type outcome struct {
+		backup string
+		err    error
+	}
+	outcomes := make(chan outcome, 6)
+	for index := range 6 {
+		go func() {
+			backup, err := rewriteExecutionImage(context.Background(), path, goodID(string(rune('a'+index))), now)
+			outcomes <- outcome{backup, err}
+		}()
+	}
+	backups := map[string]bool{}
+	for range 6 {
+		result := <-outcomes
+		if result.err == nil {
+			if backups[result.backup] {
+				t.Fatalf("two applies shared the backup %s", result.backup)
+			}
+			backups[result.backup] = true
+		}
+	}
+	if len(backups) == 0 {
+		t.Fatal("no apply succeeded")
+	}
+	final, _ := os.ReadFile(path)
+	matches := 0
+	for index := range 6 {
+		if strings.Contains(string(final), goodID(string(rune('a'+index)))) {
+			matches++
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("wb.yaml = %q", final)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".wb.yaml.tmp-*")); len(leftovers) != 0 {
+		t.Fatalf("temporary files remain: %v", leftovers)
+	}
 }
 
 func TestBuildProgressNeverEchoesInstallOutput(t *testing.T) {

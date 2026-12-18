@@ -261,7 +261,7 @@ func (scan *saveScan) scanLayer(body io.Reader, window *needleWindow) (*layerSca
 		default:
 			contentFindings = append(contentFindings, struct{ rule, sha string }{rule, sha256Hex(clean)})
 		}
-		if inOpt || entry.Kind == 'w' || entry.Kind == 'o' {
+		if inOpt || clean == "tmp" || entry.Kind == 'w' || entry.Kind == 'o' {
 			layer.Entries = append(layer.Entries, entry)
 		}
 	}
@@ -389,8 +389,11 @@ func scanJSONDocument(raw []byte, credentials credentialSnapshot) []int {
 	return out
 }
 
-// mergeInventory applies the layers in order and returns the merged /opt
-// entries sorted by path.
+// mergeInventory applies the layers in order and returns the merged entries
+// (everything under /opt, and /tmp itself) sorted by path. As on extraction, a
+// whiteout removes a path and its subtree, an opaque whiteout removes a
+// directory's earlier contents, and a later layer that puts a non-directory at
+// a path hides every earlier entry below it.
 func mergeInventory(layers []*layerScan) []inventoryEntry {
 	merged := map[string]inventoryEntry{}
 	for _, layer := range layers {
@@ -398,7 +401,9 @@ func mergeInventory(layers []*layerScan) []inventoryEntry {
 			switch entry.Kind {
 			case 'w':
 				deleteTree(merged, entry.Path, true)
-			case 'o':
+			case 'd':
+				// A directory over a directory keeps the earlier contents.
+			default:
 				deleteTree(merged, entry.Path, false)
 			}
 		}
@@ -429,6 +434,9 @@ func deleteTree(merged map[string]inventoryEntry, root string, includeRoot bool)
 func inventoryDigest(inventory []inventoryEntry) string {
 	hash := sha256.New()
 	for _, entry := range inventory {
+		if entry.Path != "opt" && !strings.HasPrefix(entry.Path, "opt/") {
+			continue
+		}
 		_, _ = fmt.Fprintf(hash, "%s\t%c\t%o\t%d:%d\t%d\t%s\t%s\n", entry.Path, entry.Kind, entry.Mode, entry.UID, entry.GID, entry.Size, entry.Link, entry.SHA)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
@@ -469,7 +477,14 @@ func checkContractPaths(inventory []inventoryEntry, findings findingSet) {
 			if entry.UID != 0 || entry.GID != 0 {
 				findings.add("contract.paths-owner root=/%s", root)
 			}
-			if entry.Kind == 'l' || entry.Kind == 'h' {
+			// A hardlink shares an inode whose mode its own header need not
+			// tell, so none is accepted below a contract root; the recipe's
+			// copy import produces none.
+			if entry.Kind == 'h' {
+				findings.add("contract.paths-hardlink root=/%s", root)
+				continue
+			}
+			if entry.Kind == 'l' {
 				continue
 			}
 			if entry.Mode&0o022 != 0 {
@@ -484,6 +499,19 @@ func checkContractPaths(inventory []inventoryEntry, findings findingSet) {
 			}
 		}
 	}
+}
+
+// checkTmpDirectory applies the /tmp half of REQ: contract-worker-identity to
+// the merged layers: WB creates the worker's directories under /tmp, so it
+// must be a directory with mode 1777. The verify probe mounts its own /tmp, so
+// this static check is what covers the image's.
+func checkTmpDirectory(inventory []inventoryEntry, findings findingSet) {
+	for _, entry := range inventory {
+		if entry.Path == "tmp" && entry.Kind == 'd' && entry.Mode == 0o1777 {
+			return
+		}
+	}
+	findings.add("contract.tmp")
 }
 
 // imageManifest is /opt/wb-image/manifest.json.

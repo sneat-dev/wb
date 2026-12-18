@@ -176,9 +176,11 @@ func TestInventoryMergeAndContractChecks(t *testing.T) {
 			t.Fatalf("findings %q lack %q", got, want)
 		}
 	}
+	// A hard link's own header carries no trustworthy mode: one under a
+	// contract root is refused outright.
 	hard := append(good(), inventoryEntry{Path: "opt/agent/h", Kind: 'h', Mode: 0o600})
-	if got := check(hard); got != "" {
-		t.Fatalf("a hard link's mode counted: %q", got)
+	if got := check(hard); !strings.Contains(got, "contract.paths-hardlink root=/opt/agent") {
+		t.Fatalf("a hard link under a contract root = %q", got)
 	}
 	if inventoryDigest(good()) == inventoryDigest(hard) {
 		t.Fatal("the inventory digest ignores entries")

@@ -101,7 +101,7 @@ func goodManifestJSON(arch string) string {
 
 func goodLayerEntries(arch string) []tarEntry {
 	return []tarEntry{
-		dirEntry("etc/"), fileEntry("etc/os-release", "debian"),
+		dirEntry("etc/"), fileEntry("etc/os-release", "debian"), {name: "tmp/", typ: tar.TypeDir, mode: 0o1777},
 		dirEntry("opt/"), dirEntry("opt/agent/"), dirEntry("opt/agent/node_modules/"),
 		fileEntry("opt/agent/node_modules/dsh.js", "console.log(1)"),
 		dirEntry("opt/wb-dsh-profile/"),
@@ -115,7 +115,7 @@ func goodLayerEntries(arch string) []tarEntry {
 func newGoodImage(id, arch string) *fakeImg {
 	return &fakeImg{
 		id: id, os: "linux", arch: arch,
-		env:    []string{"PATH=/usr/bin", "NODE_VERSION=" + agentimage.NodeVersion, "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"},
+		env:    []string{"PATH=/usr/bin", "NODE_VERSION=" + agentimage.NodeVersion, "SOURCE_DATE_EPOCH=1793059200"},
 		layers: [][]byte{buildTar(goodLayerEntries(arch))},
 	}
 }
@@ -190,6 +190,9 @@ func (img *fakeImg) saveArchive() []byte {
 
 type fakeCtr struct {
 	id      string
+	name    string
+	image   string
+	labels  map[string]string
 	args    []string
 	env     []string
 	running bool
@@ -232,6 +235,18 @@ type fakeEngine struct {
 	attachErr   error
 	keepAfterRm bool // rm succeeds, but the container stays
 	rmMissing   bool // rm reports no such container
+	// containerImage replaces the image ID a created container reports.
+	containerImage string
+	// engineAfterCreate replaces the engine ID docker info reports once a
+	// container exists: the daemon behind the endpoint changed.
+	engineAfterCreate string
+	// healthcheckKept makes a created container keep the image healthcheck.
+	healthcheckKept bool
+	// createErr is returned by create after the container was made: the
+	// create outcome was lost.
+	createErr error
+	// nameLabel replaces the probe label of every created container.
+	nameLabel string
 }
 
 func newFakeEngine() *fakeEngine {
@@ -312,12 +327,16 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 		if engine.infoFail {
 			return nil, errors.New("daemon down")
 		}
+		engineID := engine.engineID
+		if engine.engineAfterCreate != "" && len(engine.containers) != 0 {
+			engineID = engine.engineAfterCreate
+		}
 		switch args[2] {
 		case imageInfoFormat:
 			if engine.infoOut != "" {
 				return []byte(engine.infoOut), nil
 			}
-			return []byte(engine.engineID + " " + engine.osType + " " + engine.archName + "\n"), nil
+			return []byte(engineID + " " + engine.osType + " " + engine.archName + "\n"), nil
 		case "{{.Architecture}}":
 			return []byte(engine.archName + "\n"), nil
 		}
@@ -342,7 +361,7 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 	case args[0] == "create":
 		return engine.create(args)
 	case args[0] == "inspect":
-		container, found := engine.containers[args[1]]
+		container, found := engine.lookup(args[1])
 		if !found || container.removed {
 			return nil, fakeNoSuch(args[1])
 		}
@@ -351,7 +370,7 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 		}
 		return engine.containerDocument(container), nil
 	case args[0] == "rm":
-		container, found := engine.containers[args[len(args)-1]]
+		container, found := engine.lookup(args[len(args)-1])
 		if !found {
 			return nil, fakeNoSuch(args[len(args)-1])
 		}
@@ -365,15 +384,47 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 	return nil, fmt.Errorf("unexpected docker command %v", args)
 }
 
+// lookup finds a container by ID or by name, as docker does.
+func (engine *fakeEngine) lookup(identity string) (*fakeCtr, bool) {
+	if container, found := engine.containers[identity]; found {
+		return container, true
+	}
+	for _, container := range engine.containers {
+		if container.name == identity && !container.removed {
+			return container, true
+		}
+	}
+	return nil, false
+}
+
 func (engine *fakeEngine) create(args []string) ([]byte, error) {
-	image := engine.images[args[len(args)-5]]
+	imageID := args[len(args)-5]
+	image := engine.images[imageID]
 	engine.counter++
 	identity := fmt.Sprintf("%064x", engine.counter)
-	container := &fakeCtr{id: identity, args: append([]string(nil), args...)}
+	container := &fakeCtr{id: identity, image: imageID, labels: map[string]string{}, args: append([]string(nil), args...)}
+	for index := 0; index+1 < len(args); index++ {
+		switch args[index] {
+		case "--name":
+			container.name = args[index+1]
+		case "--label":
+			key, value, _ := strings.Cut(args[index+1], "=")
+			container.labels[key] = value
+		}
+	}
+	if engine.nameLabel != "" {
+		container.labels[imageProbeLabel] = engine.nameLabel
+	}
+	if engine.containerImage != "" {
+		container.image = engine.containerImage
+	}
 	if image != nil {
 		container.env = append(append([]string(nil), image.env...), engine.injectEnv...)
 	}
 	engine.containers[identity] = container
+	if engine.createErr != nil {
+		return nil, engine.createErr
+	}
 	if engine.createOut != "" {
 		return []byte(engine.createOut), nil
 	}
@@ -381,15 +432,15 @@ func (engine *fakeEngine) create(args []string) ([]byte, error) {
 }
 
 func (engine *fakeEngine) containerDocument(container *fakeCtr) []byte {
-	healthcheck := any(nil)
+	healthcheck := any(map[string]any{"Test": []string{"CMD-SHELL", "touch /tmp/marker"}})
 	for _, arg := range container.args {
-		if arg == "--no-healthcheck" {
+		if arg == "--no-healthcheck" && !engine.healthcheckKept {
 			healthcheck = map[string]any{"Test": []string{"NONE"}}
 		}
 	}
 	document := []any{map[string]any{
-		"Id": container.id, "Name": "/probe",
-		"Config": map[string]any{"User": "0:0", "Env": container.env, "Healthcheck": healthcheck},
+		"Id": container.id, "Name": "/" + container.name, "Image": container.image,
+		"Config": map[string]any{"User": "0:0", "Env": container.env, "Healthcheck": healthcheck, "Labels": container.labels},
 		"State":  map[string]any{"Running": container.running, "Status": engine.containerStatus(container)},
 	}}
 	raw, _ := json.Marshal(document)
@@ -506,7 +557,8 @@ func (engine *fakeEngine) build(args []string, stderr io.Writer) error {
 // test's own directory.
 func newTestService(t *testing.T, engine *fakeEngine, credentials credentialSnapshot) (*ImageService, string) {
 	t.Helper()
-	root := t.TempDir()
+	// The receipt root is created private, as the production root is.
+	root := filepath.Join(t.TempDir(), "image-receipts")
 	config := t.TempDir() + "/wb.yaml"
 	return &ImageService{deps: imageDeps{
 		openEngine:      func(context.Context) (*imageEngine, error) { return engine.newEngine(), nil },
@@ -522,3 +574,12 @@ func newTestService(t *testing.T, engine *fakeEngine, credentials credentialSnap
 }
 
 func goodID(char string) string { return "sha256:" + strings.Repeat(char, 64) }
+
+// testReceipt is a complete passing receipt for testEngineID.
+func testReceipt(imageID, architecture, recipe, fingerprint string) imageReceipt {
+	return imageReceipt{
+		ImageID: imageID, EngineID: testEngineID, OS: "linux", Architecture: architecture,
+		RecipeDigest: recipe, Contract: agentimage.ContractRevision, InventoryDigest: strings.Repeat("0", 64),
+		WBRevision: "test-revision", Result: imageReceiptResultPass, Time: "2026-12-18T00:00:00Z", CredentialFingerprint: fingerprint,
+	}
+}

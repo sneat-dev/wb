@@ -678,14 +678,18 @@ func TestContainerWorkerCommandKeepsTheCredentialOutOfArgv(t *testing.T) {
 	if environment["DEEPSEEK_API_KEY"] != credential.Value {
 		t.Fatal("the Docker client environment must carry the credential value")
 	}
-	if environment["DOCKER_HOST"] != "tcp://docker.test:2376" || environment["HOME"] != "/host/owner-home" {
-		t.Fatalf("the captured transport must reach the Docker client: %#v", command.Env)
+	// The client runs with the endpoint Docker itself reported, the TLS
+	// setting carried from the user, and its own HOME and PATH: nothing from
+	// the user's home or PATH can supply a credential helper.
+	private := filepath.Dir(environment["DOCKER_CONFIG"])
+	if environment["DOCKER_HOST"] == "" || environment["DOCKER_TLS_VERIFY"] != "1" {
+		t.Fatalf("the pinned transport must reach the Docker client: %#v", command.Env)
+	}
+	if environment["HOME"] != filepath.Join(private, "home") || environment["PATH"] != filepath.Join(private, "bin") {
+		t.Fatalf("the Docker client must use its private HOME and PATH: %#v", command.Env)
 	}
 	if _, present := environment["HOST_SECRET"]; present {
 		t.Fatalf("a host secret outside the transport allowlist was forwarded: %#v", command.Env)
-	}
-	if environment["PATH"] != "/host/bin" {
-		t.Fatalf("the transport PATH was not retained: %#v", command.Env)
 	}
 	if strings.Contains(fmt.Sprintf("%#v", runtime), credential.Value) {
 		t.Fatal("the credential value must not be stored on the runtime")
