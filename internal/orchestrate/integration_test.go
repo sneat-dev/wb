@@ -95,6 +95,9 @@ func TestIntegrationDefaultsResolveProductionPorts(t *testing.T) {
 	if options.resolveLaneSession()(t.TempDir(), "acme/app", "lane") != "" {
 		t.Fatal("a lane session came from nowhere")
 	}
+	if recorded, err := options.resolveLaneCut()(t.TempDir(), "acme/app", "lane/task/1", strings.Repeat("a", 40)); err != nil || recorded {
+		t.Fatalf("a lane cut came from nowhere: %v %v", recorded, err)
+	}
 	_ = options.resolveOperator()
 	// No Go module or Node project: the recipe has nothing to run.
 	if report := options.resolveVerify()(context.Background(), "acme/app", options.Worktree, []quality.Check{quality.CheckLint}, 0); report.Status != quality.StatusSkipped {
