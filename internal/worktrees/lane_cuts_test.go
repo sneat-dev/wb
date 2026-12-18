@@ -63,6 +63,55 @@ func TestLaneCutsDecodeEveryRecordStrictly(t *testing.T) {
 	}
 }
 
+func TestLaneOriginMatchesTheJudgedRepositoryAcrossInsteadOfRewrites(t *testing.T) {
+	t.Parallel()
+	pin := "git@github.com:acme/app.git"
+	for raw, accepted := range map[string]bool{
+		pin:                                 true,
+		"https://github.com/acme/app.git":   true,
+		"ssh://git@github.com/acme/app":     true,
+		"https://github.com/acme/other.git": false,
+		"https://gitlab.com/acme/app.git":   false,
+		"/srv/git/acme/app.git":             false,
+		"not a url":                         false,
+	} {
+		if err := laneOriginURL("acme/app", pin, raw); (err == nil) != accepted {
+			t.Errorf("origin %s: err %v, want accepted %t", raw, err, accepted)
+		}
+	}
+	if err := laneOriginURL("acme/app", "/srv/git/acme/app.git", "/srv/decoy/acme/app.git"); err == nil {
+		t.Error("another local path ending in acme/app.git was accepted")
+	}
+	// Opus m5: a configured HTTPS URL that url.<ssh>.insteadOf rewrites agrees
+	// with the SSH origin the landing read.
+	dir := t.TempDir()
+	laneCutGit(t, dir, "init", "--quiet")
+	laneCutGit(t, dir, "remote", "add", "origin", "https://github.com/acme/app.git")
+	laneCutGit(t, dir, "config", "url.git@github.com:.insteadOf", "https://github.com/")
+	if effective := laneCutGit(t, dir, "remote", "get-url", "origin"); effective != pin {
+		t.Fatalf("insteadOf did not apply: %s", effective)
+	}
+	if err := originsAgree(context.Background(), dir, "lane cleanup origin", func(raw string) error {
+		return laneOriginURL("acme/app", pin, raw)
+	}); err != nil {
+		t.Fatalf("an insteadOf origin was refused: %v", err)
+	}
+}
+
+func TestLaneCustodyFreeKeepsACheckoutWhoseOwnersCannotBeRead(t *testing.T) {
+	t.Parallel()
+	broken := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(broken, ".wb", "local", "worklog"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, ".wb", "local", "worklog", "events.jsonl"), []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := laneCustodyFree(t.TempDir(), broken); err == nil {
+		t.Fatal("an unreadable owner journal read as free custody")
+	}
+}
+
 func TestLaneCutWorktreeResolutionAndRecordingRefuseWhatIsNotATask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

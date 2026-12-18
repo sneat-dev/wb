@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +207,22 @@ func TestE2ELandWorktreeMergeRunsLaneCleanupOnAResumeWhoseCleanupWasAlreadyTermi
 	resumed := carrier.land(t, true)
 	if resumed.Status != WorktreeMergeComplete || len(resumed.LaneCleanup) != 1 || !resumed.LaneCleanup[0].Retired {
 		t.Fatalf("status %s failure %q lane cleanup %+v", resumed.Status, resumed.Failure, resumed.LaneCleanup)
+	}
+}
+
+// Opus M21: the owner wb worktree create recorded is the harness PID that
+// subagents and the merger share, so the landing session's own live owner
+// is consent and the task retires.
+//
+//nolint:paralleltest // Engine fixture installs the process-wide GH/PATH shim with t.Setenv.
+func TestE2ELandWorktreeMergeRetiresALaneCutTaskItsOwnSessionHolds(t *testing.T) {
+	t.Setenv(worktrees.EnvAgentPID, strconv.Itoa(os.Getpid()))
+	carrier := newLaneCarrier(t, false)
+	landed := carrier.land(t, true)
+	if len(landed.LaneCleanup) != 1 || !landed.LaneCleanup[0].Retired {
+		t.Fatalf("lane cleanup %+v", landed.LaneCleanup)
+	}
+	if _, err := os.Stat(carrier.work.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("the checkout was kept: %v", err)
 	}
 }

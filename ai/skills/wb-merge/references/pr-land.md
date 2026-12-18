@@ -409,8 +409,9 @@ wb lane cut --integration <integration>
   default branch holds byte for byte (checkout, work branch, every
   `lane/<task>/*`). It keeps the whole task, and reports why, whenever
   anything is in doubt: a path the default branch changed since, a live
-  session in the checkout, a lane moved or under an open pull request, or
-  origin changed since the judgement; `--keep` skips this. `wb worktree land` into the default branch does the same for a lane
+  session other than the landing's own in the checkout, a lane moved or
+  under an open pull request, or origin changed since the judgement;
+  `--keep` skips this. `wb worktree land` into the default branch does the same for a lane
   its branch merged (`--cleanup=false` skips it). `wb clean` never
   judges lane-cut work landed, and the branch sweep never deletes a lane.
 - `wb history line <path>:<line>` names the lane, task and review that last

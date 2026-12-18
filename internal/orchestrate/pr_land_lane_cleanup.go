@@ -60,27 +60,23 @@ func resolveLaneCleanupPorts(ports *laneCleanupPorts) laneCleanupPorts {
 	}, cleanup: worktrees.Cleanup}
 }
 
-// retireWorktreeLandLaneTasks is automatic lane cleanup for wb worktree land,
-// over the exact server landing the receipt recorded, never the target tip
-// observed after it.
-func retireWorktreeLandLaneTasks(ctx context.Context, projectsRoot string, receipt WorktreeMergeReceipt) []LaneCleanup {
-	canonical, err := worktrees.CanonicalRepositoryPath(projectsRoot, receipt.Repository)
-	if err != nil {
-		return []LaneCleanup{{Reason: "the canonical clone could not be found; no lane-cut task was judged: " + err.Error()}}
+// retireWorktreeLandLaneTasksFor is automatic lane cleanup for a wb worktree
+// land call that asked for cleanup itself (a receipt's retained intent does
+// not; `--cleanup=false` skips it), over the exact server landing the receipt
+// recorded, never the target tip observed after it.
+func retireWorktreeLandLaneTasksFor(ctx context.Context, options WorktreeMergeLandOptions, receipt *WorktreeMergeReceipt) {
+	if !options.laneCleanup {
+		return
 	}
-	return retireLandedLaneTasks(ctx, runner.New(), resolveLaneCleanupPorts(nil), landedRange{
-		projectsRoot: projectsRoot, repository: receipt.Repository, canonical: canonical,
+	canonical, err := worktrees.CanonicalRepositoryPath(options.ProjectsRoot, receipt.Repository)
+	if err != nil {
+		receipt.LaneCleanup = []LaneCleanup{{Reason: "the canonical clone could not be found; no lane-cut task was judged: " + err.Error()}}
+		return
+	}
+	receipt.LaneCleanup = retireLandedLaneTasks(ctx, runner.New(), resolveLaneCleanupPorts(nil), landedRange{
+		projectsRoot: options.ProjectsRoot, repository: receipt.Repository, canonical: canonical,
 		base: receipt.Target, landed: receipt.ServerLandingSHA, boundary: receipt.ServerLandingBase,
 	})
-}
-
-// retireWorktreeLandLaneTasksFor runs automatic lane cleanup for a wb
-// worktree land call that asked for cleanup itself: the cleanup intent a
-// receipt retained from an earlier call does not (`--cleanup=false` skips it).
-func retireWorktreeLandLaneTasksFor(ctx context.Context, options WorktreeMergeLandOptions, receipt *WorktreeMergeReceipt) {
-	if options.laneCleanup {
-		receipt.LaneCleanup = retireWorktreeLandLaneTasks(ctx, options.ProjectsRoot, *receipt)
-	}
 }
 
 // landedRange is a confirmed landing into base of the exact server commit
@@ -128,7 +124,9 @@ func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCle
 		case landed[task.Cuts[len(task.Cuts)-1].LaneSHA]:
 			receipt := worktrees.LaneCutReceipt{Repository: landing.repository, Task: task.Task, Worktree: task.Worktree,
 				Cut: task.Cuts[len(task.Cuts)-1], DefaultBranch: trunk, OriginURL: origin}
-			judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, ports, receipt))
+			outcome, err := ports.cleanup(ctx, worktrees.CleanupOptions{ProjectsRoot: landing.projectsRoot, Tasks: []string{task.Task},
+				ExactRepository: landing.repository, DeleteRemote: true, Apply: true, Workers: 1, LaneCutReceipts: []worktrees.LaneCutReceipt{receipt}})
+			judged = append(judged, laneCleanupJudgement(task.Task, landing.repository, outcome, err))
 		}
 	}
 	return judged
@@ -159,15 +157,10 @@ func landedCommits(ctx context.Context, git batchGit, trunk, landed, boundary st
 	return origin, commits, nil
 }
 
-// retireLaneTask hands the receipt to the cleanup transaction, which
-// re-checks it and proves the work is in the default branch under the task
-// lock a cut takes.
-func retireLaneTask(ctx context.Context, projectsRoot string, ports laneCleanupPorts, receipt worktrees.LaneCutReceipt) LaneCleanup {
-	judged := LaneCleanup{Task: receipt.Task}
-	outcome, err := ports.cleanup(ctx, worktrees.CleanupOptions{
-		ProjectsRoot: projectsRoot, Tasks: []string{receipt.Task}, ExactRepository: receipt.Repository,
-		DeleteRemote: true, Apply: true, Workers: 1, LaneCutReceipts: []worktrees.LaneCutReceipt{receipt},
-	})
+// laneCleanupJudgement reports what the cleanup transaction, which re-checks
+// the receipt and proves the work landed under the cut's task lock, did.
+func laneCleanupJudgement(task, repository string, outcome worktrees.CleanupOutcome, err error) LaneCleanup {
+	judged := LaneCleanup{Task: task}
 	for _, entry := range outcome.Results {
 		if entry.Applied {
 			judged.Retired, judged.Lanes = true, entry.LanesRetired
@@ -179,7 +172,7 @@ func retireLaneTask(ctx context.Context, projectsRoot string, ports laneCleanupP
 		judged.Reason = err.Error()
 	}
 	if !judged.Retired && judged.Reason == "" {
-		judged.Reason = "cleanup retired no checkout of " + receipt.Repository
+		judged.Reason = "cleanup retired no checkout of " + repository
 	}
 	return judged
 }

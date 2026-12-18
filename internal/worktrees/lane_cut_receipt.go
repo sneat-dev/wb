@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/gitremote"
@@ -60,7 +61,7 @@ func laneCutReceiptRejection(ctx context.Context, receipt LaneCutReceipt, entry 
 	if !validLaneBranchName(receipt.DefaultBranch) || strings.TrimSpace(receipt.OriginURL) == "" {
 		return nil, "the receipt names no default branch and origin"
 	}
-	if entry.OwnerState == "active" {
+	if laneForeignOwner(entry.Owners) {
 		return nil, "a live session holds the checkout"
 	}
 	cuts, err := LaneCuts(entry.WorktreeDir)
@@ -254,12 +255,14 @@ func nulPaths(output []byte) []string {
 	return paths
 }
 
-// laneOriginURL accepts raw only when it is pin, the origin the landing was
-// judged through, and names repository: by its GitHub URL, or as a local path
-// whose last two segments are repository.
+// laneOriginURL accepts raw only when it names the same repository as pin,
+// the origin the landing was judged through (host and owner/name, so an
+// insteadOf rewrite between SSH and HTTPS agrees; a local path only exactly),
+// and that repository is the task's.
 func laneOriginURL(repository, pin, raw string) error {
 	remote, err := gitremote.Parse(raw)
-	if raw != pin || err != nil || !strings.EqualFold(remote.Identity.Repository, repository) || remote.Identity.Host() != "github.com" && remote.Identity.Host() != "" {
+	pinned, pinErr := gitremote.Parse(pin)
+	if err != nil || pinErr != nil || !remote.Identity.Equal(pinned.Identity) || !strings.EqualFold(remote.Identity.Repository, repository) {
 		return fmt.Errorf("origin %s is not %s, the origin of %s the landing was judged through", raw, pin, repository)
 	}
 	return nil
@@ -298,8 +301,18 @@ func laneCustodyFree(home, worktree string) error {
 	if err != nil {
 		return err
 	}
-	if worktreeOwnerState(owners) == "active" {
+	if laneForeignOwner(owners) {
 		return fmt.Errorf("a live session took custody of %s", worktree)
 	}
 	return nil
+}
+
+// laneForeignOwner reports a live owner other than this process's own
+// session: subagents and the merger share the harness PID a session
+// registers, so that PID is consent.
+func laneForeignOwner(owners []OwnerView) bool {
+	self := CurrentIdentity().PID
+	return slices.ContainsFunc(owners, func(owner OwnerView) bool {
+		return owner.PID > 0 && owner.PID != self && owner.PIDStatus == "active"
+	})
 }

@@ -82,13 +82,11 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if err := normalizeCompletedWorktreeMergeReceipt(&receipt); err != nil {
 			return receipt, err
 		}
-		// A call asking for cleanup judges the lane-cut tasks an earlier
-		// --cleanup=false call completed the landing without judging.
-		if options.laneCleanup && receipt.LaneCleanup == nil && receipt.ServerLandingSHA != "" {
-			retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
-			return receipt, save(receipt)
+		// A call asking for cleanup judges, under the guards below, the
+		// lane-cut tasks an earlier --cleanup=false call never judged.
+		if !options.laneCleanup || receipt.LaneCleanup != nil || receipt.ServerLandingSHA == "" {
+			return receipt, nil
 		}
-		return receipt, nil
 	}
 	// The landing-lane guard runs before any push, merge, or check
 	// observation: a different live session already driving this
@@ -117,6 +115,10 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			_ = lock.Release()
 		}
 	}()
+	if receipt.Status == WorktreeMergeComplete {
+		retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
+		return receipt, save(receipt)
+	}
 	if receipt.Status == WorktreeMergeLanded && receipt.LandingSHA != "" && receipt.Cleanup && options.Cleanup {
 		ackPath := receipt.ReceiptPath + worktreeMergeMissingCleanupAcknowledgementSuffix
 		if _, statErr := os.Stat(ackPath); statErr == nil {

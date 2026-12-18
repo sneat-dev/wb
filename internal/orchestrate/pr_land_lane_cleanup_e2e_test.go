@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -376,5 +377,96 @@ func TestE2ELandPromotionJudgesTheDefaultTipWhateverTheCanonicalCloneHasCheckedO
 	result := fixture.land(t)
 	if len(result.LaneCleanup) != 1 || !result.LaneCleanup[0].Retired {
 		t.Fatalf("lane cleanup = %+v", result.LaneCleanup)
+	}
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskWhoseSquashedFirstLaneWasRevertedAfterItsSecondMerged(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Opus B11: lane 1 (feature.txt) is squash-merged, the work adds g.txt
+	// and cuts lane 2 (no sync is asked), lane 2 merges exactly, then the
+	// squash is reverted: lane 2 carries only g.txt.
+	canonical := fixture.canonical
+	runEngineGit(t, canonical, "fetch", "--quiet", "origin")
+	runEngineGit(t, canonical, "checkout", "--quiet", "-B", "public-demo", "origin/public-demo")
+	runEngineGit(t, canonical, "merge", "--quiet", "--squash", fixture.cut.LaneSHA)
+	runEngineGit(t, canonical, "commit", "--quiet", "-m", "squash lane 1")
+	squash := strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "HEAD"))
+	runEngineGit(t, canonical, "push", "--quiet", "origin", "public-demo")
+	runEngineGit(t, canonical, "checkout", "--quiet", "main")
+	fixture.commit(t, "g.txt", "g\n")
+	fixture.cut = fixture.cutLane(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	runEngineGit(t, canonical, "fetch", "--quiet", "origin")
+	runEngineGit(t, canonical, "checkout", "--quiet", "-B", "public-demo", "origin/public-demo")
+	runEngineGit(t, canonical, "revert", "--no-edit", squash)
+	runEngineGit(t, canonical, "push", "--quiet", "origin", "public-demo")
+	fixture.writeState(t, "head", strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "HEAD")))
+	runEngineGit(t, canonical, "checkout", "--quiet", "main")
+	fixture.promote(t)
+	fixture.assertKept(t, fixture.land(t), `does not hold the work's "feature.txt"`)
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskWhoseContentAnotherRevertedCommitAlsoCarried(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Opus B11: the integration branch gains k.txt from elsewhere, the work
+	// adds the same k.txt (so the lane's diff lacks it), and the other
+	// commit is reverted after the lane merged.
+	canonical := fixture.canonical
+	runEngineGit(t, canonical, "fetch", "--quiet", "origin")
+	runEngineGit(t, canonical, "checkout", "--quiet", "-B", "public-demo", "origin/public-demo")
+	writeEngineFile(t, filepath.Join(canonical, "k.txt"), "k\n")
+	runEngineGit(t, canonical, "add", "k.txt")
+	runEngineGit(t, canonical, "commit", "--quiet", "-m", "other: k")
+	runEngineGit(t, canonical, "push", "--quiet", "origin", "public-demo")
+	other := strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "HEAD"))
+	runEngineGit(t, canonical, "checkout", "--quiet", "main")
+	fixture.commit(t, "k.txt", "k\n")
+	fixture.cut = fixture.cutLane(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	runEngineGit(t, canonical, "fetch", "--quiet", "origin")
+	runEngineGit(t, canonical, "checkout", "--quiet", "-B", "public-demo", "origin/public-demo")
+	runEngineGit(t, canonical, "revert", "--no-edit", other)
+	runEngineGit(t, canonical, "push", "--quiet", "origin", "public-demo")
+	fixture.writeState(t, "head", strings.TrimSpace(runEngineGit(t, canonical, "rev-parse", "HEAD")))
+	runEngineGit(t, canonical, "checkout", "--quiet", "main")
+	fixture.promote(t)
+	fixture.assertKept(t, fixture.land(t), `does not hold the work's "k.txt"`)
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsATaskJudgeableWhenOriginRefusesItsWorkBranchDeletion(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	// Opus m6: origin refuses the work-branch deletion after the lanes went.
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	hook := filepath.Join(fixture.remote, "hooks", "pre-receive")
+	script := "#!/bin/sh\nwhile read old new ref; do if [ \"$ref\" = refs/heads/" + fixture.branch + " ] && [ \"$new\" = 0000000000000000000000000000000000000000 ]; then echo refused >&2; exit 1; fi; done\nexit 0\n"
+	if err := testenv.WriteExecutableFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := fixture.land(t)
+	if len(first.LaneCleanup) != 1 || first.LaneCleanup[0].Retired || !strings.Contains(first.LaneCleanup[0].Reason, "delete remote branch "+fixture.branch) {
+		t.Fatalf("lane cleanup = %+v", first.LaneCleanup)
+	}
+	if _, err := os.Stat(fixture.worktree); err != nil || !fixture.originHas(t, fixture.branch) || fixture.originHas(t, fixture.cut.Lane) {
+		t.Fatalf("the refused deletion left the checkout (%v), work branch or lane wrong", err)
+	}
+	// Unsealed, the task is still listed and judged again.
+	tasks, err := worktrees.LaneCutTasks(fixture.projects, "acme/app", "")
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("the kept task is not listed: %+v %v", tasks, err)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeState(t, "merged", "true")
+	second := fixture.land(t)
+	if len(second.LaneCleanup) != 1 || !second.LaneCleanup[0].Retired {
+		t.Fatalf("the rerun judged %+v", second.LaneCleanup)
+	}
+	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) || fixture.originHas(t, fixture.branch) {
+		t.Fatalf("the rerun kept the checkout (%v) or work branch", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -490,11 +491,29 @@ func TestE2ELaneCutReceiptBindsOriginBeforeDeleting(t *testing.T) {
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
 func TestE2ELaneCutReceiptKeepsACheckoutALiveSessionHolds(t *testing.T) {
 	fixture := newLaneReceiptFixture(t, "live-task", 1, strconv.Itoa(os.Getpid()))
+	// The landing runs in another session than the live owner's.
+	t.Setenv(EnvAgentPID, strconv.Itoa(os.Getppid()))
 	outcome, err := fixture.cleanup(fixture.receipt(t), nil)
 	if err != nil || len(outcome.Results) != 1 || outcome.Results[0].Applied || !strings.Contains(outcome.Results[0].Reason, "a live session holds the checkout") {
 		t.Fatalf("outcome %+v err %v", outcome.Results, err)
 	}
 	fixture.assertKept(t, "lane/live-task/1")
+}
+
+// TestE2ELaneCutReceiptTakesTheLandingSessionsOwnCheckoutAsConsent retires a
+// task whose only live owner is the landing's own session: subagents and the
+// merger share the harness PID the session registered (Opus M21).
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptTakesTheLandingSessionsOwnCheckoutAsConsent(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "own-task", 1, strconv.Itoa(os.Getpid()))
+	outcome, err := fixture.cleanup(fixture.receipt(t), nil)
+	if err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
+		t.Fatalf("outcome %+v err %v", outcome.Results, err)
+	}
+	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
+		t.Fatalf("the checkout was kept: %v", err)
+	}
 }
 
 // TestE2ELaneCutReceiptRejectsAWorkLogRecordingAnythingButTheTasksLanes
@@ -755,10 +774,12 @@ func TestE2ELaneCutReceiptKeepsATaskNothingBounds(t *testing.T) {
 	read := laneTestReader(fixture.canonical)
 	entry := ListResult{WorktreeDir: fixture.worktree, CanonicalDir: fixture.canonical, laneReceipt: &receipt}
 	orphan := gitTestOutput(t, fixture.worktree, "commit-tree", fixture.head+"^{tree}", "-m", "orphan")
+	baseless := laneCopyWithoutBase(t, fixture.worktree)
 	for _, probe := range []struct {
 		name, workHead, worktree, want string
 	}{
-		{"no base", fixture.head, t.TempDir(), ""},
+		{"no manifest", fixture.head, t.TempDir(), "manifest"},
+		{"no base", fixture.head, baseless, "records no base"},
 		{"not descended", orphan, fixture.worktree, "does not descend from its base"},
 		{"unchanged", fixture.base, fixture.worktree, "changes nothing since its base"},
 	} {
@@ -772,6 +793,44 @@ func TestE2ELaneCutReceiptKeepsATaskNothingBounds(t *testing.T) {
 	}
 	if tip, err := laneWorkInTip(context.Background(), entry, read); err != nil || tip != fixture.originSHA(t, "main") {
 		t.Fatalf("work main holds: tip %s err %v", tip, err)
+	}
+}
+
+// laneCopyWithoutBase copies worktree's Work Log journal into a new
+// directory with the manifest's base SHA blanked.
+func laneCopyWithoutBase(t *testing.T, worktree string) string {
+	t.Helper()
+	copied := t.TempDir()
+	if err := os.CopyFS(copied, os.DirFS(worktree)); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	if err := filepath.WalkDir(copied, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.Name() != "manifest.yaml" {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		found++
+		return os.WriteFile(path, regexp.MustCompile(`(?m)^base_sha: .*$`).ReplaceAll(content, []byte(`base_sha: ""`)), 0o600)
+	}); err != nil || found != 1 {
+		t.Fatalf("manifests found %d: %v", found, err)
+	}
+	return copied
+}
+
+// retireAbsorbedBy runs wb worktree retire's cleanup for the task with
+// --absorbed-by landing and requires the checkout gone.
+func (fixture *laneReceiptFixture) retireAbsorbedBy(t *testing.T, landing string) {
+	t.Helper()
+	outcome, err := Cleanup(context.Background(), CleanupOptions{ProjectsRoot: fixture.projectsRoot, Tasks: []string{fixture.task}, AbsorbedBy: landing, DeleteRemote: true, Apply: true, Workers: 1})
+	if err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
+		t.Fatalf("retire --absorbed-by %s: outcome %+v err %v", landing, outcome.Results, err)
+	}
+	if _, err := os.Stat(fixture.worktree); !os.IsNotExist(err) {
+		t.Fatalf("retire --absorbed-by kept the checkout: %v", err)
 	}
 }
 
@@ -914,64 +973,98 @@ func TestE2ELaneCutReceiptKeepsTheTaskWhenAnyProofCannotBeRead(t *testing.T) {
 		Branch: fixture.branch, HeadSHA: fixture.head, RemoteHeadSHA: fixture.head, laneReceipt: &receipt, laneCuts: fixture.cuts}
 	deleted := 0
 	denied := errors.New("canonical clone changed")
-	cleanup := func(failCheck int, failRead string) laneCleanup {
-		checks := 0
+	// fault fails the check'th canonical check, the logCall'th work-path
+	// read, every read whose command is read, or the pull request and
+	// custody re-checks.
+	type fault struct {
+		check, logCall int
+		read           string
+		pulls, owned   error
+	}
+	cleanup := func(f fault) laneCleanup {
+		checks, logs := 0, 0
 		read := laneTestReader(fixture.canonical)
 		return laneCleanup{
 			validate: func() error {
-				if checks++; checks == failCheck {
+				if checks++; checks == f.check {
 					return denied
 				}
 				return nil
 			},
 			read: func(args ...string) ([]byte, error) {
-				if failRead != "" && args[0] == failRead {
+				if args[0] == "log" {
+					logs++
+				}
+				if args[0] == f.read || args[0] == "log" && logs == f.logCall {
 					return nil, errors.New("injected read failure")
 				}
 				return read(args...)
 			},
 			deleteRef:    func(...string) error { deleted++; return nil },
-			pullRequests: func() error { return nil },
-			owned:        func() error { return nil },
+			pullRequests: func() error { return f.pulls },
+			owned:        func() error { return f.owned },
 		}
 	}
 	for _, probe := range []struct {
-		name, match, read string
-		failCheck         int
+		name, match string
+		fault       fault
 	}{
-		{name: "first check", failCheck: 1},
+		{name: "first check", fault: fault{check: 1}},
 		{name: "default tip", match: "fetch"},
 		{name: "lane tip", match: "ls-remote origin refs/heads/lane/"},
-		{name: "work paths", read: "log"},
-		{name: "tip paths", read: "diff"},
-		{name: "second check", failCheck: 2},
+		{name: "work paths", fault: fault{read: "log"}},
+		{name: "tip paths", fault: fault{read: "diff"}},
+		{name: "second check", fault: fault{check: 2}},
 	} {
 		ctx := context.Background()
 		if probe.match != "" {
 			ctx = withGitRunner(ctx, laneGitFault{Runner: runner.Real{}, match: probe.match})
 		}
 		probed := entry
-		if retired, _, err := retireLaneCutRemotes(ctx, &probed, cleanup(probe.failCheck, probe.read)); err == nil || retired != nil {
+		if retired, _, err := retireLaneCutRemotes(ctx, &probed, cleanup(probe.fault)); err == nil || retired != nil {
 			t.Errorf("%s: retired %v err %v", probe.name, retired, err)
 		}
 	}
+	if deleted != 0 {
+		t.Fatalf("%d refs deleted before the lanes were judged", deleted)
+	}
+	// After the lanes go, a failed proof or re-check keeps the origin work
+	// branch (or, after it, the checkout) and reports what went.
+	for _, probe := range []struct {
+		name          string
+		fault         fault
+		remoteDeleted bool
+	}{
+		{name: "proof before the work branch", fault: fault{logCall: 2}},
+		{name: "pull requests", fault: fault{pulls: errors.New("listing unreadable")}},
+		{name: "third check", fault: fault{check: 3}},
+		{name: "proof before the seal", fault: fault{logCall: 3}, remoteDeleted: true},
+		{name: "custody", fault: fault{owned: errors.New("taken")}, remoteDeleted: true},
+	} {
+		probed := entry
+		retired, remoteDeleted, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(probe.fault))
+		if err == nil || len(retired) != 1 || remoteDeleted != probe.remoteDeleted || probed.RemoteHeadSHA == "" == !probe.remoteDeleted {
+			t.Errorf("%s: retired %v remote deleted %t (%q) err %v", probe.name, retired, remoteDeleted, probed.RemoteHeadSHA, err)
+		}
+	}
+	deleted = 0
 	// A lane origin moved, and an unreadable pull request listing, keep it.
 	moved := gitTestOutput(t, fixture.worktree, "commit-tree", fixture.head+"^{tree}", "-p", fixture.head, "-m", "moved")
 	gitTestOutput(t, fixture.worktree, "push", "--quiet", "--force", "origin", moved+":refs/heads/"+fixture.cuts[0].Lane)
 	probed := entry
-	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil || !strings.Contains(err.Error(), "not the recorded") {
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(fault{})); err == nil || !strings.Contains(err.Error(), "not the recorded") {
 		t.Errorf("a moved lane: %v", err)
 	}
 	gitTestOutput(t, fixture.worktree, "push", "--quiet", "--force", "origin", fixture.cuts[0].LaneSHA+":refs/heads/"+fixture.cuts[0].Lane)
 	installPullRequestResponses(t, "not json", "")
 	probed = entry
-	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil {
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(fault{})); err == nil {
 		t.Error("an unreadable pull request listing retired the lanes")
 	}
 	repo := `{"full_name":"acme/app"}`
 	installPullRequestResponses(t, `[{"number":8,"html_url":"https://github.com/acme/app/pull/8","state":"open","head":{"ref":"feature/next","sha":"`+fixture.head+`","repo":`+repo+`},"base":{"ref":"`+fixture.cuts[0].Lane+`","repo":`+repo+`}}]`, "base=lane")
 	probed = entry
-	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil || !strings.Contains(err.Error(), "is the base of open pull request") {
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(fault{})); err == nil || !strings.Contains(err.Error(), "is the base of open pull request") {
 		t.Errorf("a lane an open pull request is based on: %v", err)
 	}
 	// An origin that is not the pinned one, or names another repository.
@@ -989,8 +1082,10 @@ func TestE2ELaneCutReceiptKeepsTheTaskWhenAnyProofCannotBeRead(t *testing.T) {
 // lane cleanup after the seal and the checkout removal, and plain wb clean,
 // with no lane-cut proof, finishes it from the cleanup backlog. A kill in the
 // window between the seal and that backlog record (ordinary cleanup has the
-// same window) leaves a clean checkout wb clean keeps, since its history is
-// not on origin's main: nothing is lost, and a person retires it.
+// same window) leaves a clean checkout no landing lists again and plain wb
+// clean keeps, since its history is not on origin's main; wb worktree retire
+// --absorbed-by <landing> retires it. That remedy refuses a task the content
+// proof kept because main changed the work's path after the landing.
 //
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
 func TestE2ELaneCutReceiptLeavesAPostSealInterruptionToWbClean(t *testing.T) {
@@ -1025,5 +1120,22 @@ func TestE2ELaneCutReceiptLeavesAPostSealInterruptionToWbClean(t *testing.T) {
 	}
 	if _, err := os.Stat(window.worktree); err != nil {
 		t.Fatalf("wb clean removed the post-seal checkout: %v", err)
+	}
+	// A person retires it naming the landing (wb worktree retire <task>
+	// --absorbed-by <landing commit> --apply).
+	window.retireAbsorbedBy(t, window.originSHA(t, "main"))
+
+	// It does not retire a task the content proof keeps because main changed
+	// the work's path after the landing: that work no longer survives there.
+	edited := newLaneReceiptFixture(t, "edited-task", 0, "")
+	edited.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+	landing := edited.originSHA(t, "main")
+	edited.land(t, "a later edit", map[string]string{"feature.txt": "edited\n"})
+	if _, err := edited.cleanup(edited.cut(t), nil); err == nil {
+		t.Fatal("a task main edited after the landing was retired")
+	}
+	outcome, err = Cleanup(context.Background(), CleanupOptions{ProjectsRoot: edited.projectsRoot, Tasks: []string{edited.task}, AbsorbedBy: landing, DeleteRemote: true, Apply: true, Workers: 1})
+	if err != nil || len(outcome.Results) != 1 || outcome.Results[0].Applied || !strings.Contains(outcome.Results[0].Reason, "no longer survives") {
+		t.Fatalf("retire --absorbed-by a false-kept task: outcome %+v err %v", outcome.Results, err)
 	}
 }

@@ -119,7 +119,9 @@ func TestRetireLandedLaneTasksReportsWhatItCouldNotJudge(t *testing.T) {
 		t.Error("cleanup ran for a landing outside origin's default branch")
 	}
 	// wb worktree land without a canonical clone judges nothing.
-	if judged := retireWorktreeLandLaneTasks(ctx, t.TempDir(), WorktreeMergeReceipt{Repository: "not a repository"}); len(judged) != 1 || !strings.HasPrefix(judged[0].Line(), "lane cleanup: the canonical clone could not be found") {
+	missing := WorktreeMergeReceipt{Repository: "not a repository"}
+	retireWorktreeLandLaneTasksFor(ctx, WorktreeMergeLandOptions{ProjectsRoot: t.TempDir(), laneCleanup: true}, &missing)
+	if judged := missing.LaneCleanup; len(judged) != 1 || !strings.HasPrefix(judged[0].Line(), "lane cleanup: the canonical clone could not be found") {
 		t.Errorf("a missing canonical clone judged %+v", judged)
 	}
 }
