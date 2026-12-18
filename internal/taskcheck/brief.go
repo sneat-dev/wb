@@ -40,6 +40,8 @@ var (
 	fencePattern      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	listItemPattern   = regexp.MustCompile(`^([ \t]*)(?:\d+[.)]|[-*+])[ \t]+`)
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
+	// frontMatterPattern is the one line shape front matter may hold.
+	frontMatterPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+:( .*)?$`)
 )
 
 // line is one line of the brief outside a fenced code block, or inside one.
@@ -117,7 +119,10 @@ func ParseBrief(text string) Brief {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("brief-unsupported-whitespace: line %d holds white space other than spaces and tabs, or a control character", current.number))
 		}
 	}
-	lines = withoutFrontMatter(lines)
+	lines, plain := withoutFrontMatter(lines)
+	if !plain {
+		brief.Findings = append(brief.Findings, "front-matter-unsupported: the brief opens with a --- block holding more than plain key: value lines")
+	}
 	// Only ATX headings count, so any setext heading would hide a section
 	// boundary: it is refused rather than guessed at. A thematic break
 	// directly under text is refused too, which fails safe.
@@ -318,18 +323,30 @@ func unsupportedRune(r rune) bool {
 	return (unicode.IsSpace(r) || unicode.IsControl(r)) && !strings.ContainsRune(blanks, r)
 }
 
-// withoutFrontMatter drops a leading YAML front-matter block (a `---` first
-// line through the next `---` or `...` line), as SpecScore spec files carry:
-// its closing `---` is not a setext underline and its lines are not brief
-// sections. A first `---` that is never closed is left in place.
-func withoutFrontMatter(lines []line) []line {
+// withoutFrontMatter drops a leading front-matter block as SpecScore spec
+// files carry: a `---` first line, then only plain `key: value` lines, then
+// a `---` line. Its closing `---` is not a setext underline and its
+// lines are not brief sections. Every skipped line is a plain key line, so
+// none of them opened a fence or a heading in scan. Any other content
+// between two leading `---` lines (a blank line, a heading, a list, a fence,
+// a YAML block value) reports plain false: such a block could hide a Scope
+// or Checks section, so the brief is refused rather than read. A first
+// `---` that is never closed is ordinary Markdown.
+func withoutFrontMatter(lines []line) ([]line, bool) {
 	if len(lines) == 0 || lines[0].text != "---" {
-		return lines
+		return lines, true
 	}
+	plain := true
 	for index := 1; index < len(lines); index++ {
-		if text := lines[index].text; text == "---" || text == "..." {
-			return lines[index+1:]
+		switch text := lines[index].text; {
+		case text == "---":
+			if plain {
+				return lines[index+1:], true
+			}
+			return lines, false
+		case !frontMatterPattern.MatchString(text):
+			plain = false
 		}
 	}
-	return lines
+	return lines, true
 }

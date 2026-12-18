@@ -3,6 +3,7 @@ package taskcheck
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,12 +73,12 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
-// SpecScore spec files open with YAML front matter: its closing --- is not
-// a setext underline and its lines are no section, while an unclosed first
-// --- is left to the setext rule.
+// SpecScore spec files open with plain key: value front matter: its closing
+// --- is not a setext underline and its lines are no section; an unclosed
+// first --- is ordinary Markdown.
 func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	t.Parallel()
-	brief := ParseBrief("---\ntitle: Add Sub\n# Scope\n- `wrong/`\n...\n## Scope\n- `internal/foo/`\n")
+	brief := ParseBrief("---\ntitle: Add Sub\nstatus: Draft\n---\n## Scope\n- `internal/foo/`\n")
 	if len(brief.Findings) != 0 || !reflect.DeepEqual(brief.Scope, []string{"internal/foo/"}) {
 		t.Fatalf("front matter: findings %q, scope %q", brief.Findings, brief.Scope)
 	}
@@ -89,6 +90,18 @@ func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	}
 	if open := ParseBrief("---\nkey: value\n"); len(open.Findings) != 0 {
 		t.Fatalf("an unclosed first --- = %q", open.Findings)
+	}
+	// A leading --- block that is not plainly front matter could hide a
+	// Scope or Checks section (a fence opened inside a YAML block value
+	// swallows the rest), so the brief is refused.
+	for name, text := range map[string]string{
+		"dividers around sections": "---\n\n## Scope\n- `docs/`\n\n## Checks\n- `go test ./...`\n\n---\n\n## Acceptance criteria\n- Add Sub\n",
+		"headings inside":          "---\n## Scope\n- `docs/`\n---\n## Checks\n- `go test ./...`\n",
+		"a YAML block value":       "---\ndescription: |\n  Example\n  ~~~sh\n---\n## Checks\n- `go test ./...`\n",
+	} {
+		if brief := ParseBrief(text); !slices.Contains(brief.Findings, "front-matter-unsupported: the brief opens with a --- block holding more than plain key: value lines") {
+			t.Fatalf("%s: findings %q", name, brief.Findings)
+		}
 	}
 }
 
