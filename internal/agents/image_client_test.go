@@ -290,6 +290,21 @@ func TestIsolatedDockerTransportSelectsANamedContextFromAPrivateCopyOfItsStore(t
 			t.Fatalf("the notice %q names the copied %s", notice.String(), copiedFile)
 		}
 	}
+	// The entry is read by the digest of the context name: a reported
+	// metadata path naming another entry is neither copied nor walked.
+	decoy := filepath.Join(planted, "contexts", "meta", sha256Hex("decoy"))
+	_ = os.MkdirAll(decoy, 0o700)
+	_ = os.WriteFile(filepath.Join(decoy, "decoy-only"), []byte("x"), 0o600)
+	decoyDocument := strings.Replace(string(plantedDocument), filepath.Join("meta", digestPlanted), filepath.Join("meta", sha256Hex("decoy")), 1)
+	var decoyNotice bytes.Buffer
+	_, directoryDecoy, err := isolatedDockerTransportNoticing(context.Background(), "/d", nil, answer([]byte(decoyDocument)), noEnv, noHome, &decoyNotice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { removeDockerConfigDir(directoryDecoy) })
+	if strings.Contains(decoyNotice.String(), "decoy-only") || !strings.Contains(decoyNotice.String(), "meta/config.json") {
+		t.Fatalf("the notice %q walked the reported entry, not the named one", decoyNotice.String())
+	}
 	if got := otherContextFiles(filepath.Join(planted, "contexts", "absent"), "meta", nil); len(got) != 0 {
 		t.Fatalf("an absent directory reported %v", got)
 	}

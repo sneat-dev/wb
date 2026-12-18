@@ -209,7 +209,7 @@ func copyDockerContext(configDir string, selected dockerContextInspect) ([]strin
 	if err := errors.Join(os.MkdirAll(target, 0o700), copyPrivateFile(source, filepath.Join(target, dockerContextMetaFile))); err != nil {
 		return nil, err
 	}
-	ignored := otherContextFiles(metadata, "meta", map[string]bool{dockerContextMetaFile: true})
+	ignored := otherContextFiles(filepath.Join(storeRoot, "meta", digest), "meta", map[string]bool{dockerContextMetaFile: true})
 	tls := strings.TrimSpace(selected.Storage.TLSPath)
 	if filepath.Base(tls) != digest || filepath.Dir(tls) != filepath.Join(storeRoot, "tls") {
 		return ignored, nil
