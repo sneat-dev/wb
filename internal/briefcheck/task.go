@@ -62,30 +62,57 @@ type TaskOutcome struct {
 	Report   *Outcome
 }
 
-// RunTask decides each request exactly as Run decides a brief, the requests
-// in parallel, and reduces them: READY only when every request is READY, an
-// error when any request lacks its quorum, else FIX.
+// RunTask decides each request exactly as Run decides a brief and reduces
+// them: READY only when every request is READY, an error when any request
+// lacks its quorum, else FIX. The requests' voters are asked in parallel and
+// only then is any arbiter asked: in decisive mode none is asked once
+// another request has made READY impossible.
 func RunTask(ctx context.Context, plan TaskPlan, now func() time.Time) TaskOutcome {
-	var outcome TaskOutcome
-	var group sync.WaitGroup
+	started := now()
+	parts := []TaskDocument{plan.Criteria}
 	if plan.Report != nil {
+		parts = append(parts, *plan.Report)
+	}
+	plans := make([]Plan, len(parts))
+	outcomes := make([]Outcome, len(parts))
+	var group sync.WaitGroup
+	for index, document := range parts {
+		plans[index] = documentPlan(plan.Plan, document)
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			report := Run(ctx, documentPlan(plan.Plan, *plan.Report), now)
-			outcome.Report = &report
+			outcomes[index] = vote(ctx, plans[index], now)
 		}()
 	}
-	outcome.Criteria = Run(ctx, documentPlan(plan.Plan, plan.Criteria), now)
 	group.Wait()
-	outcome.Status, outcome.Verdict = StatusReady, VerdictReady
-	for _, part := range []*Outcome{&outcome.Criteria, outcome.Report} {
-		switch {
-		case part == nil:
-		case part.Status == StatusError:
+	// Decided from the votes alone, before any arbiter changes an outcome.
+	readyLost := make([]bool, len(outcomes))
+	for index := range outcomes {
+		for other, outcome := range outcomes {
+			if other != index && (outcome.Responses < outcome.MinResponses || !decisive(outcome.Questions)) {
+				readyLost[index] = true
+			}
+		}
+	}
+	for index := range outcomes {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			settle(ctx, plans[index], &outcomes[index], readyLost[index], now)
+			outcomes[index].WallTimeMS = now().Sub(started).Milliseconds()
+		}()
+	}
+	group.Wait()
+	outcome := TaskOutcome{Status: StatusReady, Verdict: VerdictReady, Criteria: outcomes[0]}
+	if len(outcomes) > 1 {
+		outcome.Report = &outcomes[1]
+	}
+	for _, part := range outcomes {
+		switch part.Status {
+		case StatusError:
 			outcome.Status, outcome.Verdict = StatusError, ""
 			return outcome
-		case part.Status == StatusFix:
+		case StatusFix:
 			outcome.Status, outcome.Verdict = StatusFix, VerdictFix
 		}
 	}

@@ -78,11 +78,6 @@ func startChild(ctx context.Context, request ExecuteRequest, environment []strin
 	}
 	return func() childResult {
 		result := childResult{Err: child.Wait()}
-		if errors.Is(result.Err, exec.ErrWaitDelay) {
-			// The child exited 0, but a process it left running still holds
-			// the output pipe the tail is copied through: the run succeeded.
-			result.Err = nil
-		}
 		if result.Err != nil {
 			result.ExitCode = 1
 			var exited *exec.ExitError
@@ -153,12 +148,9 @@ func (executor Executor) Run(ctx context.Context, request ExecuteRequest) (Execu
 		principal = ops.Principal()
 	}
 	environment := runenv.WithCCI(ops.Environment(request.Argv, recorder.OperationID, admission.Units), request.ProjectsRoot, cwd, principal)
-	if !interactive && recorder.Path != "" {
-		// Keep the end of the output for `wb task check`; a terminal's output
-		// is left untouched, so the child still sees its terminal.
-		tail := recorder.CaptureOutput()
-		request.Stdout, request.Stderr = teeTail(request.Stdout, tail), teeTail(request.Stderr, tail)
-	}
+	// The commit the child runs against, sampled after admission: a command
+	// queued while the checkout moved records the head it actually saw.
+	recorder.RecordHead()
 	wait, startErr := ops.StartChild(ctx, request, environment, interactive)
 	result := childResult{Err: startErr}
 	if startErr != nil {
@@ -199,12 +191,4 @@ func (executor Executor) Run(ctx context.Context, request ExecuteRequest) (Execu
 		return ExecuteResult{}, fmt.Errorf("execute %s: %w", request.Argv[0], result.Err)
 	}
 	return ExecuteResult{}, nil
-}
-
-// teeTail copies a child's output stream into the kept tail as well.
-func teeTail(out io.Writer, tail *runlog.OutputTail) io.Writer {
-	if out == nil {
-		return tail
-	}
-	return io.MultiWriter(out, tail)
 }

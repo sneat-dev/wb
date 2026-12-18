@@ -3,7 +3,10 @@ package taskcheck
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,7 +36,6 @@ type fakeWorld struct {
 	grep      string
 	events    []runlog.Event
 	eventsErr error
-	tails     map[string]string
 	gitCalls  [][]string
 }
 
@@ -45,7 +47,7 @@ func newWorld() *fakeWorld {
 	return &fakeWorld{
 		view: worktrees.WorkLogView{
 			Worktree:       "/wt",
-			Claim:          &worktrees.WorkLogClaimView{Task: "fix-login", Repository: "acme/app", BaseSHA: baseSHA, BriefDigest: digestOf(gatherBrief)},
+			Claim:          &worktrees.WorkLogClaimView{Task: "fix-login", Repository: "acme/app", BaseSHA: baseSHA, BriefDigest: digestOf(gatherBrief), PromptDigest: digestOf(prompt)},
 			OriginalPrompt: &worktrees.OriginalPromptView{Body: prompt, SHA256: digestOf(prompt)},
 			Brief:          &worktrees.BriefView{SHA256: digestOf(gatherBrief), Body: gatherBrief},
 		},
@@ -60,7 +62,6 @@ func newWorld() *fakeWorld {
 			{Timestamp: at, OperationID: "op-elsewhere", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: baseSHA, ExitCode: exit(3)},
 			{Timestamp: at, OperationID: "op-running", State: "running", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: headSHA},
 		},
-		tails: map[string]string{"op-test": "ok with secret-key-value\n", "op-old": "FAIL\n"},
 	}
 }
 
@@ -71,10 +72,18 @@ func (world *fakeWorld) deps() Deps {
 			if dir != "/wt" {
 				return "", errors.New("wrong directory " + dir)
 			}
-			if err := world.failing[args[0]]; err != nil {
+			rest := args
+			for len(rest) > 2 && rest[0] == "-c" {
+				rest = rest[2:]
+			}
+			verb := rest[0]
+			if verb == "diff" && rest[1] == "--name-only" {
+				verb = "names"
+			}
+			if err := world.failing[verb]; err != nil {
 				return "", err
 			}
-			switch args[0] {
+			switch verb {
 			case "status":
 				return world.status, nil
 			case "rev-parse":
@@ -88,11 +97,10 @@ func (world *fakeWorld) deps() Deps {
 				return revision + "\n", nil
 			case "grep":
 				return world.grep, nil
-			}
-			if args[1] == "--name-only" {
+			case "names":
 				return "b/main.go\x00a/go.sum\x00a/zz.pb.go\x00", nil
 			}
-			if args[0] == "-c" && args[len(args)-3] == baseSHA && args[len(args)-2] == headSHA {
+			if args[len(args)-3] == baseSHA && args[len(args)-2] == headSHA {
 				return rawDiff, nil
 			}
 			return "", errors.New("unexpected git " + strings.Join(args, " "))
@@ -107,10 +115,6 @@ func (world *fakeWorld) deps() Deps {
 			return world.worktrees, world.listErr
 		},
 		ReadEvents: func(root string) ([]runlog.Event, error) { return world.events, world.eventsErr },
-		ReadTail: func(root, argsSHA256, operationID string) (string, bool) {
-			tail, ok := world.tails[operationID]
-			return tail, ok
-		},
 	}
 }
 
@@ -126,7 +130,7 @@ func TestGatherBuildsTheInputsOfCleanFinishedWork(t *testing.T) {
 	t.Parallel()
 	world := newWorld()
 	report := briefcheck.NewText("report.md", "done")
-	gathered, err := gather(t, world, Request{Task: "fix-login", Report: &report, Secrets: []string{"secret-key-value", " "}})
+	gathered, err := gather(t, world, Request{Task: "fix-login", Report: &report})
 	if err != nil || len(gathered.Findings) != 0 {
 		t.Fatalf("findings %q, err %v", gathered.Findings, err)
 	}
@@ -142,14 +146,33 @@ func TestGatherBuildsTheInputsOfCleanFinishedWork(t *testing.T) {
 	}
 	var labels []string
 	for _, run := range inputs.Telemetry {
-		labels = append(labels, run.Command+"|"+run.Kind+"|"+run.Tail)
+		labels = append(labels, fmt.Sprintf("%s|%s|%d", run.Command, run.Kind, run.ExitCode))
 	}
-	want := []string{"go test ./...|go|ok with [redacted]\n", "go vet ./...|go|", "|go|", "|golangci-lint|"}
+	want := []string{"go test ./...|go|0", "go vet ./...|go|0", "|go|0", "|golangci-lint|0"}
 	if !reflect.DeepEqual(labels, want) {
 		t.Fatalf("telemetry = %q", labels)
 	}
-	if strings.Contains(inputs.TelemetryText(), "secret-key-value") {
-		t.Fatal("a secret reached the telemetry")
+}
+
+// A malformed argument digest in the event log is ignored, never sliced.
+func TestGatherIgnoresTelemetryWithAMalformedDigest(t *testing.T) {
+	t.Parallel()
+	world := newWorld()
+	for _, digest := range []string{"", "abc", strings.Repeat("Z", 64)} {
+		world.events = append(world.events, runlog.Event{Timestamp: time.Now(), State: "succeeded", Kind: "odd", ArgsSHA256: digest, HeadSHA: headSHA, ExitCode: exit(0)})
+	}
+	gathered, err := gather(t, world, Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range gathered.Inputs.Telemetry {
+		if run.Kind == "odd" {
+			t.Fatalf("telemetry kept %+v", run)
+		}
+	}
+	short := Inputs{Telemetry: []Run{{Kind: "go", ArgsSHA256: "abc"}}}
+	if text := short.TelemetryText(); text != "- `go command` (argument sha256 abc): exit 0\n" {
+		t.Fatalf("text = %q", text)
 	}
 }
 
@@ -196,33 +219,22 @@ func TestGatherStopsAtAMissingCommit(t *testing.T) {
 	}
 }
 
-func TestGatherChoosesTheVerifiedBriefElseTheOriginalPrompt(t *testing.T) {
+func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 	t.Parallel()
 	promptOnly := newWorld()
 	promptOnly.view.Brief, promptOnly.view.Claim.BriefDigest = nil, ""
 	promptOnly.view.OriginalPrompt.Body = "## Acceptance criteria\n- It works.\n"
-	promptOnly.view.OriginalPrompt.SHA256 = digestOf(promptOnly.view.OriginalPrompt.Body)
-	gathered, err := gather(t, promptOnly, Request{})
-	if err != nil || gathered.Inputs.Brief.Path != "original-prompt" || gathered.Inputs.Brief != *gathered.Inputs.OriginalPrompt || len(gathered.Findings) != 0 {
-		t.Fatalf("gathered = %+v, err %v", gathered, err)
-	}
-
+	promptOnly.view.Claim.PromptDigest = digestOf(promptOnly.view.OriginalPrompt.Body)
 	tampered := newWorld()
 	tampered.view.Brief = nil
-	tamperedPrompt := newWorld()
-	tamperedPrompt.view.Brief, tamperedPrompt.view.Claim.BriefDigest = nil, ""
-	tamperedPrompt.view.OriginalPrompt.Body = "edited"
-	noPrompt := newWorld()
-	noPrompt.view.Brief, noPrompt.view.Claim.BriefDigest, noPrompt.view.OriginalPrompt = nil, "", nil
 	noCriteria := newWorld()
 	noCriteria.view.Brief.Body = "Fix it.\n"
 	for name, test := range map[string]struct {
 		world *fakeWorld
 		want  string
 	}{
+		"prompt with criteria":   {promptOnly, "no-brief: the worktree was created without --brief-file; task check needs its archived brief"},
 		"tampered brief archive": {tampered, "no-brief: the archived brief " + digestOf(gatherBrief) + " is missing or does not match its digest"},
-		"tampered prompt":        {tamperedPrompt, "no-brief: the worktree recorded neither a brief nor an intact original prompt"},
-		"nothing recorded":       {noPrompt, "no-brief: the worktree recorded neither a brief nor an intact original prompt"},
 		"brief without criteria": {noCriteria, "no-criteria: the brief has no Acceptance criteria section with items"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -231,7 +243,34 @@ func TestGatherChoosesTheVerifiedBriefElseTheOriginalPrompt(t *testing.T) {
 			if err != nil || len(gathered.Findings) == 0 || gathered.Findings[0] != test.want {
 				t.Fatalf("findings = %q, err %v", gathered.Findings, err)
 			}
+			if test.world.view.Brief == nil && gathered.Inputs.Brief.Text != "" {
+				t.Fatalf("brief = %+v without an archived brief", gathered.Inputs.Brief)
+			}
 		})
+	}
+}
+
+func TestGatherVerifiesTheOriginalPromptAgainstTheClaimsDigest(t *testing.T) {
+	t.Parallel()
+	view := func(body, journalDigest, claimDigest string) *briefcheck.Text {
+		return verifiedPrompt(&worktrees.OriginalPromptView{Body: body, SHA256: journalDigest}, claimDigest)
+	}
+	// The journal's own digest is not trusted: an edited prompt whose
+	// journal digest was rewritten to match still fails the claim's.
+	if got := view("edited", digestOf("edited"), digestOf("please fix the login")); got != nil {
+		t.Fatalf("a prompt that does not match the claim = %+v", got)
+	}
+	// The journal adds a final newline to a prompt that had none.
+	if got := view("no newline\n", "", digestOf("no newline")); got == nil || got.Text != "no newline" {
+		t.Fatalf("a prompt the journal gave a newline = %+v", got)
+	}
+	if got := view("kept\n", "", digestOf("kept\n")); got == nil || got.Text != "kept\n" {
+		t.Fatalf("a prompt with its own newline = %+v", got)
+	}
+	for _, missing := range []*briefcheck.Text{view("x", "", ""), verifiedPrompt(nil, digestOf("x")), view("", "", digestOf(""))} {
+		if missing != nil {
+			t.Fatalf("an unverifiable prompt = %+v", missing)
+		}
 	}
 }
 
@@ -245,6 +284,8 @@ func TestGatherRefusesAWorktreeItCannotIdentify(t *testing.T) {
 	unreadable.viewErr = errors.New("no manifest")
 	unclaimed := newWorld()
 	unclaimed.view.Claim = nil
+	otherTask := newWorld()
+	otherTask.view.Claim.Task = "other-task"
 	for name, test := range map[string]struct {
 		world   *fakeWorld
 		request Request
@@ -254,6 +295,7 @@ func TestGatherRefusesAWorktreeItCannotIdentify(t *testing.T) {
 		"task in two worktrees":   {two, Request{Task: "fix-login"}, "more than one repository (/wt, /wt2)"},
 		"not a worktree":          {unreadable, Request{}, "/wt is not a WB worktree: no manifest"},
 		"no claim":                {unclaimed, Request{}, "/wt has no Work Log claim"},
+		"claim of another task":   {otherTask, Request{Task: "fix-login"}, `/wt belongs to task "other-task", not "fix-login"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -279,8 +321,8 @@ func TestGatherReportsEffectsThatFail(t *testing.T) {
 	}{
 		"task lookup": {listFails, nil, Request{Task: "fix-login"}, "find the worktrees of task fix-login: unreadable home"},
 		"status":      {newWorld(), map[string]error{"status": errors.New("boom")}, Request{}, "read the worktree status: boom"},
-		"name list":   {newWorld(), map[string]error{"diff": errors.New("boom")}, Request{}, "list the changed files: boom"},
-		"diff":        {newWorld(), map[string]error{"-c": errors.New("boom")}, Request{}, "diff " + baseSHA + ".." + headSHA + ": boom"},
+		"name list":   {newWorld(), map[string]error{"names": errors.New("boom")}, Request{}, "list the changed files: boom"},
+		"diff":        {newWorld(), map[string]error{"diff": errors.New("boom")}, Request{}, "diff " + baseSHA + ".." + headSHA + ": boom"},
 		"events":      {eventsFail, nil, Request{}, "read wb run telemetry: bad events"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -323,7 +365,7 @@ func TestDefaultDepsRunTheRealGit(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	deps := DefaultDeps()
-	if deps.LoadWorkLog == nil || deps.TaskWorktrees == nil || deps.ReadTail == nil {
+	if deps.LoadWorkLog == nil || deps.TaskWorktrees == nil {
 		t.Fatal("a default effect is missing")
 	}
 	dir := t.TempDir()
@@ -335,5 +377,73 @@ func TestDefaultDepsRunTheRealGit(t *testing.T) {
 	}
 	if events, err := deps.ReadEvents(dir); err != nil || len(events) != 0 {
 		t.Fatalf("events %v, err %v", events, err)
+	}
+}
+
+// The canonical diff of a real repository is the same whatever the diff
+// environment and configuration say: GIT_DIFF_OPTS, an external diff,
+// injected configuration, a tiny core.bigFileThreshold, an order file and no
+// prefixes. A path whose type changed has two patches.
+func TestCanonicalDiffIgnoresTheDiffEnvironmentAndConfiguration(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	setup := func(args ...string) string {
+		t.Helper()
+		output, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=T"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup("init", "-q", "-b", "main")
+	write("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	write("z.txt", "old\n")
+	write("link", "a regular file\n")
+	setup("add", ".")
+	setup("commit", "-q", "-m", "base")
+	base := setup("rev-parse", "HEAD")
+	write("a.txt", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n")
+	write("z.txt", "new\n")
+	if err := os.Remove(filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.txt", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	write("order", "z.txt\nlink\na.txt\n")
+	setup("add", "a.txt", "z.txt", "link")
+	setup("commit", "-q", "-m", "head")
+	head := setup("rev-parse", "HEAD")
+	setup("config", "core.bigFileThreshold", "1")
+	setup("config", "diff.orderFile", "order")
+	setup("config", "diff.noprefix", "true")
+	setup("config", "diff.context", "0")
+	environ := append(os.Environ(), "GIT_DIFF_OPTS=--unified=0", "GIT_EXTERNAL_DIFF=false",
+		"GIT_CONFIG_PARAMETERS='diff.context'='0'", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.bigFileThreshold", "GIT_CONFIG_VALUE_0=1")
+	deps := Deps{Git: func(ctx context.Context, dir string, args ...string) (string, error) {
+		return runGit(ctx, environ, dir, args...)
+	}}
+	diff, err := canonicalDiff(context.Background(), deps, dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := diff.Text()
+	if !strings.Contains(text, "@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n") || strings.Contains(text, "Binary") || !strings.Contains(text, "--- a/z.txt\n+++ b/z.txt\n") {
+		t.Fatalf("diff =\n%s", text)
+	}
+	if paths := diff.Paths(); !reflect.DeepEqual(paths, []string{"a.txt", "link", "z.txt"}) || len(diff.Files) != 4 {
+		t.Fatalf("paths %q, %d patches", paths, len(diff.Files))
+	}
+	if got := gitEnvironment([]string{"GIT_DIFF_OPTS=x", "PATH=/bin", "GIT_CONFIG_KEY_3=k", "GIT_CONFIG_SYSTEM=/etc/x"}); !reflect.DeepEqual(got, []string{"PATH=/bin", "GIT_CONFIG_NOSYSTEM=1"}) {
+		t.Fatalf("environment = %q", got)
 	}
 }

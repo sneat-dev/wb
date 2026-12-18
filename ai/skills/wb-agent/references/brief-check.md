@@ -59,12 +59,14 @@ wb worktree create fix-login acme/app --model unknown --original-prompt-file req
 ## Task check
 
 As the last step of a task, check the finished work against its brief.
-`wb task check` builds the context itself from the worktree: the archived
-brief (else the original prompt), the base and head commits, the canonical
-diff and the latest `wb run` result of each command at the head. It first
-checks a clean tree, the head commit, the brief's `## Scope` paths and its
-`## Checks` commands (each must have passed through `wb run --` at the head);
-any finding exits 1 without asking a model. Then the same voters and arbiter
+`wb task check` builds the context itself from the worktree: the brief
+archived by `wb worktree create --brief-file` (required), the original
+prompt, the base and head commits, the canonical diff and the exit code of
+the latest `wb run` of each command at the head. It first checks that no
+configured API key appears in any input, a clean tree, the head commit, the
+brief's `## Scope` paths and its `## Checks` commands (each must have passed
+through `wb run --` at the head); any finding exits 1 without asking a
+model. Then the same voters and arbiter
 answer one question per acceptance criterion. A report, if given, is asked
 about in its own request, never beside the criteria.
 

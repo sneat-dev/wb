@@ -65,9 +65,12 @@ func TestParseDiffSortsFilesAndSummarisesLockfilesAndGeneratedFilesByName(t *tes
 	}
 }
 
-func TestParseDiffRefusesAFileCountThatDisagreesWithGit(t *testing.T) {
+func TestParseDiffRefusesPatchesThatDisagreeWithGitsFileList(t *testing.T) {
 	t.Parallel()
-	if _, err := ParseDiff(rawDiff, []string{"b/main.go"}, nil); err == nil || !strings.Contains(err.Error(), "3 files but git listed 1") {
+	if _, err := ParseDiff(rawDiff, []string{"b/main.go"}, nil); err == nil || !strings.Contains(err.Error(), `patch "diff --git a/a/go.sum b/a/go.sum" is not a file git listed`) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := ParseDiff(rawDiff, []string{"b/main.go", "a/go.sum", "a/zz.pb.go", "c"}, nil); err == nil || !strings.Contains(err.Error(), "git listed 4 files but the diff has patches for 3") {
 		t.Fatalf("err = %v", err)
 	}
 	diff, err := ParseDiff("", nil, nil)
@@ -109,7 +112,49 @@ func TestRenderKeepsOnlyWholeDiffstatLinesUnderATinyLimit(t *testing.T) {
 	if !truncated || text != "diffstat: 3 files, +4 -1\n"+footer {
 		t.Fatalf("truncated=%t text=\n%q", truncated, text)
 	}
-	if text, _ := diff.Render(10); text != "[diff over 10 bytes: diffstat and 0 of 2 hunks shown]\n" {
-		t.Fatalf("text = %q", text)
+	// Under a limit the footer alone passes, nothing is sent.
+	if text, truncated := diff.Render(10); text != "" || !truncated {
+		t.Fatalf("text = %q, truncated %t", text, truncated)
+	}
+}
+
+func TestParseDiffKeepsBothPatchesOfAPathWhoseTypeChanged(t *testing.T) {
+	t.Parallel()
+	raw := "diff --git a/link b/link\ndeleted file mode 100644\n--- a/link\n+++ /dev/null\n@@ -1 +0,0 @@\n-file\n" +
+		"diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n"
+	diff, err := ParseDiff(raw, []string{"link"}, nil)
+	if err != nil || len(diff.Files) != 2 || !reflect.DeepEqual(diff.Paths(), []string{"link"}) || diff.Text() != raw {
+		t.Fatalf("diff = %+v, err %v", diff, err)
+	}
+	if diff.Files[0].Deleted != 1 || diff.Files[1].Added != 1 {
+		t.Fatalf("counts = %+v", diff.Files)
+	}
+}
+
+func TestParseDiffMatchesQuotedPaths(t *testing.T) {
+	t.Parallel()
+	name := "odd \"name\"\t\\\x01.txt"
+	if quoted := gitQuote(name); quoted != `"odd \"name\"\t\\\001.txt"` {
+		t.Fatalf("quoted = %s", quoted)
+	}
+	raw := `diff --git "a/odd \"name\"\t\\\001.txt" "b/odd \"name\"\t\\\001.txt"` + "\nnew file mode 100644\n"
+	if diff, err := ParseDiff(raw, []string{name}, nil); err != nil || diff.Files[0].Path != name || diff.Files[0].Header != raw {
+		t.Fatalf("diff = %+v, err %v", diff, err)
+	}
+	if gitQuote("plain/ünï.go") != "plain/ünï.go" {
+		t.Fatal("a plain path was quoted")
+	}
+}
+
+// A hunk of many lines is joined once, not grown line by line.
+// Not parallel: testing.AllocsPerRun refuses to run in a parallel test.
+func TestParseFileBuildsALargeHunkInLinearTime(t *testing.T) {
+	chunk := "diff --git a/big b/big\n@@ -1,10000 +1,10000 @@\n" + strings.Repeat("+line\n", 10000)
+	allocations := testing.AllocsPerRun(5, func() { parseFile("big", chunk) })
+	if allocations > 20 {
+		t.Fatalf("%v allocations for one hunk", allocations)
+	}
+	if file := parseFile("big", chunk); file.Added != 10000 || len(file.Hunks) != 1 {
+		t.Fatalf("file = %d hunks, +%d", len(file.Hunks), file.Added)
 	}
 }

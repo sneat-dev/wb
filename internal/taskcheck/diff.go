@@ -9,15 +9,24 @@ import (
 	"strings"
 )
 
+// diffConfig is the configuration every canonical diff command overrides:
+// path quoting, the size above which Git calls a file binary, and blank
+// context lines.
+var diffConfig = []string{"-c", "core.quotepath=false", "-c", "core.bigFileThreshold=2g", "-c", "diff.suppressBlankEmpty=false"}
+
+// diffSelection pins which files a diff lists and in what order, overriding
+// diff.renames, diff.relative, diff.ignoreSubmodules, diff.external and
+// diff.orderFile.
+var diffSelection = []string{"--no-renames", "--no-relative", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "-O/dev/null"}
+
 // DiffArgs are the `git diff` arguments of the canonical diff: every option
 // that changes its text is pinned, so a user's or repository's diff
-// configuration cannot change what the models are sent.
-var DiffArgs = []string{
-	"-c", "core.quotepath=false", "-c", "diff.suppressBlankEmpty=false",
-	"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--submodule=short",
-	"--unified=3", "--inter-hunk-context=0", "--full-index", "--diff-algorithm=myers",
+// configuration cannot change what the models are sent. Git runs with the
+// environment overrides removed (gitEnvironment).
+var DiffArgs = slices.Concat(diffConfig, []string{"diff", "--no-color"}, diffSelection, []string{
+	"--submodule=short", "--unified=3", "--inter-hunk-context=0", "--full-index", "--diff-algorithm=myers",
 	"--indent-heuristic", "--src-prefix=a/", "--dst-prefix=b/",
-}
+})
 
 // hunkHeaderPattern matches a hunk header; what git appends after its ranges
 // (the enclosing function) depends on attributes and configuration, so it is
@@ -36,7 +45,8 @@ var lockfiles = []string{
 // is searched for at the head with `git grep`.
 const GeneratedPattern = `^// Code generated .* DO NOT EDIT\.$`
 
-// FileDiff is one changed file of the canonical diff.
+// FileDiff is one patch of the canonical diff. A path has two patches when
+// its type changed (a file replaced by a symlink, say).
 type FileDiff struct {
 	Path string
 	// Header is the file's lines before its first hunk.
@@ -50,14 +60,16 @@ type FileDiff struct {
 	Summary string
 }
 
-// Diff is the canonical diff from base to head: files sorted by path.
+// Diff is the canonical diff from base to head: patches sorted by path.
 type Diff struct {
 	Files []FileDiff
 }
 
-// ParseDiff splits the output of `git diff` (DiffArgs) into its files.
+// ParseDiff splits the output of `git diff` (DiffArgs) into its patches.
 // paths are the files `git diff --name-only -z` listed, in the same order as
-// the diff; generated names the files whose head version is generated.
+// the diff; every patch must belong to one of them, in order, and every path
+// must have a patch. generated names the files whose head version is
+// generated.
 func ParseDiff(raw string, paths []string, generated map[string]bool) (Diff, error) {
 	raw = hunkHeaderPattern.ReplaceAllString(raw, "$1")
 	var chunks []string
@@ -67,12 +79,19 @@ func ParseDiff(raw string, paths []string, generated map[string]bool) (Diff, err
 			chunks[index] = "diff --git " + chunks[index]
 		}
 	}
-	if len(chunks) != len(paths) {
-		return Diff{}, fmt.Errorf("the diff has %d files but git listed %d", len(chunks), len(paths))
-	}
-	diff := Diff{Files: make([]FileDiff, 0, len(paths))}
-	for index, chunk := range chunks {
-		file := parseFile(paths[index], strings.TrimSuffix(chunk, "\n")+"\n")
+	diff := Diff{Files: make([]FileDiff, 0, len(chunks))}
+	next := 0
+	for _, chunk := range chunks {
+		first, _, _ := strings.Cut(chunk, "\n")
+		switch {
+		case next < len(paths) && first == patchHeader(paths[next]):
+			next++
+		case next > 0 && first == patchHeader(paths[next-1]):
+			// A second patch for the same path: a type change.
+		default:
+			return Diff{}, fmt.Errorf("the diff's patch %q is not a file git listed, in order", first)
+		}
+		file := parseFile(paths[next-1], strings.TrimSuffix(chunk, "\n")+"\n")
 		switch {
 		case slices.Contains(lockfiles, path.Base(file.Path)):
 			file.Summary = "lockfile"
@@ -81,31 +100,81 @@ func ParseDiff(raw string, paths []string, generated map[string]bool) (Diff, err
 		}
 		diff.Files = append(diff.Files, file)
 	}
+	if next != len(paths) {
+		return Diff{}, fmt.Errorf("git listed %d files but the diff has patches for %d", len(paths), next)
+	}
 	sort.SliceStable(diff.Files, func(i, j int) bool { return diff.Files[i].Path < diff.Files[j].Path })
 	return diff, nil
 }
 
+// patchHeader is the first line git writes for a patch of name: with
+// renames off both sides are the same path, quoted as git quotes it when
+// core.quotepath is false.
+func patchHeader(name string) string {
+	quoted := gitQuote(name)
+	if quoted == name {
+		return "diff --git a/" + name + " b/" + name
+	}
+	return `diff --git "a/` + quoted[1:] + ` "b/` + quoted[1:]
+}
+
+// gitQuote is name as git's C-style quoting writes it with core.quotepath
+// false: unchanged unless it holds a double quote, a backslash or a control
+// character, else in double quotes with those escaped.
+func gitQuote(name string) string {
+	var quoted strings.Builder
+	escaped := false
+	for index := 0; index < len(name); index++ {
+		char := name[index]
+		switch {
+		case char == '"' || char == '\\':
+			quoted.WriteByte('\\')
+			quoted.WriteByte(char)
+		case char < 0x20 || char == 0x7f:
+			if short := strings.IndexByte("\a\b\t\n\v\f\r", char); short >= 0 {
+				quoted.WriteString(`\` + string("abtnvfr"[short]))
+			} else {
+				fmt.Fprintf(&quoted, `\%03o`, char)
+			}
+		default:
+			quoted.WriteByte(char)
+			continue
+		}
+		escaped = true
+	}
+	if !escaped {
+		return name
+	}
+	return `"` + quoted.String() + `"`
+}
+
+// parseFile splits one patch into its header and hunks. Each hunk is joined
+// once from its lines, so a large patch costs linear time.
 func parseFile(name, chunk string) FileDiff {
 	file := FileDiff{Path: name}
 	lines := strings.SplitAfter(chunk, "\n")
-	var header strings.Builder
-	for _, text := range lines {
+	start := -1
+	for index, text := range lines {
 		switch {
 		case strings.HasPrefix(text, "@@"):
-			file.Hunks = append(file.Hunks, text)
-		case len(file.Hunks) == 0:
-			header.WriteString(text)
-		default:
-			file.Hunks[len(file.Hunks)-1] += text
-			switch {
-			case strings.HasPrefix(text, "+"):
-				file.Added++
-			case strings.HasPrefix(text, "-"):
-				file.Deleted++
+			if start < 0 {
+				file.Header = strings.Join(lines[:index], "")
+			} else {
+				file.Hunks = append(file.Hunks, strings.Join(lines[start:index], ""))
 			}
+			start = index
+		case start < 0:
+		case strings.HasPrefix(text, "+"):
+			file.Added++
+		case strings.HasPrefix(text, "-"):
+			file.Deleted++
 		}
 	}
-	file.Header = header.String()
+	if start < 0 {
+		file.Header = chunk
+	} else {
+		file.Hunks = append(file.Hunks, strings.Join(lines[start:], ""))
+	}
 	return file
 }
 
@@ -126,11 +195,13 @@ func (diff Diff) Text() string {
 	return text.String()
 }
 
-// Paths are the changed files, sorted.
+// Paths are the changed files, sorted, each once.
 func (diff Diff) Paths() []string {
-	paths := make([]string, len(diff.Files))
-	for index, file := range diff.Files {
-		paths[index] = file.Path
+	paths := make([]string, 0, len(diff.Files))
+	for _, file := range diff.Files {
+		if len(paths) == 0 || paths[len(paths)-1] != file.Path {
+			paths = append(paths, file.Path)
+		}
 	}
 	return paths
 }
@@ -165,6 +236,10 @@ func (diff Diff) Render(limit int) (text string, truncated bool) {
 	footer := func(shown int) string {
 		return fmt.Sprintf("[diff over %d bytes: diffstat and %d of %d hunks shown]\n", limit, shown, total)
 	}
+	if len(footer(total)) > limit {
+		// Not even the footer fits: the model is sent no diff at all.
+		return "", true
+	}
 	var out strings.Builder
 	out.WriteString(cutToLines(diff.Stat(), limit-len(footer(total))))
 	shown := 0
@@ -188,13 +263,11 @@ files:
 	return out.String(), true
 }
 
-// cutToLines keeps the whole lines of text that fit in limit bytes.
+// cutToLines keeps the whole lines of text that fit in limit bytes; limit
+// is never negative.
 func cutToLines(text string, limit int) string {
 	if len(text) <= limit {
 		return text
-	}
-	if limit <= 0 {
-		return ""
 	}
 	cut := text[:limit]
 	return cut[:strings.LastIndex(cut, "\n")+1]

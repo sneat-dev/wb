@@ -24,9 +24,6 @@ type Run struct {
 	Kind       string
 	ArgsSHA256 string
 	ExitCode   int
-	// Tail is the end of its output with every secret redacted; empty when
-	// none was kept.
-	Tail string
 }
 
 // Inputs are everything a task check is built from. Nothing in them is a
@@ -55,15 +52,40 @@ func (inputs Inputs) TelemetryText() string {
 		if label == "" {
 			label = run.Kind + " command"
 		}
-		fmt.Fprintf(&text, "- `%s` (argument sha256 %s): exit %d\n", label, run.ArgsSHA256[:12], run.ExitCode)
-		if run.Tail != "" {
-			text.WriteString("  output tail:\n")
-			for _, line := range strings.Split(strings.TrimRight(run.Tail, "\n"), "\n") {
-				text.WriteString("    " + line + "\n")
+		// %.12s never slices: a short digest prints whole.
+		fmt.Fprintf(&text, "- `%s` (argument sha256 %.12s): exit %d\n", label, run.ArgsSHA256, run.ExitCode)
+	}
+	return text.String()
+}
+
+// SecretInputs names, in a fixed order, each input holding one of secrets
+// (the configured API key values): such an input must reach neither a model
+// nor the record. Only names are returned, never a value.
+func (inputs Inputs) SecretInputs(secrets []string) []string {
+	optional := func(text *briefcheck.Text) string {
+		if text == nil {
+			return ""
+		}
+		return text.Text
+	}
+	named := []struct{ name, text string }{
+		{"task", inputs.Task + "\n" + inputs.Repository},
+		{"brief", inputs.Brief.Text},
+		{"original_prompt", optional(inputs.OriginalPrompt)},
+		{"diff", inputs.Diff.Text()},
+		{"telemetry", inputs.TelemetryText()},
+		{"report", optional(inputs.Report)},
+	}
+	var leaked []string
+	for _, input := range named {
+		for _, secret := range secrets {
+			if secret = strings.TrimSpace(secret); secret != "" && strings.Contains(input.text, secret) {
+				leaked = append(leaked, input.name)
+				break
 			}
 		}
 	}
-	return text.String()
+	return leaked
 }
 
 // Digests are the sha256 of each input, by name, in a fixed order; an
@@ -162,7 +184,7 @@ func CriteriaQuestions(criteria []string) briefcheck.Questions {
 		Type:         briefcheck.TypeNoul,
 		Instructions: "Does each test the diff adds or changes exercise the acceptance criterion it is for, asserting an observable outcome of that behaviour?",
 		Criteria: map[string]string{
-			"true":  "Every new or changed test would fail if the behaviour its criterion requires were removed, or the diff adds no test.",
+			"true":  "Every test the diff adds or changes would fail if the behaviour its criterion requires were removed; or the diff neither adds nor changes a test.",
 			"false": "Some new or changed test asserts nothing about its criterion, or would still pass without the change.",
 		},
 	})

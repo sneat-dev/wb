@@ -35,8 +35,11 @@ model shown that report judges the report, not the diff.
 
 `wb task check` runs inside a WB worktree and checks its `HEAD`. `wb task
 check --task <id> [--head <sha>]` checks the one active worktree of task
-`<id>`; a task with active worktrees in more than one repository is a usage
-error naming them (run the check inside the worktree instead). `--head`
+`<id>`, found through each active claim's settled relocation receipts (a
+claim whose relocation chain cannot be verified is an error, never its old
+path); a task with active worktrees in more than one repository is a usage
+error naming them (run the check inside the worktree instead), and a
+worktree whose claim names another task is a usage error. `--head`
 defaults to the worktree's `HEAD` and may name any commit. `--report
 <file|->` adds the agent's report (see task-check#req:questions). The decision
 flags of `wb brief check` apply unchanged: `--config`, `--profile`,
@@ -51,25 +54,29 @@ The context is built only from what WB recorded and Git holds:
 - **Brief.** The creation brief archived on the worktree's Work Log claim,
   read whole and verified against its recorded sha256 by the Work Log view,
   which returns its body only when `wb task check` asks for it
-  (work-log#req:brief-archive). A worktree created without a brief (`wb
-  worktree create --original-prompt-file` only) uses its original prompt as
-  the brief, verified against the prompt's recorded sha256, and the record
-  says `brief.path: original-prompt`. A worktree with neither, or an archive
-  that does not match its digest, is a finding.
-- **Original prompt.** The prompt the Work Log recorded, verified against its
-  sha256, or none. When it is the brief itself, the context says so instead of
-  repeating it.
+  (work-log#req:brief-archive). A worktree created without a brief, or an
+  archive that does not match its digest, is a `no-brief` finding: the
+  original prompt never stands in for the brief.
+- **Original prompt.** The prompt the Work Log recorded, verified against the
+  immutable claim's `prompt_sha256` (never the journal's own digest), or
+  none. The prompt journal ends every file with a newline, so the body
+  without that final newline also verifies.
 - **Base and head.** The base is the claim's `base_sha`; the head is resolved
   to a full commit SHA.
 - **Diff.** `git diff <base> <head>` with every option that changes its text
   pinned on the command line (`--no-color --no-ext-diff --no-textconv
-  --no-renames --no-relative --submodule=short --unified=3
-  --inter-hunk-context=0 --full-index --diff-algorithm=myers
-  --indent-heuristic --src-prefix=a/ --dst-prefix=b/`, `-c
-  core.quotepath=false -c diff.suppressBlankEmpty=false`), so no user or
-  repository diff setting changes it. Each hunk header keeps only its line
-  ranges: the function name Git appends depends on attributes and is
-  dropped. Files are sorted by path. A lockfile (`go.sum`, `go.work.sum`, `package-lock.json`,
+  --no-renames --no-relative --ignore-submodules=none -O/dev/null
+  --submodule=short --unified=3 --inter-hunk-context=0 --full-index
+  --diff-algorithm=myers --indent-heuristic --src-prefix=a/ --dst-prefix=b/`,
+  `-c core.quotepath=false -c core.bigFileThreshold=2g -c
+  diff.suppressBlankEmpty=false`), and Git run without `GIT_DIFF_OPTS`,
+  `GIT_EXTERNAL_DIFF`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` and `GIT_CONFIG_SYSTEM` and with
+  `GIT_CONFIG_NOSYSTEM=1`, so no environment, user or repository diff
+  setting changes it. Each hunk header keeps only its line ranges: the
+  function name Git appends depends on attributes and is dropped. Files are
+  sorted by path; a path whose type changed has two patches, kept in Git's
+  order. A lockfile (`go.sum`, `go.work.sum`, `package-lock.json`,
   `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
   `Cargo.lock`, `Gemfile.lock`, `composer.lock`, `poetry.lock`, `uv.lock`,
   `flake.lock`) or a generated file (its head version carries Go's `// Code
@@ -78,11 +85,11 @@ The context is built only from what WB recorded and Git holds:
   counts, never shown.
 - **Telemetry.** The `wb run` telemetry recorded at the head (see
   task-check#req:run-telemetry): for each distinct command, its latest
-  finished run, with its exit code and output tail, labelled with the brief's
-  command text when the brief names it (task-check#req:brief-parse), else with
-  its kind and argument digest. Every voter key value is redacted from the
-  tails before they enter a request or the record. Times and operation IDs are
-  never part of the context.
+  finished run and its exit code, labelled with the brief's command text when
+  the brief names it (task-check#req:brief-parse), else with its kind and
+  argument digest. An event whose argument digest is not 64 lowercase hex
+  characters is ignored. No command output is read. Times and operation IDs
+  are never part of the context.
 
 The context is plain text in a fixed order, each part between markers. It
 holds no path of the machine, time, latency or ID, so two runs over the same
@@ -95,7 +102,11 @@ later appended is the previous one.
 
 ### REQ: brief-parse
 
-The brief is Markdown. Headings inside fenced code blocks are ignored.
+The brief is Markdown, read as CommonMark reads it: a fence closes only on a
+fence of its own character (`` ` `` or `~`) at least as long, with nothing
+after it; headings inside fences are ignored; ATX (`## Scope`) and setext
+(a text line underlined with `===` or `---`) headings both count; for each
+section only the first matching heading counts.
 
 - **Acceptance criteria.** The section whose heading starts with `Acceptance
   criteria` (any level, any case), up to the next heading of the same or a
@@ -103,7 +114,8 @@ The brief is Markdown. Headings inside fenced code blocks are ignored.
   body is one criterion (`### AC: slug` in a spec). Otherwise each top-level
   list item (`1.`, `1)`, `-`, `*` or `+` at the section's smallest list
   indentation) with every line up to the next top-level item is one
-  criterion, nested bullets and `*Verify:*` lines included. Criteria are
+  criterion, nested bullets, blank lines and unindented `*Verify:*`
+  paragraphs included. Criteria are
   numbered `AC1`, `AC2`, ... in order.
 - **Scope.** The section headed exactly `Scope`. Each inline code span in it
   is a path pattern: one ending in `/` or `/**` matches every path below that
@@ -120,7 +132,7 @@ The brief is Markdown. Headings inside fenced code blocks are ignored.
 Before any model is asked, in this order:
 
 1. the brief is found and verified, and declares at least one acceptance
-   criterion;
+   criterion (a worktree created without `--brief-file` has none to find);
 2. the worktree has no staged, unstaged or untracked change (ignored files
    excepted);
 3. the head commit and the claim's base commit exist (when either does not,
@@ -130,13 +142,23 @@ Before any model is asked, in this order:
 5. every check the brief names has a finished `wb run` at the head that exited
    0.
 
+Independently, no configured API key value (`decisions.profiles.<name>.api_key_env`
+of every profile, trimmed) may appear in the task, repository, brief,
+original prompt, diff, telemetry or report. Each input holding one is a
+`secret-in-input` finding naming the input, never the value; such a check
+replaces every other finding with these, and its record keeps the input
+digests but no input text, task or repository.
+
 Every failure is a finding that starts with its name (`no-brief`,
 `no-criteria`, `dirty-tree`, `head-missing`, `base-missing`, `out-of-scope:
 <path>`, `check-missing` naming the command, `check-failed` naming the command
 and its exit code). Any finding exits 1, is
 recorded as status `fix` with its findings, and no model is asked. A missing
 voter key or a store that cannot take the record also exits 1 before any
-model is asked, as in brief-check#req:parallel-voters.
+model is asked, as in brief-check#req:parallel-voters, and so does a record
+that would pass the store's line limit (64 MiB): its size is estimated from
+the inputs plus 64 KiB for each answer to come (one per voter and request,
+one per arbiter).
 
 ### REQ: questions
 
@@ -148,7 +170,10 @@ criterion it is for?). These requests never contain the agent's report. With
 the report and asks only `report_matches_diff` (do the report's claims match
 the diff and the telemetry?). Each request is decided as a brief check is
 (brief-check#req:consensus, brief-check#req:arbiter) by the same voters,
-quorum, consensus rule and arbiter. The arbiter receives the full context of
+quorum, consensus rule and arbiter, except that every request's voters are
+asked before any arbiter: in `decisive` mode no arbiter is asked once
+another request has made READY impossible (a question agreed no, or too few
+voters). The arbiter receives the full context of
 its request, never truncated, under a prompt for finished work rather than
 for a brief.
 
@@ -176,16 +201,14 @@ marks that voter's request `truncated: true`.
 ### REQ: run-telemetry
 
 `wb run -- <argv>` in a WB worktree records, on its events, the worktree's
-`HEAD` commit when the command started (`head_sha`). When its output is not a
-terminal, it also keeps the last 4096 bytes of the command's combined stdout
-and stderr in `.wb/local/run/tails/<args_sha256>.json` (mode 0600, directory
-0700), with the operation ID it came from; a later run of the same command
-replaces it. Task check uses a tail only when its operation ID is the run it
-reports. Output written to a terminal is not captured. To keep the tail, a
-non-terminal run's output passes through a pipe instead of the inherited
-file: a process the command leaves running in the background stops holding
-that pipe after a short grace period, and the run's result is still the
-command's own exit status.
+`HEAD` commit sampled immediately before the command starts, after CPU
+admission (`head_sha`): a command queued while the checkout moved records
+the commit it ran against. The founder approved this storage on
+2026-12-18: "Approve both (Recommended)". The command's output is neither
+captured nor redirected. Evidence for a named check is its exit code at
+`head_sha`.
+
+Output tails were dropped on 2026-12-18 after review (privacy, ordering and terminal-capture risks); evidence is exit code at head_sha.
 
 ### REQ: record-and-stats
 
@@ -193,7 +216,7 @@ Each task check appends one record with `kind: task` to the brief-check store
 (brief-check#req:record), never mixed with brief checks: `ChecksForBrief`,
 `Find` and `wb brief label` see brief checks only. The record holds the task,
 repository, base, head, the brief, original prompt and report in full with
-their digests, the input digests, the findings, each voter request's profile,
+their digests (only the digests after a `secret-in-input` finding), the input digests, the findings, each voter request's profile,
 kind (`criteria` or `report`), body sha256 and `truncated` flag, and the
 criteria and report outcomes as brief check records them. `wb brief show
 <task-id>` prints it. `wb brief stats` reports task checks in a separate
@@ -217,7 +240,9 @@ report request's sha256 while the record's `changed_inputs` is `[report]`.
 **Requirements:** task-check#req:mechanical
 
 **Given** a dirty tree, a missing head, a path outside the declared scope, a
-named check with no telemetry and one that failed
+named check with no telemetry, one that failed, a worktree without an
+archived brief, a configured key value in the brief or report, and a record
+too large for the store
 **When** `wb task check` runs with a provider that fails the test if called
 **Then** each exits 1 with its named finding and no model is asked.
 
@@ -266,12 +291,9 @@ them, and stats prints them in their own section.
   than committed still counts for that head.
 - The voters receive the context in the provider's brief field (`state.brief`
   or the `brief:` text input), because the decision APIs have one input.
-- Telemetry of a command run with its output on a terminal has no tail.
-- The tail file holds the command's output as it was printed; keys are
-  redacted only when a task check reads it, so the file stays private (0600
-  in a 0700 directory) like the rest of `.wb/local`.
-- Output a background process writes after its command exited, past the
-  grace period, reaches neither the terminal stream nor the tail.
+- The models see each command's exit code only, never its output, so a
+  command that exits 0 while printing failures counts as passing.
+- A key value is found only verbatim; an encoded or split key is not.
 - `--task` resolves a task through the active Work Log claims of this
   machine; a task whose only worktree is on another machine has no active
   worktree here, which is a usage error.
@@ -283,9 +305,6 @@ them, and stats prints them in their own section.
 
 - Hooks that run `wb task check` automatically (before `wb git push`, or when
   an agent reports done) need a founder decision; none is built.
-- The output-tail file and the `head_sha` event field are new local storage
-  (task-check#req:run-telemetry) and await the founder's approval of their
-  layout.
 
 ---
 *This document follows the https://specscore.md/feature-specification*

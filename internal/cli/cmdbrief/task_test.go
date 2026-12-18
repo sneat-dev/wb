@@ -119,6 +119,48 @@ func TestMechanicalFindingsExitOneWithoutAskingAModel(t *testing.T) {
 	}
 }
 
+// The harness's every configured key has the value "set".
+func TestTaskCheckRefusesAnInputHoldingAConfiguredKeyAndKeepsNoText(t *testing.T) {
+	t.Parallel()
+	h := newTaskHarness(t)
+	h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
+	h.files["/work/report.md"] = "Done; the key is set."
+	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", "## Acceptance criteria\n- Use the key: set\n")
+	h.gathered.Findings = []string{"out-of-scope: set/key.pem"}
+	stdout, _, err := h.runTask("", "--report", "/work/report.md")
+	if exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "no model was asked") {
+		t.Fatalf("err = %v", err)
+	}
+	want := []string{
+		"secret-in-input: a configured API key value appears in the brief; nothing was sent or kept",
+		"secret-in-input: a configured API key value appears in the report; nothing was sent or kept",
+	}
+	for _, finding := range want {
+		if !strings.Contains(stdout, finding) {
+			t.Fatalf("stdout lacks %q:\n%s", finding, stdout)
+		}
+	}
+	record := h.records().Tasks[0]
+	if !reflect.DeepEqual(record.Findings, want) || record.Brief.Text != "" || record.Report != nil || record.OriginalPrompt != nil || record.Task != "" || record.Brief.SHA256 == "" {
+		t.Fatalf("record = %+v", record)
+	}
+	raw, err := os.ReadFile(briefcheck.Store{Dir: h.store}.Path())
+	if err != nil || bytes.Contains(raw, []byte("Use the key")) || bytes.Contains(raw, []byte("set/key.pem")) {
+		t.Fatalf("store = %s, %v", raw, err)
+	}
+}
+
+func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing.T) {
+	t.Parallel()
+	h := newTaskHarness(t)
+	h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
+	// The inputs alone fit the store's 64 MiB line; the answers to come do not.
+	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", strings.Repeat("x", 64<<20-3*briefcheck.AnswerReserve))
+	if _, _, err := h.runTask(""); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "line limit; no model was asked") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestTaskCheckReadyRecordsEveryInputAndRequestDigest(t *testing.T) {
 	t.Parallel()
 	h := newTaskHarness(t)
@@ -127,7 +169,7 @@ func TestTaskCheckReadyRecordsEveryInputAndRequestDigest(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, stdout)
 	}
 	request := h.gatherIn[0]
-	if request.ProjectsRoot != "/projects" || request.Dir != "/wt" || request.Task != "fix-login" || request.Head != "abc" || request.Report.Text != "I fixed the 403 and added a test." || !reflect.DeepEqual(request.Secrets, []string{"set", "set"}) {
+	if request.ProjectsRoot != "/projects" || request.Dir != "/wt" || request.Task != "fix-login" || request.Head != "abc" || request.Report.Text != "I fixed the 403 and added a test." {
 		t.Fatalf("gather request = %+v", request)
 	}
 	for _, fragment := range []string{"task fix-login in acme/app: bbbbbbbbbbbb..hhhhhhhhhhhh\n", "## Acceptance criteria\n", "## Report\n", "AC1", taskcheck.QuestionReport, "\nREADY\ncheck: task-000000000000000000000001\n"} {
@@ -355,7 +397,7 @@ func TestShowPrintsARecordedTaskCheck(t *testing.T) {
 	t.Parallel()
 	h := newTaskHarness(t)
 	h.answers["d2"]["AC1"] = 0.2
-	h.gathered.Inputs.Telemetry = []taskcheck.Run{{Command: "go test ./...", Kind: "go", ArgsSHA256: strings.Repeat("a", 64), Tail: "ok"}}
+	h.gathered.Inputs.Telemetry = []taskcheck.Run{{Command: "go test ./...", Kind: "go", ArgsSHA256: strings.Repeat("a", 64)}}
 	if _, _, err := h.runTask("", "--report", "/work/report.md"); exitCode(err) != 0 {
 		t.Fatal(err)
 	}

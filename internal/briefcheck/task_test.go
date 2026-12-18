@@ -2,6 +2,7 @@ package briefcheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -120,6 +121,36 @@ func TestRunTaskIsAnErrorWhenARequestLacksItsQuorum(t *testing.T) {
 		voter("jev", scriptedProvider{p: yes()}), voter("d2", failing)), time.Now)
 	if outcome.Status != StatusError || outcome.Verdict != "" || outcome.Criteria.Status != StatusError {
 		t.Fatalf("outcome = %+v", outcome)
+	}
+}
+
+// byDocument answers as the provider named by the start of its document.
+type byDocument map[string]Provider
+
+func (providers byDocument) Ask(ctx context.Context, document string, questions Questions) (Response, error) {
+	kind, _, _ := strings.Cut(document, " ")
+	return providers[kind].Ask(ctx, document, questions)
+}
+
+func TestRunTaskAsksNoArbiterOnceAnotherRequestMadeReadyImpossible(t *testing.T) {
+	t.Parallel()
+	split := map[string]float64{"P_goal": 0.9, "P_ac": 0.3}
+	agreedNo := map[string]float64{"P_goal": 0.9, "P_ac": 0.1}
+	// Criteria agreed no: the report's dispute is not worth paying for.
+	arbiter := &subjectArbiter{recordingArbiter: recordingArbiter{answers: map[string]bool{"P_ac": true}}}
+	outcome := RunTask(context.Background(), taskPlanWith(t, arbiter, true,
+		voter("jev", byDocument{"criteria": scriptedProvider{p: agreedNo}, "report": scriptedProvider{p: yes()}}),
+		voter("d2", byDocument{"criteria": scriptedProvider{p: agreedNo}, "report": scriptedProvider{p: split}})), time.Now)
+	if outcome.Status != StatusFix || len(arbiter.subjects) != 0 || outcome.Report.ArbiterSkipped != SkippedNonDecisive || outcome.Report.Arbiter != nil {
+		t.Fatalf("outcome = %+v, report %+v, arbitrated %q", outcome, outcome.Report, arbiter.subjects)
+	}
+	// The other way round: a report agreed no spares the criteria's arbiter.
+	arbiter = &subjectArbiter{recordingArbiter: recordingArbiter{answers: map[string]bool{"P_ac": true}}}
+	outcome = RunTask(context.Background(), taskPlanWith(t, arbiter, true,
+		voter("jev", byDocument{"criteria": scriptedProvider{p: yes()}, "report": scriptedProvider{p: agreedNo}}),
+		voter("d2", byDocument{"criteria": scriptedProvider{p: split}, "report": scriptedProvider{p: agreedNo}})), time.Now)
+	if outcome.Status != StatusFix || len(arbiter.subjects) != 0 || outcome.Criteria.ArbiterSkipped != SkippedNonDecisive {
+		t.Fatalf("outcome = %+v, arbitrated %q", outcome, arbiter.subjects)
 	}
 }
 
@@ -284,5 +315,21 @@ func TestWorkArbiterPromptJudgesTheWorkThroughTheCodexArbiter(t *testing.T) {
 	}
 	if strings.Contains(stdin, ignored) || strings.Contains(stdin, "<<<BRIEF") || reply.PromptSHA256 != sha256Hex([]byte(stdin)) {
 		t.Fatalf("prompt:\n%s", stdin)
+	}
+}
+
+func TestFitsTaskRefusesARecordThatWouldPassTheStoreLimit(t *testing.T) {
+	t.Parallel()
+	record := sampleTask("task-1", "ship-it", time.Now())
+	line, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Store{Dir: t.TempDir(), maxRecord: len(line) + 2*AnswerReserve}
+	if err := store.FitsTask(record, 2); err != nil {
+		t.Fatalf("a record that fits: %v", err)
+	}
+	if err := store.FitsTask(record, 3); err == nil || !strings.Contains(err.Error(), "line limit") {
+		t.Fatalf("a record over the limit: %v", err)
 	}
 }

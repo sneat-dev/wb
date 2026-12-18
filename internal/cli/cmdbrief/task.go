@@ -39,16 +39,16 @@ Validate an agent's finished work as the last step of the task. Run it in the
 task's WB worktree, or name the task with --task and a commit with --head.
 
 WB builds the context itself, deterministically: the brief archived for the
-worktree (else its original prompt), each verified against its sha256; the
-original prompt; the base and head commits; the canonical diff from base to
-head (files sorted, 3 lines of context, lockfiles and generated files by
-name only); and the latest wb run result of each command at the head, with
-its exit code and output tail.
+worktree, verified against its sha256 (a worktree without one is a finding);
+the original prompt when it matches the claim's digest; the base and head
+commits; the canonical diff from base to head (files sorted, 3 lines of
+context, lockfiles and generated files by name only); and the exit code of
+the latest wb run of each command at the head.
 
-Mechanical checks run first: a clean tree, the head commit, every changed
-path inside the brief's Scope section, and every command of its Checks
-section with a passing wb run at the head. Any finding exits 1 and no model
-is asked.
+Mechanical checks run first: a configured API key in no input, a clean
+tree, the head commit, every changed path inside the brief's Scope section,
+and every command of its Checks section with a passing wb run at the head.
+Any finding exits 1 and no model is asked.
 
 Then the voters and arbiter of wb brief check are asked one question per
 acceptance criterion of the brief, plus whether each new test exercises its
@@ -104,11 +104,6 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if request.Dir, err = task.Getwd(); err != nil {
 		return runtime.ExitError(shared.ExitFindings, "read the current directory: "+err.Error())
 	}
-	// Every configured key is redacted from the output tails, not only the
-	// voters' keys.
-	for _, name := range voterKeyNames(state.decisions) {
-		request.Secrets = append(request.Secrets, deps.Getenv(name))
-	}
 	gathered, err := task.Gather(cmd.Context(), request)
 	if taskcheck.IsUsage(err) {
 		return usage("%v", err)
@@ -124,6 +119,13 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if previous, ok := records.LatestTask(record.Task, record.Repository); ok {
 		record.PreviousCheck, record.ChangedInputs = previous.CheckID, briefcheck.ChangedInputs(previous.Inputs, record.Inputs)
 	}
+	var secrets []string
+	for _, name := range voterKeyNames(state.decisions) {
+		secrets = append(secrets, deps.Getenv(name))
+	}
+	if leaked := gathered.Inputs.SecretInputs(secrets); len(leaked) > 0 {
+		record = withoutTexts(record, leaked)
+	}
 	if len(record.Findings) > 0 {
 		record.Status, record.Verdict = briefcheck.StatusFix, briefcheck.VerdictFix
 		return finishTask(cmd, runtime, state, options.jsonOut, record, fmt.Sprintf("task check: %d mechanical finding(s); no model was asked", len(record.Findings)))
@@ -132,6 +134,14 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	// take the record.
 	if err := payable(runtime, deps, state, plan); err != nil {
 		return err
+	}
+	// One answer per voter and request, and up to one arbiter answer each.
+	answers := len(plan.Voters) + 1
+	if record.Report != nil {
+		answers *= 2
+	}
+	if err := state.store.FitsTask(record, answers); err != nil {
+		return runtime.ExitError(shared.ExitFindings, "task check: "+err.Error()+"; no model was asked")
 	}
 	taskPlan, requests := taskcheck.Plan(gathered.Inputs, plan)
 	outcome := briefcheck.RunTask(cmd.Context(), taskPlan, deps.Now)
@@ -159,6 +169,19 @@ func newTaskRecord(deps Dependencies, task TaskDependencies, gathered taskcheck.
 	}
 	if record.Findings == nil {
 		record.Findings = []string{}
+	}
+	return record
+}
+
+// withoutTexts is record with no input text, task name or finding kept: a
+// configured key value appeared in each input leaked names, so only digests
+// and the names are recorded and printed, never the value.
+func withoutTexts(record briefcheck.TaskRecord, leaked []string) briefcheck.TaskRecord {
+	record.Task, record.Repository, record.Telemetry = "", "", ""
+	record.Brief.Text, record.OriginalPrompt, record.Report = "", nil, nil
+	record.Findings = make([]string, len(leaked))
+	for index, name := range leaked {
+		record.Findings[index] = "secret-in-input: a configured API key value appears in the " + name + "; nothing was sent or kept"
 	}
 	return record
 }

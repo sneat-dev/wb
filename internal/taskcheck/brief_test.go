@@ -6,14 +6,13 @@ import (
 )
 
 const listBrief = "# Fix login\n\n" +
+	"```sh\n## Scope\n`not/a/scope`\n```\n\n" +
 	"## Acceptance criteria\n\n" +
 	"1. The 403 is gone.\n" +
 	"   *Verify:* a test.\n" +
 	"   - nested detail\n\n" +
 	"   continued after a blank line\n" +
 	"2. The log says why.\n\n" +
-	"A closing paragraph that is not a criterion.\n\n" +
-	"```sh\n## Scope\n`not/a/scope`\n```\n\n" +
 	"## Scope\n\n- `./internal/login/` and `cmd/*.go`\n- `docs/**`\n\n" +
 	"## Checks\n\n- `wb run -- go test ./internal/login/`\n- `gofmt -l .`\n" +
 	"~~~\n`not a check`\n~~~\n- `  `\n\n" +
@@ -54,6 +53,41 @@ func TestParseBriefFindsNoCriteriaWithoutTheSection(t *testing.T) {
 		if criteria := ParseBrief(text).Criteria; criteria != nil {
 			t.Fatalf("%q: criteria = %q", text, criteria)
 		}
+	}
+}
+
+func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("````md\n```\n## Acceptance criteria\n1. example\n```sh\n````\n" +
+		"~~~\n```\n## Scope\n- `example/`\n~~~\n" +
+		"## Acceptance criteria\n1. real\n## Scope\n- `real/`\n## Acceptance criteria\n1. later\n")
+	if want := []string{"real"}; !reflect.DeepEqual(brief.Criteria, want) {
+		t.Fatalf("criteria = %q", brief.Criteria)
+	}
+	if want := []string{"real/"}; !reflect.DeepEqual(brief.Scope, want) {
+		t.Fatalf("scope = %q", brief.Scope)
+	}
+}
+
+func TestParseBriefReadsSetextHeadings(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("Fix login\n=========\n\nAcceptance criteria\n-------------------\n\n1. one\n\nScope\n---\n\n- `a/`\n\n- not a heading\n---\n")
+	if want := []string{"one"}; !reflect.DeepEqual(brief.Criteria, want) {
+		t.Fatalf("criteria = %q", brief.Criteria)
+	}
+	if want := []string{"a/"}; !reflect.DeepEqual(brief.Scope, want) {
+		t.Fatalf("scope = %q", brief.Scope)
+	}
+	if lines := scan("---\ntext\n"); lines[0].level != 0 {
+		t.Fatalf("a rule with nothing above it is a heading: %+v", lines[0])
+	}
+}
+
+func TestParseBriefKeepsAnUnindentedVerifyParagraphInItsItem(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("## Acceptance criteria\n\n1. The 403 is gone.\n\n*Verify:* a test logs in.\n\n2. The log says why.\n")
+	if want := []string{"The 403 is gone.\n\n*Verify:* a test logs in.", "The log says why."}; !reflect.DeepEqual(brief.Criteria, want) {
+		t.Fatalf("criteria = %q", brief.Criteria)
 	}
 }
 

@@ -138,6 +138,22 @@ func (store Store) Append(record any) error {
 	return nil
 }
 
+// AnswerReserve is the room a task check's size estimate keeps for each
+// model answer still to come.
+const AnswerReserve = 64 << 10
+
+// FitsTask refuses, before any model is asked, a task check whose record
+// would pass the store's line limit: the record as the inputs build it, plus
+// AnswerReserve for each of answers.
+func (store Store) FitsTask(record TaskRecord, answers int) error {
+	// A record of strings, digests and counts: encoding cannot fail.
+	line, _ := json.Marshal(record)
+	if size, limit := len(line)+answers*AnswerReserve, store.recordLimit(); size > limit {
+		return fmt.Errorf("the task check's record would be about %d bytes, over the store's %d-byte line limit", size, limit)
+	}
+	return nil
+}
+
 // Preflight opens the store for appending exactly as Append does, validates
 // it and closes it, so a store that cannot take a record is refused before
 // any model is asked.

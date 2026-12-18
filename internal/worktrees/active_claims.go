@@ -2,6 +2,7 @@ package worktrees
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,16 +80,28 @@ func forEachReadHome(projectsRoot string, visit func(home string) error) error {
 	return nil
 }
 
-// ActiveTaskWorktrees returns the checkout of every active Work Log claim of
-// task, sorted: how `wb task check --task` finds the worktree to check.
+// ActiveTaskWorktrees returns the current checkout of every active Work Log
+// claim of task, sorted, following each claim's settled relocation receipts:
+// how `wb task check --task` finds the worktree to check. A claim whose
+// relocation chain cannot be verified is an error, never its old path.
 func ActiveTaskWorktrees(projectsRoot, task string) ([]string, error) {
 	var worktrees []string
+	var resolveErr error
 	err := forEachReadHome(projectsRoot, func(home string) error {
-		return walkActiveWorkLogClaims(home, func(_ *os.File, _ string, claim workLogClaim) {
-			if claim.Task == task && !slices.Contains(worktrees, claim.Worktree) {
-				worktrees = append(worktrees, claim.Worktree)
+		walkErr := walkActiveWorkLogClaims(home, func(_ *os.File, _ string, claim workLogClaim) {
+			if claim.Task != task || resolveErr != nil {
+				return
+			}
+			resolved, err := resolveClaimRelocation(home, claim)
+			if err != nil {
+				resolveErr = fmt.Errorf("claim %s of task %s: relocation chain: %w", claim.ClaimID, task, err)
+				return
+			}
+			if !slices.Contains(worktrees, resolved.worktree) {
+				worktrees = append(worktrees, resolved.worktree)
 			}
 		})
+		return errors.Join(walkErr, resolveErr)
 	})
 	if err != nil {
 		return nil, err

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,23 +23,45 @@ type Deps struct {
 	LoadWorkLog   func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error)
 	TaskWorktrees func(projectsRoot, task string) ([]string, error)
 	ReadEvents    func(root string) ([]runlog.Event, error)
-	ReadTail      func(root, argsSHA256, operationID string) (string, bool)
 }
 
 // DefaultDeps are the production effects.
 func DefaultDeps() Deps {
 	return Deps{
-		Git:           runGit,
+		Git: func(ctx context.Context, dir string, args ...string) (string, error) {
+			return runGit(ctx, os.Environ(), dir, args...)
+		},
 		LoadWorkLog:   worktrees.LoadWorkLogView,
 		TaskWorktrees: worktrees.ActiveTaskWorktrees,
 		ReadEvents:    func(root string) ([]runlog.Event, error) { return runlog.Read(runlog.EventsPath(root)) },
-		ReadTail:      runlog.ReadOutputTail,
 	}
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	output, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+// runGit runs git with every environment variable that changes a diff or
+// injects configuration removed, and the system configuration ignored
+// (spec/features/task-check#req:context).
+func runGit(ctx context.Context, environ []string, dir string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	command.Env = gitEnvironment(environ)
+	output, err := command.Output()
 	return string(output), err
+}
+
+// gitEnvironment is environ without the variables that change Git's diff
+// output or add configuration, plus GIT_CONFIG_NOSYSTEM=1.
+func gitEnvironment(environ []string) []string {
+	clean := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		switch {
+		case name == "GIT_DIFF_OPTS", name == "GIT_EXTERNAL_DIFF", name == "GIT_CONFIG_PARAMETERS",
+			name == "GIT_CONFIG_COUNT", name == "GIT_CONFIG_NOSYSTEM", name == "GIT_CONFIG_SYSTEM",
+			strings.HasPrefix(name, "GIT_CONFIG_KEY_"), strings.HasPrefix(name, "GIT_CONFIG_VALUE_"):
+		default:
+			clean = append(clean, entry)
+		}
+	}
+	return append(clean, "GIT_CONFIG_NOSYSTEM=1")
 }
 
 // Request names what to check.
@@ -49,8 +74,6 @@ type Request struct {
 	// Head is the commit to check; empty means the worktree's HEAD.
 	Head   string
 	Report *briefcheck.Text
-	// Secrets are redacted from every output tail: the voters' key values.
-	Secrets []string
 }
 
 // UsageError is a request the command refuses as a usage error (exit 2).
@@ -81,22 +104,24 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 	if view.Claim == nil {
 		return Gathered{}, &UsageError{Message: fmt.Sprintf("%s has no Work Log claim; create it with wb worktree create", view.Worktree)}
 	}
+	if request.Task != "" && view.Claim.Task != request.Task {
+		return Gathered{}, &UsageError{Message: fmt.Sprintf("%s belongs to task %q, not %q", view.Worktree, view.Claim.Task, request.Task)}
+	}
 	gathered := Gathered{Worktree: view.Worktree}
 	inputs := Inputs{Task: view.Claim.Task, Repository: view.Claim.Repository, Report: request.Report}
-	inputs.OriginalPrompt = verifiedPrompt(view.OriginalPrompt)
-	brief, finding := chooseBrief(view, inputs.OriginalPrompt)
+	inputs.OriginalPrompt = verifiedPrompt(view.OriginalPrompt, view.Claim.PromptDigest)
 	var parsed Brief
-	if finding != "" {
-		gathered.Findings = append(gathered.Findings, finding)
+	if view.Brief == nil {
+		gathered.Findings = append(gathered.Findings, missingBrief(view.Claim.BriefDigest))
 	} else {
-		inputs.Brief = brief
-		parsed = ParseBrief(brief.Text)
+		inputs.Brief = briefcheck.NewText("worktree-brief", view.Brief.Body)
+		parsed = ParseBrief(view.Brief.Body)
 		inputs.Criteria = parsed.Criteria
 		if len(parsed.Criteria) == 0 {
 			gathered.Findings = append(gathered.Findings, "no-criteria: the brief has no Acceptance criteria section with items")
 		}
 	}
-	status, err := deps.Git(ctx, view.Worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	status, err := deps.Git(ctx, view.Worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return Gathered{}, fmt.Errorf("read the worktree status: %w", err)
 	}
@@ -132,7 +157,7 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 	if err != nil {
 		return Gathered{}, fmt.Errorf("read wb run telemetry: %w", err)
 	}
-	inputs.Telemetry = telemetry(deps, view.Worktree, inputs.Head, events, parsed.Checks, request.Secrets)
+	inputs.Telemetry = telemetry(inputs.Head, events, parsed.Checks)
 	gathered.Findings = append(gathered.Findings, checkFindings(inputs.Telemetry, parsed.Checks)...)
 	gathered.Inputs = inputs
 	return gathered, nil
@@ -155,33 +180,36 @@ func resolveWorktree(deps Deps, request Request) (string, error) {
 	return "", &UsageError{Message: fmt.Sprintf("task %s has active worktrees in more than one repository (%s); run wb task check inside the one to check", request.Task, strings.Join(found, ", "))}
 }
 
-// verifiedPrompt is the recorded original prompt when its body matches its
-// recorded sha256, else nil.
-func verifiedPrompt(prompt *worktrees.OriginalPromptView) *briefcheck.Text {
-	if prompt == nil || prompt.Body == "" || sha256Hex(prompt.Body) != prompt.SHA256 {
-		return nil
+// missingBrief is the finding for a worktree without a verified creation
+// brief. The original prompt never stands in for it: only the brief archived
+// on the immutable claim names the criteria, scope and checks.
+func missingBrief(digest string) string {
+	if digest != "" {
+		return "no-brief: the archived brief " + digest + " is missing or does not match its digest"
 	}
-	text := briefcheck.NewText("original-prompt", prompt.Body)
-	return &text
+	return "no-brief: the worktree was created without --brief-file; task check needs its archived brief"
 }
 
-// chooseBrief is the creation brief, verified by the Work Log against its
-// digest, else the verified original prompt; anything else is a finding.
-func chooseBrief(view worktrees.WorkLogView, prompt *briefcheck.Text) (briefcheck.Text, string) {
-	switch {
-	case view.Brief != nil:
-		return briefcheck.NewText("worktree-brief", view.Brief.Body), ""
-	case view.Claim.BriefDigest != "":
-		return briefcheck.Text{}, "no-brief: the archived brief " + view.Claim.BriefDigest + " is missing or does not match its digest"
-	case prompt != nil:
-		return *prompt, ""
+// verifiedPrompt is the recorded original prompt when it matches the
+// immutable claim's prompt digest, else nil. The journal may have added a
+// final newline to a prompt that had none, so the body without it is
+// accepted too.
+func verifiedPrompt(prompt *worktrees.OriginalPromptView, claimDigest string) *briefcheck.Text {
+	if prompt == nil || claimDigest == "" {
+		return nil
 	}
-	return briefcheck.Text{}, "no-brief: the worktree recorded neither a brief nor an intact original prompt"
+	for _, body := range []string{prompt.Body, strings.TrimSuffix(prompt.Body, "\n")} {
+		if body != "" && sha256Hex(body) == claimDigest {
+			text := briefcheck.NewText("original-prompt", body)
+			return &text
+		}
+	}
+	return nil
 }
 
 // canonicalDiff is the diff from base to head (spec/features/task-check#req:context).
 func canonicalDiff(ctx context.Context, deps Deps, dir, base, head string) (Diff, error) {
-	names, err := deps.Git(ctx, dir, "diff", "--name-only", "-z", "--no-renames", "--no-relative", base, head, "--")
+	names, err := deps.Git(ctx, dir, slices.Concat(diffConfig, []string{"diff", "--name-only", "-z"}, diffSelection, []string{base, head, "--"})...)
 	if err != nil {
 		return Diff{}, fmt.Errorf("list the changed files: %w", err)
 	}
@@ -207,13 +235,17 @@ func canonicalDiff(ctx context.Context, deps Deps, dir, base, head string) (Diff
 	return ParseDiff(raw, paths, generated)
 }
 
+// digestPattern is a well-formed argument digest; telemetry with any other
+// value is ignored, never indexed.
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // telemetry is, per command, its latest finished run at the head: the
 // brief's named checks first, in the brief's order, then the rest by kind
-// and digest.
-func telemetry(deps Deps, root, head string, events []runlog.Event, checks [][]string, secrets []string) []Run {
+// and digest. Only exit codes are kept.
+func telemetry(head string, events []runlog.Event, checks [][]string) []Run {
 	latest := map[string]runlog.Event{}
 	for _, event := range events {
-		if event.HeadSHA != head || event.ExitCode == nil || (event.State != "succeeded" && event.State != "failed") {
+		if event.HeadSHA != head || event.ExitCode == nil || (event.State != "succeeded" && event.State != "failed") || !digestPattern.MatchString(event.ArgsSHA256) {
 			continue
 		}
 		if previous, ok := latest[event.ArgsSHA256]; !ok || !event.Timestamp.Before(previous.Timestamp) {
@@ -244,24 +276,11 @@ func telemetry(deps Deps, root, head string, events []runlog.Event, checks [][]s
 	})
 	var runs []Run
 	for _, digest := range append(order, rest...) {
-		event, ok := latest[digest]
-		if !ok {
-			continue
+		if event, ok := latest[digest]; ok {
+			runs = append(runs, Run{Command: named[digest], Kind: event.Kind, ArgsSHA256: digest, ExitCode: *event.ExitCode})
 		}
-		tail, _ := deps.ReadTail(root, digest, event.OperationID)
-		runs = append(runs, Run{Command: named[digest], Kind: event.Kind, ArgsSHA256: digest, ExitCode: *event.ExitCode, Tail: redactAll(tail, secrets)})
 	}
 	return runs
-}
-
-// redactAll removes every secret value from text.
-func redactAll(text string, secrets []string) string {
-	for _, secret := range secrets {
-		if strings.TrimSpace(secret) != "" {
-			text = strings.ReplaceAll(text, secret, "[redacted]")
-		}
-	}
-	return text
 }
 
 // checkFindings names each check the brief names that did not pass at the

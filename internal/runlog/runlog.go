@@ -63,9 +63,9 @@ type Event struct {
 	// receipts, which surface this alongside QueueWaitMS on stderr.
 	AdmittedAt *time.Time `json:"admitted_at,omitempty"`
 	ExitCode   *int       `json:"exit_code,omitempty"`
-	// HeadSHA is the worktree's HEAD commit when the command started, so a
-	// result can be tied to the code it ran against
-	// (spec/features/task-check#req:run-telemetry).
+	// HeadSHA is the worktree's HEAD commit sampled just before the child
+	// started, after CPU admission, so a result is tied to the code it ran
+	// against (spec/features/task-check#req:run-telemetry).
 	HeadSHA string `json:"head_sha,omitempty"`
 
 	// Provenance fields (wb#631, SDLC logging-gap analysis 2026-09-18): IDs
@@ -168,7 +168,8 @@ type Recorder struct {
 	Path        string
 	StartedAt   time.Time
 	event       Event
-	tail        *OutputTail
+	// root is the managed worktree the command runs in; empty outside one.
+	root string
 }
 
 type Summary struct {
@@ -225,7 +226,7 @@ func Begin(cwd string, argv []string, now time.Time) (Recorder, error) {
 	recorder.event.Repository = manifest.Repository
 	recorder.event.EffortID = manifest.EffortID
 	recorder.event.RunID = manifest.RunID
-	recorder.event.HeadSHA = headSHA(root)
+	recorder.root = root
 	if err := Append(recorder.Path, recorder.event); err != nil {
 		return recorder, err
 	}
@@ -253,13 +254,7 @@ func (recorder Recorder) Finish(exitCode int, userCPU, systemCPU time.Duration, 
 	event.UserCPUMS = userCPU.Milliseconds()
 	event.SystemCPUMS = systemCPU.Milliseconds()
 	event.ExitCode = &exitCode
-	if err := Append(recorder.Path, event); err != nil {
-		return err
-	}
-	if recorder.tail == nil {
-		return nil
-	}
-	return writeOutputTail(filepath.Dir(recorder.Path), tailRecord{OperationID: recorder.OperationID, ArgsSHA256: event.ArgsSHA256, Tail: recorder.tail.String()})
+	return Append(recorder.Path, event)
 }
 
 // Append writes one event under an exclusive file lock so concurrent commands

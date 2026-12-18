@@ -23,7 +23,7 @@ func sampleInputs(t *testing.T, report string) Inputs {
 		Criteria: ParseBrief(listBrief).Criteria,
 		Diff:     parsedDiff(t),
 		Telemetry: []Run{
-			{Command: "go test ./internal/login/", Kind: "go", ArgsSHA256: digestOf("test"), ExitCode: 0, Tail: "ok\nPASS\n"},
+			{Command: "go test ./internal/login/", Kind: "go", ArgsSHA256: digestOf("test"), ExitCode: 0},
 			{Kind: "gofmt", ArgsSHA256: digestOf("fmt"), ExitCode: 1},
 		},
 	}
@@ -119,6 +119,10 @@ func TestTheReportIsAskedAboutOnlyInItsOwnRequest(t *testing.T) {
 	if want := []string{"AC1", "AC2", QuestionTests}; !reflect.DeepEqual(keys, want) {
 		t.Fatalf("criteria questions = %q", keys)
 	}
+	// A changed but ineffective test never satisfies the tests question.
+	if tests := plan.Criteria.Questions.List[2]; !strings.HasSuffix(tests.WhenTrue, "or the diff neither adds nor changes a test.") {
+		t.Fatalf("tests question true = %q", tests.WhenTrue)
+	}
 	if !strings.Contains(plan.Criteria.Questions.List[0].Instructions, "The 403 is gone.") {
 		t.Fatalf("AC1 instructions = %q", plan.Criteria.Questions.List[0].Instructions)
 	}
@@ -182,10 +186,10 @@ func TestDocumentNamesWhereTheRequesterWordsCameFrom(t *testing.T) {
 	}
 }
 
-func TestTelemetryTextListsEachCommandWithItsExitAndTail(t *testing.T) {
+func TestTelemetryTextListsEachCommandWithItsExit(t *testing.T) {
 	t.Parallel()
 	inputs := sampleInputs(t, "")
-	want := "- `go test ./internal/login/` (argument sha256 " + digestOf("test")[:12] + "): exit 0\n  output tail:\n    ok\n    PASS\n" +
+	want := "- `go test ./internal/login/` (argument sha256 " + digestOf("test")[:12] + "): exit 0\n" +
 		"- `gofmt command` (argument sha256 " + digestOf("fmt")[:12] + "): exit 1\n"
 	if got := inputs.TelemetryText(); got != want {
 		t.Fatalf("telemetry =\n%s\nwant =\n%s", got, want)
@@ -221,4 +225,23 @@ func mapValues(values map[string]string) []string {
 		list = append(list, value)
 	}
 	return list
+}
+
+func TestSecretInputsNamesEachInputHoldingAKeyValue(t *testing.T) {
+	t.Parallel()
+	inputs := sampleInputs(t, "I fixed it with sk-live-123.")
+	inputs.Brief = briefcheck.NewText("worktree-brief", listBrief+"\nkey: sk-live-123\n")
+	if got := inputs.SecretInputs([]string{"", "  ", "sk-live-123\n"}); !reflect.DeepEqual(got, []string{"brief", "report"}) {
+		t.Fatalf("leaked = %q", got)
+	}
+	inputs.Report, inputs.OriginalPrompt = nil, nil
+	if got := sampleInputs(t, "").SecretInputs([]string{"absent-key"}); got != nil {
+		t.Fatalf("leaked = %q", got)
+	}
+	if got := sampleInputs(t, "").SecretInputs([]string{"fix-login"}); !reflect.DeepEqual(got, []string{"task"}) {
+		t.Fatalf("leaked = %q", got)
+	}
+	if got := inputs.SecretInputs([]string{"zz.pb.go"}); !reflect.DeepEqual(got, []string{"diff"}) {
+		t.Fatalf("leaked = %q", got)
+	}
 }

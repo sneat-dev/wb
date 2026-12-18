@@ -26,6 +26,8 @@ type Brief struct {
 
 var (
 	headingPattern    = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
+	setextPattern     = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
+	fencePattern      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	listItemPattern   = regexp.MustCompile(`^([ \t]*)(?:\d+[.)]|[-*+])[ \t]+`)
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
 )
@@ -38,24 +40,33 @@ type line struct {
 	heading string
 }
 
+// scan splits a brief into lines, marking fenced code and headings as
+// CommonMark does: a fence closes only on a fence of its own character at
+// least as long, with nothing after it; ATX and setext headings count, and
+// neither inside a fence.
 func scan(text string) []line {
 	var lines []line
 	fence := ""
 	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimLeft(raw, " ")
-		if marker := fenceMarker(trimmed); marker != "" && (fence == "" || strings.HasPrefix(trimmed, fence)) {
-			if fence == "" {
-				fence = marker
-			} else {
+		current := line{text: raw, fenced: fence != ""}
+		marker := fencePattern.FindStringSubmatch(raw)
+		switch {
+		case fence == "" && marker != nil:
+			fence, current.fenced = marker[1], true
+		case fence != "":
+			if marker != nil && marker[1][0] == fence[0] && len(marker[1]) >= len(fence) && strings.TrimSpace(raw[len(marker[0]):]) == "" {
 				fence = ""
 			}
-			lines = append(lines, line{text: raw, fenced: true})
-			continue
-		}
-		current := line{text: raw, fenced: fence != ""}
-		if !current.fenced {
+		default:
 			if match := headingPattern.FindStringSubmatch(raw); match != nil {
 				current.level, current.heading = len(match[1]), strings.TrimSpace(match[2])
+			} else if match := setextPattern.FindStringSubmatch(raw); match != nil && setextText(lines) {
+				previous := &lines[len(lines)-1]
+				previous.level, previous.heading = 2, strings.TrimSpace(previous.text)
+				if match[1][0] == '=' {
+					previous.level = 1
+				}
+				current.text = ""
 			}
 		}
 		lines = append(lines, current)
@@ -63,13 +74,16 @@ func scan(text string) []line {
 	return lines
 }
 
-func fenceMarker(trimmed string) string {
-	for _, marker := range []string{"```", "~~~"} {
-		if strings.HasPrefix(trimmed, marker) {
-			return marker
-		}
+// setextText reports whether the last line can be the text of a setext
+// heading: a plain paragraph line, not a list item or code.
+func setextText(lines []line) bool {
+	if len(lines) == 0 {
+		return false
 	}
-	return ""
+	previous := lines[len(lines)-1]
+	text := previous.text
+	return !previous.fenced && previous.level == 0 && strings.TrimSpace(text) != "" &&
+		!strings.HasPrefix(text, "    ") && !strings.HasPrefix(text, "\t") && !listItemPattern.MatchString(text)
 }
 
 // section returns the body of the first section whose heading matches, up to
@@ -165,9 +179,8 @@ func criteria(body []line) []string {
 }
 
 // listItems groups a section's lines into its top-level list items: items at
-// the smallest list indentation, each with its continuation lines. After a
-// blank line, a line indented no deeper than the items that is not an item
-// ends the list.
+// the smallest list indentation, each with every line up to the next
+// top-level item, blank-line-separated paragraphs included.
 func listItems(body []line) [][]string {
 	top := -1
 	for _, current := range body {
@@ -178,22 +191,12 @@ func listItems(body []line) [][]string {
 		}
 	}
 	var items [][]string
-	open, blank := false, false
 	for _, current := range body {
 		match := listItemPattern.FindStringSubmatch(current.text)
-		indent := len(current.text) - len(strings.TrimLeft(current.text, " \t"))
 		switch {
 		case match != nil && !current.fenced && len(match[1]) == top:
 			items = append(items, []string{current.text[len(match[0]):]})
-			open, blank = true, false
-		case !open:
-		case strings.TrimSpace(current.text) == "":
-			blank = true
-			items[len(items)-1] = append(items[len(items)-1], "")
-		case blank && indent <= top && !current.fenced:
-			open = false
-		default:
-			blank = false
+		case len(items) > 0:
 			items[len(items)-1] = append(items[len(items)-1], current.text)
 		}
 	}

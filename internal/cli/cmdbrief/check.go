@@ -296,7 +296,7 @@ func buildDecisions(cmd *cobra.Command, deps Dependencies, state session, option
 	distinct, aliases := state.decisions.DistinctVoters(trimmed)
 	for _, name := range trimmed {
 		if first, ok := aliases[name]; ok {
-			_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("wb brief check: note: profile %q is the same model as %q; asked once", name, first))
+			_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("%s: note: profile %q is the same model as %q; asked once", cmd.CommandPath(), name, first))
 		}
 	}
 	for _, name := range distinct {
