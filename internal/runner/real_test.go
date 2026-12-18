@@ -484,22 +484,6 @@ func TestRealRunOptsStdoutLimitKeepsOnlyWhatFitted(t *testing.T) {
 }
 
 //nolint:paralleltest // AllowRealProcess and the helper-process variables are t.Setenv, which Go's testing package forbids combined with t.Parallel
-func TestRealRunOptsStdoutTailKeepsOnlyTheEnd(t *testing.T) {
-	runnertest.AllowRealProcess(t)
-	t.Setenv("WB_RUNNER_HELPER", "1")
-	t.Setenv("WB_RUNNER_STDOUT", strings.Repeat("x", 60)+"tail")
-
-	over, err := runner.New().RunOpts(context.Background(), t.TempDir(), runner.RunOptions{StdoutLimit: 6, StdoutTail: true}, os.Args[0], helperArgs()...)
-	if err != nil || over.Stdout != "xxtail" {
-		t.Fatalf("over the limit = %q, %v, want the last 6 bytes and no error", over.Stdout, err)
-	}
-	within, err := runner.New().RunOpts(context.Background(), t.TempDir(), runner.RunOptions{StdoutLimit: 64, StdoutTail: true}, os.Args[0], helperArgs()...)
-	if err != nil || len(within.Stdout) != 64 {
-		t.Fatalf("within the limit = %d bytes, %v, want all 64 and no error", len(within.Stdout), err)
-	}
-}
-
-//nolint:paralleltest // AllowRealProcess and the helper-process variables are t.Setenv, which Go's testing package forbids combined with t.Parallel
 func TestRealRunOptsDiscardStderrKeepsNoStandardError(t *testing.T) {
 	runnertest.AllowRealProcess(t)
 	t.Setenv("WB_RUNNER_HELPER", "1")

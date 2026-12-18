@@ -1,15 +1,12 @@
 package runlog
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sneat-dev/wb/internal/runner"
-	"github.com/sneat-dev/wb/internal/runner/runnertest"
 	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -59,21 +56,7 @@ func TestARunRecordsTheHeadSampledWhenItStartsNotWhenItQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside.RecordHead()
-	if outside.event.HeadSHA != "" {
+	if outside.event.HeadSHA != "" || headSHA(t.TempDir()) != "" {
 		t.Fatalf("head outside a managed repository = %q", outside.event.HeadSHA)
-	}
-}
-
-// headSHA reads git's answer, trimmed, and is empty when git fails.
-func TestHeadSHAIsTheTrimmedRevisionOrEmpty(t *testing.T) {
-	t.Parallel()
-	argv := []string{"git", "-C", "/repo", "rev-parse", "--verify", "--quiet", "HEAD"}
-	found := runnertest.New(t).ExpectArgv(argv, runner.Result{Stdout: "abc\n"}, nil)
-	if got := headSHA(found, "/repo"); got != "abc" {
-		t.Fatalf("head = %q", got)
-	}
-	missing := runnertest.New(t).ExpectArgv(argv, runner.Result{Stdout: "ignored\n", ExitCode: 1}, errors.New("exit status 1"))
-	if got := headSHA(missing, "/repo"); got != "" {
-		t.Fatalf("head after a failure = %q", got)
 	}
 }

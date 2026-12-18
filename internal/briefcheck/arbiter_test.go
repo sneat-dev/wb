@@ -290,6 +290,15 @@ func TestHarnessExitErrorWithoutDiagnosticsNamesTheStatus(t *testing.T) {
 	}
 }
 
+func TestTailBufferKeepsTheEnd(t *testing.T) {
+	t.Parallel()
+	buffer := &tailBuffer{limit: 4}
+	_, _ = buffer.Write([]byte("abc"))
+	if n, err := buffer.Write([]byte("defg")); n != 4 || err != nil || string(buffer.data) != "defg" {
+		t.Fatalf("buffer = %q", buffer.data)
+	}
+}
+
 // Ruling 7: votes on either side of one half reach the arbiter distinct.
 func TestArbiterPromptCarriesEachVoteAndItsFullProbability(t *testing.T) {
 	t.Parallel()

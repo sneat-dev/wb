@@ -10,8 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // These tests run the real git, so they live in the e2e tier.
@@ -84,7 +82,7 @@ func TestE2ECanonicalDiffIgnoresEveryAttributeSource(t *testing.T) {
 	setup("commit", "-q", "-am", "head")
 	head := setup("rev-parse", "HEAD")
 	deps := Deps{Git: func(ctx context.Context, dir string, args ...string) (string, error) {
-		return canonicalGit(ctx, runner.New(), append(os.Environ(), "GIT_ATTR_SOURCE="+base), dir, args...)
+		return runGit(ctx, append(os.Environ(), "GIT_ATTR_SOURCE="+base), dir, args...)
 	}}
 	clean, err := canonicalDiff(context.Background(), deps, dir, base, head)
 	if err != nil {
@@ -137,7 +135,7 @@ func TestE2ECanonicalDiffIgnoresTheDiffEnvironmentAndConfiguration(t *testing.T)
 	environ := append(os.Environ(), "GIT_DIFF_OPTS=--unified=0", "GIT_EXTERNAL_DIFF=false",
 		"GIT_CONFIG_PARAMETERS='diff.context'='0'", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.bigFileThreshold", "GIT_CONFIG_VALUE_0=1")
 	deps := Deps{Git: func(ctx context.Context, dir string, args ...string) (string, error) {
-		return canonicalGit(ctx, runner.New(), environ, dir, args...)
+		return runGit(ctx, environ, dir, args...)
 	}}
 	diff, err := canonicalDiff(context.Background(), deps, dir, base, head)
 	if err != nil {

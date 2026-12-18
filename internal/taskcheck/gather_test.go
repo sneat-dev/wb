@@ -13,8 +13,6 @@ import (
 
 	"github.com/sneat-dev/wb/internal/briefcheck"
 	"github.com/sneat-dev/wb/internal/runlog"
-	"github.com/sneat-dev/wb/internal/runner"
-	"github.com/sneat-dev/wb/internal/runner/runnertest"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -458,23 +456,18 @@ func TestGatherDiffsFromWhereTheHeadForkedFromTheBase(t *testing.T) {
 	}
 }
 
-// canonicalGit hands git the cleaned environment, runs it in the named
-// directory and returns its standard output alone, its error included.
-func TestCanonicalGitRunsGitWithTheCleanedEnvironment(t *testing.T) {
+// The canonical diff's environment drops every variable that changes a
+// diff, adds configuration or chooses attributes, and ignores the system
+// configuration and attributes.
+func TestGitEnvironmentDropsDiffAndConfigurationVariables(t *testing.T) {
 	t.Parallel()
-	failing := errors.New("exit status 1")
-	fake := runnertest.New(t).ExpectArgv([]string{"git", "-C", "/repo", "diff", "--stat"}, runner.Result{Stdout: "out\n", Stderr: "noise"}, failing)
-	out, err := canonicalGit(context.Background(), fake, []string{"GIT_DIFF_OPTS=x", "PATH=/bin", "GIT_CONFIG_KEY_3=k", "GIT_CONFIG_SYSTEM=/etc/x", "GIT_ATTR_SOURCE=HEAD"}, "/repo", "diff", "--stat")
-	if out != "out\n" || !errors.Is(err, failing) {
-		t.Fatalf("out %q, err %v", out, err)
-	}
-	if env := fake.Calls()[0].Opts.Env; !reflect.DeepEqual(env, []string{"PATH=/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1"}) {
-		t.Fatalf("environment = %q", env)
+	if got := gitEnvironment([]string{"GIT_DIFF_OPTS=x", "PATH=/bin", "GIT_CONFIG_KEY_3=k", "GIT_CONFIG_SYSTEM=/etc/x", "GIT_ATTR_SOURCE=HEAD"}); !reflect.DeepEqual(got, []string{"PATH=/bin", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1"}) {
+		t.Fatalf("environment = %q", got)
 	}
 }
 
-// The default Git effect goes through the runner: a cancelled context stops
-// it before any process starts.
+// A cancelled context stops the default Git effect before any process
+// starts.
 func TestDefaultDepsNameEveryEffect(t *testing.T) {
 	t.Parallel()
 	deps := DefaultDeps()

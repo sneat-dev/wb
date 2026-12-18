@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"regexp"
 	"slices"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/sneat-dev/wb/internal/briefcheck"
 	"github.com/sneat-dev/wb/internal/runlog"
-	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -34,7 +34,7 @@ var telemetryLinePattern = regexp.MustCompile(`run event line (\d+)`)
 func DefaultDeps() Deps {
 	return Deps{
 		Git: func(ctx context.Context, dir string, args ...string) (string, error) {
-			return canonicalGit(ctx, runner.New(), os.Environ(), dir, args...)
+			return runGit(ctx, os.Environ(), dir, args...)
 		},
 		LoadWorkLog:   worktrees.LoadWorkLogView,
 		TaskWorktrees: worktrees.ActiveTaskWorktrees,
@@ -42,13 +42,14 @@ func DefaultDeps() Deps {
 	}
 }
 
-// canonicalGit runs git through run with every environment variable that
-// changes a diff or injects configuration removed, and the system
-// configuration ignored (spec/features/task-check#req:context). It returns
-// git's standard output alone.
-func canonicalGit(ctx context.Context, run runner.Runner, environ []string, dir string, args ...string) (string, error) {
-	result, err := run.RunOpts(ctx, "", runner.RunOptions{Env: gitEnvironment(environ)}, "git", append([]string{"-C", dir}, args...)...)
-	return result.Stdout, err
+// runGit runs git with every environment variable that changes a diff or
+// injects configuration removed, and the system configuration ignored
+// (spec/features/task-check#req:context).
+func runGit(ctx context.Context, environ []string, dir string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	command.Env = gitEnvironment(environ)
+	output, err := command.Output()
+	return string(output), err
 }
 
 // gitEnvironment is environ without the variables that change Git's diff

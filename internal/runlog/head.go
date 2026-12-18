@@ -1,10 +1,8 @@
 package runlog
 
 import (
-	"context"
+	"os/exec"
 	"strings"
-
-	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // RecordHead samples the worktree's HEAD commit into the run's events. Call
@@ -13,15 +11,15 @@ import (
 // against.
 func (recorder *Recorder) RecordHead() {
 	if recorder.root != "" {
-		recorder.event.HeadSHA = headSHA(runner.New(), recorder.root)
+		recorder.event.HeadSHA = headSHA(recorder.root)
 	}
 }
 
 // headSHA is the HEAD commit of the repository at root, or empty.
-func headSHA(run runner.Runner, root string) string {
-	result, err := run.Run(context.Background(), "", "git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD")
+func headSHA(root string) string {
+	output, err := exec.Command("git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(result.Stdout)
+	return strings.TrimSpace(string(output))
 }
