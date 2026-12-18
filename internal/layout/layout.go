@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"github.com/sneat-dev/wb/internal/gitops"
 	"github.com/sneat-dev/wb/internal/gitremote"
 	"github.com/sneat-dev/wb/internal/repopath"
-	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // Kind classifies one layout finding.
@@ -504,18 +504,13 @@ func removeContainedPathWithAbs(root, target string, abs func(string) (string, e
 // owner/repository. The host is empty for a local-only remote, which names no
 // forge and therefore no first path level.
 func OriginAddress(ctx context.Context, path string) (repopath.Address, error) {
-	return originAddressWith(ctx, runner.New(), path)
-}
-
-// originAddressWith is OriginAddress reading the origin remote through run
-// with the non-interactive console environment; git's standard error is
-// discarded, as Output() left it unread.
-func originAddressWith(ctx context.Context, run runner.Runner, path string) (repopath.Address, error) {
-	result, err := run.RunOpts(ctx, "", runner.RunOptions{Env: console.Env(), DiscardStderr: true}, "git", "-C", path, "remote", "get-url", "origin")
+	command := exec.CommandContext(ctx, "git", "-C", path, "remote", "get-url", "origin")
+	command.Env = console.Env()
+	output, err := command.Output()
 	if err != nil {
 		return repopath.Address{}, err
 	}
-	return originAddressFromRaw(strings.TrimSpace(result.Stdout), gitremote.Parse)
+	return originAddressFromRaw(strings.TrimSpace(string(output)), gitremote.Parse)
 }
 
 func originAddressFromRaw(raw string, parse func(string) (gitremote.Remote, error)) (repopath.Address, error) {

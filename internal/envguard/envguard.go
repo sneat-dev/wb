@@ -229,13 +229,8 @@ func TracksOwnGoWork(repoRoot string) (bool, error) {
 // gitTopLevel resolves the git top-level directory containing dir, or ""
 // (with a nil error) when dir is not inside a git repository at all.
 func gitTopLevel(dir string) (string, error) {
-	return gitTopLevelWith(runner.New(), dir)
-}
-
-// gitTopLevelWith is gitTopLevel running git through run; git's standard
-// error is discarded, as Output() left it unread.
-func gitTopLevelWith(run runner.Runner, dir string) (string, error) {
-	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", dir, "rev-parse", "--show-toplevel")
+	command := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel")
+	output, err := command.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
@@ -243,7 +238,7 @@ func gitTopLevelWith(run runner.Runner, dir string) (string, error) {
 		}
 		return "", err
 	}
-	return strings.TrimSpace(result.Stdout), nil
+	return strings.TrimSpace(string(output)), nil
 }
 
 // GoEnvOverrides returns the environment overrides a Go check against dir
@@ -275,6 +270,7 @@ func nearestGoWorkDir(dir string) string {
 	return ""
 }
 
+// Safe on the shared runner: it reads only git's exit status, never stdout.
 func gitPathExistsAtHEAD(repoRoot, path string) (bool, error) {
 	return gitPathExistsAtHEADWith(runner.New(), repoRoot, path)
 }
@@ -294,6 +290,7 @@ func gitPathExistsAtHEADWith(run runner.Runner, repoRoot, path string) (bool, er
 	return false, err
 }
 
+// Safe on the shared runner: it reads only git's exit status, never stdout.
 func gitPathUnchangedFromHEAD(repoRoot, path string) (bool, error) {
 	return gitPathUnchangedFromHEADWith(runner.New(), repoRoot, path)
 }
