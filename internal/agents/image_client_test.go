@@ -130,6 +130,7 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 		removeDockerConfigDir(directory)
 		t.Fatal("a default certificate file above its bound was copied")
 	}
+	_ = os.WriteFile(filepath.Join(userConfig, "cert.pem"), []byte("default cert.pem"), 0o600)
 	_ = os.Remove(filepath.Join(userConfig, "ca.pem"))
 	_ = os.Symlink("/etc/hosts", filepath.Join(userConfig, "ca.pem"))
 	if _, directory, err := isolatedDockerTransport(context.Background(), "/d", []string{"DOCKER_CONFIG=" + userConfig}, answer(defaultContextJSON("tcp://h:2376")), noEnv, noHome); err == nil {
