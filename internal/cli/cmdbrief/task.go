@@ -135,12 +135,11 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if err := payable(runtime, deps, state, plan); err != nil {
 		return err
 	}
-	// One answer per voter and request, and up to one arbiter answer each.
-	answers := len(plan.Voters) + 1
+	questions := []int{len(gathered.Inputs.Criteria) + 1}
 	if record.Report != nil {
-		answers *= 2
+		questions = append(questions, 1)
 	}
-	if err := state.store.FitsTask(record, answers); err != nil {
+	if err := state.store.FitsTask(record, len(plan.Voters), questions); err != nil {
 		return runtime.ExitError(shared.ExitFindings, "task check: "+err.Error()+"; no model was asked")
 	}
 	taskPlan, requests := taskcheck.Plan(gathered.Inputs, plan)

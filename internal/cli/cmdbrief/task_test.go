@@ -154,8 +154,9 @@ func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing
 	t.Parallel()
 	h := newTaskHarness(t)
 	h.deps.NewProvider = func(wbconfig.DecisionProfile) (briefcheck.Provider, error) { return failIfAsked{t: t}, nil }
-	// The inputs alone fit the store's 64 MiB line; the answers to come do not.
-	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", strings.Repeat("x", 64<<20-3*briefcheck.AnswerReserve))
+	// The inputs alone fit the store's 64 MiB line; with the 12 MiB kept for
+	// the arbiter's answer they do not.
+	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", strings.Repeat("x", 52<<20))
 	if _, _, err := h.runTask(""); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "line limit; no model was asked") {
 		t.Fatalf("err = %v", err)
 	}

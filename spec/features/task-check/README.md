@@ -157,8 +157,9 @@ recorded as status `fix` with its findings, and no model is asked. A missing
 voter key or a store that cannot take the record also exits 1 before any
 model is asked, as in brief-check#req:parallel-voters, and so does a record
 that would pass the store's line limit (64 MiB): its size is estimated from
-the inputs plus 64 KiB for each answer to come (one per voter and request,
-one per arbiter).
+the inputs plus room for what the record keeps of each answer to come
+(1 KiB per voter and question; 12 MiB per arbiter, whose answer file of at
+most 1 MiB is kept twice and may grow sixfold when JSON escapes it).
 
 ### REQ: questions
 
@@ -203,8 +204,8 @@ marks that voter's request `truncated: true`.
 `wb run -- <argv>` in a WB worktree records, on its events, the worktree's
 `HEAD` commit sampled immediately before the command starts, after CPU
 admission (`head_sha`): a command queued while the checkout moved records
-the commit it ran against. The founder approved this storage on
-2026-12-18: "Approve both (Recommended)". The command's output is neither
+the commit it ran against. The founder approved this storage: "Approve
+both (Recommended)". The command's output is neither
 captured nor redirected. Evidence for a named check is its exit code at
 `head_sha`.
 

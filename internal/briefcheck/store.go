@@ -138,17 +138,28 @@ func (store Store) Append(record any) error {
 	return nil
 }
 
-// AnswerReserve is the room a task check's size estimate keeps for each
-// model answer still to come.
-const AnswerReserve = 64 << 10
+// The room a task check's size estimate keeps for what its record will keep
+// of each answer: per voter and question, the answer, its vote line and the
+// model snapshot (at most 200 bytes); per arbiter, its answer file (at most
+// maxAnswerBytes) kept twice, on the arbiter result and on each question,
+// and up to six times larger once JSON escapes it.
+const (
+	voterAnswerReserve   = 1 << 10
+	arbiterAnswerReserve = 2 * 6 * maxAnswerBytes
+)
 
 // FitsTask refuses, before any model is asked, a task check whose record
 // would pass the store's line limit: the record as the inputs build it, plus
-// AnswerReserve for each of answers.
-func (store Store) FitsTask(record TaskRecord, answers int) error {
+// the room the answers to come can take. questions holds each request's
+// question count.
+func (store Store) FitsTask(record TaskRecord, voters int, questions []int) error {
 	// A record of strings, digests and counts: encoding cannot fail.
 	line, _ := json.Marshal(record)
-	if size, limit := len(line)+answers*AnswerReserve, store.recordLimit(); size > limit {
+	size := len(line)
+	for _, count := range questions {
+		size += voters*(count+1)*voterAnswerReserve + arbiterAnswerReserve
+	}
+	if limit := store.recordLimit(); size > limit {
 		return fmt.Errorf("the task check's record would be about %d bytes, over the store's %d-byte line limit", size, limit)
 	}
 	return nil

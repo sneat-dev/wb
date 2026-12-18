@@ -325,11 +325,14 @@ func TestFitsTaskRefusesARecordThatWouldPassTheStoreLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := Store{Dir: t.TempDir(), maxRecord: len(line) + 2*AnswerReserve}
-	if err := store.FitsTask(record, 2); err != nil {
+	// Two voters on a criteria request of three questions and a report
+	// request of one, each with its arbiter.
+	room := 2*4*voterAnswerReserve + 2*2*voterAnswerReserve + 2*arbiterAnswerReserve
+	store := Store{Dir: t.TempDir(), maxRecord: len(line) + room}
+	if err := store.FitsTask(record, 2, []int{3, 1}); err != nil {
 		t.Fatalf("a record that fits: %v", err)
 	}
-	if err := store.FitsTask(record, 3); err == nil || !strings.Contains(err.Error(), "line limit") {
+	if err := store.FitsTask(record, 3, []int{3, 1}); err == nil || !strings.Contains(err.Error(), "line limit") {
 		t.Fatalf("a record over the limit: %v", err)
 	}
 }
