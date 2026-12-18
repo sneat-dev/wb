@@ -123,7 +123,9 @@ three leading spaces, outside a fence, directly after a non-blank line) is
 the finding `setext-heading` naming the underlined line, whatever its text,
 because it would hide a section boundary; a thematic break directly under
 text is refused the same way, which fails safe; for each section only the
-first matching heading counts. A brief line holding white space other than
+first matching heading counts. A leading YAML front-matter block (a `---`
+first line through the next `---` or `...` line), as spec files carry, is
+skipped. A brief line holding white space other than
 spaces, tabs and line ends, or any other control character, is the finding
 `brief-unsupported-whitespace`, because Markdown, the shell and Go disagree
 on what such a line is.
@@ -148,7 +150,8 @@ on what such a line is.
   other code span is prose. A command is split on ASCII spaces and tabs
   only, a leading `wb run` or `wb run --` is dropped, and the rest is the
   argument vector `wb run --` would receive. A command containing `'`, `"`,
-  `\`, `$`, `;` or `|`, an `&&` other than a leading `cd DIR &&`,
+  `\`, `$`, `;`, `|`, `<`, `>`, `*`, `?`, `~` or a backtick, an `&&` other
+  than a leading `cd DIR &&`,
   or a leading `NAME=value` is the finding `check-unsupported`, naming its
   line number and never its text. A
   Checks section that yields no command is the finding

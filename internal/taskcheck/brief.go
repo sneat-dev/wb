@@ -117,6 +117,7 @@ func ParseBrief(text string) Brief {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("brief-unsupported-whitespace: line %d holds white space other than spaces and tabs, or a control character", current.number))
 		}
 	}
+	lines = withoutFrontMatter(lines)
 	// Only ATX headings count, so any setext heading would hide a section
 	// boundary: it is refused rather than guessed at. A thematic break
 	// directly under text is refused too, which fails safe.
@@ -140,7 +141,7 @@ func ParseBrief(text string) Brief {
 		named := len(brief.Findings)
 		for _, command := range checkCommands(body) {
 			if unsupported(command.text) {
-				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)", command.number))
+				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, redirection, globs, ~, && after anything but a leading cd DIR, or a leading NAME=value)", command.number))
 			} else if argv := CommandArgv(command.text); len(argv) > 0 {
 				brief.Checks = append(brief.Checks, argv)
 			}
@@ -161,7 +162,7 @@ func emptySection(name string) string {
 // other than a leading `cd DIR &&`, or a leading environment assignment.
 // Other white space never reaches here: the whole brief is refused for it.
 func unsupported(command string) bool {
-	if strings.ContainsAny(command, `'"\$;|`) {
+	if strings.ContainsAny(command, "'\"\\$;|<>*?~`") {
 		return true
 	}
 	argv := CommandArgv(command)
@@ -315,4 +316,20 @@ func directoryPrefix(pattern string) (string, bool) {
 // other control character.
 func unsupportedRune(r rune) bool {
 	return (unicode.IsSpace(r) || unicode.IsControl(r)) && !strings.ContainsRune(blanks, r)
+}
+
+// withoutFrontMatter drops a leading YAML front-matter block (a `---` first
+// line through the next `---` or `...` line), as SpecScore spec files carry:
+// its closing `---` is not a setext underline and its lines are not brief
+// sections. A first `---` that is never closed is left in place.
+func withoutFrontMatter(lines []line) []line {
+	if len(lines) == 0 || lines[0].text != "---" {
+		return lines
+	}
+	for index := 1; index < len(lines); index++ {
+		if text := lines[index].text; text == "---" || text == "..." {
+			return lines[index+1:]
+		}
+	}
+	return lines
 }

@@ -72,6 +72,26 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
+// SpecScore spec files open with YAML front matter: its closing --- is not
+// a setext underline and its lines are no section, while an unclosed first
+// --- is left to the setext rule.
+func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("---\ntitle: Add Sub\n# Scope\n- `wrong/`\n...\n## Scope\n- `internal/foo/`\n")
+	if len(brief.Findings) != 0 || !reflect.DeepEqual(brief.Scope, []string{"internal/foo/"}) {
+		t.Fatalf("front matter: findings %q, scope %q", brief.Findings, brief.Scope)
+	}
+	if crlf := ParseBrief("---\r\nstatus: Draft\r\n---\r\n## Scope\r\n- `a/`\r\n"); len(crlf.Findings) != 0 {
+		t.Fatalf("CRLF front matter = %q", crlf.Findings)
+	}
+	if late := ParseBrief("Title\n\n---\nkey: value\n---\n"); len(late.Findings) != 1 || !strings.HasPrefix(late.Findings[0], "setext-heading: line 4") {
+		t.Fatalf("--- after line 1 is not front matter: %q", late.Findings)
+	}
+	if open := ParseBrief("---\nkey: value\n"); len(open.Findings) != 0 {
+		t.Fatalf("an unclosed first --- = %q", open.Findings)
+	}
+}
+
 // A line that looks blank to Go but not to Markdown (here a lone no-break
 // space between a heading and its underline) is refused for the whole brief,
 // so the setext heading it would hide is never read as Scope.
@@ -131,7 +151,7 @@ func TestParseBriefNamesAScopeOrChecksSectionThatNamesNothing(t *testing.T) {
 // syntax that split would misread is named by line, never echoed.
 func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 	t.Parallel()
-	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`}
+	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`, `go test ./... > out.txt`, `go test < in`, `ls *.go`, `go test ./pkg?`, `ls ~/x`}
 	body := "## Checks\n"
 	for _, command := range refused {
 		body += "- `" + command + "`\n"

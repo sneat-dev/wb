@@ -92,7 +92,8 @@ Each top-level item (or `###` sub-heading) of Acceptance criteria is one
 question, with every line up to the next item. Every code span in Scope is a
 path pattern. In Checks, each list item's first code span, and each line of
 a fenced block (`#` lines skipped), is one command, split on spaces and
-tabs, with a leading `wb run --` dropped; quotes, `\`, `$`, `;`, `|`, `&&`,
+tabs, with a leading `wb run --` dropped; quotes, `\`, `$`, `;`, `|`,
+redirection, globs, `~`, `&&`,
 and a leading `NAME=value` are
 refused, except a leading `cd DIR &&`; every heading must be ATX (`## Out
 of scope`): any underlined (setext) heading is refused, and so is any white space but spaces and tabs anywhere in the brief; each must have passed through `wb run --` at
