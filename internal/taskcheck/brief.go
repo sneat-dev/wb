@@ -105,7 +105,8 @@ func (doc document) heading(node ast.Node) (int, string) {
 
 // section returns the top-level blocks under the first top-level heading
 // that matches, up to the next heading (of the same or a higher level for
-// Acceptance criteria), and the byte offset where the section ends.
+// Acceptance criteria and Checks), and the byte offset where the section
+// ends.
 func (doc document) section(want string) ([]ast.Node, int, bool) {
 	for node := doc.root.FirstChild(); node != nil; node = node.NextSibling() {
 		level, name := doc.heading(node)
@@ -114,9 +115,10 @@ func (doc document) section(want string) ([]ast.Node, int, bool) {
 		}
 		var blocks []ast.Node
 		for next := node.NextSibling(); next != nil; next = next.NextSibling() {
-			// Scope and Checks end at any heading, so a `### Out of
-			// scope` sub-heading never widens them; criteria keep theirs.
-			if other, _ := doc.heading(next); other > 0 && (other <= level || want != sections[0]) {
+			// Scope ends at any heading, so a `### Out of scope`
+			// sub-heading never widens it; Acceptance criteria and Checks
+			// keep their sub-sections, which only add criteria or checks.
+			if other, _ := doc.heading(next); other > 0 && (other <= level || want == sections[1]) {
 				return blocks, next.Pos(), true
 			}
 			blocks = append(blocks, next)

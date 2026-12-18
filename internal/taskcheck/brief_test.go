@@ -295,6 +295,7 @@ var sectionCases = []struct {
 	{"a code span split over lines", "## Checks\n- `go\n  test`\n", nil, [][]string{{"go", "test"}}},
 	{"prose spans outside list items", "## Scope\nSee `elsewhere/`.\n- `a/`\n", []string{"a/"}, nil},
 	{"a criterion holding a fence of fake items", "## Acceptance criteria\n- One:\n  ```\n  - fake\n  - fake\n  ```\n- Two\n", nil, nil},
+	{"a sub-section of Checks adds its checks", "## Checks\n- `wb run -- go test ./...`\n\n### Lint\n- `make lint`\n\n## Notes\n- `not a check`\n", nil, [][]string{{"go", "test", "./..."}, {"make", "lint"}}},
 	{"a sub-heading ends Scope", "## Scope\n- `docs/`\n\n### Out of scope\n- `internal/`\n", []string{"docs/"}, nil},
 	{"an entity in a setext Checks heading", "## Acceptance criteria\n- Add Sub\n\nCh&#101;cks\n----------\n- `go test ./...`\n", nil, [][]string{{"go", "test", "./..."}}},
 	{"an entity in an ATX Scope heading", "## Sc&#111;pe\n- `docs/`\n", []string{"docs/"}, nil},
@@ -379,14 +380,14 @@ func headingLevel(node *htmlNode) int {
 
 // renderedSection is the top-level rendered blocks under the first heading
 // whose text is name (or starts with it, with prefix set, as criteria are
-// matched), up to the next heading: any heading for an exact name, one of the
-// same or a higher level with prefix set.
-func renderedSection(root *htmlNode, name string, prefix bool) []*htmlNode {
+// matched), up to the next heading of the same or a higher level, or, without
+// subsections, the next heading of any level.
+func renderedSection(root *htmlNode, name string, prefix, subsections bool) []*htmlNode {
 	var blocks []*htmlNode
 	level := 0
 	for _, node := range root.children {
 		if current := headingLevel(node); current > 0 {
-			if level > 0 && (current <= level || !prefix) {
+			if level > 0 && (current <= level || !subsections) {
 				break
 			}
 			if text := strings.ToLower(strings.TrimSpace(node.textContent())); level == 0 && (text == name || prefix && strings.HasPrefix(text, name)) {
@@ -406,7 +407,7 @@ func renderedSection(root *htmlNode, name string, prefix bool) []*htmlNode {
 // top-level lists that hold anything.
 func renderedCriteria(root *htmlNode) int {
 	headings, items := 0, 0
-	for _, node := range renderedSection(root, "acceptance criteria", true) {
+	for _, node := range renderedSection(root, "acceptance criteria", true, true) {
 		switch {
 		case headingLevel(node) > 0:
 			headings++
@@ -463,7 +464,7 @@ func renderedEntries(root *htmlNode, name string, fenced bool) []string {
 			walk(child)
 		}
 	}
-	for _, node := range renderedSection(root, name, false) {
+	for _, node := range renderedSection(root, name, false, name == "checks") {
 		walk(node)
 	}
 	return entries

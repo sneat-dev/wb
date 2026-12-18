@@ -121,10 +121,10 @@ read from its syntax tree, so the brief means to task check what it means to
 any CommonMark renderer. Headings are goldmark's heading nodes at any level,
 ATX and setext alike, named by their rendered text (goldmark's HTML for the
 heading with its tags stripped, so `Ch&#101;cks` is Checks).
-Acceptance criteria runs from its heading to the next heading of the same
-or a higher level among the document's top-level blocks; Scope and Checks
-end at the next top-level heading of any level, so a `### Out of scope`
-sub-heading never widens them. Only the first matching top-level heading
+Acceptance criteria and Checks run from their heading to the next heading
+of the same or a higher level among the document's top-level blocks, so a
+`### Lint` sub-section adds its checks; Scope ends at the next top-level
+heading of any level, so a `### Out of scope` sub-heading never widens it. Only the first matching top-level heading
 counts. A second Acceptance criteria, Scope or Checks heading anywhere is
 the finding `duplicate-section`, and one inside a list item or block quote
 is the finding `nested-section`, so no section is silently shadowed or
