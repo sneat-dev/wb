@@ -123,11 +123,13 @@ three leading spaces, outside a fence, directly after a non-blank line) is
 the finding `setext-heading` naming the underlined line, whatever its text,
 because it would hide a section boundary; a thematic break directly under
 text is refused the same way, which fails safe; for each section only the
-first matching heading counts. A leading front-matter block as spec files
+first matching heading counts, and a second Acceptance criteria, Scope or
+Checks heading is the finding `duplicate-section`, so none is silently
+shadowed. A leading front-matter block as spec files
 carry (a `---` first line, then only plain `key: value` lines, then `---`
 or `...`) is skipped; any other content between a leading `---` and such a
 closing line is the
-finding `front-matter-unsupported`, because such a block could hide a
+finding `front-matter-unsupported`, `duplicate-section`, because such a block could hide a
 section. A brief line holding white space other than
 spaces, tabs and line ends, or any other control character, is the finding
 `brief-unsupported-whitespace`, because Markdown, the shell and Go disagree

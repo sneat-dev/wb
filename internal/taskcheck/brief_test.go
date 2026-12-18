@@ -109,6 +109,30 @@ func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	}
 }
 
+// Only the first matching heading counts, so a later one, even one written
+// as an indented heading, is refused instead of silently shadowed.
+func TestParseBriefRefusesARepeatedSectionHeading(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("## Scope\n  ## Scope\n- `internal/`\n## Scope\n- `docs/`\n## Checks\n- `go vet ./...`\n### Checks\n- `go test ./...`\n## Acceptance criteria\n1. One\n")
+	want := []string{
+		"duplicate-section: the brief has more than one Scope heading (lines 1, 2, 4)",
+		"duplicate-section: the brief has more than one Checks heading (lines 6, 8)",
+		emptySection("Scope"),
+	}
+	if !reflect.DeepEqual(brief.Findings, want) {
+		t.Fatalf("findings = %q", brief.Findings)
+	}
+	// Two YAML documents in a row: the second is not front matter, and its
+	// block value's indented heading would shadow the real Scope.
+	documents := ParseBrief("---\ntitle: Add Sub\n...\n---\ndescription: |\n  ## Scope\n  - `internal/`\n...\n## Scope\n- `docs/`\n## Acceptance criteria\n- Add Sub\n")
+	if !slices.Contains(documents.Findings, "duplicate-section: the brief has more than one Scope heading (lines 6, 9)") {
+		t.Fatalf("consecutive documents = %q", documents.Findings)
+	}
+	if again := ParseBrief("## Acceptance criteria\n1. One\n# Acceptance criteria (cont.)\n2. Two\n"); len(again.Findings) != 1 || !strings.HasPrefix(again.Findings[0], "duplicate-section: the brief has more than one Acceptance criteria heading (lines 1, 3)") {
+		t.Fatalf("criteria findings = %q", again.Findings)
+	}
+}
+
 // A line that looks blank to Go but not to Markdown (here a lone no-break
 // space between a heading and its underline) is refused for the whole brief,
 // so the setext heading it would hide is never read as Scope.

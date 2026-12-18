@@ -131,6 +131,22 @@ func ParseBrief(text string) Brief {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-heading: line %d is underlined as a setext heading; write headings in ATX form such as ## Out of scope", lines[index-1].number))
 		}
 	}
+	// Only the first matching heading counts, so a second one would be read
+	// as nothing: it is refused rather than silently shadowed.
+	for _, named := range []struct {
+		name    string
+		matches func(string) bool
+	}{{"Acceptance criteria", isCriteria}, {"Scope", isScope}, {"Checks", isChecks}} {
+		var numbers []string
+		for _, current := range lines {
+			if current.level > 0 && named.matches(strings.ToLower(current.heading)) {
+				numbers = append(numbers, fmt.Sprint(current.number))
+			}
+		}
+		if len(numbers) > 1 {
+			brief.Findings = append(brief.Findings, fmt.Sprintf("duplicate-section: the brief has more than one %s heading (lines %s)", named.name, strings.Join(numbers, ", ")))
+		}
+	}
 	if body, _, ok := section(lines, isCriteria); ok {
 		brief.Criteria = criteria(body)
 	}
