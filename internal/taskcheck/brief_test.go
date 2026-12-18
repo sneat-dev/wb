@@ -333,6 +333,16 @@ func renderTree(t *testing.T, source string) *htmlNode {
 	}
 }
 
+// elements names a node's child elements, so a list item holding only a
+// rule or raw HTML counts as holding something.
+func (node *htmlNode) elements() string {
+	var names string
+	for _, child := range node.children {
+		names += child.name
+	}
+	return names
+}
+
 func (node *htmlNode) textContent() string {
 	text := node.text
 	for _, child := range node.children {
@@ -372,8 +382,8 @@ func renderedSection(root *htmlNode, name string, prefix bool) []*htmlNode {
 }
 
 // renderedCriteria counts a criteria section's criteria as the rendered
-// HTML shows them: its sub-headings when it has any, else the non-empty
-// items of its top-level lists.
+// HTML shows them: its sub-headings when it has any, else the items of its
+// top-level lists that hold anything.
 func renderedCriteria(root *htmlNode) int {
 	headings, items := 0, 0
 	for _, node := range renderedSection(root, "acceptance criteria", true) {
@@ -382,7 +392,7 @@ func renderedCriteria(root *htmlNode) int {
 			headings++
 		case node.name == "ul" || node.name == "ol":
 			for _, item := range node.children {
-				if item.name == "li" && strings.TrimSpace(item.textContent()) != "" {
+				if item.name == "li" && strings.TrimSpace(item.textContent()+item.elements()) != "" {
 					items++
 				}
 			}
