@@ -119,6 +119,7 @@ func TestCommandArgvDropsOnlyALeadingWBRun(t *testing.T) {
 	for command, want := range map[string][]string{
 		"wb run -- go vet ./...":                  {"go", "vet", "./..."},
 		"wb run go vet":                           {"go", "vet"},
+		"cd sub && wb run -- go vet":              {"cd", "sub", "&&", "go", "vet"},
 		`go test -run 'TestA|TestB' ./x`:          {"go", "test", "-run", "TestA|TestB", "./x"},
 		`echo "a \"b\" \$c \d" e\ f '' "unclosed`: {"echo", `a "b" $c \d`, "e f", "", "unclosed"},
 		"trailing\\":                              {"trailing\\"},

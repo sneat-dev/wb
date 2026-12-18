@@ -24,7 +24,7 @@ func sampleInputs(t *testing.T, report string) Inputs {
 		Diff:     parsedDiff(t),
 		Telemetry: []Run{
 			{Command: "go test ./internal/login/", Kind: "go", ArgsSHA256: digestOf("test"), ExitCode: 0},
-			{Kind: "gofmt", ArgsSHA256: digestOf("fmt"), ExitCode: 1},
+			{Kind: "gofmt", ArgsSHA256: digestOf("fmt"), Dir: ".", ExitCode: 1},
 		},
 	}
 	if report != "" {

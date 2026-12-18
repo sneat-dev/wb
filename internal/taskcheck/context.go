@@ -23,7 +23,10 @@ type Run struct {
 	Command    string
 	Kind       string
 	ArgsSHA256 string
-	ExitCode   int
+	// Dir is the directory the command ran in, relative to the worktree root
+	// ("." for the root; empty when its event predates the field).
+	Dir      string
+	ExitCode int
 }
 
 // Inputs are everything a task check is built from. Nothing in them is a
@@ -56,6 +59,13 @@ func (inputs Inputs) TelemetryText() string {
 		label := run.Command
 		if label == "" {
 			label = run.Kind + " command"
+			switch run.Dir {
+			case ".":
+			case "":
+				label += " in an unrecorded directory"
+			default:
+				label += " in " + run.Dir
+			}
 		}
 		// %.12s never slices: a short digest prints whole.
 		fmt.Fprintf(&text, "- `%s` (argument sha256 %.12s): exit %d\n", label, run.ArgsSHA256, run.ExitCode)

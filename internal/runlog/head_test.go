@@ -1,6 +1,7 @@
 package runlog
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +39,17 @@ func TestARunRecordsTheHeadSampledWhenItStartsNotWhenItQueued(t *testing.T) {
 	events, err := Read(EventsPath(root))
 	if err != nil || len(events) != 2 || events[0].HeadSHA != "" || events[1].HeadSHA != moved || events[1].ArgsSHA256 != ArgsDigest(argv) {
 		t.Fatalf("events = %+v, err %v; moved head %s", events, err, moved)
+	}
+	if events[0].Cwd != "." || events[1].Cwd != "." {
+		t.Fatalf("cwd at the root = %q, %q", events[0].Cwd, events[1].Cwd)
+	}
+	sub := filepath.Join(root, "internal", "app")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	below, err := Begin(sub, argv, time.Now())
+	if err != nil || below.event.Cwd != "internal/app" {
+		t.Fatalf("cwd below the root = %q, err %v", below.event.Cwd, err)
 	}
 	outside, err := Begin(t.TempDir(), argv, time.Now())
 	if err != nil {

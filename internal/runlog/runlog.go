@@ -67,6 +67,12 @@ type Event struct {
 	// started, after CPU admission, so a result is tied to the code it ran
 	// against (spec/features/task-check#req:run-telemetry).
 	HeadSHA string `json:"head_sha,omitempty"`
+	// Cwd is the directory the command ran in, relative to the worktree root
+	// with forward slashes ("." for the root), so a task check matches a
+	// brief's check only to a run from the directory it names
+	// (spec/features/task-check#req:run-telemetry). Additive: an older event
+	// has none.
+	Cwd string `json:"cwd,omitempty"`
 
 	// Provenance fields (wb#631, SDLC logging-gap analysis 2026-09-18): IDs
 	// only, stamped by Begin from the environment at zero cost, never a
@@ -226,6 +232,7 @@ func Begin(cwd string, argv []string, now time.Time) (Recorder, error) {
 	recorder.event.Repository = manifest.Repository
 	recorder.event.EffortID = manifest.EffortID
 	recorder.event.RunID = manifest.RunID
+	recorder.event.Cwd = relativeCwd(root, cwd)
 	recorder.root = root
 	if err := Append(recorder.Path, recorder.event); err != nil {
 		return recorder, err
@@ -412,6 +419,18 @@ func managedWorktree(cwd string) (string, worktrees.Manifest, bool) {
 		}
 		current = parent
 	}
+}
+
+// relativeCwd is cwd relative to root, an ancestor managedWorktree found for
+// it, with forward slashes; "." is root itself.
+func relativeCwd(root, cwd string) string {
+	// managedWorktree resolved the same path, so Abs cannot fail here.
+	current, _ := filepath.Abs(cwd)
+	relative := strings.TrimPrefix(strings.TrimPrefix(current, root), string(filepath.Separator))
+	if relative == "" {
+		return "."
+	}
+	return filepath.ToSlash(relative)
 }
 
 func newOperationID() string {

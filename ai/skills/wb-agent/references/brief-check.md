@@ -93,7 +93,9 @@ question, with every line up to the next item. Every code span in Scope is a
 path pattern. In Checks, each list item's first code span, and each line of
 a fenced block, is one command, split like a shell command line, with a
 leading `wb run --` dropped; each must have passed through `wb run --` at
-the head. A Scope or Checks heading that names nothing is a finding.
+the head, run from the worktree root. Write `cd DIR && cmd` for a command
+that must run from a subdirectory; a run from any other directory does not
+count. A Scope or Checks heading that names nothing is a finding.
 
 ```sh
 wb run -- go test ./internal/app/...

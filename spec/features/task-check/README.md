@@ -142,7 +142,11 @@ section only the first matching heading counts.
   is the argument vector `wb run --` would receive. A Checks section that
   yields no command is the finding `brief-section-empty`. A command
   matches telemetry whose argument digest (the sha256 of the JSON argument
-  vector) is equal; nothing else is compared.
+  vector) is equal and whose recorded `cwd` is the worktree root (`.`); a
+  check written `cd DIR && cmd` (a leading `wb run --` of `cmd` dropped too)
+  matches a run of `cmd` whose `cwd` is `DIR`, cleaned. An event with no
+  `cwd` (recorded before the field existed) matches no named check. Nothing
+  else is compared.
 
 ### REQ: mechanical
 
@@ -241,6 +245,13 @@ the commit it ran against. The founder approved this storage: "Approve
 both (Recommended)". The command's output is neither
 captured nor redirected. Evidence for a named check is its exit code at
 `head_sha`.
+
+Each event also records `cwd`, the directory the command ran in relative to
+the worktree root with forward slashes (`.` for the root), so a run of the
+same command from a subdirectory never stands in for the check the brief
+names at the root. Status of this stored field: cwd (relative to the worktree root) recorded on each wb run event: founder approval pending.
+A run that is no named check is listed with its directory when it is not
+the root.
 
 Output tails were dropped on 2026-12-18 after review (privacy, ordering and terminal-capture risks); evidence is exit code at head_sha.
 

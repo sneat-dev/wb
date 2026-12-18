@@ -57,13 +57,13 @@ func newWorld() *fakeWorld {
 		},
 		worktrees: []string{"/wt"},
 		events: []runlog.Event{
-			{Timestamp: at, OperationID: "op-old", State: "failed", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "test", "./..."}), HeadSHA: headSHA, ExitCode: exit(1)},
-			{Timestamp: at.Add(time.Minute), OperationID: "op-test", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "test", "./..."}), HeadSHA: headSHA, ExitCode: exit(0)},
-			{Timestamp: at, OperationID: "op-vet", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: headSHA, ExitCode: exit(0)},
-			{Timestamp: at, OperationID: "op-lint", State: "succeeded", Kind: "golangci-lint", ArgsSHA256: runlog.ArgsDigest([]string{"golangci-lint", "run"}), HeadSHA: headSHA, ExitCode: exit(0)},
-			{Timestamp: at, OperationID: "op-build", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "build"}), HeadSHA: headSHA, ExitCode: exit(0)},
-			{Timestamp: at, OperationID: "op-elsewhere", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: baseSHA, ExitCode: exit(3)},
-			{Timestamp: at, OperationID: "op-running", State: "running", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: headSHA},
+			{Timestamp: at, OperationID: "op-old", State: "failed", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "test", "./..."}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(1)},
+			{Timestamp: at.Add(time.Minute), OperationID: "op-test", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "test", "./..."}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)},
+			{Timestamp: at, OperationID: "op-vet", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)},
+			{Timestamp: at, OperationID: "op-lint", State: "succeeded", Kind: "golangci-lint", ArgsSHA256: runlog.ArgsDigest([]string{"golangci-lint", "run"}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)},
+			{Timestamp: at, OperationID: "op-build", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "build"}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)},
+			{Timestamp: at, OperationID: "op-elsewhere", State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: baseSHA, Cwd: ".", ExitCode: exit(3)},
+			{Timestamp: at, OperationID: "op-running", State: "running", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "vet", "./..."}), HeadSHA: headSHA, Cwd: "."},
 		},
 	}
 }
@@ -171,7 +171,7 @@ func TestGatherIgnoresTelemetryWithAMalformedDigest(t *testing.T) {
 	t.Parallel()
 	world := newWorld()
 	for _, digest := range []string{"", "abc", strings.Repeat("Z", 64)} {
-		world.events = append(world.events, runlog.Event{Timestamp: time.Now(), State: "succeeded", Kind: "odd", ArgsSHA256: digest, HeadSHA: headSHA, ExitCode: exit(0)})
+		world.events = append(world.events, runlog.Event{Timestamp: time.Now(), State: "succeeded", Kind: "odd", ArgsSHA256: digest, HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)})
 	}
 	gathered, err := gather(t, world, Request{})
 	if err != nil {
@@ -182,7 +182,7 @@ func TestGatherIgnoresTelemetryWithAMalformedDigest(t *testing.T) {
 			t.Fatalf("telemetry kept %+v", run)
 		}
 	}
-	short := Inputs{Telemetry: []Run{{Kind: "go", ArgsSHA256: "abc"}}}
+	short := Inputs{Telemetry: []Run{{Kind: "go", ArgsSHA256: "abc", Dir: "."}}}
 	if text := short.TelemetryText(); text != "- `go command` (argument sha256 abc): exit 0\n" {
 		t.Fatalf("text = %q", text)
 	}
@@ -388,6 +388,40 @@ func TestDefaultDepsRunTheRealGit(t *testing.T) {
 	}
 	if events, skipped, err := deps.ReadEvents(dir); err != nil || len(events) != 0 || skipped != 0 {
 		t.Fatalf("events %v, skipped %d, err %v", events, skipped, err)
+	}
+}
+
+// A named check is the run from the worktree root: the root run failing and
+// a later run of the same command from a subdirectory passing is still a
+// failed check, while `cd DIR && cmd` names the run from DIR.
+func TestGatherMatchesACheckOnlyToARunFromTheDirectoryItNames(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	test := runlog.ArgsDigest([]string{"go", "test", "./..."})
+	world := newWorld()
+	world.view.Brief.Body = strings.Replace(gatherBrief, "- `go vet ./...`\n", "- `cd internal/app && wb run -- go test ./...`\n- `cd lib/ && go test ./...`\n", 1)
+	world.view.Claim.BriefDigest, world.view.Brief.SHA256 = digestOf(world.view.Brief.Body), digestOf(world.view.Brief.Body)
+	world.events = []runlog.Event{
+		{Timestamp: at, OperationID: "op-root", State: "failed", Kind: "go", ArgsSHA256: test, HeadSHA: headSHA, Cwd: ".", ExitCode: exit(1)},
+		{Timestamp: at.Add(time.Minute), OperationID: "op-sub", State: "succeeded", Kind: "go", ArgsSHA256: test, HeadSHA: headSHA, Cwd: "internal/app", ExitCode: exit(0)},
+		{Timestamp: at.Add(time.Minute), OperationID: "op-legacy", State: "succeeded", Kind: "go", ArgsSHA256: test, HeadSHA: headSHA, ExitCode: exit(0)},
+		{Timestamp: at.Add(time.Minute), OperationID: "op-other", State: "succeeded", Kind: "go", ArgsSHA256: test, HeadSHA: headSHA, Cwd: "cmd", ExitCode: exit(0)},
+	}
+	gathered, err := gather(t, world, Request{})
+	want := []string{"check-failed: `go test ./...` exited 1 at the head", "check-missing: `cd lib/ && go test ./...` has no finished wb run at the head"}
+	if err != nil || !reflect.DeepEqual(gathered.Findings, want) {
+		t.Fatalf("findings = %q, err %v", gathered.Findings, err)
+	}
+	telemetry := gathered.Inputs.TelemetryText()
+	for _, line := range []string{
+		"- `go test ./...` (argument sha256 " + test[:12] + "): exit 1\n",
+		"- `cd internal/app && go test ./...` (argument sha256 " + test[:12] + "): exit 0\n",
+		"- `go command in an unrecorded directory` (argument sha256 " + test[:12] + "): exit 0\n",
+		"- `go command in cmd` (argument sha256 " + test[:12] + "): exit 0\n",
+	} {
+		if !strings.Contains(telemetry, line) {
+			t.Fatalf("telemetry lacks %q:\n%s", line, telemetry)
+		}
 	}
 }
 

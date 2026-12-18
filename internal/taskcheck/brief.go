@@ -169,9 +169,18 @@ func checkCommands(body []line) []string {
 
 // CommandArgv is the argument vector `wb run --` receives for a command the
 // brief names: split into words as a POSIX shell does (quotes and
-// backslashes, no expansion), a leading `wb run` or `wb run --` dropped.
+// backslashes, no expansion), a leading `wb run` or `wb run --` dropped,
+// also after a leading `cd DIR &&`.
 func CommandArgv(command string) []string {
 	words := shellWords(command)
+	if len(words) >= 4 && words[0] == "cd" && words[2] == "&&" {
+		return append(words[:3:3], withoutWBRun(words[3:])...)
+	}
+	return withoutWBRun(words)
+}
+
+// withoutWBRun is words without a leading `wb run` or `wb run --`.
+func withoutWBRun(words []string) []string {
 	if len(words) >= 2 && words[0] == "wb" && words[1] == "run" {
 		words = words[2:]
 		if len(words) > 0 && words[0] == "--" {

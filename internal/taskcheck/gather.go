@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -287,23 +288,24 @@ func telemetry(head string, events []runlog.Event, checks [][]string) []Run {
 		if event.HeadSHA != head || event.ExitCode == nil || (event.State != "succeeded" && event.State != "failed") || !digestPattern.MatchString(event.ArgsSHA256) {
 			continue
 		}
-		if previous, ok := latest[event.ArgsSHA256]; !ok || !event.Timestamp.Before(previous.Timestamp) {
-			latest[event.ArgsSHA256] = event
+		key := runKey(event.ArgsSHA256, event.Cwd)
+		if previous, ok := latest[key]; !ok || !event.Timestamp.Before(previous.Timestamp) {
+			latest[key] = event
 		}
 	}
 	named := map[string]string{}
 	var order []string
 	for _, argv := range checks {
-		digest := runlog.ArgsDigest(argv)
-		if _, ok := named[digest]; !ok {
-			named[digest] = strings.Join(argv, " ")
-			order = append(order, digest)
+		key := checkKey(argv)
+		if _, ok := named[key]; !ok {
+			named[key] = strings.Join(argv, " ")
+			order = append(order, key)
 		}
 	}
 	var rest []string
-	for digest := range latest {
-		if _, ok := named[digest]; !ok {
-			rest = append(rest, digest)
+	for key := range latest {
+		if _, ok := named[key]; !ok {
+			rest = append(rest, key)
 		}
 	}
 	sort.Slice(rest, func(i, j int) bool {
@@ -314,12 +316,26 @@ func telemetry(head string, events []runlog.Event, checks [][]string) []Run {
 		return rest[i] < rest[j]
 	})
 	var runs []Run
-	for _, digest := range append(order, rest...) {
-		if event, ok := latest[digest]; ok {
-			runs = append(runs, Run{Command: named[digest], Kind: event.Kind, ArgsSHA256: digest, ExitCode: *event.ExitCode})
+	for _, key := range append(order, rest...) {
+		if event, ok := latest[key]; ok {
+			runs = append(runs, Run{Command: named[key], Kind: event.Kind, ArgsSHA256: event.ArgsSHA256, Dir: event.Cwd, ExitCode: *event.ExitCode})
 		}
 	}
 	return runs
+}
+
+// runKey identifies a command by its argument digest and the directory,
+// relative to the worktree root, it ran in.
+func runKey(digest, dir string) string { return digest + " " + dir }
+
+// checkKey is the runKey a brief's check must match. `cd DIR && cmd` names
+// a run of cmd from DIR; any other check names a run from the worktree root,
+// so the same command run from a subdirectory never stands in for it.
+func checkKey(argv []string) string {
+	if len(argv) >= 4 && argv[0] == "cd" && argv[2] == "&&" {
+		return runKey(runlog.ArgsDigest(argv[3:]), path.Clean(argv[1]))
+	}
+	return runKey(runlog.ArgsDigest(argv), ".")
 }
 
 // checkFindings names each check the brief names that did not pass at the
@@ -327,12 +343,12 @@ func telemetry(head string, events []runlog.Event, checks [][]string) []Run {
 func checkFindings(runs []Run, checks [][]string) []string {
 	results := map[string]Run{}
 	for _, run := range runs {
-		results[run.ArgsSHA256] = run
+		results[runKey(run.ArgsSHA256, run.Dir)] = run
 	}
 	var findings []string
 	for _, argv := range checks {
 		command := strings.Join(argv, " ")
-		run, ok := results[runlog.ArgsDigest(argv)]
+		run, ok := results[checkKey(argv)]
 		switch {
 		case !ok:
 			findings = append(findings, fmt.Sprintf("check-missing: `%s` has no finished wb run at the head", command))
