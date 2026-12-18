@@ -22,13 +22,12 @@ import (
 
 // Lane cut findings (REQ lane-cut-refusals); every one exits 1.
 const (
-	LaneCutDirty                = "lane-cut-dirty"
-	LaneCutUnpushed             = "lane-cut-unpushed"
-	LaneCutConflict             = "lane-cut-conflict"
-	LaneCutEmpty                = "lane-cut-empty"
-	LaneCutInvalid              = "lane-cut-invalid"
-	LaneCutBusy                 = "lane-cut-busy"
-	LaneCutPreviousLaneUnproven = "lane-cut-previous-lane-unproven"
+	LaneCutDirty    = "lane-cut-dirty"
+	LaneCutUnpushed = "lane-cut-unpushed"
+	LaneCutConflict = "lane-cut-conflict"
+	LaneCutEmpty    = "lane-cut-empty"
+	LaneCutInvalid  = "lane-cut-invalid"
+	LaneCutBusy     = "lane-cut-busy"
 )
 
 // laneCutPromotionTrunk is the branch integration branches promote into
@@ -171,9 +170,9 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if err != nil {
 		return result, err
 	}
-	base, finding, err := previousCutBase(ctx, git, cuts, integration, options.Integration)
-	if err != nil || finding != "" {
-		return result.finding(LaneCutPreviousLaneUnproven, finding), err
+	base, err := mergedCutBase(ctx, git, cuts, integration)
+	if err != nil {
+		return result, err
 	}
 	result.MergeBase = base
 	tree, conflicts, err := laneTree(ctx, git, integration, result.WorkHead, base)
@@ -235,49 +234,54 @@ func workHeadPushed(ctx context.Context, git batchGit, branch, head string) (str
 	return fmt.Sprintf("HEAD %s is not on origin/%s; push it first (wb git push)", shortMergeRevision(head), branch), nil
 }
 
-// previousCutBase applies REQ lane-cut's merge-base rule to the previous
-// recorded cut. With no previous cut the plain merge-tree applies (""). When
-// the previous lane is history of the integration branch or of the promotion
-// trunk, its work head is the merge base: the squashed lane and the work
-// branch share no history, so without it a fix to a line that lane changed
-// would conflict and a revert on the work branch would be lost. The real
-// merge base wins only when the work branch has itself merged history that
-// contains the lane. A previous lane that is neither is refused: cutting
-// without it could silently drop or resurrect changes.
-func previousCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration, integrationName string) (string, string, error) {
-	if len(cuts) == 0 {
-		return "", "", nil
-	}
-	previous := cuts[len(cuts)-1]
-	landed, err := laneIn(ctx, git, previous.LaneSHA, integration)
-	if err != nil {
-		return "", "", err
-	}
-	if !landed {
-		trunk := "refs/remotes/origin/" + laneCutPromotionTrunk
-		if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+laneCutPromotionTrunk+":"+trunk); err != nil {
-			return "", "", err
+// mergedCutBase applies REQ lane-cut's merge-base rule: the newest recorded
+// cut whose lane is history of the integration branch or of the promotion
+// trunk, and whose work head HEAD descends from, gives its work head as the
+// merge base. The squashed lane and the work branch share no history, so
+// without it a fix to a line that lane changed would conflict and a revert on
+// the work branch would be lost. Cuts never merged are skipped: their content
+// never entered the integration branch. The real merge base ("") wins when
+// there is no merged cut, or when the work branch has itself merged history
+// that contains the lane.
+func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration string) (string, error) {
+	trunk := ""
+	for index := len(cuts) - 1; index >= 0; index-- {
+		cut := cuts[index]
+		landed, err := laneIn(ctx, git, cut.LaneSHA, integration)
+		if err != nil {
+			return "", err
 		}
-		if landed, err = laneIn(ctx, git, previous.LaneSHA, trunk); err != nil {
-			return "", "", err
+		if !landed {
+			if trunk == "" {
+				trunk = "refs/remotes/origin/" + laneCutPromotionTrunk
+				if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+laneCutPromotionTrunk+":"+trunk); err != nil {
+					return "", err
+				}
+			}
+			if landed, err = laneIn(ctx, git, cut.LaneSHA, trunk); err != nil {
+				return "", err
+			}
 		}
+		if !landed {
+			continue
+		}
+		descends, err := laneIn(ctx, git, cut.WorkHead, "HEAD")
+		if err != nil {
+			return "", err
+		}
+		if !descends {
+			continue
+		}
+		shared, err := git.out(ctx, "merge-base", integration, "HEAD")
+		if err != nil {
+			return "", err
+		}
+		if merged, err := laneIn(ctx, git, cut.LaneSHA, shared); err != nil || merged {
+			return "", err
+		}
+		return cut.WorkHead, nil
 	}
-	descends, err := laneIn(ctx, git, previous.WorkHead, "HEAD")
-	if err != nil {
-		return "", "", err
-	}
-	if !landed || !descends {
-		return "", fmt.Sprintf("the previous cut %s at %s is not merged into origin/%s or origin/%s, or its work head %s is not in HEAD; merge it first (wb integration merge). WB cannot abandon a cut yet, and a squashed promotion is not supported",
-			previous.Lane, shortMergeRevision(previous.LaneSHA), integrationName, laneCutPromotionTrunk, shortMergeRevision(previous.WorkHead)), nil
-	}
-	shared, err := git.out(ctx, "merge-base", integration, "HEAD")
-	if err != nil {
-		return "", "", err
-	}
-	if merged, err := laneIn(ctx, git, previous.LaneSHA, shared); err != nil || merged {
-		return "", "", err
-	}
-	return previous.WorkHead, "", nil
+	return "", nil
 }
 
 // laneIn reports whether sha is history of ref. A commit this clone does not

@@ -388,10 +388,10 @@ wb lane cut --integration <integration>
   branch (files listed), an empty delta and a task another WB operation
   holds, creating no ref (exit 1).
 - The cut is pushed, then recorded in the task's Work Log. A cut never
-  deletes a lane, and never rewrite one. The next cut needs the previous lane
-  merged into the integration branch or main
-  (`lane-cut-previous-lane-unproven` otherwise); it then uses that cut's work
-  head as its merge base, so a review fix or a revert cuts cleanly.
+  deletes a lane, and never rewrite one. The next cut uses the work head of
+  the newest cut merged into the integration branch or main as its merge
+  base, so a review fix or a revert cuts cleanly; cuts never merged (a
+  `land=no` review) are skipped.
 - Review pins the lane SHA. A pin that is not one commit on the integration
   branch refuses `batch-lane-not-single-commit`, and a review whose last
   `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses

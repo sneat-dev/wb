@@ -54,19 +54,18 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    hold the task's operation lock (the one cleanup takes) for the rest of the
    cut;
 2. refuse (REQ lane-cut-refusals) a dirty tree, a head not on
-   `origin/<branch>`, an unproven previous cut, a conflict, or an empty delta;
+   `origin/<branch>`, a conflict, or an empty delta;
 3. fetch `origin/<integration>`, resolve it once to a commit that every later
    step uses, and compute the lane tree as the first line of `git merge-tree
    --write-tree <integration-commit> <work-head>`, run with the integration
-   verbs' fixed merge options. The merge base follows the previous recorded
-   cut (the last one): with none, git's own; when its lane is an ancestor of
-   the integration commit or of a freshly fetched `origin/main` and the work
-   head descends from its work head, that work head is passed as
-   `--merge-base`, unless the real merge base of the integration commit and
-   the work head already contains the lane (the work branch merged history
-   holding it); otherwise the cut refuses `lane-cut-previous-lane-unproven`
-   naming the lane. Any merge-tree conflict refuses, even one that names no
-   file;
+   verbs' fixed merge options. The merge base comes from the newest recorded
+   cut whose lane is an ancestor of the integration commit or of a freshly
+   fetched `origin/main` and whose work head the work head descends from:
+   that work head is passed as `--merge-base`, unless the real merge base of
+   the integration commit and the work head already contains the lane (the
+   work branch merged history holding it). Recorded cuts never merged are
+   skipped; with no merged cut, git's own merge base applies, as for a first
+   cut. Any merge-tree conflict refuses, even one that names no file;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
    n = 1 + the highest number found there or recorded in the Work Log (1
    when none), so a lane a cleanup already deleted is never reused;
@@ -91,10 +90,13 @@ integration branch and the work branch share no history past the base. A
 review fix to a line the merged lane changed would then be an add/add or
 content conflict, and a line the work branch later reverted would silently
 come back. The integration branch already holds the work branch as of that
-cut's work head, so that head is the true merge base. Promotions (rule D)
-merge with merge commits only; a squashed promotion is not supported, and a
-previous lane that only a squash brought to main refuses
-`lane-cut-previous-lane-unproven`.
+cut's work head, so that head is the true merge base.
+
+**Decision (2026-12-18, coordinator): unmerged cuts are skipped.** A cut
+whose review said `land=no` never entered the integration branch, so nothing
+can conflict with its content or bring it back; the next cut skips it and
+merges from the newest merged cut, or from git's own merge base when none
+merged. The fix loop never stalls on a rejected lane.
 
 **Decision (2026-12-18, fix round): push, then record, under the task
 lock.** Recording first let a failed or racing push leave a record that
@@ -111,7 +113,6 @@ error naming the published lane.
 |---|---|
 | `lane-cut-dirty` | `git status --porcelain` is not empty |
 | `lane-cut-unpushed` | HEAD is not an ancestor of (or equal to) the freshly fetched `origin/<branch>` |
-| `lane-cut-previous-lane-unproven` | the previous recorded cut's lane is in neither `origin/<integration>` nor `origin/main`, or the work head does not descend from its work head |
 | `lane-cut-conflict` | `merge-tree` exits with a conflict; the conflicting files are listed |
 | `lane-cut-empty` | merging the work head onto `origin/<integration>` changes nothing |
 | `lane-cut-busy` | another WB operation holds the task's lock |
@@ -198,8 +199,7 @@ and origin has no `lane/` ref.
 a foreign lane of the task and a non-numeric one
 **When** a new cut runs
 **Then** every earlier lane stays on origin, the new lane is numbered after
-the highest on origin or in the Work Log, and a cut while the previous lane
-is unmerged refuses `lane-cut-previous-lane-unproven` naming it.
+the highest on origin or in the Work Log.
 
 ### AC: concurrent-cuts-never-wedge-the-task
 
@@ -207,8 +207,20 @@ is unmerged refuses `lane-cut-previous-lane-unproven` naming it.
 
 **Given** two cuts of one task started at once
 **When** both run
-**Then** exactly one publishes and records a lane, the other exits `1`
-leaving nothing, and a later cut succeeds.
+**Then** the task lock serialises them: each either publishes and records
+its own lane or exits `1` with `lane-cut-busy` leaving nothing, origin holds
+only recorded lanes, and a later cut succeeds.
+
+### AC: cut-after-an-unmerged-cut-skips-it
+
+**Requirements:** lane-cut#req:lane-cut
+
+**Given** a first cut reviewed `land=no` and never merged, then a fix; and
+separately a first cut merged, a second never merged, then a fix
+**When** the next cut runs
+**Then** in the first case it succeeds against the integration branch with
+git's own merge base, holding the first cut's content plus the fix; in the
+second it uses the first cut's work head as its merge base.
 
 ### AC: cut-after-a-merged-lane-merges-from-its-work-head
 
@@ -248,12 +260,20 @@ a promotion merge
 - Squashed promotions (rule D promotes with merge commits only).
 - Rule text in sneat-co/backstage.
 
+## Accepted Risks
+
+- Rule D promotes with merge commits only, so a squashed promotion is
+  unsupported: a lane that reached main only through a squash is not a
+  merged cut, and a revert made on the work branch after that cut is not
+  carried into the next lane.
+- Cleanup deletes lanes without the open-PR head/base check the work branch
+  gets (Astra M8): lanes never get pull requests in this flow.
+- Self-review of a cut lane compares the reviewer only with the task's
+  current claim session, not every session that authored the work branch.
+
 ## Open Questions
 
-- A lane whose review says `land=no` is never merged, so every later cut of
-  the task refuses `lane-cut-previous-lane-unproven` and the fix loop stops.
-  How is a cut abandoned (a recorded abandonment, or a cut flag) without
-  weakening the merge-base rule?
+None at this time.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
