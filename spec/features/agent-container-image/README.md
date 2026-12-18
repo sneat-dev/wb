@@ -370,7 +370,9 @@ therefore run the Docker client with:
     path component below the `contexts` directory is checked with `lstat`:
     each directory (`meta`, `tls`, `<id>`, `docker`) must be a directory and
     not a link, and each file a regular file and not a link, so a linked
-    directory can never redirect the copy outside the selected entry. Files
+    directory can never redirect the copy outside the selected entry. The
+    entry is located by that digest, not by the reported path, and the notice
+    of files left behind walks the same entry. Files
     are size bounded and copied with mode `0600`; a missing certificate is
     skipped. Nothing is copied
     recursively: any other file in the entry, such as a planted
@@ -1009,9 +1011,10 @@ never tags, untags or removes an image it did not create: the healthcheck
 child is committed from a container of the built image's ID under a unique
 tag, so the built image itself is never tagged; cleanup removes only image IDs
 that did not exist before the build, by ID and without `--force`. A cached
-build that returns an image the engine already held leaves it in place (a
-subtest exercises that case and the test asserts the image survives), and a
-final check fails the test if any image the engine held before is gone. All
+build that returns an image the engine already held leaves it in place: a
+subtest exercises that case and the test asserts the image survives, and
+`TestE2EBuiltImageCleanupLeavesAPreExistingImageAndRemovesOnlyANewOne` checks
+the exact docker calls with a recording client in the default e2e tier. All
 directories passed to the contained launch are canonical, so the test also
 passes when the temporary directory resolves through a link (`/tmp` and
 `/var` on macOS).
