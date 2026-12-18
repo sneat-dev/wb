@@ -725,8 +725,9 @@ func (probe *imageProbe) exec(ctx context.Context, findings findingSet) {
 // reported an ID, the reserved name is looked up: absence there is proof that
 // nothing was created, and a container under that name is removed only when it
 // carries this probe's nonce. It reports success only when absence is proven
-// on the engine the probe was created on: the engine ID is confirmed once the
-// absence was observed, so a missing container on another engine is never
+// on the engine the probe was created on: the engine ID is confirmed right
+// before the remove, so another engine never receives one, and again once
+// absence is observed, so a missing container on another engine is never
 // taken as removal.
 func (probe *imageProbe) cleanup() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
@@ -756,6 +757,9 @@ func (probe *imageProbe) cleanup() bool {
 			return false
 		}
 		identity = document.ID
+	}
+	if !engineStillIs(ctx, probe.engine, probe.engineID) {
+		return false
 	}
 	_, removeErr := probe.engine.commands.command(ctx, []string{"rm", "--force", identity})
 	_, inspectErr := probe.engine.commands.command(ctx, []string{"inspect", identity})

@@ -76,6 +76,17 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = []string{err.Error()}
 		return result, nil
 	}
+	// The image is verified only on the engine that built it: another engine
+	// behind the same endpoint may hold an image with the same ID.
+	if !engineStillIs(ctx, engine, facts.ID) {
+		result.Findings = []string{"engine.changed"}
+		removed := removeRejectedImage(engine, facts.ID, imageID)
+		result.RejectedImageRemoved = &removed
+		if !removed {
+			result.Findings = append(result.Findings, "build.remove-failed")
+		}
+		return result, nil
+	}
 	verified := service.verifyOn(ctx, engine, imageID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
 	if verified.Status != ImageStatusCurrent {
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
@@ -100,13 +111,18 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 }
 
 // removeRejectedImage removes an image that failed verification and proves it
-// gone from the engine that built it: engineID is the ID the build read before
-// it started, confirmed once the absence was observed, so a missing image on
-// another engine is never taken as removal. It runs on its own bounded context, so a
-// cancelled build still removes what it built.
+// gone from the engine that built it. engineID is the ID the build read before
+// it started. It is confirmed before the remove, so another engine never
+// receives one (it may hold the same image ID), and again once absence is
+// observed, so a missing image on another engine is never taken as removal.
+// It runs on its own bounded context, so a cancelled build still removes what
+// it built.
 func removeRejectedImage(engine *imageEngine, engineID, imageID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
 	defer cancel()
+	if !engineStillIs(ctx, engine, engineID) {
+		return false
+	}
 	_, removeErr := engine.commands.command(ctx, []string{"image", "rm", imageID})
 	_, inspectErr := engine.commands.command(ctx, []string{"image", "inspect", imageID})
 	return (removeErr == nil || containerNoSuchImage(removeErr, imageID)) && containerNoSuchImage(inspectErr, imageID) &&
