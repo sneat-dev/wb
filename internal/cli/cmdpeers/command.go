@@ -87,7 +87,7 @@ credential, writes peers.upstream in wb.yaml (never touching remote:), and
 restarts a running daemon so the peer session starts immediately.
 
   wb peers invite laptop --token-file token.txt   # on the hub
-  cat token.txt | wb peers join https://vm1.sneat.dev --token-stdin   # on the laptop`,
+  cat token.txt | wb peers join https://build-host.example.com --token-stdin   # on the laptop`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
 			return commandError(runtime, runJoin(command.Context(), deps, runtime.Flags().ProjectsRoot, args[0], tokenFile, tokenStdin, restartDaemon, jsonOut, command.InOrStdin(), command.OutOrStdout(), command.ErrOrStderr()))

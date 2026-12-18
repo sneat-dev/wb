@@ -1,0 +1,118 @@
+
+  Workbench CLI — fleet-wide operations across your GitHub repositories.
+
+  The fastest agent workflow is:
+
+    Start isolated work   wb create <task> <owner/repository>...
+    Inspect progress      wb worktree summary <task>
+    Open fleet dashboard  wb dashboard
+    Land and clean up     wb land <worktree>...
+    Land an open PR       wb pr land <owner/repo#n>
+    Clean up the fleet    wb clean            (dry run; --apply retires)
+
+  wb create/wb land are root-level aliases for wb worktree create/wb worktree
+  land, built from the same code so they never drift apart. wb land takes
+  worktrees of ONE repository only per call — it refuses worktrees from more
+  than one repository — so a task spanning several repositories still needs
+  one wb land call per repository, not one call for the whole task.
+
+  Not sure which command matches an intent? Search the structured catalog:
+
+    wb commands --search "finish work" --format json
+
+  wb is designed for scripts and AI agents as well as people. Every command
+  terminates, writes results to stdout and diagnostics to stderr, and never waits
+  for input that was not explicitly piped in. Reporting commands accept a
+  machine-readable output format.
+
+  Exit codes:
+    0  success  — the command ran and reported nothing that needs attention
+    1  findings — the command ran and reported failures, drift, or policy findings
+    2  usage    — the invocation was rejected before any work started
+    3  landed, follow-up incomplete — wb land, wb pr land and wb pr create --land
+       only: the change IS on the base branch, but canonical sync, branch
+       retirement or cleanup did not finish; the output prints the resume command
+
+  Terminal-only behaviour, including styled help and live progress reporting,
+  activates only when its output stream is a terminal. Pass --non-interactive, or
+  set WB_NON_INTERACTIVE=1, to suppress terminal styling, UIs, and progress lines
+  even when a terminal is attached.
+
+  USAGE
+
+    wb [command] [--flags]
+
+  AGENT WORKFLOW
+
+    agent [command]                                      Dispatch a bounded coding task to a configured agent harness in an isolated worktree
+    branch [command]                                     Inventory branches across the fleet; wb clean retires the finished ones
+    brief [command]                                      Check agent task briefs with decision models, and analyse past checks
+    clean [--flags]                                      Audit, and with --apply retire, every finished worktree and branch
+    create <task> [owner/repository...] [--flags]        Create isolated feature branches in the selected checkout root
+    git [command]                                        Governed write-boundary Git commands (commit and push)
+    land <source-worktree...> [--flags]                  Validate, land, prove, and clean completed WB worktrees
+    lane [command]                                       Manage landing lane ownership
+    pr [command]                                         Update or land pull requests with exact-head evidence
+    session [command]                                    Record and inspect the agent sessions running on this machine
+    task [command]                                       Park, pick up, offload or check a portion of work
+    wait [command]                                       Wait for something WB can observe, then report what changed
+    worktree [command]                                   Create, inspect, merge, and safely retire isolated agent work
+
+  FLEET OPERATIONS
+
+    cockpit [command] [--flags]                          Open the Cockpit web workspace for this machine's fleet
+    dashboard [--flags]                                  Open the hosted cross-machine Workbench dashboard
+    fleet [command] [--flags]                            Inspect local fleet inventory, attention, layout, and worktree debt
+    repo [command]                                       Inspect or configure a single local repository
+    status [repository-path] [--flags]                   Report local Git state (fleet worklist, or one repository when a path is given)
+    sync [--flags]                                       Clone/Pull/Prune local clones to match GitHub (parallel, with a full-screen progress UI)
+    sync-report [command]                                Validate and publish per-repository sync analyses
+
+  QUALITY AND DELIVERY
+
+    check [repository-path] [--flags]                    Run a named local CI-equivalent verification profile
+    ci [command]                                         Inspect and validate CI/CD policy
+    coverage [command] [repository-path] [--flags]       Measure Go test coverage for one repository or the local fleet
+    deadcode [repository-path] [--flags]                 Report functions no path from main can reach, against a committed baseline
+    hooks [command]                                      Install, validate, run, and measure user-owned Git hooks
+    verify [command] [repository-path] [--flags]         Run conventional lint, test, and build checks across local repositories
+
+  DEPENDENCIES AND CHANGE
+
+    deps [command]                                       Inspect and coordinate dependencies across repositories
+    integration [command]                                Merge, check and push reviewed lanes into an integration branch
+    migrate <spec.hcl> <root> [root...] [--flags]        Plan or apply a declarative source migration (dry-run by default)
+    run [recipe] | run -- <command> [args...] [--flags]  Run a fleet recipe or execute one command through WB
+    stream [command]                                     Run one named cross-repository unit of work across a library and its consumers
+    umbrella [command]                                   Inspect and close cross-repository umbrella index issues
+
+  MAINTENANCE
+
+    archive [command]                                    Inspect and safely remove local clones of repositories archived on GitHub
+    daemon [command]                                     Operate WB's local loopback dashboard and scheduler lifecycle
+    disk [command] [--flags]                             Report where WB's bytes are and how much headroom is left
+    layout [command]                                     Audit and clean local clone placement under --projects-root
+    peers [command]                                      Admit, list and control the daemons this hub or laptop connects to
+    remote [command]                                     Publish this machine's fleet state and read other machines' state
+    worker [command]                                     Run sandbox-inherited workers for durable daemon jobs
+
+  LEARN AND CONFIGURE
+
+    commands [--flags]                                   Search WB commands by intent or emit the machine-readable catalog
+    completion [command]                                 Generate the autocompletion script for the specified shell
+    help [command]                                       Open exact command help; unique command names resolve anywhere
+    install [name...] [--flags]                          List and install fleet CLIs relevant to wb
+    self-update [--flags]                                Update the installed wb binary to the latest release
+    skills [command]                                     Install WB's Agent Skills into a harness's skills directory
+    upgrade [name...] [--flags]                          Upgrade installed fleet CLIs, including wb itself
+    version [--flags]                                    Print the wb version, build revision, and toolchain
+
+  FLAGS
+
+    --filter                                             Only repos whose org/name contains this substring, or matches this glob (e.g. 'datatug/*')
+    -h --help                                            Help for wb
+    --non-interactive                                    Never use a terminal UI or wait for input, even on a terminal
+    --org                                                Additional GitHub owner to query (repeatable)
+    --projects-root                                      Root dir containing {host}/{org}/{repo} clones (<projects-root default>)
+    --quiet                                              Print only the outcome and any refusal, with no progress lines, so the verb's output never needs a pipe (also WB_QUIET=1)
+    -v --version                                         Print the wb version and exit

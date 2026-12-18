@@ -1,0 +1,280 @@
+# Public wb commands that do not have an English command page yet
+# (docs/commands/<word>/.../index.en.md). One full command path per line.
+# A new command ships with its page instead of a new line here: the count may
+# only go down. The cmd/wb guard (TestCommandPagesMatchTheCommandTree) needs
+# this list to match the command tree exactly, and `wb ci audit --target`
+# (ciaudit.CompareCommandDocsPendingTotal) refuses a rise against the base
+# branch. Remove a line in the same change that adds the page.
+wb
+wb agent
+wb agent await
+wb agent compare
+wb agent diff
+wb agent dispatch
+wb agent experiment
+wb agent list
+wb agent logs
+wb agent profiles
+wb agent prune
+wb agent review
+wb agent stats
+wb agent status
+wb agent stop
+wb agent task-types
+wb archive
+wb archive clean
+wb branch
+wb branch archive-target
+wb branch count
+wb branch list
+wb branch quarantine
+wb brief
+wb brief check
+wb brief checks
+wb brief label
+wb brief show
+wb brief stats
+wb check
+wb ci
+wb ci audit
+wb ci wait
+wb clean
+wb cockpit
+wb cockpit connect
+wb cockpit disconnect
+wb cockpit export
+wb cockpit push
+wb cockpit status
+wb cockpit task-key
+wb cockpit task-key export
+wb coverage
+wb coverage baseline
+wb coverage summary
+wb coverage worklist
+wb create
+wb daemon
+wb daemon operation
+wb daemon operation cancel
+wb daemon operation get
+wb daemon operation submit
+wb daemon operation wait
+wb daemon recover
+wb daemon restart
+wb daemon serve
+wb daemon start
+wb daemon status
+wb daemon stop
+wb dashboard
+wb deadcode
+wb deps
+wb deps bump
+wb deps drift
+wb deps go-directive
+wb deps go-directive check
+wb deps go-directive report
+wb deps graph
+wb deps peers
+wb deps policy
+wb deps policy check
+wb deps policy drift
+wb deps policy explain
+wb deps policy impact
+wb deps policy init
+wb deps policy report
+wb deps policy show
+wb deps policy test
+wb deps policy validate
+wb deps propagate
+wb deps propagate local
+wb deps publish
+wb deps publish npm
+wb deps set
+wb disk
+wb disk dependency-cache
+wb disk prune
+wb fleet
+wb fleet coverage
+wb fleet default-branch
+wb fleet merge-policy
+wb fleet overview
+wb fleet prs
+wb fleet stats
+wb fleet status
+wb git
+wb git commit
+wb git push
+wb hooks
+wb hooks agent
+wb hooks agent install
+wb hooks agent pre-tool-use
+wb hooks check
+wb hooks install
+wb hooks lifecycle
+wb hooks lifecycle backfill
+wb hooks lifecycle check
+wb hooks lifecycle gc
+wb hooks lifecycle resume
+wb hooks lifecycle retry
+wb hooks lifecycle status
+wb hooks measure
+wb hooks metrics
+wb hooks repair
+wb install
+wb integration
+wb integration adopt-legacy
+wb integration merge
+wb integration promote
+wb land
+wb lane
+wb lane release
+wb layout
+wb layout audit
+wb layout clean
+wb layout migrate
+wb migrate
+wb peers
+wb peers block
+wb peers disconnect
+wb peers get
+wb peers invite
+wb peers join
+wb peers list
+wb peers unblock
+wb pr
+wb pr batch
+wb pr batch add
+wb pr batch delta
+wb pr create
+wb pr land
+wb pr update
+wb remote
+wb remote claim
+wb remote claims
+wb remote enroll
+wb remote machines
+wb remote publish
+wb remote release
+wb remote status
+wb repo
+wb repo ignore
+wb repo init-remote
+wb repo status
+wb repo transfer
+wb repo transfer cleanup
+wb run
+wb self-update
+wb session
+wb session list
+wb session move
+wb session park
+wb session prune
+wb session recall
+wb session receive
+wb session receive-message
+wb session receive-park
+wb session register
+wb session resume
+wb session send
+wb skills
+wb skills hook
+wb skills hook install
+wb skills hook print
+wb skills sync
+wb status
+wb stream
+wb stream delete
+wb stream end
+wb stream join
+wb stream start
+wb stream status
+wb stream sync
+wb sync
+wb sync-report
+wb sync-report publish
+wb sync-report validate
+wb task
+wb task offload
+wb task park
+wb task pickup
+wb umbrella
+wb umbrella close
+wb umbrella show
+wb upgrade
+wb verify
+wb verify receipt
+wb verify receipt remote-target
+wb version
+wb wait
+wb wait agent
+wb wait checks
+wb wait list
+wb wait operation
+wb wait pr
+wb worker
+wb worker connect
+wb worktree
+wb worktree abort
+wb worktree active
+wb worktree adopt
+wb worktree backfill
+wb worktree checkpoint-fetch
+wb worktree correct-identity
+wb worktree create
+wb worktree end
+wb worktree guard
+wb worktree info
+wb worktree join
+wb worktree land
+wb worktree leave
+wb worktree list
+wb worktree log
+wb worktree log archive
+wb worktree log checkpoint
+wb worktree log finalize
+wb worktree log handoff
+wb worktree log init
+wb worktree log integrate
+wb worktree log recover
+wb worktree log refresh
+wb worktree log show
+wb worktree log steer
+wb worktree log sync
+wb worktree marker
+wb worktree merge
+wb worktree merge acknowledge-absorbed-conflict
+wb worktree merge acknowledge-attested-landing
+wb worktree merge acknowledge-landed-failed
+wb worktree merge acknowledge-missing-cleanup
+wb worktree merge acknowledge-receipt-collision
+wb worktree merge acknowledge-retired-prepare-candidate
+wb worktree merge acknowledge-retired-publication
+wb worktree merge acknowledge-retired-unpublished-validation-failure
+wb worktree merge acknowledge-stranded-landing
+wb worktree merge acknowledge-target-absorbed
+wb worktree merge acknowledge-unpublished-conflict
+wb worktree merge adopt-published-candidate
+wb worktree merge correct-self-supersession
+wb worktree merge land
+wb worktree merge prepare
+wb worktree merge prepare-conflict-replacement
+wb worktree merge prepare-published-forward-repair
+wb worktree merge resume
+wb worktree merge revert
+wb worktree merge seal-validation-failed
+wb worktree merge supersede-validation-failed
+wb worktree message
+wb worktree message ack
+wb worktree message inbox
+wb worktree message send
+wb worktree own
+wb worktree rebind
+wb worktree relocate
+wb worktree rename
+wb worktree repair-missing-registration
+wb worktree rescue
+wb worktree restore
+wb worktree retire
+wb worktree set
+wb worktree summary
+wb worktree take-ownership
+wb worktree transfer-ownership

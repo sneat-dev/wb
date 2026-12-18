@@ -274,7 +274,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 	}
 	assert("contract inputs gate", contract["if"], "needs.go-scope.outputs.contract_required == 'true'")
 	assert("contract inputs commands", workflowContractTestCommands(t, contract), []string{
-		"go test ./cmd/wb -count=1 -run '^(TestModuleArchiveIncludesCmdWBEmbedInputs|TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne|TestWBMergeSkillIsOnePortableContract|TestWBChangeCompletionContractIsSharedAcrossHarnesses|TestPublicInstallDocumentationMatchesReleaseContract|TestAgentSkillsCoverPublicCommands)$'",
+		"go test ./cmd/wb -count=1 -run '^(TestModuleArchiveIncludesCmdWBEmbedInputs|TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne|TestWBMergeSkillIsOnePortableContract|TestWBChangeCompletionContractIsSharedAcrossHarnesses|TestPublicInstallDocumentationMatchesReleaseContract|TestAgentSkillsCoverPublicCommands|TestReadmeLinksTheWorkbenchSiteAndTheCommandReference|TestFeatureSpecManifestIsFresh)$'",
 	})
 	receipt, _ := jobs["validation-receipt"].(map[string]any)
 	assert("scoped-out pull requests publish no receipt", receipt["if"],
