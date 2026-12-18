@@ -45,16 +45,8 @@ var (
 	frontMatterPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+:( .*)?$`)
 )
 
-// The sections a task check reads, by lower-cased heading.
-func isCriteria(heading string) bool { return strings.HasPrefix(heading, "acceptance criteria") }
-func isScope(heading string) bool    { return heading == "scope" }
-func isChecks(heading string) bool   { return heading == "checks" }
-
 // sections are the ones a task check reads, named as findings name them.
-var sections = []struct {
-	name    string
-	matches func(string) bool
-}{{"Acceptance criteria", isCriteria}, {"Scope", isScope}, {"Checks", isChecks}}
+var sections = []string{"Acceptance criteria", "Scope", "Checks"}
 
 // document is a brief parsed as CommonMark by goldmark, with its source.
 type document struct {
@@ -68,52 +60,48 @@ type entry struct {
 	text string
 }
 
-// parseDocument parses source as CommonMark, with no extension.
-func parseDocument(source []byte) document {
-	return document{source: source, root: goldmark.New().Parser().Parse(gmtext.NewReader(source))}
-}
-
-func (doc document) line(pos int) int { return bytes.Count(doc.source[:pos], []byte("\n")) + 1 }
-
+func (doc document) line(pos int) int      { return bytes.Count(doc.source[:pos], []byte("\n")) + 1 }
 func (doc document) lineStart(pos int) int { return bytes.LastIndexByte(doc.source[:pos], '\n') + 1 }
 
-// text is a node's inline text: its text segments, with a code span's line
-// ends read as spaces, as CommonMark renders them.
+// text is a node's inline text: its text segments, line ends read as
+// spaces, as CommonMark renders a code span.
 func (doc document) text(node ast.Node) string {
 	var text strings.Builder
 	_ = ast.Walk(node, func(child ast.Node, entering bool) (ast.WalkStatus, error) {
 		if piece, ok := child.(*ast.Text); ok && entering {
-			value := string(piece.Segment.Value(doc.source))
-			if _, inSpan := piece.Parent().(*ast.CodeSpan); inSpan {
-				value = strings.ReplaceAll(value, "\n", " ")
-			}
-			text.WriteString(value)
+			text.WriteString(strings.ReplaceAll(string(piece.Segment.Value(doc.source)), "\n", " "))
 		}
 		return ast.WalkContinue, nil
 	})
 	return text.String()
 }
 
-func (doc document) heading(node ast.Node) (*ast.Heading, string) {
+// heading is a node's heading level, 0 for no heading, and the section it
+// opens, "" for none.
+func (doc document) heading(node ast.Node) (int, string) {
 	heading, ok := node.(*ast.Heading)
 	if !ok {
-		return nil, ""
+		return 0, ""
 	}
-	return heading, strings.ToLower(strings.TrimSpace(doc.text(heading)))
+	name := strings.ToLower(strings.TrimSpace(doc.text(heading)))
+	if strings.HasPrefix(name, "acceptance criteria") {
+		return heading.Level, sections[0]
+	}
+	return heading.Level, map[string]string{"scope": sections[1], "checks": sections[2]}[name]
 }
 
 // section returns the top-level blocks under the first top-level heading
 // that matches, up to the next heading of the same or a higher level, and
 // the byte offset where the section ends.
-func (doc document) section(matches func(string) bool) ([]ast.Node, int, bool) {
+func (doc document) section(want string) ([]ast.Node, int, bool) {
 	for node := doc.root.FirstChild(); node != nil; node = node.NextSibling() {
-		heading, name := doc.heading(node)
-		if heading == nil || !matches(name) {
+		level, name := doc.heading(node)
+		if name != want {
 			continue
 		}
 		var blocks []ast.Node
 		for next := node.NextSibling(); next != nil; next = next.NextSibling() {
-			if other, _ := doc.heading(next); other != nil && other.Level <= heading.Level {
+			if other, _ := doc.heading(next); other > 0 && other <= level {
 				return blocks, doc.lineStart(next.Pos()), true
 			}
 			blocks = append(blocks, next)
@@ -178,7 +166,7 @@ func (doc document) criteria(blocks []ast.Node, end int) []string {
 		title          string
 		from, boundary int
 	}
-	headed := slices.ContainsFunc(blocks, func(block ast.Node) bool { heading, _ := doc.heading(block); return heading != nil })
+	headed := slices.ContainsFunc(blocks, func(block ast.Node) bool { level, _ := doc.heading(block); return level > 0 })
 	var cuts []cut
 	for index, block := range blocks {
 		switch block := block.(type) {
@@ -190,7 +178,7 @@ func (doc document) criteria(blocks []ast.Node, end int) []string {
 			cuts = append(cuts, cut{doc.text(block), from, doc.lineStart(block.Pos())})
 		case *ast.List:
 			for item := block.FirstChild(); item != nil && !headed; item = item.NextSibling() {
-				from := doc.lineStart(item.Pos())
+				from := len(doc.source) // an empty item has no text, only its boundary
 				if item.FirstChild() != nil {
 					from = item.FirstChild().Pos()
 				}
@@ -216,10 +204,9 @@ func (doc document) criteria(blocks []ast.Node, end int) []string {
 func ParseBrief(text string) Brief {
 	var brief Brief
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	// Markdown and the shell treat Unicode white space differently from Go's
-	// string trimming, so a brief holding any white space but spaces, tabs
-	// and line ends, or any other control character, is refused rather than
-	// read one way here and another way by its author.
+	// Markdown, the shell and Go disagree on Unicode white space, so a brief
+	// holding any but spaces, tabs and line ends, or any other control
+	// character, is refused rather than read one way here and another there.
 	for index, current := range lines {
 		if strings.ContainsFunc(current, unsupportedRune) {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("brief-unsupported-whitespace: line %d holds white space other than spaces and tabs, or a control character", index+1))
@@ -228,32 +215,29 @@ func ParseBrief(text string) Brief {
 	if !blankFrontMatter(lines) {
 		brief.Findings = append(brief.Findings, "front-matter-unsupported: the brief opens with a --- block holding more than plain key: value lines")
 	}
-	doc := parseDocument([]byte(strings.Join(lines, "\n")))
-	// Only the first top-level heading of a section counts, so a second one,
-	// or one nested in a list item or quote, would be read as nothing: it is
-	// refused rather than silently shadowed.
-	numbers := make([][]string, len(sections))
+	source := []byte(strings.Join(lines, "\n"))
+	doc := document{source, goldmark.New().Parser().Parse(gmtext.NewReader(source))}
+	// Only the first top-level heading of a section counts: a second one, or
+	// one in a list item or quote, is refused rather than silently unread.
+	numbers := map[string][]string{}
 	_ = ast.Walk(doc.root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		heading, name := doc.heading(node)
-		for index, named := range sections {
-			if entering && heading != nil && named.matches(name) {
-				numbers[index] = append(numbers[index], fmt.Sprint(doc.line(heading.Pos())))
-				if heading.Parent() != doc.root {
-					brief.Findings = append(brief.Findings, fmt.Sprintf("nested-section: the %s heading on line %d is inside a list item or quote; task check reads only top-level sections", named.name, doc.line(heading.Pos())))
-				}
+		if _, name := doc.heading(node); entering && name != "" {
+			numbers[name] = append(numbers[name], fmt.Sprint(doc.line(node.Pos())))
+			if node.Parent() != doc.root {
+				brief.Findings = append(brief.Findings, fmt.Sprintf("nested-section: the %s heading on line %d is inside a list item or quote; task check reads only top-level sections", name, doc.line(node.Pos())))
 			}
 		}
 		return ast.WalkContinue, nil
 	})
-	for index, named := range sections {
-		if len(numbers[index]) > 1 {
-			brief.Findings = append(brief.Findings, fmt.Sprintf("duplicate-section: the brief has more than one %s heading (lines %s)", named.name, strings.Join(numbers[index], ", ")))
+	for _, name := range sections {
+		if len(numbers[name]) > 1 {
+			brief.Findings = append(brief.Findings, fmt.Sprintf("duplicate-section: the brief has more than one %s heading (lines %s)", name, strings.Join(numbers[name], ", ")))
 		}
 	}
-	if blocks, end, ok := doc.section(isCriteria); ok {
+	if blocks, end, ok := doc.section(sections[0]); ok {
 		brief.Criteria = doc.criteria(blocks, end)
 	}
-	if blocks, _, ok := doc.section(isScope); ok {
+	if blocks, _, ok := doc.section("Scope"); ok {
 		for _, scope := range doc.entries(blocks, false) {
 			if pattern := strings.TrimSpace(scope.text); pattern != "" {
 				brief.Scope = append(brief.Scope, strings.TrimPrefix(pattern, "./"))
@@ -263,7 +247,7 @@ func ParseBrief(text string) Brief {
 			brief.Findings = append(brief.Findings, emptySection("Scope"))
 		}
 	}
-	if blocks, _, ok := doc.section(isChecks); ok {
+	if blocks, _, ok := doc.section("Checks"); ok {
 		named := len(brief.Findings)
 		for _, command := range doc.entries(blocks, true) {
 			if unsupported(command.text) {
@@ -354,13 +338,11 @@ func unsupportedRune(r rune) bool {
 	return (unicode.IsSpace(r) || unicode.IsControl(r)) && !strings.ContainsRune(blanks, r)
 }
 
-// blankFrontMatter blanks a leading front-matter block as SpecScore spec
-// files carry, keeping every line number: a `---` first line, then only
-// plain `key: value` lines, then a `---` or `...` line. Any other content
-// between a leading `---` and its closing line (a blank line, a heading, a
-// list, a fence, a YAML block value) reports false and blanks nothing: such
-// a block could hide a Scope or Checks section, so the brief is refused
-// rather than read. A first `---` that is never closed is ordinary Markdown.
+// blankFrontMatter blanks, keeping line numbers, a leading front-matter
+// block as SpecScore spec files carry: a `---` first line, only plain `key:
+// value` lines, then `---` or `...`. Anything else in a closed leading `---`
+// block could hide a section, so it reports false and blanks nothing. An
+// unclosed first `---` is ordinary Markdown.
 func blankFrontMatter(lines []string) bool {
 	if lines[0] != "---" {
 		return true

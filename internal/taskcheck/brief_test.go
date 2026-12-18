@@ -11,6 +11,7 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/renderer/html"
+	gmtext "github.com/yuin/goldmark/text"
 )
 
 const listBrief = "# Fix login\n\n" +
@@ -171,6 +172,9 @@ func TestParseBriefRefusesUnicodeWhiteSpaceAnywhere(t *testing.T) {
 
 func TestParseBriefKeepsAnUnindentedVerifyParagraphInItsItem(t *testing.T) {
 	t.Parallel()
+	if empty := ParseBrief("## Acceptance criteria\n1. One\n2.\n3. Three\n").Criteria; !reflect.DeepEqual(empty, []string{"One", "Three"}) {
+		t.Fatalf("criteria around an empty item = %q", empty)
+	}
 	brief := ParseBrief("## Acceptance criteria\n\n1. The 403 is gone.\n\n*Verify:* a test logs in.\n\n2. The log says why.\n")
 	if want := []string{"The 403 is gone.\n\n*Verify:* a test logs in.", "The log says why."}; !reflect.DeepEqual(brief.Criteria, want) {
 		t.Fatalf("criteria = %q", brief.Criteria)
@@ -402,14 +406,14 @@ func TestBriefSectionsMatchTheRenderedHTML(t *testing.T) {
 		scope  []string
 		checks [][]string
 	}{name: "list brief", brief: listBrief}) {
-		doc := parseDocument([]byte(test.brief))
+		doc := document{[]byte(test.brief), goldmark.New().Parser().Parse(gmtext.NewReader([]byte(test.brief)))}
 		root := renderTree(t, test.brief)
 		for _, named := range []struct {
 			name   string
 			fenced bool
 		}{{"scope", false}, {"checks", true}} {
 			var ours []string
-			if blocks, _, ok := doc.section(func(heading string) bool { return heading == named.name }); ok {
+			if blocks, _, ok := doc.section(strings.ToUpper(named.name[:1]) + named.name[1:]); ok {
 				for _, entry := range doc.entries(blocks, named.fenced) {
 					ours = append(ours, entry.text)
 				}
