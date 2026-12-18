@@ -76,18 +76,8 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = []string{err.Error()}
 		return result, nil
 	}
-	// The image is verified only on the engine that built it: another engine
-	// behind the same endpoint may hold an image with the same ID.
-	if !engineStillIs(ctx, engine, facts.ID) {
-		result.Findings = []string{"engine.changed"}
-		removed := removeRejectedImage(engine, facts.ID, imageID)
-		result.RejectedImageRemoved = &removed
-		if !removed {
-			result.Findings = append(result.Findings, "build.remove-failed")
-		}
-		return result, nil
-	}
-	verified := service.verifyOn(ctx, engine, imageID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
+	// Verification runs only on the engine that built the image.
+	verified := service.verifyOn(ctx, engine, imageID, facts.ID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
 	if verified.Status != ImageStatusCurrent {
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
 		removed := removeRejectedImage(engine, facts.ID, imageID)

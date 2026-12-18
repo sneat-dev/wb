@@ -197,7 +197,7 @@ func (service *ImageService) Verify(ctx context.Context, ref string) (ImageVerif
 		return service.invalid(result, findingSet{"engine.unavailable": {}}, "", requestedImageID(ref), false), nil
 	}
 	defer engine.close()
-	return service.verifyOn(ctx, engine, ref, result), nil
+	return service.verifyOn(ctx, engine, ref, "", result), nil
 }
 
 // requestedImageID is the image ID a reference names by itself: a full config
@@ -257,12 +257,20 @@ func (service *ImageService) store() (imageReceiptStore, error) {
 	return imageReceiptStore{root: root, owned: service.deps.receiptOwned}, nil
 }
 
-func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, ref string, result ImageVerifyResult) ImageVerifyResult {
+func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, ref, expectedEngineID string, result ImageVerifyResult) ImageVerifyResult {
 	findings := findingSet{}
 	facts, err := readImageEngine(ctx, engine)
 	if err != nil {
 		findings.add("%s", err.Error())
 		return service.invalid(result, findings, facts.ID, requestedImageID(ref), false)
+	}
+	// A build verifies only on the engine that built the image: another
+	// engine behind the same endpoint may hold an image with the same ID, and
+	// must never get a receipt for it. The expected engine's receipt for the
+	// image is revoked, as for any invalid result.
+	if expectedEngineID != "" && facts.ID != expectedEngineID {
+		findings.add("engine.changed")
+		return service.invalid(result, findings, expectedEngineID, requestedImageID(ref), false)
 	}
 	raw, err := engine.commands.command(ctx, []string{"image", "inspect", ref})
 	if err != nil && containerNoSuchImage(err, ref) {

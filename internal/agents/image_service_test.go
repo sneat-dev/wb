@@ -970,8 +970,10 @@ func TestCleanupOnAReplacedEngineIsReportedNotAssumed(t *testing.T) {
 		replacement.engineID = "OTHER:ENGINE:0002"
 		original.buildImage = newGoodImage(goodID("b"), "arm64")
 		replacement.add(newGoodImage(goodID("b"), "arm64"))
+		// The switch falls between the build and verification: verify must
+		// compare the build's engine ID, not accept whichever engine answers.
 		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "buildx" && args[1] == "build" }}
-		service, _ := newTestService(t, original, testImageCredentials)
+		service, root := newTestService(t, original, testImageCredentials)
 		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
 		result, err := service.Build(context.Background(), false, io.Discard)
 		if err != nil || result.ImageID != "" || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved ||
@@ -989,6 +991,9 @@ func TestCleanupOnAReplacedEngineIsReportedNotAssumed(t *testing.T) {
 		replacement.mutex.Unlock()
 		if !stillThere || router.removalsOnSecond() != 0 {
 			t.Fatal("the replacement engine lost its image with the same ID, or received a remove")
+		}
+		if receipts := receiptFiles(t, root); len(receipts) != 0 {
+			t.Fatalf("a receipt was written across the engine switch: %v", receipts)
 		}
 	})
 }

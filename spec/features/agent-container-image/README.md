@@ -536,8 +536,9 @@ another ID issues no remove at all (the other engine may hold a container or
 image with the same ID); it is read again once the container is seen absent,
 and another ID makes the cleanup a failure. Removing a rejected image follows
 the same rule against the engine ID the build read before it started, and a
-build whose engine changed before verification is reported as
-`engine.changed`, never verified on the other engine.
+build passes its engine ID into verification, which reads the engine again
+and reports `engine.changed`, writing no receipt, when the ID differs, so a
+switch between the build and verification never verifies on the other engine.
 
 The probe does not repeat contained preflight's model and provider proof; that
 still runs on every contained run.
