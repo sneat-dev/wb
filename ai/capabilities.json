@@ -9666,7 +9666,7 @@
           "limitation": null
         }
       },
-      "notes": "The work branch is never rewritten; wb pr land of the promotion retires it and every lane/<task>/* once its last lane landed exactly, and wb clean never judges lane-cut work landed. Squashed promotions are not supported."
+      "notes": "The work branch is never rewritten; wb pr land of the promotion, or wb worktree land of a branch carrying the lane, into the default branch retires it and every lane/<task>/* once its last lane landed exactly, and wb clean never judges lane-cut work landed. Squashed promotions are not supported."
     },
     {
       "id": "wb.lane.release",

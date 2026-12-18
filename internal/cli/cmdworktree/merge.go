@@ -1586,6 +1586,11 @@ func writeWorktreeMergeReceipt(writer io.Writer, format string, receipt orchestr
 			return err
 		}
 	}
+	for _, judged := range receipt.LaneCleanup {
+		if _, err := fmt.Fprintln(writer, judged.Line()); err != nil {
+			return err
+		}
+	}
 	if receipt.Umbrella != "" {
 		if _, err := fmt.Fprintf(writer, "umbrella: %s\n", receipt.Umbrella); err != nil {
 			return err

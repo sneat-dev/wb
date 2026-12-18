@@ -23,14 +23,14 @@ type LaneCut struct {
 }
 
 // LaneCutWorktree is the WB worktree a cut runs in: its root, its task and
-// branch, the base SHA it was created from, and the worktrees root cleanup
-// locks the task under.
+// branch, the base SHA it was created from, and the worktrees roots cleanup
+// and retirement lock the task under (one root when they agree).
 type LaneCutWorktree struct {
-	Root     string
-	Task     string
-	Branch   string
-	BaseSHA  string
-	LockRoot string
+	Root      string
+	Task      string
+	Branch    string
+	BaseSHA   string
+	LockRoots []string
 }
 
 // ResolveLaneCutWorktree resolves path to the WB worktree containing it and
@@ -46,33 +46,39 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 		return LaneCutWorktree{}, err
 	}
 	task, active, ok, err := IdentifyManagedCheckout(projectsRoot, root)
-	lockRoot := ""
+	var lockRoots []string
 	if err == nil && ok && active {
-		lockRoot, err = cleanupLockRootOf(ctx, projectsRoot, task, root)
+		lockRoots, err = laneCutLockRoots(ctx, projectsRoot, task, root)
 	}
 	if err != nil || !ok || !active {
 		return LaneCutWorktree{}, fmt.Errorf("%s has no active WB task cleanup can list (%v)", root, err)
 	}
-	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA, LockRoot: lockRoot}, nil
+	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA, LockRoots: lockRoots}, nil
 }
 
-// cleanupLockRootOf lists the task as cleanup does and returns the root
-// cleanup locks it under for the checkout at root.
-func cleanupLockRootOf(ctx context.Context, projectsRoot, task, root string) (string, error) {
+// laneCutLockRoots lists the task as cleanup does and returns the root
+// cleanup locks it under for the checkout at root, then the root wb worktree
+// retire locks it under when that differs (the central and shared stores).
+func laneCutLockRoots(ctx context.Context, projectsRoot, task, root string) ([]string, error) {
 	resolution, err := wbhome.Resolve(projectsRoot)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	listed, err := List(ctx, ListOptions{ProjectsRoot: projectsRoot, Task: task, Workers: 1, SkipBaseContainment: true})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, entry := range listed {
 		if sameCheckoutPath(entry.WorktreeDir, root) {
-			return cleanupTaskLockRoot(entry, resolution.Write.Home), nil
+			cleanup := cleanupTaskLockRoot(entry, resolution.Write.Home)
+			retire := lifecycleTaskLockRoot(resolution.Write.Home, wbhome.Layout{WorktreesRoot: entry.WorktreesRoot, Local: entry.Local})
+			if filepath.Clean(retire) == filepath.Clean(cleanup) {
+				return []string{cleanup}, nil
+			}
+			return []string{cleanup, retire}, nil
 		}
 	}
-	return "", fmt.Errorf("%s is not listed under task %s", root, task)
+	return nil, fmt.Errorf("%s is not listed under task %s", root, task)
 }
 
 // sameCheckoutPath compares two checkout paths after resolving symlinks.
@@ -82,19 +88,28 @@ func sameCheckoutPath(left, right string) bool {
 	return leftErr == nil && rightErr == nil && resolvedLeft == resolvedRight
 }
 
-// LockLaneCutTask takes exactly the task lock cleanup takes under lockRoot
-// (LaneCutWorktree.LockRoot) and returns its release. A cut holds it from
-// numbering through publication and recording, so two cuts of one task, or a
-// cut and a cleanup or retirement of it, never interleave.
-func LockLaneCutTask(lockRoot, task string) (func(), error) {
-	held, err := acquireCleanupTaskAtOrCreate(lockRoot, task)
-	if err != nil {
-		return nil, err
+// LockLaneCutTask takes the task lock under each of lockRoots
+// (LaneCutWorktree.LockRoots), exactly as cleanup and retirement take it, and
+// returns their release. A cut holds them from numbering through publication
+// and recording, so two cuts of one task, or a cut and a cleanup or
+// retirement of it, never interleave.
+func LockLaneCutTask(lockRoots []string, task string) (func(), error) {
+	var held []*cleanupTaskHandle
+	release := func() {
+		for index := len(held) - 1; index >= 0; index-- {
+			_ = held[index].lock.release()
+			held[index].close()
+		}
 	}
-	return func() {
-		_ = held.lock.release()
-		held.close()
-	}, nil
+	for _, root := range lockRoots {
+		handle, err := acquireCleanupTaskAtOrCreate(root, task)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, handle)
+	}
+	return release, nil
 }
 
 // RecordLaneCut appends a published cut to the worktree's Work Log under its

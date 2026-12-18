@@ -127,6 +127,16 @@ func TestMergeReceiptKeepsFindingWriterFailuresAndDirectDeferral(t *testing.T) {
 	if err := writeWorktreeMergeReceipt(&mergeOriginalFailWriter{Allow: 1}, "text", receipt); err == nil {
 		t.Fatal("finding write refusal lost")
 	}
+	judged := receipt
+	judged.Findings = nil
+	judged.LaneCleanup = []orchestrate.LaneCleanup{{Task: "lane-task", Reason: "worktree has local changes"}}
+	out.Reset()
+	if err := writeWorktreeMergeReceipt(&out, "text", judged); err != nil || !strings.Contains(out.String(), "kept lane-cut task lane-task: worktree has local changes\n") {
+		t.Fatalf("err=%v output=%q", err, out.String())
+	}
+	if err := writeWorktreeMergeReceipt(&mergeOriginalFailWriter{Allow: 1}, "text", judged); err == nil {
+		t.Fatal("lane cleanup write refusal lost")
+	}
 	receipt.ValidationDeferral = &orchestrate.WorktreeMergeValidationDeferral{Route: orchestrate.WorktreeMergeRouteDirect}
 	if hostLoadCheckSkippable(receipt, false, false, orchestrate.WorktreeMergeRouteAuto) {
 		t.Fatal("incomplete direct fence must not be skippable")

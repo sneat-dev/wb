@@ -81,18 +81,36 @@ func TestLaneCutWorktreeResolutionAndRecordingRefuseWhatIsNotATask(t *testing.T)
 
 func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join(t.TempDir(), "home", "worktrees")
-	release, err := LockLaneCutTask(root, "task")
+	cleanupRoot := filepath.Join(t.TempDir(), "store")
+	retireRoot := filepath.Join(t.TempDir(), "home", "worktrees")
+	roots := []string{cleanupRoot, retireRoot}
+	release, err := LockLaneCutTask(roots, "task")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(root, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
-		t.Fatalf("a second holder was admitted: %v", err)
+	for _, root := range roots {
+		if _, err := LockLaneCutTask([]string{root}, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+			t.Fatalf("a second holder under %s was admitted: %v", root, err)
+		}
 	}
 	release()
-	again, err := LockLaneCutTask(root, "task")
+	// A lock held under the second root fails the cut and frees the first.
+	retire, err := LockLaneCutTask([]string{retireRoot}, "task")
 	if err != nil {
-		t.Fatalf("the released lock was not free: %v", err)
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(roots, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+		t.Fatalf("a cut was admitted while retirement held the task: %v", err)
+	}
+	cleanup, err := LockLaneCutTask([]string{cleanupRoot}, "task")
+	if err != nil {
+		t.Fatalf("a refused cut kept the first root locked: %v", err)
+	}
+	cleanup()
+	retire()
+	again, err := LockLaneCutTask(roots, "task")
+	if err != nil {
+		t.Fatalf("the released locks were not free: %v", err)
 	}
 	again()
 	// A home that is a file, and a projects root that is a symlink loop.
@@ -100,14 +118,14 @@ func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(blocked, ".wb"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(filepath.Join(blocked, ".wb", "worktrees"), "task"); err == nil {
+	if _, err := LockLaneCutTask([]string{filepath.Join(blocked, ".wb", "worktrees")}, "task"); err == nil {
 		t.Fatal("a home that is a file was locked")
 	}
 	loop := filepath.Join(t.TempDir(), "loop")
 	if err := os.Symlink(loop, loop); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(filepath.Join(loop, "worktrees"), "task"); err == nil {
+	if _, err := LockLaneCutTask([]string{filepath.Join(loop, "worktrees")}, "task"); err == nil {
 		t.Fatal("an unresolvable worktrees root was locked")
 	}
 	if _, err := RecordedLaneCut(loop, "acme/app", "lane/task/1", strings.Repeat("a", 40)); err == nil {
@@ -115,7 +133,7 @@ func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 	}
 }
 
-func TestCleanupLockRootOfRefusesWhatCleanupCannotList(t *testing.T) {
+func TestLaneCutLockRootsRefusesWhatCleanupCannotList(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	loop := filepath.Join(t.TempDir(), "loop")
@@ -124,8 +142,8 @@ func TestCleanupLockRootOfRefusesWhatCleanupCannotList(t *testing.T) {
 	}
 	projects := t.TempDir()
 	for _, probe := range []struct{ root, task string }{{loop, "task"}, {projects, "../escape"}, {projects, "task"}} {
-		if root, err := cleanupLockRootOf(ctx, probe.root, probe.task, t.TempDir()); err == nil {
-			t.Errorf("%+v gave lock root %q", probe, root)
+		if roots, err := laneCutLockRoots(ctx, probe.root, probe.task, t.TempDir()); err == nil {
+			t.Errorf("%+v gave lock roots %q", probe, roots)
 		}
 	}
 }

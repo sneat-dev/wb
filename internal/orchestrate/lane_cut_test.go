@@ -42,7 +42,7 @@ func (fixture *cutFixture) options() LaneCutOptions {
 		resolve: func(context.Context, string, string) (worktrees.LaneCutWorktree, error) {
 			return worktrees.LaneCutWorktree{Root: fixture.work, Task: "wb-task", Branch: "wb-task", BaseSHA: fixture.base}, nil
 		},
-		lock: func(string, string) (func(), error) { return func() {}, nil },
+		lock: func([]string, string) (func(), error) { return func() {}, nil },
 		record: func(_ context.Context, _, _ string, cut worktrees.LaneCut) error {
 			fixture.cuts = append(fixture.cuts, cut)
 			return nil
@@ -446,11 +446,11 @@ func TestCutLaneIsBusyWhileTheTaskIsLocked(t *testing.T) {
 	t.Parallel()
 	fixture := newCutFixture(t)
 	options := fixture.options()
-	options.lock = func(string, string) (func(), error) { return nil, worktreeclaims.ErrOperationLockHeld }
+	options.lock = func([]string, string) (func(), error) { return nil, worktreeclaims.ErrOperationLockHeld }
 	if result, err := CutLane(context.Background(), options); err != nil || result.Finding != LaneCutBusy {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
-	options.lock = func(string, string) (func(), error) { return nil, errors.New("home unwritable") }
+	options.lock = func([]string, string) (func(), error) { return nil, errors.New("home unwritable") }
 	if _, err := CutLane(context.Background(), options); err == nil {
 		t.Fatal("a lock failure was swallowed")
 	}

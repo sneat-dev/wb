@@ -277,11 +277,14 @@ type WorktreeMergeReceipt struct {
 	// AllowUnfenced is monotonic landing intent: an interrupted resume keeps
 	// the explicit approval to rely on observed exact-head checks when the
 	// target has no server-enforced strict up-to-date fence.
-	AllowUnfenced      bool                                           `json:"allow_unfenced,omitempty"`
-	WaivedChecks       []WaivedCheck                                  `json:"waived_checks,omitempty"`
-	OnFailure          string                                         `json:"on_failure,omitempty"`
-	CleanupReports     []string                                       `json:"cleanup_reports,omitempty"`
-	CleanedTasks       []string                                       `json:"cleaned_tasks,omitempty"`
+	AllowUnfenced  bool          `json:"allow_unfenced,omitempty"`
+	WaivedChecks   []WaivedCheck `json:"waived_checks,omitempty"`
+	OnFailure      string        `json:"on_failure,omitempty"`
+	CleanupReports []string      `json:"cleanup_reports,omitempty"`
+	CleanedTasks   []string      `json:"cleaned_tasks,omitempty"`
+	// LaneCleanup is what the landing retired or kept of the lane-cut tasks
+	// it carried in (spec/features/lane-cut, REQ lane-cut-cleanup).
+	LaneCleanup        []LaneCleanup                                  `json:"lane_cleanup,omitempty"`
 	SourceRefreshes    []WorktreeMergeSourceRefresh                   `json:"source_refreshes,omitempty"`
 	TargetRefreshes    []WorktreeMergeTargetRefresh                   `json:"target_refreshes,omitempty"`
 	SourcePullRequests []WorktreeMergeSourcePullRequestReconciliation `json:"source_pull_requests,omitempty"`
@@ -1833,6 +1836,7 @@ func cleanupWorktreeMergeAssets(ctx context.Context, projectsRoot string, receip
 			return err
 		}
 	}
+	receipt.LaneCleanup = retireWorktreeLandLaneTasks(ctx, projectsRoot, *receipt)
 	return nil
 }
 

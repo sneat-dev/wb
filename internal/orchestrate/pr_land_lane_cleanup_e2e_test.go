@@ -219,7 +219,7 @@ func TestE2ELandPromotionKeepsATaskACutHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := worktrees.LockLaneCutTask(resolved.LockRoot, resolved.Task)
+	release, err := worktrees.LockLaneCutTask(resolved.LockRoots, resolved.Task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,4 +232,36 @@ func TestE2ELandPromotionKeepsATaskACutHolds(t *testing.T) {
 	if _, err := os.Stat(fixture.worktree); err != nil {
 		t.Fatalf("a kept task lost its checkout: %v", err)
 	}
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionIntoABranchOtherThanTheDefaultRetiresNothing(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	// Origin's default branch is trunk; the promotion landed in main.
+	runEngineGit(t, fixture.canonical, "push", "--quiet", "origin", fixture.baseSHA+":refs/heads/trunk")
+	runEngineGit(t, fixture.remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	result := fixture.land(t)
+	if len(result.LaneCleanup) != 1 || result.LaneCleanup[0].Line() != "lane cleanup: the landing went into main, not origin's default branch trunk; no lane-cut task was judged" {
+		t.Fatalf("lane cleanup = %+v", result.LaneCleanup)
+	}
+	if _, err := os.Stat(fixture.worktree); err != nil || !fixture.originHas(t, fixture.branch) || !fixture.originHas(t, fixture.cut.Lane) {
+		t.Fatalf("a promotion outside the default branch retired the task (%v)", err)
+	}
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandPromotionKeepsAnExactTaskWhoseCheckoutIsDirtyOrHasAnOpenPullRequest(t *testing.T) {
+	fixture := newLaneCleanupFixture(t)
+	fixture.integrate(t, fixture.cut.LaneSHA, nil)
+	fixture.promote(t)
+	writeEngineFile(t, filepath.Join(fixture.worktree, "scratch.txt"), "unsaved\n")
+	fixture.assertKept(t, fixture.land(t), "worktree has local changes")
+	if err := os.Remove(filepath.Join(fixture.worktree, "scratch.txt")); err != nil {
+		t.Fatal(err)
+	}
+	fixture.writeState(t, "open-pulls", `[{"number":9,"html_url":"https://example.test/9","state":"open","head":{"ref":"`+fixture.branch+`","sha":"`+fixture.cut.WorkHead+`","repo":{"full_name":"acme/app"}},"base":{"ref":"main","repo":{"full_name":"acme/app"}}}]`)
+	fixture.writeState(t, "merged", "true")
+	fixture.assertKept(t, fixture.land(t), "the head of open pull request https://example.test/9")
 }

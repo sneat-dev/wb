@@ -43,7 +43,7 @@ type LaneCutOptions struct {
 
 	run      runner.Runner
 	resolve  func(ctx context.Context, projectsRoot, path string) (worktrees.LaneCutWorktree, error)
-	lock     func(lockRoot, task string) (func(), error)
+	lock     func(lockRoots []string, task string) (func(), error)
 	record   func(ctx context.Context, projectsRoot, worktree string, cut worktrees.LaneCut) error
 	recorded func(worktree string) ([]worktrees.LaneCut, error)
 }
@@ -131,7 +131,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	}
 	// One cut of a task at a time: numbering, publication and
 	// the record happen under the task's operation lock.
-	release, err := options.lock(worktree.LockRoot, worktree.Task)
+	release, err := options.lock(worktree.LockRoots, worktree.Task)
 	if errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
 		return result.finding(LaneCutBusy, fmt.Sprintf("another WB operation holds task %s; rerun when it finishes", worktree.Task)), nil
 	}

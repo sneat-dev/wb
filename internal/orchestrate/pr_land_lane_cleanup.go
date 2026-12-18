@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
 // Automatic lane-cut cleanup (spec/features/lane-cut, REQ lane-cut-cleanup):
-// once a promotion's merge into the default branch is confirmed on origin,
-// the verb that landed it retires each task whose last lane cut that merge
-// carried in exactly. A task any proof fails is kept with the reason, and
+// once a landing into the default branch is confirmed on origin, the verb
+// that landed it (wb pr land, wb worktree land) retires each task whose last
+// lane cut that landing carried in exactly. A task any proof fails is kept with the reason, and
 // cleanup never fails the landing.
 
 // LaneCleanup is one task a promotion landing judged for retirement, or, with
@@ -52,31 +53,57 @@ type laneCleanupPorts struct {
 	cleanup func(context.Context, worktrees.CleanupOptions) (worktrees.CleanupOutcome, error)
 }
 
-func (options PullRequestLandOptions) resolveLaneCleanupPorts() laneCleanupPorts {
-	if options.laneCleanup != nil {
-		return *options.laneCleanup
+// resolveLaneCleanupPorts returns ports, or the worktrees ones when nil.
+func resolveLaneCleanupPorts(ports *laneCleanupPorts) laneCleanupPorts {
+	if ports != nil {
+		return *ports
 	}
 	return laneCleanupPorts{tasks: worktrees.LaneCutTasks, cleanup: worktrees.Cleanup}
 }
 
-// retireLandedLaneTasks judges every task with a recorded cut among the
-// commits merge brought into the default branch.
-func retireLandedLaneTasks(ctx context.Context, options PullRequestLandOptions, canonical, merge string) []LaneCleanup {
-	git := batchGit{run: options.resolveRunner(), dir: canonical}
-	ports := options.resolveLaneCleanupPorts()
-	first, err := git.out(ctx, "rev-parse", "--verify", merge+"^1")
+// retireWorktreeLandLaneTasks is automatic lane cleanup for wb worktree land:
+// the landing moved receipt.Target from PreviousTargetSHA to LandingSHA.
+func retireWorktreeLandLaneTasks(ctx context.Context, projectsRoot string, receipt WorktreeMergeReceipt) []LaneCleanup {
+	canonical, err := worktrees.CanonicalRepositoryPath(projectsRoot, receipt.Repository)
 	if err != nil {
-		return []LaneCleanup{{Reason: "the promotion's commits could not be read: " + err.Error()}}
+		return []LaneCleanup{{Reason: "the canonical clone could not be found; no lane-cut task was judged: " + err.Error()}}
 	}
-	listed, err := git.out(ctx, "rev-list", first+".."+merge)
+	return retireLandedLaneTasks(ctx, runner.New(), resolveLaneCleanupPorts(nil), landedRange{
+		projectsRoot: projectsRoot, repository: receipt.Repository, canonical: canonical,
+		base: receipt.Target, old: receipt.PreviousTargetSHA, new: receipt.LandingSHA,
+	})
+}
+
+// landedRange is a confirmed landing of the commits old..new into base,
+// read in canonical.
+type landedRange struct {
+	projectsRoot, repository, canonical, base, old, new string
+}
+
+// retireLandedLaneTasks judges every task with a recorded cut among the
+// commits a landing brought into base, when base is origin's default branch:
+// a landing into any other branch retires nothing.
+func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCleanupPorts, landing landedRange) []LaneCleanup {
+	git := batchGit{run: run, dir: landing.canonical}
+	trunk, err := originDefaultBranch(ctx, git)
 	if err != nil {
-		return []LaneCleanup{{Reason: "the promotion's commits could not be read: " + err.Error()}}
+		return []LaneCleanup{{Reason: "origin's default branch could not be read; no lane-cut task was judged: " + err.Error()}}
+	}
+	if trunk == "" {
+		return []LaneCleanup{{Reason: "origin names no default branch; no lane-cut task was judged"}}
+	}
+	if trunk != landing.base {
+		return []LaneCleanup{{Reason: fmt.Sprintf("the landing went into %s, not origin's default branch %s; no lane-cut task was judged", landing.base, trunk)}}
+	}
+	listed, err := git.out(ctx, "rev-list", landing.old+".."+landing.new)
+	if err != nil {
+		return []LaneCleanup{{Reason: "the landed commits could not be read: " + err.Error()}}
 	}
 	landed := map[string]bool{}
 	for _, sha := range strings.Fields(listed) {
 		landed[sha] = true
 	}
-	tasks, err := ports.tasks(options.ProjectsRoot, options.Repository)
+	tasks, err := ports.tasks(landing.projectsRoot, landing.repository)
 	if err != nil {
 		return []LaneCleanup{{Reason: "the lane-cut tasks could not be listed: " + err.Error()}}
 	}
@@ -84,7 +111,7 @@ func retireLandedLaneTasks(ctx context.Context, options PullRequestLandOptions, 
 	for _, task := range tasks {
 		for _, cut := range task.Cuts {
 			if landed[cut.LaneSHA] {
-				judged = append(judged, retireLaneTask(ctx, options.ProjectsRoot, options.Repository, git, ports, task, merge))
+				judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, landing.repository, git, ports, task, landing.new))
 				break
 			}
 		}

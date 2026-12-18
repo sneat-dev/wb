@@ -85,10 +85,12 @@ func TestE2ELaneCutsRecordAndResolveAgainstACreatedTask(t *testing.T) {
 }
 
 // TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout is Astra M6: in the
-// repository-local, central and shared-root layouts the cut's lock root is
-// the root cleanup selects for the task, and each excludes the other. Both
-// use cleanupTaskLockRoot on the task's listing, so a checkout in a retired
-// home's legacy layout follows by construction.
+// repository-local, central and shared-root layouts the cut holds the lock
+// under the root cleanup selects for the task and under the root wb worktree
+// retire selects (they differ in the central and shared stores), and each
+// excludes the cut. The cut and cleanup both use cleanupTaskLockRoot on the
+// task's listing, and the cut and retire both use lifecycleTaskLockRoot, so a
+// checkout in a retired home's legacy layout follows by construction.
 //
 //nolint:paralleltest // the git fixture pins HOME, WB_PROJECTS_ROOT and XDG_CONFIG_HOME with t.Setenv.
 func TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout(t *testing.T) {
@@ -125,24 +127,27 @@ func TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout(t *testing.T) {
 			if len(selections) != 1 || selections[0].Task != "locked-task" {
 				t.Fatalf("selections = %+v", selections)
 			}
-			cleanupRoot := selections[0].WorktreesRoot
-			release, err := LockLaneCutTask(resolved.LockRoot, resolved.Task)
-			if err != nil {
-				t.Fatal(err)
+			// wb worktree retire locks the task where Retire does.
+			retireRoot := lifecycleTaskLockRoot(resolution.Write.Home, wbhome.Layout{WorktreesRoot: listed[0].WorktreesRoot, Local: listed[0].Local})
+			for _, other := range []string{selections[0].WorktreesRoot, retireRoot} {
+				release, err := LockLaneCutTask(resolved.LockRoots, resolved.Task)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := acquireCleanupTaskAtOrCreate(other, "locked-task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+					t.Fatalf("a lock under %s took the task while a cut under %q held it: %v", other, resolved.LockRoots, err)
+				}
+				release()
+				held, err := acquireCleanupTaskAtOrCreate(other, "locked-task")
+				if err != nil {
+					t.Fatalf("%s could not take the released task: %v", other, err)
+				}
+				if _, err := LockLaneCutTask(resolved.LockRoots, resolved.Task); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+					t.Fatalf("a cut took the task while %s held it: %v", other, err)
+				}
+				_ = held.lock.release()
+				held.close()
 			}
-			if _, err := acquireCleanupTaskAtOrCreate(cleanupRoot, "locked-task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
-				t.Fatalf("cleanup under %s took the task while a cut under %s held it: %v", cleanupRoot, resolved.LockRoot, err)
-			}
-			release()
-			held, err := acquireCleanupTaskAtOrCreate(cleanupRoot, "locked-task")
-			if err != nil {
-				t.Fatalf("cleanup could not take the released task: %v", err)
-			}
-			if _, err := LockLaneCutTask(resolved.LockRoot, resolved.Task); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
-				t.Fatalf("a cut took the task while cleanup held it: %v", err)
-			}
-			_ = held.lock.release()
-			held.close()
 		})
 	}
 }
@@ -209,7 +214,7 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 	}
 	var midCut error
 	outcome, err := cleanup(receipt, func(string) {
-		_, midCut = LockLaneCutTask(resolved.LockRoot, resolved.Task)
+		_, midCut = LockLaneCutTask(resolved.LockRoots, resolved.Task)
 	})
 	if err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
 		t.Fatalf("outcome %+v err %v", outcome.Results, err)
