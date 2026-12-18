@@ -250,7 +250,10 @@ a promotion merge
 
 ## Open Questions
 
-None at this time.
+- A lane whose review says `land=no` is never merged, so every later cut of
+  the task refuses `lane-cut-previous-lane-unproven` and the fix loop stops.
+  How is a cut abandoned (a recorded abandonment, or a cut flag) without
+  weakening the merge-base rule?
 
 ---
 *This document follows the https://specscore.md/feature-specification*

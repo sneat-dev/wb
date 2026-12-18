@@ -267,7 +267,7 @@ func previousCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut
 		return "", "", err
 	}
 	if !landed || !descends {
-		return "", fmt.Sprintf("the previous cut %s at %s is not merged into origin/%s or origin/%s, or its work head %s is not in HEAD; land or abandon it first (a squashed promotion is not supported)",
+		return "", fmt.Sprintf("the previous cut %s at %s is not merged into origin/%s or origin/%s, or its work head %s is not in HEAD; merge it first (wb integration merge). WB cannot abandon a cut yet, and a squashed promotion is not supported",
 			previous.Lane, shortMergeRevision(previous.LaneSHA), integrationName, laneCutPromotionTrunk, shortMergeRevision(previous.WorkHead)), nil
 	}
 	shared, err := git.out(ctx, "merge-base", integration, "HEAD")

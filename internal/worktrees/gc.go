@@ -602,8 +602,9 @@ func applyGCEntry(ctx context.Context, options GCOptions, sweepRoot string, entr
 		// remote SHA, so ref drift still refuses before local removal.
 		DeleteRemote: options.DeleteRemote && entry.RemoteHeadSHA != "" &&
 			(entry.RemoteHeadSHA == entry.HeadSHA || entry.RemoteHeadAncestorOfHead),
-		Workers: 1,
-		Now:     options.Now,
+		DeleteLanes: options.DeleteRemote,
+		Workers:     1,
+		Now:         options.Now,
 		// One sweep writes one receipt tree, with a directory per retired
 		// checkout. Letting each delegated cleanup pick its own timestamped
 		// default would make two repositories retired in the same instant

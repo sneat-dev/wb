@@ -35,7 +35,7 @@ func newPromoteWorld() *promoteWorld {
 	return &promoteWorld{
 		review:     "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + promoteHead + "\n",
 		reviewPR:   7,
-		laneBody:   "**Review by opus@codex@lane-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + promoteLane + "\n",
+		laneBody:   "**Review by opus@codex@lane-reviewer**\nReviewed-Head: " + promoteLane + "\n",
 		laneCommit: promoteLane,
 		contained:  true,
 		operator:   "operator",

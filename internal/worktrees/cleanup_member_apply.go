@@ -250,13 +250,13 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 }
 
 // retireLaneBranches deletes a retiring task's recorded lane branches, landed
-// or not, from origin when the cleanup deletes remote branches (--scope
-// remote or all), each under an exact lease on its recorded SHA, before the
+// or not, from origin when the cleanup deletes remote branches or lanes
+// (wb clean --scope all), each under an exact lease on its recorded SHA, before the
 // checkout and the Work Log recording them are removed (spec/features/lane-cut,
 // REQ lane-cleanup). A lane that moved fails its lease and stops the cleanup
 // with the checkout intact.
 func (run *cleanupRun) retireLaneBranches(index int, refreshed ListResult, remoteGate *remoteBranchDeletionGate, gitRun func(...string) error) error {
-	if !run.normalized.DeleteRemote {
+	if !run.normalized.DeleteRemote && !run.normalized.DeleteLanes {
 		return nil
 	}
 	for _, lane := range refreshed.LaneBranches {

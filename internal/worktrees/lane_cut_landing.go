@@ -1,9 +1,13 @@
 package worktrees
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/console"
 )
 
 // Lane-cut landing (spec/features/lane-cut, REQ lane-cleanup): a work branch
@@ -89,7 +93,7 @@ func (i *lifecycleInspection) laneMergedIntoTrunk(cut LaneCut) (string, string, 
 		return "", notLanded, err
 	}
 	merges, listErr := git(i.ctx, i.canonical, "rev-list", "--merges", "--ancestry-path", "--parents", cut.LaneSHA+".."+trunk)
-	want, diffErr := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", cut.LaneSHA+"^", cut.LaneSHA)
+	want, diffErr := diffPatchID(i.ctx, i.canonical, cut.LaneSHA+"^", cut.LaneSHA)
 	if err := errors.Join(listErr, diffErr); err != nil {
 		return "", "", err
 	}
@@ -98,7 +102,7 @@ func (i *lifecycleInspection) laneMergedIntoTrunk(cut LaneCut) (string, string, 
 		if len(fields) < 3 || !strings.EqualFold(fields[2], cut.LaneSHA) {
 			continue
 		}
-		got, err := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", fields[1], fields[0])
+		got, err := diffPatchID(i.ctx, i.canonical, fields[1], fields[0])
 		if err == nil && got == want {
 			return fields[0], "", nil
 		}
@@ -118,4 +122,18 @@ func (i *lifecycleInspection) defaultBranchSHA() (string, error) {
 		return i.result.RemoteTargetSHA, nil
 	}
 	return fetchRemoteTargetHead(i.ctx, i.canonical, trunk)
+}
+
+// diffPatchID is the stable patch-id of `git diff from to`: the same change
+// has the same id wherever it applies, whatever its hunk offsets or blob ids.
+func diffPatchID(ctx context.Context, repository, from, to string) (string, error) {
+	diff, err := git(ctx, repository, "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-color", from, to)
+	if err != nil {
+		return "", err
+	}
+	command := exec.CommandContext(ctx, "git", "-C", repository, "patch-id", "--stable")
+	command.Env, command.Stdin = console.Env(), strings.NewReader(diff+"\n")
+	output, err := command.Output()
+	id, _, _ := strings.Cut(strings.TrimSpace(string(output)), " ")
+	return id, err
 }

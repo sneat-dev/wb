@@ -55,23 +55,3 @@ func TestALaneSubjectCannotForgeTheLegacyInventory(t *testing.T) {
 		t.Fatalf("inventory = %+v err = %v\n%s", parsed, err, body)
 	}
 }
-
-func TestARecordedMergeBindsOnlyWhileItsReviewSaysLandYes(t *testing.T) {
-	t.Parallel()
-	sha := strings.Repeat("a", 40)
-	body := func(verdict string) string {
-		return "**Review by opus@codex@reviewer**\n" + verdict + "\nReviewed-Head: " + sha + "\n"
-	}
-	github := &fakeCommitComments{comments: map[int64]CommitComment{
-		1: {CommitID: sha, Body: body("VERDICT: blockers=0 majors=0 land=yes")},
-		2: {CommitID: sha, Body: body("VERDICT: blockers=0 majors=0 land=no")},
-		3: {CommitID: sha, Body: body("VERDICT: blockers=0 majors=0.5 land=yes")},
-	}}
-	merger := ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"}
-	for id, want := range map[int64]bool{1: true, 2: false, 3: false} {
-		record := laneRecord{SHA: sha, CommentID: id, Digest: ReviewDigest(github.comments[id].Body), MergedBy: merger}
-		if got := reviewStillBinds(context.Background(), github, "acme/app", record); got != want {
-			t.Errorf("comment %d binds = %v, want %v", id, got, want)
-		}
-	}
-}

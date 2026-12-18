@@ -160,6 +160,43 @@ func TestLaneCutLandingProvesALaneThatReachedMainThroughTheIntegrationBranch(t *
 	}
 }
 
+func TestLaneCutLandingProvesALaneMergedAfterTheTrunkMovedInTheSameFile(t *testing.T) {
+	t.Parallel()
+	repo := newLandingRepo(t)
+	lines := ""
+	for i := 1; i <= 20; i++ {
+		lines += "line " + string(rune('a'+i)) + "\n"
+	}
+	// The trunk grows a.txt; the work branch takes it and changes the last
+	// line; the lane is cut against that trunk.
+	repo.write(repo.canonical, "a.txt", lines)
+	landingGit(t, repo.canonical, "commit", "--quiet", "-am", "grow a")
+	landingGit(t, repo.canonical, "push", "--quiet", "origin", "HEAD:main")
+	cutBase := landingGit(t, repo.canonical, "rev-parse", "HEAD")
+	landingGit(t, repo.work, "fetch", "--quiet", "origin")
+	landingGit(t, repo.work, "merge", "--quiet", "--no-edit", "origin/main")
+	repo.write(repo.work, "a.txt", strings.Replace(lines, "line u\n", "line u, changed\n", 1))
+	landingGit(t, repo.work, "commit", "--quiet", "-am", "change the last line")
+	head := landingGit(t, repo.work, "rev-parse", "HEAD")
+	tree, _, _ := strings.Cut(landingGit(t, repo.work, "merge-tree", "--write-tree", cutBase, head), "\n")
+	lane := landingGit(t, repo.work, "commit-tree", tree, "-p", cutBase, "-m", "lane 2")
+	landingGit(t, repo.work, "push", "--quiet", "origin", head+":refs/heads/task", lane+":refs/heads/lane/task/2")
+	repo.record(LaneCut{Lane: "lane/task/2", LaneSHA: lane, WorkHead: head})
+	// Another change inserts a line at the top of a.txt before the lane
+	// merges: the lane's hunk moves and its blob ids differ, but the merge
+	// carries exactly the lane's change.
+	repo.write(repo.canonical, "a.txt", "top\n"+lines)
+	landingGit(t, repo.canonical, "commit", "--quiet", "-am", "insert at the top")
+	landingGit(t, repo.canonical, "fetch", "--quiet", "origin", "lane/task/2")
+	landingGit(t, repo.canonical, "merge", "--quiet", "--no-ff", "-m", "merge lane 2", lane)
+	landingGit(t, repo.canonical, "push", "--quiet", "origin", "HEAD:main")
+	target := landingGit(t, repo.canonical, "rev-parse", "HEAD")
+	result, err := repo.inspect(head, target)
+	if err != nil || !result.IntegratedAtOrigin || result.AbsorbedBySHA != lane {
+		t.Fatalf("result = %+v err = %v", result, err)
+	}
+}
+
 func TestLaneCutLandingRefusesWhatIsNotExactlyTheLastCut(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -394,8 +431,9 @@ func TestRetireLaneBranchesDeletesEveryLaneUnderItsLeaseOnlyWithRemoteScope(t *t
 	if err := run.retireLaneBranches(0, ListResult{IntegratedAtOrigin: true, LaneBranches: lanes}, nil, push); err != nil || len(pushed) != 0 {
 		t.Fatalf("a cleanup that keeps remote branches touched lanes: %v %v", pushed, err)
 	}
-	run.normalized.DeleteRemote = true
-	// A retiring task's lanes go whether or not they landed.
+	run.normalized.DeleteLanes = true
+	// A retiring task's lanes go whether or not they landed, even when its
+	// own origin branch is not deleted.
 	err := run.retireLaneBranches(0, ListResult{LaneBranches: lanes}, nil, push)
 	if err == nil || !strings.Contains(err.Error(), "delete lane branch lane/t/2") {
 		t.Fatalf("a lost lease was swallowed: %v", err)

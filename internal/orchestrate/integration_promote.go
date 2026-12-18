@@ -108,7 +108,7 @@ func reviewStillBinds(ctx context.Context, github commitCommentReader, repositor
 	}
 	reviewed, err := parseReviewedHeadLine(comment.Body)
 	reviewer := declaredReviewer(comment.Body)
-	return err == nil && reviewed == record.SHA && identityComplete(reviewer) && !strings.EqualFold(reviewer.Session, record.MergedBy.Session) && landableVerdict(comment.Body)
+	return err == nil && reviewed == record.SHA && identityComplete(reviewer) && !strings.EqualFold(reviewer.Session, record.MergedBy.Session)
 }
 
 // PromoteOptions configures `wb pr batch delta` and `wb integration promote`.

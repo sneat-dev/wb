@@ -112,9 +112,9 @@ For a lane `lane/<task>/<n>`, the author whose review is self-review
 work branch the lane was cut from.
 
 Merges already on `origin/<integration>` are history and are not judged
-again, so a rerun stays idempotent. Promotion's re-proof of a recorded merge
-(REQ batch-merge-provenance) and the promotion review (REQ promote-landing)
-use the same verdict grammar.
+again, so a rerun stays idempotent; nor are the gates re-applied when
+promotion re-proves a recorded merge (REQ batch-merge-provenance). The
+promotion review (REQ promote-landing) uses the same verdict grammar.
 
 ### REQ: batch-construction
 
@@ -173,9 +173,8 @@ every commit on `git rev-list --first-parent origin/<to>..<integration
 head>`. A merge commit's second parent must be either (a) the `Wb-Lane` SHA
 of its own trailers, whose `Wb-Review` comment, re-read by id from the
 repository named on the command line, is still on that SHA with the recorded
-`Wb-Review-Digest` and a `Reviewed-Head:` equal to it, declares a
-complete identity different from `Wb-Merged-By`, and ends with a landable
-`VERDICT:` line (REQ batch-lane-gates), or (b) an ancestor of
+`Wb-Review-Digest` and a `Reviewed-Head:` equal to it, and declares a
+complete identity different from `Wb-Merged-By`, or (b) an ancestor of
 `origin/<to>` (a target refresh). Any other merge commit is `unrecorded`:
 delta prints its full diff against its first parent (`kind: unrecorded`), and
 promotion and landing refuse `batch-unrecorded-merge` naming the commit.

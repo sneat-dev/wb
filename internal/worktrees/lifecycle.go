@@ -621,6 +621,10 @@ type CleanupOptions struct {
 	// It is deliberately unavailable to fleet cleanup.
 	ResumeInterrupted bool
 	DeleteRemote      bool
+	// DeleteLanes retires the task's recorded lane branches from origin even
+	// when its own origin branch is not deleted (already gone, or diverged):
+	// fleet cleanup with --scope all sets it (spec/features/lane-cut).
+	DeleteLanes bool
 	// RequireRemoteRetirement asserts that this transaction must not finish a
 	// named task while its source branch is still present on origin, because
 	// the branch would survive as invisible backlog. It is an *evidence*
