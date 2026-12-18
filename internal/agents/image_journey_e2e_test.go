@@ -70,6 +70,41 @@ func e2eKeepOrRemoveBuiltImage(t *testing.T, dockerPath, host string, existing m
 	})
 }
 
+// The journey's cleanup of a built image, driven by a recording docker:
+// an image the engine held before the build is never tagged or removed (only
+// inspected, to assert it survives), and a new one is removed by ID once,
+// without --force.
+func TestE2EBuiltImageCleanupLeavesAPreExistingImageAndRemovesOnlyANewOne(t *testing.T) {
+	t.Parallel()
+	const imageID = "sha256:" + "c0ffee"
+	for name, test := range map[string]struct {
+		existing map[string]bool
+		want     string
+	}{
+		"a cached build's pre-existing image": {existing: map[string]bool{imageID: true}, want: "--host h image inspect --format {{.Id}} " + imageID + "\n"},
+		"a new image":                         {existing: map[string]bool{}, want: "--host h image rm " + imageID + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			log := filepath.Join(directory, "calls")
+			script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\n[ \"$4\" = inspect ] && echo " + imageID + "\nexit 0\n"
+			if err := testenv.WriteExecutableFile(filepath.Join(directory, "docker"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Run("cleanup", func(t *testing.T) {
+				t.Parallel()
+				e2eKeepOrRemoveBuiltImage(t, filepath.Join(directory, "docker"), "h", test.existing, imageID)
+			})
+			t.Cleanup(func() {
+				if calls, err := os.ReadFile(log); err != nil || string(calls) != test.want {
+					t.Errorf("docker calls = %q, %v; want %q", calls, err, test.want)
+				}
+			})
+		})
+	}
+}
+
 // A successful journey (a real build of the recipe, verify, contained
 // admission that starts the container, and the contained run's dsh version
 // and configuration probes) never runs a dsh found on the host PATH, and the container the runtime really creates runs no image
@@ -122,16 +157,6 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	// that did not exist before is removed, by ID and without --force, and a
 	// pre-existing image must still exist when the test ends.
 	existing := e2eImageIDs(t, dockerPath, host)
-	// Registered first, so it runs last: no image the engine held before the
-	// journey may be gone after its cleanup.
-	t.Cleanup(func() {
-		after := e2eImageIDs(t, dockerPath, host)
-		for id := range existing {
-			if !after[id] {
-				t.Errorf("the journey lost the pre-existing image %s", id)
-			}
-		}
-	})
 	built, err := service.Build(ctx, false, nil)
 	if err != nil || built.ImageID == "" {
 		t.Fatalf("build = %+v, %v", built, err)
