@@ -235,10 +235,11 @@ func settle(ctx context.Context, plan Plan, outcome *Outcome, readyLost bool, no
 }
 
 // decisive reports whether arbiter answers could turn the verdict into READY:
-// no question is already agreed no.
+// no question is already agreed no, and none has a lone voter's no (which
+// stands when min_responses is 1, and is no verdict otherwise).
 func decisive(outcomes []QuestionOutcome) bool {
 	for _, outcome := range outcomes {
-		if outcome.VoterConsensus == ConsensusNo {
+		if outcome.VoterConsensus == ConsensusNo || outcome.VoterConsensus == ConsensusSingle && !outcome.Votes[0].Yes() {
 			return false
 		}
 	}

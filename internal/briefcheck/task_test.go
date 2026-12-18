@@ -155,6 +155,30 @@ func TestRunTaskAsksNoArbiterOnceAnotherRequestMadeReadyImpossible(t *testing.T)
 	}
 }
 
+// With min_responses 1, a lone voter's no on the criteria stands, so the
+// report's dispute cannot make the task READY and no arbiter is paid.
+func TestRunTaskAsksNoArbiterOnceALoneVotersNoMadeReadyImpossible(t *testing.T) {
+	t.Parallel()
+	split := map[string]float64{"P_goal": 0.9, "P_ac": 0.3}
+	arbiter := &subjectArbiter{recordingArbiter: recordingArbiter{answers: map[string]bool{"P_ac": true}}}
+	plan := taskPlanWith(t, arbiter, true,
+		voter("jev", byDocument{"criteria": scriptedProvider{err: errors.New("down")}, "report": scriptedProvider{p: yes()}}),
+		voter("d2", byDocument{"criteria": scriptedProvider{p: split}, "report": scriptedProvider{p: split}}))
+	plan.MinResponses = 1
+	outcome := RunTask(context.Background(), plan, time.Now)
+	if outcome.Status != StatusFix || len(arbiter.subjects) != 0 || outcome.Report.ArbiterSkipped != SkippedNonDecisive || outcome.Criteria.Questions[1].VoterConsensus != ConsensusSingle {
+		t.Fatalf("outcome = %+v, report %+v, arbitrated %q", outcome, outcome.Report, arbiter.subjects)
+	}
+	// A lone yes keeps READY possible: the report's dispute is arbitrated.
+	plan = taskPlanWith(t, arbiter, true,
+		voter("jev", byDocument{"criteria": scriptedProvider{err: errors.New("down")}, "report": scriptedProvider{p: yes()}}),
+		voter("d2", byDocument{"criteria": scriptedProvider{p: yes()}, "report": scriptedProvider{p: split}}))
+	plan.MinResponses = 1
+	if outcome = RunTask(context.Background(), plan, time.Now); len(arbiter.subjects) != 1 || outcome.Status != StatusReady {
+		t.Fatalf("outcome = %+v, arbitrated %q", outcome, arbiter.subjects)
+	}
+}
+
 func sampleTask(id, task string, at time.Time) TaskRecord {
 	prompt := NewText("original-prompt", "please fix the 403")
 	return TaskRecord{

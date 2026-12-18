@@ -192,8 +192,8 @@ the diff and the telemetry?). Each request is decided as a brief check is
 (brief-check#req:consensus, brief-check#req:arbiter) by the same voters,
 quorum, consensus rule and arbiter, except that every request's voters are
 asked before any arbiter: in `decisive` mode no arbiter is asked once
-another request has made READY impossible (a question agreed no, or too few
-voters). The arbiter receives the context of its request, its diff bounded
+another request has made READY impossible (a question agreed no or
+answered no by a lone voter, or too few voters). The arbiter receives the context of its request, its diff bounded
 as task-check#req:large-diffs says, under a prompt for finished work rather than
 for a brief.
 

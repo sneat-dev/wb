@@ -135,7 +135,9 @@ In every mode the arbiter is called only once the voter quorum is met; a
 dispute left for want of it is recorded as `arbiter_skipped: no-quorum`.
 
 - `decisive` (the default) calls it only when its answer can change the
-  verdict: some noul question is disputed and no question is agreed no.
+  verdict: some noul question is disputed and no question is agreed no or
+  answered no by a lone voter (`single`, which stands when `min_responses`
+  is 1).
   Otherwise the record carries `arbiter_skipped: non-decisive` and the
   output says `arbiter: skipped(non-decisive)`.
 - `always` calls it whenever a noul question is disputed.
