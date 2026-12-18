@@ -171,8 +171,7 @@ image. *#1122 adds:* the architecture check, in verify and again at admission.
 The ID is whatever `docker image inspect --format '{{.Id}}'` reports on **that
 host's** Docker Engine, because that is the value WB compares. With the
 containerd image store (the Mac, Docker Engine 29.8.2) it is the manifest
-digest. With the classic `overlay2` store (the amd64 test host, Docker Engine 26.1.5) it is
-normally the config digest. An ID is therefore only meaningful on the host that
+digest. With the classic `overlay2` store it is normally the config digest. An ID is therefore only meaningful on the host that
 built it.
 
 #### REQ: contract-pid1-watchdog
@@ -187,8 +186,8 @@ watchdog, so a broken watchdog fails verification.
 
 #### REQ: contract-worker-identity
 Every path the worker needs MUST be usable by an arbitrary positive numeric
-UID:GID that has no `/etc/passwd` entry. The Mac's worker runs as 501:20 and
-the amd64 test host's as 1000:1000. `/tmp` MUST be mode `1777`, because WB creates the
+UID:GID that has no `/etc/passwd` entry. A typical macOS owner is 501:20 and a
+typical Linux owner 1000:1000. `/tmp` MUST be mode `1777`, because WB creates the
 worker's home, `DSH_HOME`, temporary, configuration and cache directories under
 `/tmp` at run time. The image MUST NOT need any other writable path. *Today:*
 the worker runs with the caller's UID:GID. *#1122 adds:* verify's probe runs as
@@ -429,7 +428,7 @@ platform:
 
 1. It refuses, with a finding, an engine whose platform is not linux/arm64 or
    linux/amd64, or an engine without BuildKit. Debian's `docker.io` needs the
-   `docker-buildx` package; the amd64 test host has 0.13.1 installed.
+   `docker-buildx` package.
 2. It builds into the local engine only, with no `--push`, through the isolated
    client (REQ: isolated-docker-client).
 3. It runs the full verification (REQ: verify-command) on the result, which
@@ -836,20 +835,16 @@ wb agent status <run-id> --json
 - `wb agent status <run-id> --json` shows the new image ID (not `sha256:84aa8f9b…`), the verified memory, swap, CPU and PID limits, and the container proven absent after cleanup;
 - the image ID, the output of `wb agent image verify --json` and the status JSON are attached to #1122; the receipt file itself never leaves the host (REQ: verification-receipt).
 
-### AC: cup1ai-amd64-build-runs-a-real-task
-
-cup1ai is an operator test host: this criterion is verified there, and the
-host is never named on the website or in the published docs, which use the
-anonymised example host instead.
+### AC: amd64-build-runs-a-real-task
 
 **Requirements:** agent-container-image#req:build-command, agent-container-image#req:recipe-multi-arch, agent-container-image#req:per-host-id, agent-container-image#req:recipe-location, agent-container-image#req:image-dsh-only, agent-container-image#req:verification-receipt
 
-**Given** cup1ai (Debian 13, Docker Engine 26.1.5 with `docker-buildx` 0.13.1, x86_64), with an installed `wb` binary, with `/usr/bin/dsh` being Debian's Distributed Shell, with `DEEPSEEK_API_KEY` exported in the operator's shell, and with the configuration above
-**When** the operator runs `wb agent image build`, sets the printed ID in cup1ai's own `wb.yaml`, and runs the task with `--wait`
+**Given** the amd64 operator test host, a Linux engine with BuildKit, with an installed `wb` binary, with an unrelated program named `dsh` on its `PATH`, with `DEEPSEEK_API_KEY` exported in the operator's shell, and with the configuration above
+**When** the operator runs `wb agent image build`, sets the printed ID in that host's own `wb.yaml`, and runs the task with `--wait`
 **Then**:
 - the image's real architecture is `amd64` and its ID differs from the Mac's;
 - the run reaches a terminal `completed` state, contained, with `DEEPSEEK_API_KEY` passed by name only;
-- `/usr/bin/dsh` is never executed;
+- the host's own `dsh` is never executed;
 - the pinned versions in `/opt/wb-image/manifest.json` equal the Mac's, apart from the platform;
 - the image ID, the output of `wb agent image verify --json` and the status JSON (verified limits and cleanup) are attached to #1122; the receipt file itself never leaves the host.
 

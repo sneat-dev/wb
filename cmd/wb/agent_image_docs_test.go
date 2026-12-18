@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,13 +43,6 @@ func TestAC_docs_and_website_match_the_release(t *testing.T) {
 	for _, banned := range []string{"only one credential", "the worker sees only"} {
 		if strings.Contains(text, banned) {
 			t.Errorf("docs/agent-container-image.md claims %q", banned)
-		}
-	}
-	// The published page uses an anonymised example host: no real fleet host,
-	// address, user home or secret file.
-	for _, private := range []string{"cup1ai", "62.83.103.112", "/home/ai", "secrets/deepseek"} {
-		if strings.Contains(text, private) {
-			t.Errorf("docs/agent-container-image.md names private host detail %q", private)
 		}
 	}
 
@@ -105,5 +102,110 @@ func TestAC_docs_and_website_match_the_release(t *testing.T) {
 		if command.Flags().Lookup("to") != nil {
 			t.Errorf("%s has a --to flag", command.CommandPath())
 		}
+	}
+}
+
+// privateHostDigests are SHA-256 digests of lowercase tokens that name a real
+// operator host or one of its paths. Only the digests live here, so this file
+// never names what it guards against.
+var privateHostDigests = map[string]bool{
+	"d51d4fda266fbd2350003b303154a1fd9e68526f38605df04b3c27894611987e": true,
+	"2fc32ff750cfa201f4076fda2d0bf0d489508d13fc551ab43389546737c709b1": true,
+}
+
+var (
+	publishedUserHome  = regexp.MustCompile(`/(?:home|Users)/([A-Za-z0-9._-]+)`)
+	publishedIPv4      = regexp.MustCompile(`(?:^|[^0-9.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?:[^0-9.]|$)`)
+	publishedPathToken = regexp.MustCompile(`[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*`)
+	// placeholderUsers are the user names published text may use in a home path.
+	placeholderUsers = map[string]bool{"user": true, "you": true, "me": true, "alice": true}
+	// documentationNetworks are reserved for examples (RFC 5737).
+	documentationNetworks = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24")}
+)
+
+// privateHostDetails lists what in text names a real machine: a user home
+// other than a placeholder, an IPv4 address outside the loopback and
+// documentation ranges, or a token (a path segment, or two adjacent ones)
+// whose SHA-256 is in digests.
+func privateHostDetails(text string, digests map[string]bool) []string {
+	var found []string
+	for _, match := range publishedUserHome.FindAllStringSubmatch(text, -1) {
+		if !placeholderUsers[strings.ToLower(match[1])] {
+			found = append(found, "the user home "+match[0])
+		}
+	}
+	for _, match := range publishedIPv4.FindAllStringSubmatch(text, -1) {
+		address, err := netip.ParseAddr(match[1])
+		if err != nil || address.IsLoopback() || address.IsUnspecified() {
+			continue
+		}
+		documented := false
+		for _, network := range documentationNetworks {
+			documented = documented || network.Contains(address)
+		}
+		if !documented {
+			found = append(found, "the address "+match[1])
+		}
+	}
+	for _, token := range publishedPathToken.FindAllString(strings.ToLower(text), -1) {
+		segments := strings.Split(token, "/")
+		for index, segment := range segments {
+			candidates := []string{segment}
+			if index+1 < len(segments) {
+				candidates = append(candidates, segment+"/"+segments[index+1])
+			}
+			for _, candidate := range candidates {
+				digest := sha256.Sum256([]byte(candidate))
+				if hexDigest := hex.EncodeToString(digest[:]); digests[hexDigest] {
+					found = append(found, "a private host token (sha256 "+hexDigest[:12]+"…)")
+				}
+			}
+		}
+	}
+	return found
+}
+
+// The published text (the README, docs/, spec/ and the AI skills) uses
+// placeholders for hosts: no real user home, address or operator host name.
+// The matcher is proved on a planted sample first, so a silent matcher cannot
+// pass the scan.
+func TestPublishedTextNamesNoPrivateHostDetail(t *testing.T) {
+	t.Parallel()
+	planted := sha256.Sum256([]byte("planted-host"))
+	sample := "ssh ops@100.64.1.2 on planted-host, under /home/operator/secrets; see /Users/me and 203.0.113.7"
+	if got := privateHostDetails(sample, map[string]bool{hex.EncodeToString(planted[:]): true}); len(got) != 3 {
+		t.Fatalf("the planted sample yields %q; want its address, its host token and its user home", got)
+	}
+	if got := privateHostDetails("/home/user and /Users/YOU at 127.0.0.1, 192.0.2.10 and 999.1.1.1", privateHostDigests); len(got) != 0 {
+		t.Fatalf("placeholders were flagged: %q", got)
+	}
+	root := filepath.Join("..", "..")
+	var scanned int
+	for _, scope := range []string{"README.md", "docs", "spec", filepath.Join("ai", "skills")} {
+		err := filepath.WalkDir(filepath.Join(root, scope), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			switch filepath.Ext(path) {
+			case ".md", ".yaml", ".yml", ".json", ".txt", ".sh":
+			default:
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			scanned++
+			for _, detail := range privateHostDetails(string(raw), privateHostDigests) {
+				t.Errorf("%s names %s", path, detail)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if scanned < 50 {
+		t.Fatalf("scanned %d files; the scope was not found", scanned)
 	}
 }
