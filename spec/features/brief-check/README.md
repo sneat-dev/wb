@@ -52,7 +52,9 @@ profile, or `--profile a,b`) is asked at once, each under its own timeout:
 Profiles naming the same provider and model are one voter: the model is asked
 once and WB notes which aliases it collapsed. Two profiles naming different
 aliases of one model (`jev-latest` and `jev-1.14.0`) are a configuration
-mistake that WB does not detect. The typesafe provider sends the
+mistake that WB does not detect. A profile name or model longer than 128
+bytes is refused when the configuration loads, because both are repeated on
+every vote a record keeps. The typesafe provider sends the
 brief as `state.brief` with an `Authorization: Bearer` key and the noul
 criteria natively. The gemini-decisions provider sends `brief:\n<brief>` as
 text input with an `x-goog-api-key` key; it does not accept criteria on noul
@@ -133,7 +135,9 @@ In every mode the arbiter is called only once the voter quorum is met; a
 dispute left for want of it is recorded as `arbiter_skipped: no-quorum`.
 
 - `decisive` (the default) calls it only when its answer can change the
-  verdict: some noul question is disputed and no question is agreed no.
+  verdict: some noul question is disputed and no question is agreed no or
+  answered no by a lone voter (`single`, which stands when `min_responses`
+  is 1).
   Otherwise the record carries `arbiter_skipped: non-decisive` and the
   output says `arbiter: skipped(non-decisive)`.
 - `always` calls it whenever a noul question is disputed.
@@ -232,7 +236,8 @@ ends with `check: <id>`, and JSON output carries `check_id` but never the
 brief or prompt text. `wb brief show <check_id>` prints the stored record:
 brief and original prompt in full, every digest, the answers, the arbiter
 rulings and the verdict. `--format json` prints the record exactly. An
-unknown ID is a usage error. The read path is `briefcheck.Store.Find`.
+unknown ID is a usage error. The read path is `briefcheck.Store.Find`. A
+`task-` ID prints a task check instead (task-check#req:record-and-stats).
 
 ### REQ: brief-lookup
 
@@ -261,6 +266,9 @@ see work-log#req:brief-archive.
   (snapshot unknown)`, never under a snapshot seen in another call;
 - the arbiter's failure share, latency, tokens, how often it sided with each
   model, and its accuracy.
+
+Task checks are never counted among these; they follow in their own section
+(task-check#req:record-and-stats), which is absent when the store holds none.
 
 `--disputes [--question <key>]` lists arbitrated cases newest first, each with
 its question version, each voter's snapshot and probability, and the

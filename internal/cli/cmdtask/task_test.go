@@ -174,7 +174,7 @@ func TestUsageAndInputErrorsDoNotDelegate(t *testing.T) {
 			}, Pickup: func(context.Context, taskrun.PickupRequest, func([]secretscan.Finding), func(sessionrun.MoveResult) error) (taskrun.Result, error) {
 				called = true
 				return output(), nil
-			}})
+			}}, &cobra.Command{Use: "check"})
 			_, stderr, err := execute(t, command, args...)
 			if err == nil || called {
 				t.Fatal("invalid request delegated", err)

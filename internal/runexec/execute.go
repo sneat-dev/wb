@@ -148,6 +148,9 @@ func (executor Executor) Run(ctx context.Context, request ExecuteRequest) (Execu
 		principal = ops.Principal()
 	}
 	environment := runenv.WithCCI(ops.Environment(request.Argv, recorder.OperationID, admission.Units), request.ProjectsRoot, cwd, principal)
+	// The commit the child runs against, sampled after admission: a command
+	// queued while the checkout moved records the head it actually saw.
+	recorder.RecordHead()
 	wait, startErr := ops.StartChild(ctx, request, environment, interactive)
 	result := childResult{Err: startErr}
 	if startErr != nil {

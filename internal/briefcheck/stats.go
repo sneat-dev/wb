@@ -119,6 +119,10 @@ type Stats struct {
 	Models              []ModelStats    `json:"models"`
 	Arbiter             *ArbiterStats   `json:"arbiter,omitempty"`
 	ConsensusAccuracy   Ratio           `json:"consensus_accuracy"`
+	// Tasks are the same measures over task checks
+	// (spec/features/task-check#req:record-and-stats), never mixed with
+	// brief checks; nil when the store holds none.
+	Tasks *Stats `json:"task_checks,omitempty"`
 }
 
 // labelKey names one labelled question of one check.
@@ -300,6 +304,14 @@ func Aggregate(records Records, since time.Time) Stats {
 	}
 	if stats.Arbiter != nil {
 		stats.Arbiter.LatencyP50MS, stats.Arbiter.LatencyP95MS = percentile(stats.Arbiter.latencies, 50), percentile(stats.Arbiter.latencies, 95)
+	}
+	if len(records.Tasks) > 0 {
+		checks := make([]CheckRecord, len(records.Tasks))
+		for index, task := range records.Tasks {
+			checks[index] = task.asCheck()
+		}
+		tasks := Aggregate(Records{Checks: checks, Labels: records.Labels}, since)
+		stats.Tasks = &tasks
 	}
 	return stats
 }

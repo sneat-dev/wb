@@ -201,6 +201,13 @@ func TestTheLogViewCarriesAnIntactBriefsSHA256(t *testing.T) {
 	if view.Brief == nil || view.Brief.SHA256 != want || view.Brief.Archive != "brief.md" || view.Claim.BriefDigest != want {
 		t.Fatalf("view = %+v / %+v", view.Brief, view.Claim)
 	}
+	if view.Brief.Body != "" {
+		t.Fatalf("the brief text was loaded without IncludeBriefBody")
+	}
+	withBody, err := LoadWorkLogView(context.Background(), LoadWorkLogOptions{ProjectsRoot: fixture.projectsRoot, Worktree: worktree, IncludeBriefBody: true})
+	if err != nil || withBody.Brief == nil || withBody.Brief.Body != brief || withBody.Brief.SHA256 != want {
+		t.Fatalf("brief with body = %+v, err = %v", withBody.Brief, err)
+	}
 	if text := FormatWorkLogViewText(view); !strings.Contains(text, "creation_brief_sha256: "+want) {
 		t.Fatalf("text dump lacks the brief digest:\n%s", text)
 	}
