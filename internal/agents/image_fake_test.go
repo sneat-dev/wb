@@ -39,6 +39,10 @@ type tarEntry struct {
 }
 
 func dirEntry(name string) tarEntry { return tarEntry{name: name, typ: tar.TypeDir, mode: 0o755} }
+
+func modeDirEntry(name string, mode int64) tarEntry {
+	return tarEntry{name: name, typ: tar.TypeDir, mode: mode}
+}
 func fileEntry(name, body string) tarEntry {
 	return tarEntry{name: name, typ: tar.TypeReg, mode: 0o644, body: body}
 }

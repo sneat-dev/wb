@@ -266,6 +266,12 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 			img.env = append(img.env, "FOO=")
 			return img
 		}, "env.undeclared name-sha256="},
+		{"a /tmp without the sticky bit", func() *fakeImg {
+			return newGoodImage(goodID("a"), "arm64").derive(goodID("b"), modeDirEntry("tmp/", 0o777))
+		}, "contract.tmp"},
+		{"a /tmp replaced by a link", func() *fakeImg {
+			return newGoodImage(goodID("a"), "arm64").derive(goodID("b"), linkEntry("tmp", "/var/tmp"))
+		}, "contract.tmp"},
 		{"a missing manifest document", func() *fakeImg {
 			img := newGoodImage(goodID("a"), "arm64")
 			img.layers = [][]byte{buildTar([]tarEntry{dirEntry("opt/"), dirEntry("opt/agent/"), dirEntry("opt/agent/node_modules/"), dirEntry("opt/wb-dsh-profile/"), fileEntry("opt/wb-dsh-profile/package.json", "{}"), fileEntry("opt/wb-dsh-profile/pnpm-workspace.yaml", "x"), fileEntry("opt/wb-dsh-profile/cordis.yml", "[]"), linkEntry("opt/wb-dsh-profile/node_modules", "/opt/agent/node_modules")})}
