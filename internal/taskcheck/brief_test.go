@@ -112,7 +112,7 @@ func TestParseBriefNamesAScopeOrChecksSectionThatNamesNothing(t *testing.T) {
 // syntax that split would misread is named by line, never echoed.
 func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 	t.Parallel()
-	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`, "python scripts/check\u00a0all.py", "go test\v./..."}
+	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`, "python scripts/check\u00a0all.py", "go test\v./...", "go test \x1b[0m./..."}
 	body := "## Checks\n"
 	for _, command := range refused {
 		body += "- `" + command + "`\n"
