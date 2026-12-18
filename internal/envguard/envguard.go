@@ -22,12 +22,15 @@
 package envguard
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // AgentVarPrefix is the prefix every ambient agent-identity variable carries.
@@ -267,9 +270,16 @@ func nearestGoWorkDir(dir string) string {
 	return ""
 }
 
+// Safe on the shared runner: it reads only git's exit status, never stdout.
 func gitPathExistsAtHEAD(repoRoot, path string) (bool, error) {
-	command := exec.Command("git", "-C", repoRoot, "cat-file", "-e", "HEAD:"+filepath.ToSlash(path))
-	err := command.Run()
+	return gitPathExistsAtHEADWith(runner.New(), repoRoot, path)
+}
+
+// gitPathExistsAtHEADWith reads only git's exit status through run: zero is
+// present, any git exit is absent, and a failure to run git is an error. No
+// output is read, so none can be lost.
+func gitPathExistsAtHEADWith(run runner.Runner, repoRoot, path string) (bool, error) {
+	_, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", repoRoot, "cat-file", "-e", "HEAD:"+filepath.ToSlash(path))
 	if err == nil {
 		return true, nil
 	}
@@ -280,14 +290,20 @@ func gitPathExistsAtHEAD(repoRoot, path string) (bool, error) {
 	return false, err
 }
 
+// Safe on the shared runner: it reads only git's exit status, never stdout.
 func gitPathUnchangedFromHEAD(repoRoot, path string) (bool, error) {
-	command := exec.Command("git", "-C", repoRoot, "diff", "--quiet", "HEAD", "--", path)
-	err := command.Run()
+	return gitPathUnchangedFromHEADWith(runner.New(), repoRoot, path)
+}
+
+// gitPathUnchangedFromHEADWith reads only git's exit status through run:
+// zero is unchanged, one is changed, and anything else is an error.
+func gitPathUnchangedFromHEADWith(run runner.Runner, repoRoot, path string) (bool, error) {
+	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", repoRoot, "diff", "--quiet", "HEAD", "--", path)
 	if err == nil {
 		return true, nil
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+	if errors.As(err, &exitErr) && result.ExitCode == 1 {
 		return false, nil
 	}
 	return false, err

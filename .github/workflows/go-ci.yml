@@ -293,6 +293,10 @@ jobs:
             --baseline-timeout 30m --timeout 30m --include-e2e \
             --coverage-profile profile.cov --report-dir coverage-diagnostics \
             --format json --non-interactive
+      # The guards read source files by path, never import them, so the changed-package selection never picks them.
+      - name: Quality guards
+        if: ${{ success() || failure() }}
+        run: go test ./internal/quality/... -count=1
       - name: Require zero uncovered statements in the selected coverage scope
         if: ${{ success() || failure() }}
         run: |

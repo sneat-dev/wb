@@ -138,6 +138,50 @@ func (store Store) Append(record any) error {
 	return nil
 }
 
+// JSON escapes a byte into at most six (\u0026), so every text the answers
+// to come can add is reserved six times over.
+const jsonEscape = 6
+
+// The fixed room a task check's size estimate keeps besides the texts it
+// sizes from their real lengths: per voter and request, its digests, counts,
+// attempts and error (detail bounded by the provider); per vote, its
+// question key, answer and probability; per question, its consensus fields;
+// per arbiter, its answer file (at most maxAnswerBytes) kept twice, on the
+// arbiter result and on its questions.
+const (
+	voterRequestReserve  = 8 << 10
+	voteReserve          = 256
+	questionReserve      = 1 << 10
+	arbiterAnswerReserve = 2 * jsonEscape * maxAnswerBytes
+)
+
+// FitsTask refuses, before any model is asked, a task check whose record
+// would pass the store's line limit: the record as the inputs build it, plus
+// the room the answers to come can take, sized from the plan's profile
+// names, models and the bounded snapshot each reply may report. questions
+// holds each request's question count.
+func (store Store) FitsTask(record TaskRecord, plan Plan, questions []int) error {
+	// A record of strings, digests and counts: encoding cannot fail.
+	line, _ := json.Marshal(record)
+	size := len(line)
+	for _, count := range questions {
+		for _, voter := range plan.Voters {
+			// The name is kept on the request digest, the voter result and
+			// each vote; the model and the snapshot on the result and each vote.
+			name, model := len(voter.Name), len(voter.Profile.Model)+len(voter.Profile.Provider)+maxSnapshotBytes
+			size += voterRequestReserve + jsonEscape*(2*name+model) + count*(voteReserve+jsonEscape*(name+model))
+		}
+		size += count * questionReserve
+		if plan.Arbiter != nil {
+			size += voterRequestReserve + jsonEscape*(len(plan.Arbiter.Name)+len(plan.Arbiter.Profile.Model)+len(plan.Arbiter.Profile.Provider)) + arbiterAnswerReserve
+		}
+	}
+	if limit := store.recordLimit(); size > limit {
+		return fmt.Errorf("the task check's record would be about %d bytes, over the store's %d-byte line limit", size, limit)
+	}
+	return nil
+}
+
 // Preflight opens the store for appending exactly as Append does, validates
 // it and closes it, so a store that cannot take a record is refused before
 // any model is asked.
@@ -263,6 +307,9 @@ func checkOwner(info os.FileInfo, path string) error {
 // Records are every record in the store, in append order.
 type Records struct {
 	Checks []CheckRecord
+	// Tasks are task checks (spec/features/task-check), kept apart so no
+	// brief lookup or label ever reads one as a brief check.
+	Tasks  []TaskRecord
 	Labels []LabelRecord
 	// Skipped counts lines that are not a readable record, such as a line a
 	// crash cut short or one over the line limit; they are reported, never
@@ -359,6 +406,13 @@ func (records *Records) add(line []byte) {
 			return
 		}
 		records.Checks = append(records.Checks, record)
+	case KindTask:
+		var record TaskRecord
+		if json.Unmarshal(line, &record) != nil {
+			records.Skipped++
+			return
+		}
+		records.Tasks = append(records.Tasks, record)
 	case KindLabel:
 		var record LabelRecord
 		if json.Unmarshal(line, &record) != nil {

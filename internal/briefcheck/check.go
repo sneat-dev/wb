@@ -191,6 +191,14 @@ type Outcome struct {
 // arbitrated, and a failed arbiter leaves the check FIX.
 func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 	started := now()
+	outcome := vote(ctx, plan, now)
+	settle(ctx, plan, &outcome, false, now)
+	outcome.WallTimeMS = now().Sub(started).Milliseconds()
+	return outcome
+}
+
+// vote asks every voter and forms each question's voter consensus.
+func vote(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 	mode := plan.Arbitrate
 	if mode == "" {
 		mode = ArbitrateDecisive
@@ -203,28 +211,35 @@ func Run(ctx context.Context, plan Plan, now func() time.Time) Outcome {
 		}
 	}
 	outcome.Questions = voterConsensus(plan, outcome.Voters)
+	return outcome
+}
+
+// settle asks the arbiter when its answers could still matter, then sets
+// the verdict. readyLost is true when READY is already impossible for
+// reasons outside this outcome (another request of the same task check), so
+// decisive mode skips the arbiter.
+func settle(ctx context.Context, plan Plan, outcome *Outcome, readyLost bool, now func() time.Time) {
 	// The arbiter is asked only once the voter quorum is met, in every mode.
-	if cases := arbiterCases(plan, outcome.Questions); len(cases) > 0 && plan.Arbiter != nil && mode != ArbitrateNever {
+	if cases := arbiterCases(plan, outcome.Questions); len(cases) > 0 && plan.Arbiter != nil && outcome.Arbitrate != ArbitrateNever {
 		switch {
 		case outcome.Responses < plan.MinResponses:
 			outcome.ArbiterSkipped = SkippedNoQuorum
-		case mode == ArbitrateDecisive && !decisive(outcome.Questions):
+		case outcome.Arbitrate == ArbitrateDecisive && (readyLost || !decisive(outcome.Questions)):
 			outcome.ArbiterSkipped = SkippedNonDecisive
 		default:
 			outcome.Arbiter = arbitrate(ctx, plan, cases, now)
 			applyArbiter(outcome.Questions, outcome.Arbiter)
 		}
 	}
-	finish(&outcome)
-	outcome.WallTimeMS = now().Sub(started).Milliseconds()
-	return outcome
+	finish(outcome)
 }
 
 // decisive reports whether arbiter answers could turn the verdict into READY:
-// no question is already agreed no.
+// no question is already agreed no, and none has a lone voter's no (which
+// stands when min_responses is 1, and is no verdict otherwise).
 func decisive(outcomes []QuestionOutcome) bool {
 	for _, outcome := range outcomes {
-		if outcome.VoterConsensus == ConsensusNo {
+		if outcome.VoterConsensus == ConsensusNo || outcome.VoterConsensus == ConsensusSingle && !outcome.Votes[0].Yes() {
 			return false
 		}
 	}
