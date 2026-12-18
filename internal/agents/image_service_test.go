@@ -964,6 +964,44 @@ func TestCleanupOnAReplacedEngineIsReportedNotAssumed(t *testing.T) {
 			t.Fatalf("build = %+v, %v; want the absence seen on another engine reported as a failed removal", result, err)
 		}
 	})
+	for name, replace := range map[string]func(*fakeEngine){
+		"an unsupported replacement engine after the build": func(e *fakeEngine) { e.osType = "windows" },
+		"an unreachable engine after the build":             func(e *fakeEngine) { e.infoFail = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			original, replacement := newFakeEngine(), newFakeEngine()
+			replacement.engineID = "OTHER:ENGINE:0002"
+			replace(replacement)
+			original.buildImage = newGoodImage(goodID("b"), "arm64")
+			router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "buildx" && args[1] == "build" }}
+			service, root := newTestService(t, original, testImageCredentials)
+			service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
+			// Both engines hold a receipt for the image ID; only the expected
+			// engine's may be revoked.
+			store, _ := service.store()
+			for _, engineID := range []string{testEngineID, "OTHER:ENGINE:0002"} {
+				path := store.path(engineID, goodID("b"))
+				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("{}"), 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := service.Build(context.Background(), false, io.Discard)
+			if err != nil || result.ImageID != "" {
+				t.Fatalf("build = %+v, %v; want no verified image", result, err)
+			}
+			if _, err := os.Stat(store.path(testEngineID, goodID("b"))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the expected engine's receipt was not revoked: %v", err)
+			}
+			if _, err := os.Stat(store.path("OTHER:ENGINE:0002", goodID("b"))); err != nil {
+				t.Fatalf("the replacement engine's receipt was touched: %v (receipts %v)", err, receiptFiles(t, root))
+			}
+			want := map[bool]string{true: "engine.unavailable", false: "engine.changed"}[replacement.infoFail]
+			if !slices.Contains(result.Findings, want) || (want == "engine.changed" && slices.Contains(result.Findings, "engine.platform-unsupported")) {
+				t.Fatalf("findings = %v; want %s", result.Findings, want)
+			}
+		})
+	}
 	t.Run("the rejected image", func(t *testing.T) {
 		t.Parallel()
 		original, replacement := newFakeEngine(), newFakeEngine()

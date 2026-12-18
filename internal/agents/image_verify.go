@@ -260,17 +260,19 @@ func (service *ImageService) store() (imageReceiptStore, error) {
 func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, ref, expectedEngineID string, result ImageVerifyResult) ImageVerifyResult {
 	findings := findingSet{}
 	facts, err := readImageEngine(ctx, engine)
-	if err != nil {
-		findings.add("%s", err.Error())
-		return service.invalid(result, findings, facts.ID, requestedImageID(ref), false)
-	}
 	// A build verifies only on the engine that built the image: another
 	// engine behind the same endpoint may hold an image with the same ID, and
-	// must never get a receipt for it. The expected engine's receipt for the
-	// image is revoked, as for any invalid result.
-	if expectedEngineID != "" && facts.ID != expectedEngineID {
+	// must never get a receipt for it. A known identity is compared before any
+	// other engine error (an unsupported replacement still reports its ID),
+	// and a build-triggered failure revokes the expected engine's receipt,
+	// never the replacement's.
+	if expectedEngineID != "" && facts.ID != "" && facts.ID != expectedEngineID {
 		findings.add("engine.changed")
 		return service.invalid(result, findings, expectedEngineID, requestedImageID(ref), false)
+	}
+	if err != nil {
+		findings.add("%s", err.Error())
+		return service.invalid(result, findings, cmp.Or(expectedEngineID, facts.ID), requestedImageID(ref), false)
 	}
 	raw, err := engine.commands.command(ctx, []string{"image", "inspect", ref})
 	if err != nil && containerNoSuchImage(err, ref) {
