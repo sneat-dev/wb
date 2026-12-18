@@ -109,7 +109,7 @@ func ParseBrief(text string) Brief {
 	// heading is refused rather than guessed at.
 	for index := 1; index < len(lines); index++ {
 		name := strings.ToLower(strings.TrimSpace(lines[index-1].text))
-		if !lines[index].fenced && !lines[index-1].fenced && setextPattern.MatchString(lines[index].text) && (isCriteria(name) || isScope(name) || isChecks(name)) {
+		if !lines[index].fenced && setextPattern.MatchString(lines[index].text) && (isCriteria(name) || isScope(name) || isChecks(name)) {
 			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-section-heading: line %d underlines a section name; write it as an ATX heading such as ## Checks", lines[index-1].number))
 		}
 	}
