@@ -85,14 +85,21 @@ func forEachReadHome(projectsRoot string, visit func(home string) error) error {
 // how `wb task check --task` finds the worktree to check. A claim whose
 // relocation chain cannot be verified is an error, never its old path.
 func ActiveTaskWorktrees(projectsRoot, task string) ([]string, error) {
+	eachHome := func(visit func(home string) error) error { return forEachReadHome(projectsRoot, visit) }
+	return activeTaskWorktrees(eachHome, resolveClaimRelocation, task)
+}
+
+// activeTaskWorktrees is ActiveTaskWorktrees over the homes eachHome visits,
+// resolving relocations with resolve.
+func activeTaskWorktrees(eachHome func(visit func(home string) error) error, resolve func(string, workLogClaim) (settledRelocation, error), task string) ([]string, error) {
 	var worktrees []string
 	var resolveErr error
-	err := forEachReadHome(projectsRoot, func(home string) error {
+	err := eachHome(func(home string) error {
 		walkErr := walkActiveWorkLogClaims(home, func(_ *os.File, _ string, claim workLogClaim) {
 			if claim.Task != task || resolveErr != nil {
 				return
 			}
-			resolved, err := resolveClaimRelocation(home, claim)
+			resolved, err := resolve(home, claim)
 			if err != nil {
 				resolveErr = fmt.Errorf("claim %s of task %s: relocation chain: %w", claim.ClaimID, task, err)
 				return

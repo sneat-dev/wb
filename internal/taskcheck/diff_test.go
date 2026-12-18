@@ -169,7 +169,8 @@ func TestParseDiffMatchesQuotedPaths(t *testing.T) {
 }
 
 // A hunk of many lines is joined once, not grown line by line.
-// Not parallel: testing.AllocsPerRun refuses to run in a parallel test.
+//
+//nolint:paralleltest // testing.AllocsPerRun panics when called from a parallel test.
 func TestParseFileBuildsALargeHunkInLinearTime(t *testing.T) {
 	chunk := "diff --git a/big b/big\n@@ -1,10000 +1,10000 @@\n" + strings.Repeat("+line\n", 10000)
 	allocations := testing.AllocsPerRun(5, func() { parseFile("big", chunk) })

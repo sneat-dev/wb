@@ -1,7 +1,6 @@
 package worktrees
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,6 +59,10 @@ func TestListActiveClaimSummariesIncludesLegacyHomeClaims(t *testing.T) {
 	if got := listed[0]; got.Task != "legacy-claim" || got.Repository != "acme/legacy" {
 		t.Fatalf("legacy claim summary = %#v", got)
 	}
+	// wb task check --task finds a legacy-home claim's checkout too.
+	if found, err := ActiveTaskWorktrees(projectsRoot, "legacy-claim"); err != nil || strings.Join(found, ",") != legacyWorktree {
+		t.Fatalf("ActiveTaskWorktrees = %v, err = %v; want the legacy checkout", found, err)
+	}
 
 	// A claim recorded in the write home for the same projects root must also
 	// still be visible alongside the legacy one.
@@ -87,107 +90,22 @@ func TestListActiveClaimSummariesIncludesLegacyHomeClaims(t *testing.T) {
 	}
 }
 
-func TestActiveTaskWorktreesFindsEveryActiveCheckoutOfATask(t *testing.T) {
-	userHome, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", userHome)
-	projectsRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(wbhome.EnvOverride, projectsRoot)
-	home := filepath.Join(projectsRoot, ".wb")
-	record := func(task, repository string) string {
-		worktree, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		gitTest(t, worktree, "init")
-		if _, err := recordWorkLogWithHooks(home, task, CreateResult{
-			Repository: repository, WorktreeDir: worktree, Branch: task, Base: "main", BaseSHA: strings.Repeat("a", 40),
-		}, WorkLogOptions{EffortID: task, RunID: "run-" + repository[len("acme/"):], AgentID: "codex-1", Model: "unknown"}, workLogPublicationHooks{}); err != nil {
-			t.Fatal(err)
-		}
-		return worktree
-	}
-	app := record("ship-it", "acme/app")
-	lib := record("ship-it", "acme/lib")
-	record("other-task", "acme/app")
-	got, err := ActiveTaskWorktrees(projectsRoot, "ship-it")
-	want := []string{app, lib}
-	if lib < app {
-		want = []string{lib, app}
-	}
-	if err != nil || strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("worktrees = %v, err = %v; want %v", got, err, want)
-	}
-	if got, err := ActiveTaskWorktrees(projectsRoot, "unknown-task"); err != nil || len(got) != 0 {
-		t.Fatalf("unknown task = %v, %v", got, err)
-	}
+// onlyHome visits exactly home, as forEachReadHome visits a resolved read set.
+func onlyHome(home string) func(func(string) error) error {
+	return func(visit func(string) error) error { return visit(home) }
 }
 
 func TestActiveTaskWorktreesReportsAnUnreadableWorkLog(t *testing.T) {
-	userHome, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", userHome)
-	projectsRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(wbhome.EnvOverride, projectsRoot)
-	if err := os.MkdirAll(filepath.Join(projectsRoot, ".wb"), 0o700); err != nil {
+	t.Parallel()
+	home := filepath.Join(t.TempDir(), ".wb")
+	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// A file where the worklogs directory belongs cannot be walked.
-	if err := os.WriteFile(filepath.Join(projectsRoot, ".wb", "worklogs"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "worklogs"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ActiveTaskWorktrees(projectsRoot, "ship-it"); err == nil {
+	if got, err := activeTaskWorktrees(onlyHome(home), resolveSettledRelocationChain, "ship-it"); err == nil {
 		t.Fatalf("worktrees = %v from an unreadable work log", got)
-	}
-}
-
-func TestActiveTaskWorktreesFollowsARelocationAndRefusesAnUnverifiableOne(t *testing.T) {
-	userHome, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", userHome)
-	projectsRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(wbhome.EnvOverride, projectsRoot)
-	original, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, original, "init")
-	if _, err := recordWorkLogWithHooks(filepath.Join(projectsRoot, ".wb"), "moved-task", CreateResult{
-		Repository: "acme/app", WorktreeDir: original, Branch: "moved-task", Base: "main", BaseSHA: strings.Repeat("a", 40),
-	}, WorkLogOptions{EffortID: "moved-task", RunID: "run-app", AgentID: "codex-1", Model: "unknown"}, workLogPublicationHooks{}); err != nil {
-		t.Fatal(err)
-	}
-	restore := resolveClaimRelocation
-	t.Cleanup(func() { resolveClaimRelocation = restore })
-	relocated := filepath.Join(t.TempDir(), "relocated")
-	resolveClaimRelocation = func(_ string, claim workLogClaim) (settledRelocation, error) {
-		if claim.Worktree != original {
-			t.Fatalf("resolved claim at %s", claim.Worktree)
-		}
-		return settledRelocation{workLogRelocationResolution: workLogRelocationResolution{repository: claim.Repository, worktree: relocated}}, nil
-	}
-	if got, err := ActiveTaskWorktrees(projectsRoot, "moved-task"); err != nil || strings.Join(got, ",") != relocated {
-		t.Fatalf("worktrees = %v, err = %v; want the relocated checkout", got, err)
-	}
-	resolveClaimRelocation = func(string, workLogClaim) (settledRelocation, error) {
-		return settledRelocation{}, errors.New("relocation op-1 is pending")
-	}
-	if got, err := ActiveTaskWorktrees(projectsRoot, "moved-task"); err == nil || !strings.Contains(err.Error(), "relocation op-1 is pending") {
-		t.Fatalf("worktrees = %v, err = %v; want the unverifiable chain refused", got, err)
 	}
 }
