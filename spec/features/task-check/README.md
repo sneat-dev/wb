@@ -254,7 +254,7 @@ captured nor redirected. Evidence for a named check is its exit code at
 Each event also records `cwd`, the directory the command ran in relative to
 the worktree root with forward slashes (`.` for the root), so a run of the
 same command from a subdirectory never stands in for the check the brief
-names at the root. Status of this stored field: cwd (relative to the worktree root) recorded on each wb run event: founder approval pending.
+names at the root. Status of this stored field: cwd (relative to the worktree root) recorded on each wb run event: approved by the founder on 2026-12-18 ("Approve (Recommended)").
 A run that is no named check is listed with its directory when it is not
 the root.
 
