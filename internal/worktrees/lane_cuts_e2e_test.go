@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
@@ -95,6 +96,7 @@ func TestE2ELaneCutsRecordAndResolveAgainstACreatedTask(t *testing.T) {
 //nolint:paralleltest // the git fixture pins HOME, WB_PROJECTS_ROOT and XDG_CONFIG_HOME with t.Setenv.
 func TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout(t *testing.T) {
 	for _, layout := range []string{"repository-local", "central", "shared"} {
+		//nolint:paralleltest // each layout sets XDG_CONFIG_HOME with t.Setenv on the process-wide git fixture.
 		t.Run(layout, func(t *testing.T) {
 			fixture := newGitFixture(t)
 			configHome := t.TempDir()
@@ -187,7 +189,7 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 	// and origin refuses to delete lane 4.
 	gitTestOutput(t, worktree, "push", "--quiet", "--force", "origin", created[0].BaseSHA+":refs/heads/lane/receipt-task/2")
 	hook := "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/lane/receipt-task/4 ] && exit 1; done\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(fixture.remote, "hooks", "pre-receive"), []byte(hook), 0o700); err != nil {
+	if err := testenv.WriteExecutableFile(filepath.Join(fixture.remote, "hooks", "pre-receive"), []byte(hook), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	installPullRequestResponses(t, "[]", "")
@@ -249,7 +251,7 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 	}
 }
 
-func TestLaneCutReceiptRejectsAnUnreadableWorkLogAndRetiresNoLaneUnreachable(t *testing.T) {
+func TestE2ELaneCutReceiptRejectsAnUnreadableWorkLogAndRetiresNoLaneUnreachable(t *testing.T) {
 	t.Parallel()
 	if _, rejection := laneCutReceiptRejection(LaneCutReceipt{}, ListResult{WorktreeDir: filepath.Join(t.TempDir(), "gone")}); !strings.Contains(rejection, "Work Log is unreadable") {
 		t.Fatalf("rejection = %q", rejection)
