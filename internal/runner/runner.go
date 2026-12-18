@@ -89,6 +89,11 @@ type RunOptions struct {
 	// RunOpts returns ErrOutputTooLarge with Result.Stdout holding only what
 	// fitted. It does not apply with CaptureCombined.
 	StdoutLimit int
+	// StdoutTail, with StdoutLimit, keeps the last StdoutLimit bytes of
+	// standard output instead of refusing the write that passes the cap: the
+	// child runs to its end, nothing beyond the cap is ever held, and the
+	// dropped head is no error.
+	StdoutTail bool
 	// DiscardStderr sends the child's standard error to the null device
 	// instead of buffering it: Result.Stderr stays empty. For a caller that
 	// runs a child it does not trust and must neither hold nor surface what

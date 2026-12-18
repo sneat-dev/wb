@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/codexpolicy"
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/wbconfig"
 )
 
@@ -531,50 +531,33 @@ func codexUsage(stdout []byte) Usage {
 // stdoutLimit bounds how much harness output is held.
 const stdoutLimit = 1 << 20
 
-// ExecRunner is the production Runner. The child gets exactly command.Env
-// (never the parent's environment), stdout is kept (bounded) for the usage
-// event, and stderr, which echoes the prompt, is discarded.
+// ExecRunner is the production Runner, over internal/runner. The child gets
+// exactly command.Env (never the parent's environment), stdout is kept
+// (bounded) for the usage event, and stderr, which echoes the prompt, is
+// discarded.
 func ExecRunner(ctx context.Context, command Command) ([]byte, error) {
-	process := exec.CommandContext(ctx, command.Path, command.Args...)
-	process.Env = command.Env
-	if process.Env == nil {
-		process.Env = []string{}
+	env := command.Env
+	if env == nil {
+		env = []string{}
 	}
-	// exec copies the reader into the child's stdin and closes the pipe at
-	// its end, so the child sees EOF right after the prompt.
-	process.Stdin = strings.NewReader(command.Stdin)
-	stdout := &tailBuffer{limit: stdoutLimit}
-	process.Stdout = stdout
-	// A child that keeps the pipes open after being killed must not hold the
-	// command past its timeout.
-	process.WaitDelay = 5 * time.Second
-	if err := process.Start(); err != nil {
-		return nil, &HarnessStartError{Err: err}
-	}
-	err := process.Wait()
-	if command.WholeStdout && stdout.overflowed && err == nil {
-		return nil, errors.New("stdout larger than the limit")
-	}
+	result, err := runner.New().RunOpts(ctx, "", runner.RunOptions{
+		Env:   env,
+		Stdin: []byte(command.Stdin),
+		// A child that keeps the pipes open after being killed must not
+		// hold the command past its timeout.
+		WaitDelay:     5 * time.Second,
+		StdoutLimit:   stdoutLimit,
+		StdoutTail:    !command.WholeStdout,
+		DiscardStderr: true,
+	}, command.Path, command.Args...)
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && ctx.Err() == nil {
-		return stdout.data, &HarnessExitError{Code: exitErr.ExitCode()}
+	switch {
+	case errors.Is(err, runner.ErrOutputTooLarge):
+		return nil, errors.New("stdout larger than the limit")
+	case err == nil, ctx.Err() != nil:
+		return []byte(result.Stdout), err
+	case errors.As(err, &exitErr):
+		return []byte(result.Stdout), &HarnessExitError{Code: exitErr.ExitCode()}
 	}
-	return stdout.data, err
+	return nil, &HarnessStartError{Err: err}
 }
-
-// tailBuffer keeps the last limit bytes written to it, flagging any dropped.
-type tailBuffer struct {
-	limit      int
-	data       []byte
-	overflowed bool
-}
-
-func (buffer *tailBuffer) Write(chunk []byte) (int, error) {
-	buffer.data = append(buffer.data, chunk...)
-	if excess := len(buffer.data) - buffer.limit; excess > 0 {
-		buffer.data, buffer.overflowed = buffer.data[excess:], true
-	}
-	return len(chunk), nil
-}
-
-var _ io.Writer = (*tailBuffer)(nil)

@@ -188,6 +188,7 @@ func createBriefedWorktree(t *testing.T, fixture *gitFixture, task string, brief
 	return created[0].WorktreeDir
 }
 
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestTheLogViewCarriesAnIntactBriefsSHA256(t *testing.T) {
 	fixture := newGitFixture(t)
 	brief := "# Brief\n\nFix the 403 on /spaces.\n"
@@ -215,6 +216,8 @@ func TestTheLogViewCarriesAnIntactBriefsSHA256(t *testing.T) {
 
 // Sol M7 / Astra M6: the bare agent dump (`wb worktree log --format json`)
 // loads prompt bodies but never the brief body; it carries the digest only.
+//
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestWorkLogDumpCarriesTheBriefDigestButNeverItsBody(t *testing.T) {
 	fixture := newGitFixture(t)
 	brief := "# Brief\n\nA private brief body.\n"
@@ -236,6 +239,8 @@ func TestWorkLogDumpCarriesTheBriefDigestButNeverItsBody(t *testing.T) {
 // Round 2 ruling 2 (Astra M6): when the original prompt is the creation
 // brief's bytes, as a dispatched task is, the loaded view stripped for the
 // bare log carries neither as text; the creation brief is a digest only.
+//
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestTheBareLogViewCarriesACreationBriefPromptAsADigestOnly(t *testing.T) {
 	fixture := newGitFixture(t)
 	task := "the dispatched task, private\n"
@@ -265,6 +270,7 @@ func TestTheBareLogViewCarriesACreationBriefPromptAsADigestOnly(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestTheLogViewHasNoBriefWithoutOne(t *testing.T) {
 	fixture := newGitFixture(t)
 	worktree := createBriefedWorktree(t, fixture, "unbriefed-work", nil)
@@ -274,6 +280,7 @@ func TestTheLogViewHasNoBriefWithoutOne(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestTheLogViewDropsATamperedOrMissingBriefArchive(t *testing.T) {
 	fixture := newGitFixture(t)
 	worktree := createBriefedWorktree(t, fixture, "tampered-work", []byte("original brief\n"))
@@ -337,6 +344,7 @@ func TestArchiveBriefKeepsTheFirstBriefOfARun(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // newGitFixture sets process-wide WB and HOME variables with t.Setenv.
 func TestARunKeepsTheFirstBriefItArchived(t *testing.T) {
 	fixture := newGitFixture(t)
 	prompt := writeWorkLogPromptFile(t, "the shared request\n")

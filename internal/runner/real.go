@@ -80,7 +80,13 @@ func (Real) RunOpts(ctx context.Context, dir string, opts RunOptions, name strin
 	}
 	capture := configureOutputCapture(command, opts.CaptureCombined)
 	var limited *limitedWriter
-	if opts.StdoutLimit > 0 && !opts.CaptureCombined {
+	var tail *tailWriter
+	switch {
+	case opts.StdoutLimit <= 0 || opts.CaptureCombined:
+	case opts.StdoutTail:
+		tail = &tailWriter{max: opts.StdoutLimit}
+		command.Stdout = tail
+	default:
 		limited = &limitedWriter{dst: &capture.stdout, max: opts.StdoutLimit}
 		command.Stdout = limited
 	}
@@ -89,6 +95,9 @@ func (Real) RunOpts(ctx context.Context, dir string, opts RunOptions, name strin
 	}
 	runErr := command.Run()
 	result := Result{Stdout: capture.stdout.String(), Stderr: capture.stderr.String(), CombinedOutput: capture.combined.String(), ExitCode: exitCodeOf(runErr)}
+	if tail != nil {
+		result.Stdout = string(tail.data)
+	}
 	if limited != nil && limited.exceeded {
 		return result, ErrOutputTooLarge
 	}
@@ -110,6 +119,20 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 		return 0, ErrOutputTooLarge
 	}
 	return w.dst.Write(p)
+}
+
+// tailWriter keeps the last max bytes written to it.
+type tailWriter struct {
+	max  int
+	data []byte
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.data = append(w.data, p...)
+	if excess := len(w.data) - w.max; excess > 0 {
+		w.data = append(w.data[:0], w.data[excess:]...)
+	}
+	return len(p), nil
 }
 
 // outputCapture owns the writers attached to one child. Keeping it alive
