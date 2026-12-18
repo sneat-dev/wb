@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"runtime"
@@ -98,7 +99,12 @@ func TestNewPeerAdminClientStartsTheLocalDaemonAndAuthenticates(t *testing.T) {
 		}))}
 		done := make(chan error, 1)
 		go func() { done <- server.Serve(listener) }()
-		t.Cleanup(func() { _ = server.Close(); <-done })
+		t.Cleanup(func() {
+			_ = server.Close()
+			if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+				t.Errorf("the peer server stopped with %v", err)
+			}
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		var response map[string]bool

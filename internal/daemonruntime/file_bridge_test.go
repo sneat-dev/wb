@@ -288,7 +288,9 @@ func TestDaemonFileBridgeRefusesAmbiguousWorkerRPCReplay(t *testing.T) {
 		}
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatalf("the bridge stopped with %v", err)
+	}
 	if called != 0 {
 		t.Fatalf("ambiguous worker RPCs reached handler %d times", called)
 	}
@@ -536,7 +538,12 @@ func TestDaemonOperationClientFallsBackOnlyForUnreachableSocket(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	bridgeDone := make(chan error, 1)
 	go func() { bridgeDone <- bridge.Serve(ctx) }()
-	t.Cleanup(func() { cancel(); <-bridgeDone })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-bridgeDone; err != nil {
+			t.Errorf("the bridge stopped with %v", err)
+		}
+	})
 
 	deps := daemonTestDependencies(t, root)
 	Provenance, err := NewController(deps, root).Provenance()

@@ -1181,7 +1181,10 @@ func (runtime *ContainerRuntime) reapAttachLocked() error {
 	graceful := false
 	if runtime.attachDone != nil {
 		select {
-		case <-runtime.attachDone:
+		case attachErr := <-runtime.attachDone:
+			// The client exited on its own: its exit status says nothing about
+			// the container, which cleanup proves absent separately.
+			_ = attachErr
 			graceful = true
 		case <-time.After(runtime.attachReapTimeout):
 		}
@@ -1209,7 +1212,8 @@ func (runtime *ContainerRuntime) reapAttachLocked() error {
 	}
 	if runtime.attachDone != nil {
 		select {
-		case <-runtime.attachDone:
+		case attachErr := <-runtime.attachDone:
+			_ = attachErr // a killed client's exit status is expected to be an error
 		case <-time.After(runtime.attachKillTimeout):
 			runtime.attach = nil
 			runtime.attachDone = nil

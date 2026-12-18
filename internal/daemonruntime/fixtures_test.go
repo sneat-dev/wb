@@ -48,11 +48,20 @@ func startTestDaemonFileBridgeWithServiceAndTimeout(t *testing.T, root, token, g
 	httpClient, err := newDaemonFileBridgeHTTPClientWithTimeout(root, generation, timeout)
 	if err != nil {
 		cancel()
-		<-done
+		if serveErr := <-done; serveErr != nil {
+			t.Errorf("the bridge stopped with %v", serveErr)
+		}
 		t.Fatal(err)
 	}
 	var once sync.Once
-	stop := func() { once.Do(func() { cancel(); <-done }) }
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("the bridge stopped with %v", err)
+			}
+		})
+	}
 	t.Cleanup(stop)
 	return daemonv1connect.NewDaemonServiceClient(httpClient, RPCBaseURL), stop
 }

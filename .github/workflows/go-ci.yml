@@ -230,10 +230,9 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          # v2.12.2's analysis dependencies panic on Go 1.27's
-          # embedded-selector literals. Pin upstream source with the fixes
-          # until a compatible golangci-lint release lands.
-          version: 1b907273167eec8b3d84cae636b7798ced4433d5
+          # v2.16.0 is the first release that reads Go 1.27.3's export data
+          # (the earlier source pin could not, so its typecheck failed).
+          version: v2.16.0
           install-mode: goinstall
 
   coverage:
