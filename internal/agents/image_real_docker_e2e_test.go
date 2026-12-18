@@ -74,7 +74,7 @@ func TestE2EImageProbeDisablesTheImageHealthcheck(t *testing.T) {
 	if out, err := e2eDocker(t, dockerPath, host, recipe, "buildx", "build", "--load", "--tag", tag, "-"); err != nil {
 		t.Fatalf("build the healthcheck fixture: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--force", tag) })
+	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", tag) })
 	imageID, err := e2eDocker(t, dockerPath, host, "", "image", "inspect", "--format", "{{.Id}}", tag)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	t.Setenv("DEEPSEEK_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
 	tag := e2eName("wb-e2e-helpers-")
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--force", tag) })
+	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", tag) })
 	build := []string{"buildx", "build", "--pull", "--tag", tag, "-"}
 	recipe := "FROM " + e2eBaseImage + "\n"
 

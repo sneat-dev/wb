@@ -980,6 +980,23 @@ the date.
 - the README no longer says WB has no image-build steps;
 - both leaves have capability rows and flag-matrix lines.
 
+## Verification
+
+The opt-in e2e `TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck`
+(`WB_E2E_AGENT_IMAGE_JOURNEY=1`; it builds the full image, so the default e2e
+tier skips it) runs a real build, verify, contained admission of an image whose
+`HEALTHCHECK` writes a marker, and the contained run's setup probes: worker
+home preparation, `dsh --version` (must report the pinned version) and the
+composed `dsh --dump-config` with the run's own patch, checked by the same
+verifier a run uses. A `dsh` sentinel first on the host `PATH` records nothing
+throughout, and its positive control fires. The test stops before the model
+call: that call needs a live `DEEPSEEK_API_KEY` and is a paid request, which
+automated verification does not make; it is covered by the
+`amd64-build-runs-a-real-task` criterion, run by the operator. Image cleanup in
+the fixture removes only image IDs that did not exist before the build, by ID
+and without `--force`, and only the tags the test created, so a cached build
+that returns an image the user already has leaves it in place.
+
 ## Non-goals
 
 - **A registry.** No image is published, pushed or pulled. No registry

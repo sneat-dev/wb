@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	agentimage "github.com/sneat-dev/wb/images/agent"
 	"github.com/sneat-dev/wb/internal/testenv"
 )
 
@@ -36,9 +38,23 @@ func e2eContainerMarker(t *testing.T, dockerPath, host, container, path string) 
 	return false
 }
 
-// A successful journey (a real build of the recipe, verify, and contained
-// admission that starts the container) never runs a dsh found on the host
-// PATH, and the container the runtime really creates runs no image
+// e2eImageIDs lists every image ID on the engine.
+func e2eImageIDs(t *testing.T, dockerPath, host string) map[string]bool {
+	t.Helper()
+	out, err := e2eDocker(t, dockerPath, host, "", "image", "ls", "--all", "--quiet", "--no-trunc")
+	if err != nil {
+		t.Fatalf("list the engine's images: %v\n%s", err, out)
+	}
+	ids := map[string]bool{}
+	for _, id := range strings.Fields(out) {
+		ids[id] = true
+	}
+	return ids
+}
+
+// A successful journey (a real build of the recipe, verify, contained
+// admission that starts the container, and the contained run's dsh version
+// and configuration probes) never runs a dsh found on the host PATH, and the container the runtime really creates runs no image
 // healthcheck: an image whose HEALTHCHECK writes a marker leaves none in the
 // contained runtime, while the same image run plainly does.
 //
@@ -82,11 +98,18 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	ctx := context.Background()
 	service := NewImageService()
 
+	// The build is untagged, and a cached build can return an image the user
+	// already has (the same recipe built earlier on this engine). Only an ID
+	// that did not exist before is removed, by ID and without --force, so
+	// nothing the user had is lost; a pre-existing image is left as it was.
+	existing := e2eImageIDs(t, dockerPath, host)
 	built, err := service.Build(ctx, false, nil)
 	if err != nil || built.ImageID == "" {
 		t.Fatalf("build = %+v, %v", built, err)
 	}
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--force", built.ImageID) })
+	if !existing[built.ImageID] {
+		t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", built.ImageID) })
+	}
 
 	// The admitted image differs from the built one only by a HEALTHCHECK that
 	// writes a marker, which the probe and the runtime must both disable.
@@ -101,7 +124,7 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	if out, err := e2eDocker(t, dockerPath, host, recipe, "buildx", "build", "--load", "--tag", tag, "-"); err != nil {
 		t.Fatalf("build the healthcheck child: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", "--force", tag) })
+	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", tag) })
 	imageID, err := e2eDocker(t, dockerPath, host, "", "image", "inspect", "--format", "{{.Id}}", tag)
 	if err != nil {
 		t.Fatal(err)
@@ -119,9 +142,24 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 
 	// The production slot state directory, under the private HOME, holds the
 	// receipt verify just wrote; admission reads it there.
+	// The contained launch is prepared as a real run prepares it, so the
+	// runtime mounts the scoped input that holds the dsh model patch.
 	policy := executionTestPolicy()
 	policy.Image = imageID
-	runtime, err := OpenContainerRuntime(ctx, ContainerRuntimeOptions{Policy: policy, RunID: testContainerRunID, Lifetime: 2 * time.Minute})
+	workspaceRoot, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree, gitCommon := filepath.Join(workspaceRoot, "worktree"), filepath.Join(workspaceRoot, "git-common")
+	if err := errors.Join(os.Mkdir(worktree, 0o755), os.Mkdir(gitCommon, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	fields := containedDshTestFields(worktree, gitCommon, t.TempDir())
+	launch, err := PrepareContainedDshLaunch(fields)
+	if err != nil {
+		t.Fatalf("prepare the contained launch: %v", err)
+	}
+	runtime, err := OpenContainerRuntime(ctx, ContainerRuntimeOptions{Policy: policy, RunID: testContainerRunID, Lifetime: 2 * time.Minute, Workspace: launch.Workspace})
 	if err != nil {
 		t.Fatalf("contained admission of the verified image: %v", err)
 	}
@@ -136,6 +174,24 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	}
 	if e2eContainerMarker(t, dockerPath, host, contained, "/tmp/healthcheck-ran") {
 		t.Fatal("the image healthcheck ran inside the contained runtime")
+	}
+	// The contained run's own setup probes: the worker home, the image's dsh
+	// version, and the composed configuration with the run's patch, verified
+	// exactly as a run verifies it. They need no credential; only the model
+	// call that follows does.
+	if err := runtime.PrepareWorkerHome(ctx); err != nil {
+		t.Fatalf("prepare the contained worker home: %v", err)
+	}
+	version, err := runContainedDshVersion(ctx, runtime)
+	if err != nil || !strings.Contains(version, agentimage.DshVersion) {
+		t.Fatalf("contained dsh version = %q, %v; want %s", version, err, agentimage.DshVersion)
+	}
+	dump, err := runContainedDshDump(ctx, runtime)
+	if err != nil {
+		t.Fatalf("dump the contained dsh configuration: %v", err)
+	}
+	if err := verifyContainedDshDump(dump, fields.Model, fields.CredentialEnvName, containedDshEffectiveBaseURL(fields.BaseURL)); err != nil {
+		t.Fatalf("verify the contained dsh configuration: %v", err)
 	}
 	if err := runtime.Close(); err != nil {
 		t.Fatalf("close the contained runtime: %v", err)
