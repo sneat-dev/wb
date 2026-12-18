@@ -99,10 +99,10 @@ func TestE2EImageProbeDisablesTheImageHealthcheck(t *testing.T) {
 		t.Fatalf("start the probe container: %v\n%s", err, out)
 	}
 	time.Sleep(5 * time.Second)
-	if _, err := e2eDocker(t, dockerPath, host, "", "exec", control, "test", "-e", "/tmp/healthcheck-ran"); err != nil {
+	if !e2eContainerMarker(t, dockerPath, host, control, "/tmp/healthcheck-ran") {
 		t.Fatal("the control container never ran its healthcheck: the fixture proves nothing")
 	}
-	if _, err := e2eDocker(t, dockerPath, host, "", "exec", probe, "test", "-e", "/tmp/healthcheck-ran"); err == nil {
+	if e2eContainerMarker(t, dockerPath, host, probe, "/tmp/healthcheck-ran") {
 		t.Fatal("the image healthcheck ran inside the probe container")
 	}
 }
