@@ -280,6 +280,9 @@ var sectionCases = []struct {
 	{"an item whose only span is in its nested item", "## Checks\n- Run these:\n  - `gofmt -l .`\n", nil, [][]string{{"gofmt", "-l", "."}}},
 	{"a code span split over lines", "## Checks\n- `go\n  test`\n", nil, [][]string{{"go", "test"}}},
 	{"prose spans outside list items", "## Scope\nSee `elsewhere/`.\n- `a/`\n", []string{"a/"}, nil},
+	{"a criterion holding a fence of fake items", "## Acceptance criteria\n- One:\n  ```\n  - fake\n  - fake\n  ```\n- Two\n", nil, nil},
+	{"setext sub-headings in criteria", "## Acceptance criteria\nAC1 Fast\n--------\nIt is fast.\n\n### AC2 Small\n- tiny\n- lean\n", nil, nil},
+	{"ordered criteria and a lazy paragraph", "## Acceptance criteria\n1) First\n2) Second\n\n*Verify:* a test.\n\n# Next\n- not a criterion\n", nil, nil},
 }
 
 func TestParseBriefReadsSectionsAsCommonMarkDoes(t *testing.T) {
@@ -338,6 +341,59 @@ func (node *htmlNode) textContent() string {
 	return text
 }
 
+// headingLevel is an <h1> to <h6> element's level, else 0.
+func headingLevel(node *htmlNode) int {
+	if len(node.name) == 2 && node.name[0] == 'h' && node.name[1] >= '1' && node.name[1] <= '6' {
+		return int(node.name[1] - '0')
+	}
+	return 0
+}
+
+// renderedSection is the top-level rendered blocks under the first heading
+// whose text is name (or starts with it, with prefix set), up to the next heading of the same or a higher level.
+func renderedSection(root *htmlNode, name string, prefix bool) []*htmlNode {
+	var blocks []*htmlNode
+	level := 0
+	for _, node := range root.children {
+		if current := headingLevel(node); current > 0 {
+			if level > 0 && current <= level {
+				break
+			}
+			if text := strings.ToLower(strings.TrimSpace(node.textContent())); level == 0 && (text == name || prefix && strings.HasPrefix(text, name)) {
+				level = current
+				continue
+			}
+		}
+		if level > 0 {
+			blocks = append(blocks, node)
+		}
+	}
+	return blocks
+}
+
+// renderedCriteria counts a criteria section's criteria as the rendered
+// HTML shows them: its sub-headings when it has any, else the non-empty
+// items of its top-level lists.
+func renderedCriteria(root *htmlNode) int {
+	headings, items := 0, 0
+	for _, node := range renderedSection(root, "acceptance criteria", true) {
+		switch {
+		case headingLevel(node) > 0:
+			headings++
+		case node.name == "ul" || node.name == "ol":
+			for _, item := range node.children {
+				if item.name == "li" && strings.TrimSpace(item.textContent()) != "" {
+					items++
+				}
+			}
+		}
+	}
+	if headings > 0 {
+		return headings
+	}
+	return items
+}
+
 // renderedEntries are a section's entries as the rendered HTML shows them:
 // per <li>, its first <code> outside nested lists and code blocks, and, for
 // Checks, each non-comment line of each <pre>.
@@ -377,21 +433,8 @@ func renderedEntries(root *htmlNode, name string, fenced bool) []string {
 			walk(child)
 		}
 	}
-	level := 0
-	for _, node := range root.children {
-		if len(node.name) == 2 && node.name[0] == 'h' && node.name[1] >= '1' && node.name[1] <= '6' {
-			current := int(node.name[1] - '0')
-			if level > 0 && current <= level {
-				break
-			}
-			if level == 0 && strings.ToLower(strings.TrimSpace(node.textContent())) == name {
-				level = current
-			}
-			continue
-		}
-		if level > 0 {
-			walk(node)
-		}
+	for _, node := range renderedSection(root, name, false) {
+		walk(node)
 	}
 	return entries
 }
@@ -408,6 +451,9 @@ func TestBriefSectionsMatchTheRenderedHTML(t *testing.T) {
 	}{name: "list brief", brief: listBrief}) {
 		doc := document{[]byte(test.brief), goldmark.New().Parser().Parse(gmtext.NewReader([]byte(test.brief)))}
 		root := renderTree(t, test.brief)
+		if ours, rendered := len(ParseBrief(test.brief).Criteria), renderedCriteria(root); ours != rendered {
+			t.Fatalf("%s: %d criteria, rendered %d", test.name, ours, rendered)
+		}
 		for _, named := range []struct {
 			name   string
 			fenced bool
