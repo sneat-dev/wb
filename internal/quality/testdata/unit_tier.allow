@@ -3,6 +3,7 @@
 # never real git or gh. Format: <path>\t<reason>. Every addition is
 # named in its PR and approved in review; see
 # TestUnitTierAllowListEntriesAreGenuineHelperProcessReexec.
+cmd/wb/terminal_query_pty_test.go	re-runs the test binary itself (exec.Command(os.Args[0], "-test.run=^TestTerminalQueryPTYHelper$")) on a pseudo-terminal to prove which wb commands write terminal queries; never git, gh or a PATH executable
 internal/agents/container_slot_negative_test.go	re-runs the test binary itself (exec.Command(os.Args[0], "-test.run=^TestContainerSlotHomeProbeHelper$")) as an isolated child that owns its HOME mutations, never git or a fake PATH executable
 internal/cli/cmdworktree/clean_retire_test.go	re-runs the test binary itself (exec.Command(os.Args[0], "-test.run=^TestCleanCommandHandlesInterruptSignal$")) as a child that sends itself os.Interrupt, so the interrupt never reaches the parent test binary; never git, gh or a PATH executable
 internal/daemon/dqcov_rlimit_unix_test.go	re-runs the test binary itself (exec.Command(os.Args[0], ...)) to exercise an rlimit helper process, never git or a fake PATH executable

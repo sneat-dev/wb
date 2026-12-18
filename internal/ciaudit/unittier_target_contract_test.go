@@ -2,7 +2,11 @@
 
 package ciaudit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sneat-dev/wb/internal/quality"
+)
 
 // TestContractCompareAgainstTargetRealGit is task-24's contract test for
 // CompareAgainstTarget: the plan's "contract tests beside each real adapter"
@@ -33,6 +37,7 @@ func TestContractCompareAgainstTargetRealGit(t *testing.T) {
 	write(t, fixture.Root, unitTierPendingPath, "a_test.go\t3\ttask-1\n")
 	write(t, fixture.Root, execSitesPendingPath, "pkg/a.go\t1\ttask-8\n")
 	write(t, fixture.Root, campaignTestNamesPendingPath, "c_test.go\t1\ttask-21\n")
+	write(t, fixture.Root, quality.CommandDocsPendingPath, "wb a\n")
 	targetGit(t, fixture.Root, "add", "-A")
 	targetGit(t, fixture.Root, "commit", "-qm", "seed the pending lists")
 	targetGit(t, fixture.Root, "push", "-q", "origin", "main")
@@ -112,5 +117,34 @@ func TestContractCompareCampaignTestNamesPendingTotalRealGit(t *testing.T) {
 	}
 	if len(findings) != 1 || findings[0].Code != "campaign-test-names-pending-total-rose" {
 		t.Fatalf("findings = %+v, want exactly one campaign-test-names-pending-total-rose finding", findings)
+	}
+}
+
+// TestContractCompareCommandDocsPendingRealGit proves the command-page
+// ratchet through CompareAgainstTarget against a real Git repository: a
+// branch that documents one command but lists a new one keeps the count and
+// is still reported, and nothing else is.
+func TestContractCompareCommandDocsPendingRealGit(t *testing.T) {
+	t.Parallel()
+	fixture := newTargetFixture(t, "85")
+	write(t, fixture.Root, unitTierPendingPath, "a_test.go\t3\ttask-1\n")
+	write(t, fixture.Root, execSitesPendingPath, "pkg/a.go\t1\ttask-8\n")
+	write(t, fixture.Root, campaignTestNamesPendingPath, "c_test.go\t1\ttask-21\n")
+	write(t, fixture.Root, quality.CommandDocsPendingPath, "wb a\n")
+	targetGit(t, fixture.Root, "add", "-A")
+	targetGit(t, fixture.Root, "commit", "-qm", "seed the pending lists")
+	targetGit(t, fixture.Root, "push", "-q", "origin", "main")
+
+	targetGit(t, fixture.Root, "checkout", "-qb", "feature/x")
+	write(t, fixture.Root, quality.CommandDocsPendingPath, "wb b\n")
+	targetGit(t, fixture.Root, "add", "-A")
+	targetGit(t, fixture.Root, "commit", "-qm", "document wb a but list a new command without a page")
+
+	findings, err := CompareAgainstTarget(fixture.Root, "main")
+	if err != nil {
+		t.Fatalf("CompareAgainstTarget: %v", err)
+	}
+	if len(findings) != 1 || findings[0].Code != "command-docs-pending-added" {
+		t.Fatalf("findings = %+v, want exactly one command-docs-pending-added finding", findings)
 	}
 }

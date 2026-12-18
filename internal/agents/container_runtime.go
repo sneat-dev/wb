@@ -1115,7 +1115,10 @@ func (runtime *ContainerRuntime) reapAttachLocked() error {
 	graceful := false
 	if runtime.attachDone != nil {
 		select {
-		case <-runtime.attachDone:
+		case attachErr := <-runtime.attachDone:
+			// Only the client's exit matters here; its status is not a
+			// teardown failure (a stopped container often ends it with one).
+			_ = attachErr
 			graceful = true
 		case <-time.After(runtime.attachReapTimeout):
 		}
@@ -1143,7 +1146,9 @@ func (runtime *ContainerRuntime) reapAttachLocked() error {
 	}
 	if runtime.attachDone != nil {
 		select {
-		case <-runtime.attachDone:
+		case attachErr := <-runtime.attachDone:
+			// The forced kill makes a non-nil exit status the expected one.
+			_ = attachErr
 		case <-time.After(runtime.attachKillTimeout):
 			runtime.attach = nil
 			runtime.attachDone = nil

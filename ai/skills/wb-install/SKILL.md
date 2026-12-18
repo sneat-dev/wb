@@ -50,10 +50,38 @@ help page:
 wb commands --search "finish work" --format json
 wb commands --search=finish --format json
 wb commands --format json
+wb commands --format json --full
 ```
 
 Open the returned exact path with `--help` before executing a mutating command.
 The catalog marks runnable commands even when they also own subcommands.
+
+Every entry carries `docs_url`, the command's page under
+`https://sneat.dev/workbench/commands/<word>/…/`, plus `related` commands and
+the `workflows` it is a step of. Every public command's `--help` ends with the
+same information as sections: `WORKFLOWS` (each workflow's steps with the
+current command in brackets, then its page), `SEE ALSO` (related commands with
+their summaries) and `DOCS` (the page URL). `--full` exports the complete,
+versioned command reference the documentation site is generated from: usage,
+long description, accepted flags with types and defaults, examples,
+subcommands, related commands, workflows, feature specs and each command's
+hand-written page per language.
+
+When you add or rename a command, ship its page in the same change:
+`docs/commands/<word>/…/index.en.md` with front matter `command: wb …` and the
+H2 sections `What it is for`, `When to use it`, `Example` and `Pitfalls`, each
+followed by its `<!-- section: <id> -->` anchor. Translations
+(`index.<lang>.md`) are optional and record the English `source_digest` they
+were made from; a stale translation is reported, never blocking. Declare
+related commands and workflows in `cmd/wb/related.go`, never per command;
+workflow ids and titles are mirrored by the website's page map, so change both
+together. The pending list `internal/quality/testdata/command_docs.pending`
+may only shrink: never add a path to it. Every `wb …` example in a page is
+checked against the real command tree, so use real commands and flags, or a
+`<placeholder>`, and generic names (`build-host`, `dev`) rather than real
+machines or people. After changing a feature's status, regenerate
+`spec/features/manifest.json` with
+`go test ./cmd/wb -run '^TestFeatureSpecManifestIsFresh$' -update-feature-manifest`.
 
 ## Updating an already-installed wb
 

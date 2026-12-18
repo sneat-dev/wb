@@ -178,7 +178,7 @@ wb agent dispatch \
   --task "Implement the requested symbol API and run the relevant tests"
 
 # Run that work on another configured machine instead
-wb agent dispatch --to hetzner-vm1 \
+wb agent dispatch --to build-host \
   --new-worktree cg-symbol-api --repo sneat-dev/wb \
   --profile cheap-coder --task-file /tmp/brief.md`,
 		Args: cobra.NoArgs,
@@ -314,7 +314,7 @@ A run whose owner vanished without recording a terminal state is reported as
 ` + "`abandoned`" + ` rather than as ` + "`running`" + ` or ` + "`completed`" + `.
 
 A run ID may be qualified with the machine that owns it, exactly as dispatch
-prints it (` + "`hetzner-vm1:agt-…`" + `); ` + "`--to`" + ` names the machine separately. Either way
+prints it (` + "`build-host:agt-…`" + `); ` + "`--to`" + ` names the machine separately. Either way
 WB asks that machine, because its record is the only copy of the truth.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {

@@ -22,7 +22,7 @@ WB daemon so event polling begins immediately.
 The credential is never accepted in argv and is never printed or recorded in
 WB command telemetry. From the dashboard, copy the credential and run:
 
-  pbpaste | wb remote enroll --machine studio-mac --token-stdin`,
+  pbpaste | wb remote enroll --machine laptop --token-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := operations.Enroll(command.Context(), remoterun.EnrollRequest{ProjectsRoot: runtime.Flags().ProjectsRoot, Machine: machine, HubURL: hubURL, TokenFile: tokenFile, TokenStdin: tokenStdin, RestartDaemon: restartDaemon, Input: command.InOrStdin()})
