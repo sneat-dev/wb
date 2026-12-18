@@ -333,6 +333,51 @@ func TestIsolatedDockerTransportSelectsANamedContextFromAPrivateCopyOfItsStore(t
 			_ = os.RemoveAll(filepath.Join(root, "contexts", "meta"))
 			return raw
 		},
+		"a linked context directory pointing outside the store": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			outside := t.TempDir()
+			testContextStore(t, outside, "remote", "tcp://elsewhere:2376", false)
+			tlsDir := filepath.Join(root, "contexts", "tls", sha256Hex("remote"))
+			_ = os.RemoveAll(tlsDir)
+			_ = os.Symlink(filepath.Join(outside, "contexts", "tls", sha256Hex("remote")), tlsDir)
+			return raw
+		},
+		"a linked docker directory pointing outside the store": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			outside := t.TempDir()
+			testContextStore(t, outside, "remote", "tcp://elsewhere:2376", false)
+			dockerDir := filepath.Join(root, "contexts", "tls", sha256Hex("remote"), "docker")
+			_ = os.RemoveAll(dockerDir)
+			_ = os.Symlink(filepath.Join(outside, "contexts", "tls", sha256Hex("remote"), "docker"), dockerDir)
+			return raw
+		},
+		"a linked metadata directory pointing outside the store": func(t *testing.T) []byte {
+			root := t.TempDir()
+			outside := t.TempDir()
+			testContextStore(t, outside, "remote", "tcp://elsewhere:2376", false)
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			metaDir := filepath.Join(root, "contexts", "meta", sha256Hex("remote"))
+			_ = os.RemoveAll(metaDir)
+			_ = os.Symlink(filepath.Join(outside, "contexts", "meta", sha256Hex("remote")), metaDir)
+			return raw
+		},
+		"metadata outside a meta directory": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			other := filepath.Join(root, "contexts", "other", sha256Hex("remote"))
+			_ = os.MkdirAll(other, 0o700)
+			raw2, _ := os.ReadFile(filepath.Join(root, "contexts", "meta", sha256Hex("remote"), "meta.json"))
+			_ = os.WriteFile(filepath.Join(other, "meta.json"), raw2, 0o600)
+			return []byte(strings.Replace(string(raw), filepath.Join("contexts", "meta"), filepath.Join("contexts", "other"), 1))
+		},
+		"metadata above its bound": func(t *testing.T) []byte {
+			root := t.TempDir()
+			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)
+			_ = os.WriteFile(filepath.Join(root, "contexts", "meta", sha256Hex("remote"), "meta.json"), make([]byte, maxDockerContextFileBytes+1), 0o600)
+			return raw
+		},
 		"linked metadata": func(t *testing.T) []byte {
 			root := t.TempDir()
 			raw := testContextStore(t, root, "remote", "tcp://h:2376", false)

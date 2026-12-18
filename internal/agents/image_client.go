@@ -192,32 +192,68 @@ func resolveDockerContext(ctx context.Context, inspect containerDockerCommand) (
 func copyDockerContext(configDir string, selected dockerContextInspect) ([]string, error) {
 	digest := sha256Hex(selected.Name)
 	metadata := strings.TrimSpace(selected.Storage.MetadataPath)
-	if filepath.Base(metadata) != digest || !filepath.IsAbs(metadata) {
-		return nil, errors.New("the selected context reports no stored metadata under its own name")
+	// The entry itself is read by the digest of the name, below the store
+	// root the client reported.
+	if filepath.Base(filepath.Dir(metadata)) != "meta" || !filepath.IsAbs(metadata) {
+		return nil, errors.New("the selected context reports no stored metadata")
+	}
+	// The store root is the contexts directory; below it no path component
+	// may be a link, so nothing outside the selected entry is ever read.
+	storeRoot := filepath.Dir(filepath.Dir(metadata))
+	source, _, err := contextStoreFile(storeRoot, "meta", digest, dockerContextMetaFile)
+	if err != nil {
+		return nil, err
 	}
 	target := filepath.Join(configDir, "contexts", "meta", digest)
 	// A directory that cannot be made also fails the copy into it.
-	if err := errors.Join(os.MkdirAll(target, 0o700), copyContextFile(filepath.Join(metadata, dockerContextMetaFile), filepath.Join(target, dockerContextMetaFile), true)); err != nil {
+	if err := errors.Join(os.MkdirAll(target, 0o700), copyPrivateFile(source, filepath.Join(target, dockerContextMetaFile))); err != nil {
 		return nil, err
 	}
 	ignored := otherContextFiles(metadata, "meta", map[string]bool{dockerContextMetaFile: true})
 	tls := strings.TrimSpace(selected.Storage.TLSPath)
-	if filepath.Base(tls) != digest || !filepath.IsAbs(tls) {
+	if filepath.Base(tls) != digest || filepath.Dir(tls) != filepath.Join(storeRoot, "tls") {
 		return ignored, nil
 	}
 	wanted := map[string]bool{}
 	for _, name := range dockerDefaultTLSFiles {
-		source := filepath.Join(tls, "docker", name)
-		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		source, missing, err := contextStoreFile(storeRoot, "tls", digest, "docker", name)
+		if missing {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		wanted[filepath.Join("docker", name)] = true
 		target := filepath.Join(configDir, "contexts", "tls", digest, "docker")
-		if err := errors.Join(os.MkdirAll(target, 0o700), copyContextFile(source, filepath.Join(target, name), true)); err != nil {
+		if err := errors.Join(os.MkdirAll(target, 0o700), copyPrivateFile(source, filepath.Join(target, name))); err != nil {
 			return nil, err
 		}
 	}
 	return append(ignored, otherContextFiles(tls, "tls", wanted)...), nil
+}
+
+// contextStoreFile resolves one file of the context store below storeRoot by
+// checking every component with Lstat: each directory must be a directory
+// and not a link, and the file itself a regular file and not a link. A
+// component that does not exist reports missing.
+func contextStoreFile(storeRoot string, parts ...string) (string, bool, error) {
+	path := storeRoot
+	for index, part := range parts {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return "", errors.Is(err, os.ErrNotExist), err
+		}
+		relative := filepath.ToSlash(filepath.Join(parts[:index+1]...))
+		final := index == len(parts)-1
+		switch {
+		case final && !info.Mode().IsRegular():
+			return "", false, fmt.Errorf("context store entry %s is not a regular file", relative)
+		case !final && !info.IsDir():
+			return "", false, fmt.Errorf("context store entry %s is a link or not a directory", relative)
+		}
+	}
+	return path, false, nil
 }
 
 // otherContextFiles names, relative to the store, every file under root that
@@ -237,15 +273,10 @@ func otherContextFiles(root, label string, wanted map[string]bool) []string {
 	return others
 }
 
-// copyContextFile copies one bounded file to a new mode 0600 file. With
-// strict, the source must be a regular file itself; otherwise a link is
-// followed, and its target must be a regular file.
-func copyContextFile(source, destination string, strict bool) error {
-	stat := os.Stat
-	if strict {
-		stat = os.Lstat
-	}
-	info, err := stat(source)
+// copyLinkedFile copies one bounded file to a new mode 0600 file, following a
+// link; the target must be a regular file.
+func copyLinkedFile(source, destination string) error {
+	info, err := os.Stat(source)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", filepath.Base(source))
 	}
@@ -275,7 +306,7 @@ func copyDefaultTLSFiles(configDir string, user []string, home func() (string, e
 		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := copyContextFile(source, filepath.Join(configDir, name), false); err != nil {
+		if err := copyLinkedFile(source, filepath.Join(configDir, name)); err != nil {
 			return err
 		}
 	}

@@ -366,8 +366,13 @@ therefore run the Docker client with:
   - for a named context WB copies exactly the files Docker reads from its
     store entry, under the directories the client reported:
     `contexts/meta/<id>/meta.json` and `contexts/tls/<id>/docker/{ca.pem,
-    cert.pem,key.pem}` (each a regular file, not a link, size bounded, copied
-    with mode `0600`; a missing certificate is skipped). Nothing is copied
+    cert.pem,key.pem}`, where `<id>` is the digest of the context name. Every
+    path component below the `contexts` directory is checked with `lstat`:
+    each directory (`meta`, `tls`, `<id>`, `docker`) must be a directory and
+    not a link, and each file a regular file and not a link, so a linked
+    directory can never redirect the copy outside the selected entry. Files
+    are size bounded and copied with mode `0600`; a missing certificate is
+    skipped. Nothing is copied
     recursively: any other file in the entry, such as a planted
     `config.json` or a credential helper, is left behind and named in a
     one-line notice. The client selects the copy with `DOCKER_CONTEXT=<name>`;
