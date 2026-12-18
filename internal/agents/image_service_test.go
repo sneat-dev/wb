@@ -3,9 +3,12 @@ package agents
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -372,7 +375,6 @@ func TestImageProbeFailures(t *testing.T) {
 		{"create fails", func(e *fakeEngine) { e.fail = map[string]error{"create": errors.New("boom")} }, "probe.create"},
 		{"create prints no container ID", func(e *fakeEngine) { e.createOut = "not-an-id\n" }, "probe.create"},
 		{"create fails after creating the container", func(e *fakeEngine) { e.createErr = errors.New("connection reset") }, "probe.create"},
-		{"the engine changes after create", func(e *fakeEngine) { e.engineAfterCreate = "OTHER:ENGINE:0002" }, "engine.changed"},
 		{"the container runs another image", func(e *fakeEngine) { e.containerImage = goodID("f") }, "container.image-mismatch"},
 		{"the container keeps the image healthcheck", func(e *fakeEngine) { e.healthcheckKept = true }, "container.healthcheck-enabled"},
 		{"inspect fails", func(e *fakeEngine) { e.fail = map[string]error{"inspect": errors.New("boom")} }, "probe.inspect"},
@@ -783,4 +785,134 @@ func TestWriteUniqueFileLeavesNothingWhenTheWriteFails(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("a partly written file remains: %v", entries)
 	}
+}
+
+// engineRouter is one client endpoint whose daemon is replaced mid-run: it
+// talks to first until switchAfter returns true for a command first ran, then
+// to second. Each engine keeps its own images and containers.
+type engineRouter struct {
+	mutex       sync.Mutex
+	first       *fakeEngine
+	second      *fakeEngine
+	switched    bool
+	switchAfter func(args []string) bool
+}
+
+func (router *engineRouter) current() *fakeEngine {
+	router.mutex.Lock()
+	defer router.mutex.Unlock()
+	if router.switched {
+		return router.second
+	}
+	return router.first
+}
+
+func (router *engineRouter) observe(args []string) {
+	router.mutex.Lock()
+	defer router.mutex.Unlock()
+	if !router.switched && router.switchAfter(args) {
+		router.switched = true
+	}
+}
+
+func (router *engineRouter) engine() *imageEngine {
+	return &imageEngine{
+		commands: &containerCommands{
+			command: func(ctx context.Context, args []string) ([]byte, error) {
+				out, err := router.current().run(ctx, args)
+				router.observe(args)
+				return out, err
+			},
+			attach: func(ctx context.Context, containerID string, readEnd *os.File) (containerAttachProcess, error) {
+				return router.current().attach(ctx, containerID, readEnd)
+			},
+		},
+		stream: func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+			err := router.current().streamCommand(ctx, args, stdin, stdout, stderr)
+			router.observe(args)
+			return err
+		},
+		close: func() {},
+	}
+}
+
+// Cleanup that finds the client talking to another engine never takes that
+// engine's "no such container" or "no such image" as removal: the probe and
+// the rejected image stay on the original engine, and the failure is reported.
+func TestCleanupOnAReplacedEngineIsReportedNotAssumed(t *testing.T) {
+	t.Parallel()
+	t.Run("the probe container", func(t *testing.T) {
+		t.Parallel()
+		original, replacement := newFakeEngine(), newFakeEngine()
+		replacement.engineID = "OTHER:ENGINE:0002"
+		image := newGoodImage(goodID("a"), "arm64")
+		original.add(image)
+		replacement.add(image)
+		// The daemon is replaced once the created probe was inspected, so the
+		// pre-start check sees the change and cleanup runs against the
+		// replacement, which has never heard of the probe.
+		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "inspect" }}
+		service, _ := newTestService(t, original, testImageCredentials)
+		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
+		result := verifyFindings(t, service, image.id)
+		if !hasFinding(result, "engine.changed") || !hasFinding(result, "probe.cleanup") {
+			t.Fatalf("verify across a replaced engine = %+v; want engine.changed and probe.cleanup", result)
+		}
+		if original.liveContainers() != 1 {
+			t.Fatalf("the original engine holds %d probe containers; the test needs the one left behind", original.liveContainers())
+		}
+	})
+	t.Run("the engine is replaced between remove and the absence check", func(t *testing.T) {
+		t.Parallel()
+		original, replacement := newFakeEngine(), newFakeEngine()
+		replacement.engineID = "OTHER:ENGINE:0002"
+		image := newGoodImage(goodID("a"), "arm64")
+		original.add(image)
+		original.keepAfterRm = true
+		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "rm" }}
+		service, _ := newTestService(t, original, testImageCredentials)
+		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
+		if result := verifyFindings(t, service, image.id); !hasFinding(result, "probe.cleanup") {
+			t.Fatalf("verify = %+v; want probe.cleanup", result)
+		}
+		if original.liveContainers() != 1 {
+			t.Fatal("the original engine should still hold the probe the rm left behind")
+		}
+	})
+	t.Run("a lost create looked up by name on a replaced engine", func(t *testing.T) {
+		t.Parallel()
+		original, replacement := newFakeEngine(), newFakeEngine()
+		replacement.engineID = "OTHER:ENGINE:0002"
+		image := newGoodImage(goodID("a"), "arm64")
+		original.add(image)
+		original.createErr = errors.New("connection reset")
+		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "create" }}
+		service, _ := newTestService(t, original, testImageCredentials)
+		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
+		if result := verifyFindings(t, service, image.id); !hasFinding(result, "probe.cleanup") {
+			t.Fatalf("verify = %+v; want probe.cleanup", result)
+		}
+		if original.liveContainers() != 1 {
+			t.Fatal("the original engine should still hold the probe whose create outcome was lost")
+		}
+	})
+	t.Run("the rejected image", func(t *testing.T) {
+		t.Parallel()
+		original, replacement := newFakeEngine(), newFakeEngine()
+		replacement.engineID = "OTHER:ENGINE:0002"
+		original.buildImage = newGoodImage(goodID("b"), "arm64")
+		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "buildx" && args[1] == "build" }}
+		service, _ := newTestService(t, original, testImageCredentials)
+		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
+		result, err := service.Build(context.Background(), false, io.Discard)
+		if err != nil || result.ImageID != "" || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.remove-failed") {
+			t.Fatalf("build across a replaced engine = %+v, %v; want the removal reported as failed", result, err)
+		}
+		original.mutex.Lock()
+		_, kept := original.images[goodID("b")]
+		original.mutex.Unlock()
+		if !kept {
+			t.Fatal("the original engine lost the image; the test needs it left behind")
+		}
+	})
 }

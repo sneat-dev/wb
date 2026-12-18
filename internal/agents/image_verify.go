@@ -527,7 +527,7 @@ func (service *ImageService) probeImage(ctx context.Context, engine *imageEngine
 	_, _ = rand.Read(random)
 	nonce := hex.EncodeToString(random)
 	lifetime := service.deps.probeLifetime
-	probe := &imageProbe{engine: engine, name: "wb-agent-image-probe-" + nonce[:16], nonce: nonce, reap: service.deps.probeReap}
+	probe := &imageProbe{engine: engine, engineID: engineID, name: "wb-agent-image-probe-" + nonce[:16], nonce: nonce, reap: service.deps.probeReap}
 	defer func() {
 		if !probe.cleanup() {
 			findings.add("probe.cleanup")
@@ -612,6 +612,9 @@ func unexpectedContainerEnvironment(document containerInspectDocument) []string 
 // imageProbe is one probe container.
 type imageProbe struct {
 	engine *imageEngine
+	// engineID is the engine the probe was created on. Cleanup accepts
+	// absence as removal only from that engine.
+	engineID string
 	// name and nonce are fixed before create; containerID is known only once
 	// create reports it.
 	name        string
@@ -721,7 +724,10 @@ func (probe *imageProbe) exec(ctx context.Context, findings findingSet) {
 // client, removes the container and proves it absent. When create never
 // reported an ID, the reserved name is looked up: absence there is proof that
 // nothing was created, and a container under that name is removed only when it
-// carries this probe's nonce. It reports success only when absence is proven.
+// carries this probe's nonce. It reports success only when absence is proven
+// on the engine the probe was created on: the engine ID is confirmed once the
+// absence was observed, so a missing container on another engine is never
+// taken as removal.
 func (probe *imageProbe) cleanup() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
 	defer cancel()
@@ -744,7 +750,7 @@ func (probe *imageProbe) cleanup() bool {
 	if identity == "" {
 		document, err := probe.inspect(ctx, probe.name)
 		if err != nil {
-			return containerNoSuchObject(err, probe.name)
+			return containerNoSuchObject(err, probe.name) && engineStillIs(ctx, probe.engine, probe.engineID)
 		}
 		if document.Config.Labels[imageProbeLabel] != probe.nonce || !imageDigestHashPattern.MatchString(document.ID) {
 			return false
@@ -753,5 +759,14 @@ func (probe *imageProbe) cleanup() bool {
 	}
 	_, removeErr := probe.engine.commands.command(ctx, []string{"rm", "--force", identity})
 	_, inspectErr := probe.engine.commands.command(ctx, []string{"inspect", identity})
-	return (removeErr == nil || containerRemoveMissing(removeErr, identity)) && containerNoSuchObject(inspectErr, identity)
+	return (removeErr == nil || containerRemoveMissing(removeErr, identity)) && containerNoSuchObject(inspectErr, identity) &&
+		engineStillIs(ctx, probe.engine, probe.engineID)
+}
+
+// engineStillIs reports that the engine behind the client is still the one
+// with this ID. Only the ID is compared: a platform the engine now reports
+// does not change which engine it is.
+func engineStillIs(ctx context.Context, engine *imageEngine, engineID string) bool {
+	facts, _ := readImageEngine(ctx, engine)
+	return engineID != "" && facts.ID == engineID
 }

@@ -79,7 +79,7 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 	verified := service.verifyOn(ctx, engine, imageID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
 	if verified.Status != ImageStatusCurrent {
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
-		removed := removeRejectedImage(engine, imageID)
+		removed := removeRejectedImage(engine, facts.ID, imageID)
 		result.RejectedImageRemoved = &removed
 		if !removed {
 			result.Findings = append(result.Findings, "build.remove-failed")
@@ -100,14 +100,17 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 }
 
 // removeRejectedImage removes an image that failed verification and proves it
-// gone. It runs on its own bounded context, so a cancelled build still removes
-// what it built.
-func removeRejectedImage(engine *imageEngine, imageID string) bool {
+// gone from the engine that built it: engineID is the ID the build read before
+// it started, confirmed once the absence was observed, so a missing image on
+// another engine is never taken as removal. It runs on its own bounded context, so a
+// cancelled build still removes what it built.
+func removeRejectedImage(engine *imageEngine, engineID, imageID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), containerCleanupTimeout)
 	defer cancel()
 	_, removeErr := engine.commands.command(ctx, []string{"image", "rm", imageID})
 	_, inspectErr := engine.commands.command(ctx, []string{"image", "inspect", imageID})
-	return (removeErr == nil || containerNoSuchImage(removeErr, imageID)) && containerNoSuchImage(inspectErr, imageID)
+	return (removeErr == nil || containerNoSuchImage(removeErr, imageID)) && containerNoSuchImage(inspectErr, imageID) &&
+		engineStillIs(ctx, engine, engineID)
 }
 
 // buildRecipe runs the one docker buildx build and returns the image ID.

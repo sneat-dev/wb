@@ -510,7 +510,10 @@ identifier only. The probe container is created under a reserved name carrying
 a random nonce label. It is removed on every path, including cancellation and a
 `create` whose outcome was lost (then it is found by name, removed only when
 its label matches, and proven absent), and verify confirms it is absent before
-it returns (`probe.cleanup` otherwise).
+it returns (`probe.cleanup` otherwise). Absence counts only on the engine the
+probe was created on: once the container is seen absent, the engine ID is read
+again, and another ID makes the cleanup a failure. Removing a rejected image
+follows the same rule against the engine ID the build read before it started.
 
 The probe does not repeat contained preflight's model and provider proof; that
 still runs on every contained run.
