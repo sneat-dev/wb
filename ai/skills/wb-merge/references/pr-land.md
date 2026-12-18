@@ -405,12 +405,12 @@ wb lane cut --integration <integration>
   exactly the plain merge of its parents (`batch-merge-tree-mismatch`).
 - Promote with a merge commit (a squashed promotion is not supported). When
   `wb pr land` lands the promotion into the default branch it retires each
-  task whose last lane it carried in exactly and whose work the default
-  branch still carries (checkout, work branch, every `lane/<task>/*`). It
-  keeps the whole task, and reports why, whenever anything is in doubt: a
-  live session in the checkout, a lane moved or under an open pull request,
-  origin or the default branch changed since the judgement; `--keep` skips
-  this. `wb worktree land` into the default branch does the same for a lane
+  task whose last lane it carried in and whose every changed path the
+  default branch holds byte for byte (checkout, work branch, every
+  `lane/<task>/*`). It keeps the whole task, and reports why, whenever
+  anything is in doubt: a path the default branch changed since, a live
+  session in the checkout, a lane moved or under an open pull request, or
+  origin changed since the judgement; `--keep` skips this. `wb worktree land` into the default branch does the same for a lane
   its branch merged (`--cleanup=false` skips it). `wb clean` never
   judges lane-cut work landed, and the branch sweep never deletes a lane.
 - `wb history line <path>:<line>` names the lane, task and review that last

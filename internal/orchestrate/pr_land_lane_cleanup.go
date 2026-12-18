@@ -12,10 +12,9 @@ import (
 // Automatic lane-cut cleanup (spec/features/lane-cut, REQ lane-cut-cleanup):
 // once a landing into the default branch is confirmed on origin, the verb
 // that landed it (wb pr land, wb worktree land) retires each task whose last
-// lane cut that landing carried in exactly and whose work the default
-// branch still carries (proved under the task lock by worktrees). A task any
-// proof fails is kept with the reason, and
-// cleanup never fails the landing.
+// lane cut that landing carried in and whose every changed path the default
+// branch holds (proved under the task lock by worktrees). A task any proof
+// fails is kept with the reason, and cleanup never fails the landing.
 
 // LaneCleanup is one task a promotion landing judged for retirement, or, with
 // no task, why none could be judged.
@@ -91,10 +90,11 @@ type landedRange struct {
 	projectsRoot, repository, canonical, base, landed, boundary string
 }
 
-// retireLandedLaneTasks judges every task with a recorded cut among the
-// commits a landing brought into base, when base is origin's default branch
-// and the landing is still in its freshly fetched tip: a landing into any
-// other branch, or one the default branch no longer holds, retires nothing.
+// retireLandedLaneTasks judges every task whose last recorded cut is among
+// the commits a landing brought into base, when base is origin's default
+// branch; a landing into any other branch retires nothing. Selection only
+// decides which tasks are judged: the cleanup transaction retires one only
+// once it proves the task's work is in the default branch.
 func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCleanupPorts, landing landedRange) []LaneCleanup {
 	git := batchGit{run: run, dir: landing.canonical}
 	nobody := func(reason string) []LaneCleanup {
@@ -112,12 +112,9 @@ func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCle
 	case trunk != landing.base:
 		return nobody(fmt.Sprintf("the landing went into %s, not origin's default branch %s", landing.base, trunk))
 	}
-	origin, tip, landed, err := pinLandedDefault(ctx, git, trunk, landing.landed, landing.boundary)
+	origin, landed, err := landedCommits(ctx, git, trunk, landing.landed, landing.boundary)
 	if err != nil {
 		return nobody("the landing could not be read against origin/" + trunk + ": " + err.Error())
-	}
-	if landed == nil {
-		return nobody(fmt.Sprintf("landing %s is not in origin/%s at %s", shortMergeRevision(landing.landed), trunk, shortMergeRevision(tip)))
 	}
 	tasks, err := ports.tasks(landing.projectsRoot, landing.repository)
 	if err != nil {
@@ -125,73 +122,50 @@ func retireLandedLaneTasks(ctx context.Context, run runner.Runner, ports laneCle
 	}
 	var judged []LaneCleanup
 	for _, task := range tasks {
-		if task.Err != nil {
+		switch {
+		case task.Err != nil:
 			judged = append(judged, LaneCleanup{Task: task.Task, Reason: "its Work Log could not be read: " + task.Err.Error()})
-			continue
-		}
-		for _, cut := range task.Cuts {
-			if landed[cut.LaneSHA] {
-				pinned := worktrees.LaneCutReceipt{Repository: landing.repository, Task: task.Task, Worktree: task.Worktree, DefaultBranch: trunk, DefaultTip: tip, OriginURL: origin}
-				judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, git, ports, task, pinned))
-				break
-			}
+		case landed[task.Cuts[len(task.Cuts)-1].LaneSHA]:
+			receipt := worktrees.LaneCutReceipt{Repository: landing.repository, Task: task.Task, Worktree: task.Worktree,
+				Cut: task.Cuts[len(task.Cuts)-1], DefaultBranch: trunk, OriginURL: origin}
+			judged = append(judged, retireLaneTask(ctx, landing.projectsRoot, ports, receipt))
 		}
 	}
 	return judged
 }
 
-// pinLandedDefault fetches origin's default branch trunk whatever the
-// canonical clone has checked out and returns origin's URL, the pinned tip,
-// and the commits landed brought in after boundary, nil when the tip does not
-// hold landed.
-func pinLandedDefault(ctx context.Context, git batchGit, trunk, landed, boundary string) (string, string, map[string]bool, error) {
+// landedCommits fetches origin's default branch trunk whatever the canonical
+// clone has checked out and returns origin's URL and the commits landed
+// brought in after boundary.
+func landedCommits(ctx context.Context, git batchGit, trunk, landed, boundary string) (string, map[string]bool, error) {
 	origin, err := git.out(ctx, "remote", "get-url", "origin")
 	if err != nil {
-		return "", "", nil, err
+		return "", nil, err
 	}
-	ref := "refs/remotes/origin/" + trunk
-	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+trunk+":"+ref); err != nil {
-		return "", "", nil, err
-	}
-	tip, err := git.out(ctx, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		return "", "", nil, err
-	}
-	if in, err := laneIn(ctx, git, landed, tip); err != nil || !in {
-		return origin, tip, nil, err
+	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+trunk+":refs/remotes/origin/"+trunk); err != nil {
+		return "", nil, err
 	}
 	if !fullSHAPattern.MatchString(boundary) {
 		boundary = landed + "^1"
 	}
 	listed, err := git.out(ctx, "rev-list", boundary+".."+landed)
 	if err != nil {
-		return "", "", nil, err
+		return "", nil, err
 	}
 	commits := map[string]bool{}
 	for _, sha := range strings.Fields(listed) {
 		commits[sha] = true
 	}
-	return origin, tip, commits, nil
+	return origin, commits, nil
 }
 
-// retireLaneTask proves the task's last cut reached the pinned default tip
-// exactly, then hands the proof to the cleanup transaction, which re-checks
-// the receipt and proves the work survives at that tip under the task lock a
-// cut takes.
-func retireLaneTask(ctx context.Context, projectsRoot string, git batchGit, ports laneCleanupPorts, task worktrees.LaneCutTask, receipt worktrees.LaneCutReceipt) LaneCleanup {
-	judged := LaneCleanup{Task: task.Task}
-	receipt.Cut = task.Cuts[len(task.Cuts)-1]
-	laneMerge, reason, err := exactLaneMerge(ctx, git, receipt.Cut, receipt.DefaultTip)
-	if err != nil {
-		reason = err.Error()
-	}
-	if reason != "" {
-		judged.Reason = reason
-		return judged
-	}
-	receipt.Merge = laneMerge
+// retireLaneTask hands the receipt to the cleanup transaction, which
+// re-checks it and proves the work is in the default branch under the task
+// lock a cut takes.
+func retireLaneTask(ctx context.Context, projectsRoot string, ports laneCleanupPorts, receipt worktrees.LaneCutReceipt) LaneCleanup {
+	judged := LaneCleanup{Task: receipt.Task}
 	outcome, err := ports.cleanup(ctx, worktrees.CleanupOptions{
-		ProjectsRoot: projectsRoot, Tasks: []string{task.Task}, ExactRepository: receipt.Repository,
+		ProjectsRoot: projectsRoot, Tasks: []string{receipt.Task}, ExactRepository: receipt.Repository,
 		DeleteRemote: true, Apply: true, Workers: 1, LaneCutReceipts: []worktrees.LaneCutReceipt{receipt},
 	})
 	for _, entry := range outcome.Results {
@@ -208,42 +182,4 @@ func retireLaneTask(ctx context.Context, projectsRoot string, git batchGit, port
 		judged.Reason = "cleanup retired no checkout of " + receipt.Repository
 	}
 	return judged
-}
-
-// exactLaneMerge returns the merge that brought cut's lane into the history
-// of merge as its second parent with exactly the tree laneTree gives for its
-// first parent and the lane, or why there is none. Every such merge must be
-// exact; a conflicted or hand-changed one keeps the task.
-func exactLaneMerge(ctx context.Context, git batchGit, cut worktrees.LaneCut, merge string) (string, string, error) {
-	in, err := git.test(ctx, "merge-base", "--is-ancestor", cut.LaneSHA, merge)
-	if err != nil || !in {
-		return "", fmt.Sprintf("its last cut %s at %s is not in the default branch", cut.Lane, shortMergeRevision(cut.LaneSHA)), err
-	}
-	listed, err := git.out(ctx, "rev-list", "--parents", "--merges", "--ancestry-path", cut.LaneSHA+".."+merge)
-	if err != nil {
-		return "", "", err
-	}
-	found := ""
-	for _, line := range strings.Split(listed, "\n") {
-		parents := strings.Fields(line)
-		if len(parents) < 3 || parents[2] != cut.LaneSHA {
-			continue
-		}
-		tree, conflicts, err := laneTree(ctx, git, parents[1], cut.LaneSHA)
-		if err != nil {
-			return "", "", err
-		}
-		merged, err := git.out(ctx, "rev-parse", "--verify", parents[0]+"^{tree}")
-		if err != nil {
-			return "", "", err
-		}
-		if len(conflicts) > 0 || merged != tree {
-			return "", fmt.Sprintf("merge %s brought %s in with a tree other than git merge-tree gives for it", shortMergeRevision(parents[0]), cut.Lane), nil
-		}
-		found = parents[0]
-	}
-	if found == "" {
-		return "", fmt.Sprintf("its last cut %s never entered the default branch as the second parent of a merge", cut.Lane), nil
-	}
-	return found, "", nil
 }

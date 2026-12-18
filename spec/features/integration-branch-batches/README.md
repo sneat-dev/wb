@@ -103,7 +103,10 @@ before its checks and refuses, checking and pushing nothing, when any fails.
    refs/heads/lane/<task>/*` (the remote, not a journal, so it holds across
    machines), has a lane of `<task>` numbered above n (numbers compare as
    integers), the lane refuses `integration-lane-superseded`, naming the
-   newest lane to merge instead. A lane cut later from the same work branch
+   newest lane to merge instead. `wb integration merge` checks this again
+   immediately before its push, after the local checks, and refuses with
+   nothing pushed when a later lane appeared meanwhile (or the read fails).
+   A lane cut later from the same work branch
    carries everything the earlier one did; letting the earlier one enter
    after it would bring back what the work branch deleted in between ([Lane
    Cut](../lane-cut/README.md), REQ lane-cut-cleanup).
@@ -349,6 +352,8 @@ comment declares session S
 **When** `wb integration merge` verifies the pins
 **Then** it refuses `integration-lane-superseded` for `lane/t/1` and
 `lane/t/9`, naming `lane/t/10`, and accepts `lane/t/10` and `lane/u/1`.
+And when `lane/t/2` appears on origin while the checks for a merge of
+`lane/t/1` run, nothing is pushed and it refuses `integration-lane-superseded`.
 
 ### AC: local-merge-gates-refuse-unrecorded-and-altered-merges
 

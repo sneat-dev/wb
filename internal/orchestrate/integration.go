@@ -1047,6 +1047,15 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 		return result.finding(IntegrationRefusalCheckFailed,
 			fmt.Sprintf("the local checks failed on %s; nothing was pushed", shortMergeRevision(head)), options.command("integration merge")), nil
 	}
+	// A later lane of the same task may have been cut while the checks ran.
+	for _, lane := range result.Lanes {
+		if reason, err := laneSupersededRefusal(ctx, git, lane.Branch); err != nil || reason != "" {
+			if err != nil {
+				return result, err
+			}
+			return result.refuse(IntegrationRefusalLaneSuperseded, reason+"; nothing was pushed", ""), nil
+		}
+	}
 	// Push exactly the commit that was checked.
 	if pushed, err := git.exec(ctx, "push", "--quiet", "origin", head+":refs/heads/"+options.Integration); err != nil {
 		stderr := pushed.Stderr + pushed.Stdout

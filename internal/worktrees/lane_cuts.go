@@ -208,10 +208,13 @@ func LaneCuts(worktree string) ([]LaneCut, error) {
 	if err != nil {
 		return nil, err
 	}
-	return laneCutsIn(events), nil
+	return laneCutsIn(events)
 }
 
-func laneCutsIn(events []LocalWorkLogEvent) []LaneCut {
+// laneCutsIn decodes every lane_cut event strictly: one with a missing or
+// malformed field is an error, never skipped, so no recorded lane goes
+// unseen.
+func laneCutsIn(events []LocalWorkLogEvent) ([]LaneCut, error) {
 	var cuts []LaneCut
 	for _, event := range events {
 		if event.Type != LocalEventLaneCut {
@@ -219,12 +222,13 @@ func laneCutsIn(events []LocalWorkLogEvent) []LaneCut {
 		}
 		text := func(key string) string {
 			value, _ := event.Extra[key].(string)
-			return strings.TrimSpace(value)
+			return value
 		}
 		cut := LaneCut{Lane: text("lane"), LaneSHA: text("lane_sha"), WorkHead: text("work_head"), Integration: text("integration")}
-		if cut.Lane != "" && isGitObjectID(cut.LaneSHA) {
-			cuts = append(cuts, cut)
+		if cut.Lane == "" || cut.Lane != strings.TrimSpace(cut.Lane) || !isGitObjectID(cut.LaneSHA) || !isGitObjectID(cut.WorkHead) {
+			return nil, fmt.Errorf("lane_cut event at seq %d is malformed", event.Seq)
 		}
+		cuts = append(cuts, cut)
 	}
-	return cuts
+	return cuts, nil
 }

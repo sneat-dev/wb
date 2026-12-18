@@ -44,12 +44,17 @@ const (
 // freshly sealed cleanup and a validated recovery record. Its caller retains
 // the held descriptors, remote authority, phase journal and error wording.
 func invokeCleanupExactRefDelete(kind cleanupRefKind, branch, expectedSHA string, run func(...string) error) error {
+	return invokeCleanupExactRefDeleteAt(kind, "origin", branch, expectedSHA, run)
+}
+
+// invokeCleanupExactRefDeleteAt pushes a remote deletion to remote (a URL).
+func invokeCleanupExactRefDeleteAt(kind cleanupRefKind, remote, branch, expectedSHA string, run func(...string) error) error {
 	if err := cockpitapproval.Ref(branch, expectedSHA, kind == cleanupRemoteRef); err != nil {
 		return err
 	}
 	if kind == cleanupRemoteRef {
 		return run("push", "--force-with-lease=refs/heads/"+branch+":"+expectedSHA,
-			"origin", ":refs/heads/"+branch)
+			remote, ":refs/heads/"+branch)
 	}
 	return run("update-ref", "-d", "refs/heads/"+branch, expectedSHA)
 }

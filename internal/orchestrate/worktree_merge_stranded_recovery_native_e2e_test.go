@@ -211,7 +211,8 @@ func TestE2EStrandedRecoveryUsesNativeRemoteProofAndPreservesFailedPersistence(t
 					}
 					recovered, err = recoverAlreadyMergedPublishedWorktreeMerge(ctx, &r)
 				}
-				if err != nil || !recovered || r.Status != WorktreeMergeLanded || r.LandingSHA != target || r.Failure != "" || !reflect.DeepEqual(r.Checks, githubchecks.PullRequestWaitResult{}) || !r.UpdatedAt.After(before.UpdatedAt) || r.UpdatedAt.Location() != time.UTC {
+				// Astra m5: the exact server landing is kept for lane cleanup.
+				if err != nil || !recovered || r.Status != WorktreeMergeLanded || r.LandingSHA != target || r.ServerLandingSHA != target || r.Failure != "" || !reflect.DeepEqual(r.Checks, githubchecks.PullRequestWaitResult{}) || !r.UpdatedAt.After(before.UpdatedAt) || r.UpdatedAt.Location() != time.UTC {
 					t.Fatalf("native recovery=%t %v receipt=%+v", recovered, err, r)
 				}
 				wantPrevious := before.PreviousTargetSHA

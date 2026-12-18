@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -175,8 +176,8 @@ func TestE2ELaneCutTakesCleanupsTaskLockInEveryLayout(t *testing.T) {
 // into origin's main, on an origin named by a path ending in acme/app.git.
 type laneReceiptFixture struct {
 	*gitFixture
-	task, worktree, branch, head, base, merge, origin string
-	cuts                                              []LaneCut
+	task, worktree, branch, head, base, origin string
+	cuts                                       []LaneCut
 }
 
 // newLaneReceiptFixture builds a laneReceiptFixture with lanes cuts, each
@@ -217,7 +218,6 @@ func newLaneReceiptFixture(t *testing.T, task string, lanes int, agentPID string
 	if lanes > 0 {
 		gitTestOutput(t, git.canonical, "merge", "--quiet", "--no-ff", "--no-edit", fixture.cuts[lanes-1].LaneSHA)
 		gitTestOutput(t, git.canonical, "push", "--quiet", "origin", "HEAD:refs/heads/main")
-		fixture.merge = gitTestOutput(t, git.canonical, "rev-parse", "HEAD")
 	}
 	installPullRequestResponses(t, "[]", "")
 	return fixture
@@ -230,11 +230,60 @@ func (fixture *laneReceiptFixture) laneCommit(t *testing.T, n int, workHead stri
 	return gitTestOutput(t, fixture.worktree, "commit-tree", fixture.head+"^{tree}", "-p", fixture.base, "-m", fmt.Sprintf("lane %d", n), "-m", "Wb-Work-Head: "+workHead)
 }
 
-// receipt is the receipt for the last cut, pinned to origin's main as it is.
+// receipt is the receipt for the last cut.
 func (fixture *laneReceiptFixture) receipt(t *testing.T) LaneCutReceipt {
 	t.Helper()
-	return LaneCutReceipt{Repository: "acme/app", Task: fixture.task, Worktree: fixture.worktree, Cut: fixture.cuts[len(fixture.cuts)-1], Merge: fixture.merge,
-		DefaultBranch: "main", DefaultTip: fixture.originSHA(t, "main"), OriginURL: fixture.origin}
+	return LaneCutReceipt{Repository: "acme/app", Task: fixture.task, Worktree: fixture.worktree, Cut: fixture.cuts[len(fixture.cuts)-1],
+		DefaultBranch: "main", OriginURL: fixture.origin}
+}
+
+// commit writes files in dir, deleting each whose content is "", commits
+// them as message and returns the commit.
+func (fixture *laneReceiptFixture) commit(t *testing.T, dir, message string, files map[string]string) string {
+	t.Helper()
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if content == "" {
+			gitTestOutput(t, dir, "rm", "--quiet", "--", name)
+			continue
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitTestOutput(t, dir, "add", "--", name)
+	}
+	gitTestOutput(t, dir, "commit", "--quiet", "--allow-empty", "-m", message)
+	return gitTestOutput(t, dir, "rev-parse", "HEAD")
+}
+
+// land commits files on origin's main, as a lane merge or a later edit
+// would leave it.
+func (fixture *laneReceiptFixture) land(t *testing.T, message string, files map[string]string) {
+	t.Helper()
+	fixture.commit(t, fixture.canonical, message, files)
+	gitTestOutput(t, fixture.canonical, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+}
+
+// sync merges origin's main into the work branch.
+func (fixture *laneReceiptFixture) sync(t *testing.T) {
+	t.Helper()
+	gitTestOutput(t, fixture.worktree, "fetch", "--quiet", "origin", "main")
+	gitTestOutput(t, fixture.worktree, "merge", "--quiet", "--no-edit", "FETCH_HEAD")
+}
+
+// cut pushes the work branch and records one more cut of it.
+func (fixture *laneReceiptFixture) cut(t *testing.T) LaneCutReceipt {
+	t.Helper()
+	fixture.head = gitTestOutput(t, fixture.worktree, "rev-parse", "HEAD")
+	gitTestOutput(t, fixture.worktree, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+fixture.branch)
+	n := len(fixture.cuts) + 1
+	cut := LaneCut{Lane: fmt.Sprintf("lane/%s/%d", fixture.task, n), LaneSHA: fixture.laneCommit(t, n, fixture.head), WorkHead: fixture.head}
+	gitTestOutput(t, fixture.worktree, "push", "--quiet", "origin", cut.LaneSHA+":refs/heads/"+cut.Lane)
+	if err := RecordLaneCut(context.Background(), fixture.projectsRoot, fixture.worktree, cut); err != nil {
+		t.Fatal(err)
+	}
+	fixture.cuts = append(fixture.cuts, cut)
+	return fixture.receipt(t)
 }
 
 func (fixture *laneReceiptFixture) originSHA(t *testing.T, branch string) string {
@@ -289,7 +338,7 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 	}
 	receipt := fixture.receipt(t)
 	unpinned := receipt
-	unpinned.DefaultTip = ""
+	unpinned.DefaultBranch = ""
 	other := receipt
 	other.Repository = "acme/other"
 	earlier := receipt
@@ -300,7 +349,7 @@ func TestE2ELaneCutReceiptRetiresUnderTheCutLock(t *testing.T) {
 	}{
 		{other, "not the receipt's task"},
 		{earlier, "no longer the last cut"},
-		{unpinned, "names no pinned default branch tip"},
+		{unpinned, "names no default branch"},
 	} {
 		outcome, err := fixture.cleanup(rejected.receipt, nil)
 		if err != nil || len(outcome.Results) != 1 || outcome.Results[0].Applied || !strings.Contains(outcome.Results[0].Reason, rejected.reason) {
@@ -398,13 +447,13 @@ func TestE2ELaneCutReceiptResumesAnInterruptedLaneCleanup(t *testing.T) {
 	}
 }
 
-// TestE2ELaneCutReceiptBindsOriginAndTheDefaultTipBeforeDeleting keeps the
-// task, deleting nothing, when origin's push URL diverges from the origin the
-// landing was judged through, when origin's default branch moved since, and
-// when the canonical clone is substituted at the lane deletion itself.
+// TestE2ELaneCutReceiptBindsOriginBeforeDeleting keeps the task, deleting
+// nothing, when origin's push URL diverges from the origin the landing was
+// judged through and when the canonical clone is substituted at the lane
+// deletion itself.
 //
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
-func TestE2ELaneCutReceiptBindsOriginAndTheDefaultTipBeforeDeleting(t *testing.T) {
+func TestE2ELaneCutReceiptBindsOriginBeforeDeleting(t *testing.T) {
 	fixture := newLaneReceiptFixture(t, "bound-task", 1, "")
 	receipt := fixture.receipt(t)
 	gitTestOutput(t, fixture.canonical, "config", "remote.origin.pushurl", fixture.remote)
@@ -413,13 +462,6 @@ func TestE2ELaneCutReceiptBindsOriginAndTheDefaultTipBeforeDeleting(t *testing.T
 	}
 	gitTestOutput(t, fixture.canonical, "config", "--unset", "remote.origin.pushurl")
 	fixture.assertKept(t, "lane/bound-task/1")
-	later := gitTestOutput(t, fixture.worktree, "commit-tree", fixture.merge+"^{tree}", "-p", fixture.merge, "-m", "a later landing")
-	gitTestOutput(t, fixture.worktree, "push", "--quiet", "origin", later+":refs/heads/main")
-	if _, err := fixture.cleanup(receipt, nil); err == nil || !strings.Contains(err.Error(), "origin/main moved from") {
-		t.Fatalf("a moved default branch: err = %v", err)
-	}
-	fixture.assertKept(t, "lane/bound-task/1")
-	receipt = fixture.receipt(t)
 	moved, external := fixture.canonical+"-moved", t.TempDir()
 	_, err := fixture.cleanup(receipt, func(options *CleanupOptions) {
 		options.afterCleanupGitAuthorization = func(operation string) {
@@ -511,7 +553,7 @@ func TestE2ELaneCutReceiptRejectsAWorkLogRecordingAnythingButTheTasksLanes(t *te
 
 func TestE2ELaneCutReceiptRejectsAnUnreadableWorkLog(t *testing.T) {
 	t.Parallel()
-	pinned := LaneCutReceipt{DefaultBranch: "main", DefaultTip: strings.Repeat("a", 40), OriginURL: "/origin/acme/app.git"}
+	pinned := LaneCutReceipt{DefaultBranch: "main", OriginURL: "/origin/acme/app.git"}
 	if _, rejection := laneCutReceiptRejection(context.Background(), pinned, ListResult{WorktreeDir: filepath.Join(t.TempDir(), "gone")}); !strings.Contains(rejection, "Work Log is unreadable") {
 		t.Fatalf("rejection = %q", rejection)
 	}
@@ -608,59 +650,241 @@ func TestE2ELaneCutTasksIsolatesEachTasksWorkLogAndFollowsRelocations(t *testing
 	}
 }
 
-// TestE2ELaneCutReceiptKeepsATaskWhoseWorkTheDefaultTipNoLongerCarries keeps
-// the task, under the lock and against the pinned tip, when main reverted the
-// lane merge, when a later commit edited what the lane changed, and when a
-// later merge dropped the lane's content while its merge stays exact.
+// TestE2ELaneCutReceiptKeepsATaskWhoseWorkTheDefaultBranchDoesNotHold keeps
+// the task, naming the path, whenever origin's main lacks any byte of the
+// work, whatever history put it there: the lane merge reverted, a later edit,
+// a later merge that kept "ours", a revert an exact later cut concealed (with
+// the work branch synced, as Astra's B11), a lane squashed in then removed on
+// the work branch, and a path whose name ends in a space (B12).
 //
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
-func TestE2ELaneCutReceiptKeepsATaskWhoseWorkTheDefaultTipNoLongerCarries(t *testing.T) {
+func TestE2ELaneCutReceiptKeepsATaskWhoseWorkTheDefaultBranchDoesNotHold(t *testing.T) {
 	for _, probe := range []struct {
 		name, want string
-		change     func(*laneReceiptFixture)
+		shape      func(*laneReceiptFixture) LaneCutReceipt
 	}{
-		{"reverted", "reverted lane merge", func(fixture *laneReceiptFixture) {
-			gitTestOutput(t, fixture.canonical, "revert", "--no-edit", "-m", "1", "HEAD")
+		{"reverted", "feature.txt", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			receipt := fixture.cut(t)
+			fixture.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+			gitTestOutput(t, fixture.canonical, "revert", "--quiet", "--no-edit", "HEAD")
+			gitTestOutput(t, fixture.canonical, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+			return receipt
 		}},
-		{"edited", "differs from lane/survive-task/1 on feature.txt", func(fixture *laneReceiptFixture) {
-			if err := os.WriteFile(filepath.Join(fixture.canonical, "feature.txt"), []byte("edited\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			gitTestOutput(t, fixture.canonical, "commit", "--quiet", "-am", "edit the feature")
+		{"edited", "feature.txt", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			fixture.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+			fixture.land(t, "edit", map[string]string{"feature.txt": "edited\n"})
+			return fixture.cut(t)
 		}},
-		{"dropped", "reverted lane merge", func(fixture *laneReceiptFixture) {
-			gitTestOutput(t, fixture.canonical, "checkout", "--quiet", "-B", "ours", fixture.merge+"^1")
-			gitTestOutput(t, fixture.canonical, "merge", "--quiet", "-s", "ours", "--no-edit", fixture.merge)
+		{"kept ours", "feature.txt", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			before := gitTestOutput(t, fixture.canonical, "rev-parse", "HEAD")
+			fixture.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+			landed := gitTestOutput(t, fixture.canonical, "rev-parse", "HEAD")
+			gitTestOutput(t, fixture.canonical, "reset", "--quiet", "--hard", before)
+			gitTestOutput(t, fixture.canonical, "merge", "--quiet", "-s", "ours", "--no-edit", landed)
+			gitTestOutput(t, fixture.canonical, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+			return fixture.cut(t)
+		}},
+		{"concealed revert", "feature.txt", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			fixture.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+			fixture.sync(t)
+			fixture.land(t, "revert L1", map[string]string{"feature.txt": ""})
+			fixture.commit(t, fixture.worktree, "G", map[string]string{"g.txt": "g\n"})
+			fixture.land(t, "L2", map[string]string{"g.txt": "g\n"})
+			return fixture.cut(t)
+		}},
+		{"squashed then removed", "feature.txt", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			fixture.land(t, "L1 squashed", map[string]string{"feature.txt": "feature\n"})
+			fixture.commit(t, fixture.worktree, "remove F, add G", map[string]string{"feature.txt": "", "g.txt": "g\n"})
+			fixture.land(t, "L2", map[string]string{"g.txt": "g\n"})
+			return fixture.cut(t)
+		}},
+		{"trailing space", "report ", func(fixture *laneReceiptFixture) LaneCutReceipt {
+			fixture.commit(t, fixture.worktree, "report", map[string]string{"report ": "r\n", "keep.txt": "k\n"})
+			fixture.land(t, "L1", map[string]string{"feature.txt": "feature\n", "report ": "r\n", "keep.txt": "k\n"})
+			fixture.land(t, "drop the report", map[string]string{"report ": ""})
+			return fixture.cut(t)
 		}},
 	} {
 		t.Run(probe.name, func(t *testing.T) { //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
-			fixture := newLaneReceiptFixture(t, "survive-task", 1, "")
-			probe.change(fixture)
-			gitTestOutput(t, fixture.canonical, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/main")
-			if _, err := fixture.cleanup(fixture.receipt(t), nil); err == nil || !strings.Contains(err.Error(), probe.want) {
-				t.Fatalf("cleanup err = %v, want %q", err, probe.want)
+			fixture := newLaneReceiptFixture(t, "held-task", 0, "")
+			receipt := probe.shape(fixture)
+			want := fmt.Sprintf("does not hold the work's %q", probe.want)
+			if _, err := fixture.cleanup(receipt, nil); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("cleanup err = %v, want %q", err, want)
 			}
-			fixture.assertKept(t, "lane/survive-task/1")
+			fixture.assertKept(t, receipt.Cut.Lane)
 		})
 	}
-	fixture := newLaneReceiptFixture(t, "failing-task", 1, "")
+}
+
+// TestE2ELaneCutReceiptJudgesOnlyWhatTheWorkItselfChanged retires a task
+// whose clean sync merge brought in a path origin's main later changed, and
+// keeps one whose sync merge resolved a path to content main does not hold.
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptJudgesOnlyWhatTheWorkItselfChanged(t *testing.T) {
+	clean := newLaneReceiptFixture(t, "clean-task", 0, "")
+	clean.land(t, "other work", map[string]string{"x.txt": "x\n"})
+	clean.sync(t)
+	clean.land(t, "L1 and a later edit", map[string]string{"feature.txt": "feature\n", "x.txt": "x edited\n"})
+	if outcome, err := clean.cleanup(clean.cut(t), nil); err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
+		t.Fatalf("a clean sync merge: outcome %+v err %v", outcome.Results, err)
+	}
+
+	resolved := newLaneReceiptFixture(t, "resolved-task", 0, "")
+	resolved.land(t, "other work", map[string]string{"x.txt": "x\n"})
+	gitTestOutput(t, resolved.worktree, "fetch", "--quiet", "origin", "main")
+	gitTestOutput(t, resolved.worktree, "merge", "--quiet", "--no-commit", "FETCH_HEAD")
+	resolved.commit(t, resolved.worktree, "sync, resolving x.txt", map[string]string{"x.txt": "resolved\n"})
+	resolved.land(t, "L1", map[string]string{"feature.txt": "feature\n"})
+	receipt := resolved.cut(t)
+	if _, err := resolved.cleanup(receipt, nil); err == nil || !strings.Contains(err.Error(), `does not hold the work's "x.txt"`) {
+		t.Fatalf("a resolved sync merge: err = %v", err)
+	}
+	resolved.assertKept(t, receipt.Cut.Lane)
+}
+
+// TestE2ELaneCutReceiptKeepsATaskNothingBounds keeps a task whose checkout
+// records no base, whose work head does not descend from its base, or whose
+// work changes nothing since it.
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptKeepsATaskNothingBounds(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "unbound-task", 1, "")
 	receipt := fixture.receipt(t)
-	missing := strings.Repeat("e", 40)
+	read := laneTestReader(fixture.canonical)
+	entry := ListResult{WorktreeDir: fixture.worktree, CanonicalDir: fixture.canonical, laneReceipt: &receipt}
+	orphan := gitTestOutput(t, fixture.worktree, "commit-tree", fixture.head+"^{tree}", "-m", "orphan")
 	for _, probe := range []struct {
-		name    string
-		receipt func() LaneCutReceipt
-		cuts    []LaneCut
+		name, workHead, worktree, want string
 	}{
-		{"merge", func() LaneCutReceipt { broken := receipt; broken.Merge = missing; return broken }, fixture.cuts},
-		{"ancestry", func() LaneCutReceipt { return receipt }, []LaneCut{{Lane: "lane/failing-task/1", LaneSHA: "not-a-revision"}}},
-		{"last lane", func() LaneCutReceipt { broken := receipt; broken.Cut.LaneSHA = missing; return broken }, fixture.cuts},
+		{"no base", fixture.head, t.TempDir(), ""},
+		{"not descended", orphan, fixture.worktree, "does not descend from its base"},
+		{"unchanged", fixture.base, fixture.worktree, "changes nothing since its base"},
 	} {
-		if err := laneWorkSurvives(context.Background(), fixture.canonical, probe.receipt(), probe.cuts); err == nil {
-			t.Errorf("%s: a failing git read proved the work survives", probe.name)
+		probed := receipt
+		probed.Cut.WorkHead = probe.workHead
+		probedEntry := entry
+		probedEntry.WorktreeDir, probedEntry.laneReceipt = probe.worktree, &probed
+		if _, err := laneWorkInTip(context.Background(), probedEntry, read); err == nil || !strings.Contains(err.Error(), probe.want) {
+			t.Errorf("%s: err = %v, want %q", probe.name, err, probe.want)
 		}
 	}
-	if err := laneWorkSurvives(context.Background(), fixture.canonical, receipt, fixture.cuts); err != nil {
-		t.Fatalf("work that survives: %v", err)
+	if tip, err := laneWorkInTip(context.Background(), entry, read); err != nil || tip != fixture.originSHA(t, "main") {
+		t.Fatalf("work main holds: tip %s err %v", tip, err)
+	}
+}
+
+// laneTestReader reads git's stdout in dir byte for byte.
+func laneTestReader(dir string) func(...string) ([]byte, error) {
+	return func(args ...string) ([]byte, error) {
+		return exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	}
+}
+
+// TestE2ELaneCutReceiptStopsWhenTheProofFailsBetweenStages keeps the task,
+// its origin work branch and its checkout, when origin's main drops the work
+// after the lanes went (B13), and keeps the checkout when a live session takes
+// custody mid-cleanup (M19).
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptStopsWhenTheProofFailsBetweenStages(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "racing-task", 1, "")
+	dropped := false
+	_, err := fixture.cleanup(fixture.receipt(t), func(options *CleanupOptions) {
+		options.afterCleanupGitAuthorization = func(operation string) {
+			if operation == "delete lane" && !dropped {
+				dropped = true
+				fixture.land(t, "drop the work", map[string]string{"feature.txt": ""})
+			}
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), `does not hold the work's "feature.txt"`) {
+		t.Fatalf("main dropping the work mid-cleanup: err = %v", err)
+	}
+	fixture.assertKept(t)
+
+	owned := newLaneReceiptFixture(t, "owned-task", 1, "")
+	_, err = owned.cleanup(owned.receipt(t), func(options *CleanupOptions) {
+		options.afterCleanupGitAuthorization = func(operation string) {
+			if operation == "delete lane" {
+				if _, err := recordOwner(owned.worktree, "", "racing-agent", "unknown", os.Getpid()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "a live session took custody") {
+		t.Fatalf("custody taken mid-cleanup: err = %v", err)
+	}
+	if _, err := os.Stat(owned.worktree); err != nil {
+		t.Fatalf("the checkout a live session took was removed: %v", err)
+	}
+}
+
+// TestE2ELaneCutReceiptPushesEveryDeletionToTheJudgedOrigin deletes every
+// lane and the work branch at the origin URL the landing was judged through
+// even when origin's push URL changes after authorization (B9).
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptPushesEveryDeletionToTheJudgedOrigin(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "pinned-task", 2, "")
+	decoy := filepath.Join(t.TempDir(), "decoy.git")
+	gitTestOutput(t, fixture.canonical, "clone", "--quiet", "--mirror", fixture.origin, decoy)
+	outcome, err := fixture.cleanup(fixture.receipt(t), func(options *CleanupOptions) {
+		options.afterCleanupGitAuthorization = func(operation string) {
+			if operation == "delete lane" {
+				gitTestOutput(t, fixture.canonical, "config", "remote.origin.pushurl", decoy)
+			}
+		}
+	})
+	if err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
+		t.Fatalf("outcome %+v err %v", outcome.Results, err)
+	}
+	if listed := gitTestOutput(t, fixture.canonical, "ls-remote", fixture.origin, "refs/heads/lane/*", "refs/heads/"+fixture.branch); listed != "" {
+		t.Fatalf("the judged origin still has:\n%s", listed)
+	}
+	for _, branch := range []string{"lane/pinned-task/1", "lane/pinned-task/2", fixture.branch} {
+		if gitTestOutput(t, decoy, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch) == "" {
+			t.Errorf("a deletion reached the substituted push URL: %s", branch)
+		}
+	}
+}
+
+// TestE2ELaneCutReceiptResumesAfterAnInterruptionAtEachStage retires a task
+// whose cleanup stopped after its origin work branch deletion failed, and one
+// whose lanes and origin work branch were already gone before the seal.
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptResumesAfterAnInterruptionAtEachStage(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "stage-task", 1, "")
+	hookPath := filepath.Join(fixture.remote, "hooks", "pre-receive")
+	hook := "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/" + fixture.branch + " ] && exit 1; done\nexit 0\n"
+	if err := testenv.WriteExecutableFile(hookPath, []byte(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	receipt := fixture.receipt(t)
+	if _, err := fixture.cleanup(receipt, nil); err == nil || !strings.Contains(err.Error(), "delete remote branch "+fixture.branch) {
+		t.Fatalf("a refused work branch deletion: err = %v", err)
+	}
+	fixture.assertKept(t)
+	if fixture.originSHA(t, "lane/stage-task/1") != "" {
+		t.Fatal("the lane deleted before the interruption came back")
+	}
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	if outcome, err := fixture.cleanup(receipt, nil); err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied || !outcome.Results[0].RemoteDeleted {
+		t.Fatalf("resumed cleanup: outcome %+v err %v", outcome.Results, err)
+	}
+
+	gone := newLaneReceiptFixture(t, "unsealed-task", 1, "")
+	gitTestOutput(t, gone.worktree, "push", "--quiet", "origin", ":refs/heads/lane/unsealed-task/1", ":refs/heads/"+gone.branch)
+	if outcome, err := gone.cleanup(gone.receipt(t), nil); err != nil || len(outcome.Results) != 1 || !outcome.Results[0].Applied {
+		t.Fatalf("cleanup with every remote already gone: outcome %+v err %v", outcome.Results, err)
+	}
+	if _, err := os.Stat(gone.worktree); !os.IsNotExist(err) {
+		t.Fatalf("the checkout was kept: %v", err)
 	}
 }
 
@@ -679,63 +903,76 @@ func (fault laneGitFault) RunOpts(ctx context.Context, dir string, opts runner.R
 }
 
 // TestE2ELaneCutReceiptKeepsTheTaskWhenAnyProofCannotBeRead fails each read
-// retireReceiptLanes makes, and each recheck of the canonical clone, and
-// requires the task kept with no lane deleted.
+// retireLaneCutRemotes makes, and each recheck of the canonical clone, and
+// requires the task kept with nothing deleted.
 //
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
 func TestE2ELaneCutReceiptKeepsTheTaskWhenAnyProofCannotBeRead(t *testing.T) {
 	fixture := newLaneReceiptFixture(t, "unread-task", 1, "")
 	receipt := fixture.receipt(t)
-	entry := ListResult{Task: fixture.task, Repository: "acme/app", CanonicalDir: fixture.canonical, laneReceipt: &receipt, laneCuts: fixture.cuts}
+	entry := ListResult{Task: fixture.task, Repository: "acme/app", CanonicalDir: fixture.canonical, WorktreeDir: fixture.worktree,
+		Branch: fixture.branch, HeadSHA: fixture.head, RemoteHeadSHA: fixture.head, laneReceipt: &receipt, laneCuts: fixture.cuts}
 	deleted := 0
-	deleteRef := func(...string) error { deleted++; return nil }
 	denied := errors.New("canonical clone changed")
+	cleanup := func(failCheck int, failRead string) laneCleanup {
+		checks := 0
+		read := laneTestReader(fixture.canonical)
+		return laneCleanup{
+			validate: func() error {
+				if checks++; checks == failCheck {
+					return denied
+				}
+				return nil
+			},
+			read: func(args ...string) ([]byte, error) {
+				if failRead != "" && args[0] == failRead {
+					return nil, errors.New("injected read failure")
+				}
+				return read(args...)
+			},
+			deleteRef:    func(...string) error { deleted++; return nil },
+			pullRequests: func() error { return nil },
+			owned:        func() error { return nil },
+		}
+	}
 	for _, probe := range []struct {
-		name, match string
-		failCheck   int
+		name, match, read string
+		failCheck         int
 	}{
 		{name: "first check", failCheck: 1},
-		{name: "default tip", match: "ls-remote origin refs/heads/main"},
+		{name: "default tip", match: "fetch"},
 		{name: "lane tip", match: "ls-remote origin refs/heads/lane/"},
-		{name: "lane paths", match: "diff-tree -r -z --name-only"},
-		{name: "path equality", match: "--literal-pathspecs diff"},
+		{name: "work paths", read: "log"},
+		{name: "tip paths", read: "diff"},
 		{name: "second check", failCheck: 2},
 	} {
 		ctx := context.Background()
 		if probe.match != "" {
 			ctx = withGitRunner(ctx, laneGitFault{Runner: runner.Real{}, match: probe.match})
 		}
-		checks := 0
-		validate := func() error {
-			if checks++; checks == probe.failCheck {
-				return denied
-			}
-			return nil
-		}
-		if retired, err := retireReceiptLanes(ctx, entry, validate, deleteRef); err == nil || retired != nil {
+		probed := entry
+		if retired, _, err := retireLaneCutRemotes(ctx, &probed, cleanup(probe.failCheck, probe.read)); err == nil || retired != nil {
 			t.Errorf("%s: retired %v err %v", probe.name, retired, err)
 		}
 	}
 	// A lane origin moved, and an unreadable pull request listing, keep it.
 	moved := gitTestOutput(t, fixture.worktree, "commit-tree", fixture.head+"^{tree}", "-p", fixture.head, "-m", "moved")
 	gitTestOutput(t, fixture.worktree, "push", "--quiet", "--force", "origin", moved+":refs/heads/"+fixture.cuts[0].Lane)
-	if _, err := retireReceiptLanes(context.Background(), entry, func() error { return nil }, deleteRef); err == nil || !strings.Contains(err.Error(), "not the recorded") {
+	probed := entry
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil || !strings.Contains(err.Error(), "not the recorded") {
 		t.Errorf("a moved lane: %v", err)
 	}
 	gitTestOutput(t, fixture.worktree, "push", "--quiet", "--force", "origin", fixture.cuts[0].LaneSHA+":refs/heads/"+fixture.cuts[0].Lane)
 	installPullRequestResponses(t, "not json", "")
-	if _, err := retireReceiptLanes(context.Background(), entry, func() error { return nil }, deleteRef); err == nil {
+	probed = entry
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil {
 		t.Error("an unreadable pull request listing retired the lanes")
 	}
 	repo := `{"full_name":"acme/app"}`
 	installPullRequestResponses(t, `[{"number":8,"html_url":"https://github.com/acme/app/pull/8","state":"open","head":{"ref":"feature/next","sha":"`+fixture.head+`","repo":`+repo+`},"base":{"ref":"`+fixture.cuts[0].Lane+`","repo":`+repo+`}}]`, "base=lane")
-	if _, err := retireReceiptLanes(context.Background(), entry, func() error { return nil }, deleteRef); err == nil || !strings.Contains(err.Error(), "is the base of open pull request") {
+	probed = entry
+	if _, _, err := retireLaneCutRemotes(context.Background(), &probed, cleanup(0, "")); err == nil || !strings.Contains(err.Error(), "is the base of open pull request") {
 		t.Errorf("a lane an open pull request is based on: %v", err)
-	}
-	// With no lane of the task in the tip the whole tree is compared: here
-	// the tip's tree is still the last lane's.
-	if err := laneWorkSurvives(context.Background(), fixture.canonical, receipt, []LaneCut{{Lane: fixture.cuts[0].Lane, LaneSHA: fixture.head}}); err != nil {
-		t.Errorf("a tip whose whole tree is the last lane's: %v", err)
 	}
 	// An origin that is not the pinned one, or names another repository.
 	for _, raw := range []string{fixture.origin + ".other", "https://github.com/acme/other.git", "https://github.com/acme/app.git"} {
@@ -744,6 +981,49 @@ func TestE2ELaneCutReceiptKeepsTheTaskWhenAnyProofCannotBeRead(t *testing.T) {
 		}
 	}
 	if deleted != 0 {
-		t.Fatalf("%d lanes deleted from a task that was kept", deleted)
+		t.Fatalf("%d refs deleted from a task that was kept", deleted)
+	}
+}
+
+// TestE2ELaneCutReceiptLeavesAPostSealInterruptionToWbClean interrupts a
+// lane cleanup after the seal and the checkout removal, and plain wb clean,
+// with no lane-cut proof, finishes it from the cleanup backlog. A kill in the
+// window between the seal and that backlog record (ordinary cleanup has the
+// same window) leaves a clean checkout wb clean keeps, since its history is
+// not on origin's main: nothing is lost, and a person retires it.
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2ELaneCutReceiptLeavesAPostSealInterruptionToWbClean(t *testing.T) {
+	fixture := newLaneReceiptFixture(t, "sealed-task", 1, "")
+	_, err := fixture.cleanup(fixture.receipt(t), func(options *CleanupOptions) {
+		options.afterCleanupWorktreeRemoval = func(string) error { return errors.New("killed after the checkout went") }
+	})
+	if err == nil {
+		t.Fatal("the interrupted cleanup reported success")
+	}
+	if fixture.originSHA(t, "lane/sealed-task/1") != "" || fixture.originSHA(t, fixture.branch) != "" {
+		t.Fatal("a remote outlived the seal")
+	}
+	if gitTestOutput(t, fixture.canonical, "branch", "--list", fixture.branch) == "" {
+		t.Fatal("the interruption did not leave the local branch")
+	}
+	if _, err := Cleanup(context.Background(), CleanupOptions{ProjectsRoot: fixture.projectsRoot, AllMerged: true, DeleteRemote: true, Apply: true, Workers: 1}); err != nil {
+		t.Fatalf("wb clean: %v", err)
+	}
+	if listed := gitTestOutput(t, fixture.canonical, "branch", "--list", fixture.branch); listed != "" {
+		t.Fatalf("wb clean left the local branch: %s", listed)
+	}
+
+	window := newLaneReceiptFixture(t, "window-task", 1, "")
+	gitTestOutput(t, window.worktree, "push", "--quiet", "origin", ":refs/heads/lane/window-task/1", ":refs/heads/"+window.branch)
+	if err := sealWorkLogForCleanup(window.home, window.worktree, window.head, nil); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := Cleanup(context.Background(), CleanupOptions{ProjectsRoot: window.projectsRoot, AllMerged: true, DeleteRemote: true, Apply: true, Workers: 1})
+	if err != nil || len(outcome.Results) != 1 || outcome.Results[0].Applied || !strings.Contains(outcome.Results[0].Reason, "is not integrated") {
+		t.Fatalf("wb clean: outcome %+v err %v", outcome.Results, err)
+	}
+	if _, err := os.Stat(window.worktree); err != nil {
+		t.Fatalf("wb clean removed the post-seal checkout: %v", err)
 	}
 }

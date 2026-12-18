@@ -1,33 +1,28 @@
 package worktrees
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/gitremote"
+	"github.com/sneat-dev/wb/internal/worktreelanding"
 )
 
-// LaneCutReceipt is an orchestrator-produced proof that a task's last lane
-// cut reached origin's default branch with its work intact (spec/features/
-// lane-cut, REQ lane-cut-cleanup), judged against DefaultBranch at the pinned
-// DefaultTip through origin at OriginURL. Cleanup trusts it only while the
-// cut is still the last the checkout's Work Log records, every recorded cut is
-// one of the task's own lanes, no live session holds the checkout, and the
-// checkout's local and origin heads both equal the cut's work head, all
-// re-checked under the task lock a cut takes. Before deleting anything it
-// also requires origin to be OriginURL for fetch and push alike and the
-// default branch to be still at DefaultTip.
+// LaneCutReceipt asks cleanup to retire a task whose last lane cut a landing
+// into origin's DefaultBranch carried in, through origin at OriginURL (REQ
+// lane-cut-cleanup). Cleanup re-checks it under the task lock a cut takes,
+// and before each deletion proves the work's content is in the freshly
+// fetched default branch (laneWorkInTip); it never trusts history.
 type LaneCutReceipt struct {
 	Repository    string
 	Task          string
 	Worktree      string
 	Cut           LaneCut
-	Merge         string
 	DefaultBranch string
-	DefaultTip    string
 	OriginURL     string
 }
 
@@ -49,7 +44,7 @@ func applyLaneCutReceipts(ctx context.Context, receipts []LaneCutReceipt, entry 
 			return
 		}
 		entry.IntegratedAtOrigin, entry.AbsorbedAtOrigin = true, true
-		entry.AbsorbedBySHA, entry.AbsorbedByRejection = receipt.Merge, ""
+		entry.AbsorbedBySHA, entry.AbsorbedByRejection = "", ""
 		entry.laneCuts, entry.laneReceipt = cuts, &receipt
 		return
 	}
@@ -62,8 +57,8 @@ func laneCutReceiptRejection(ctx context.Context, receipt LaneCutReceipt, entry 
 	if receipt.Repository != entry.Repository || receipt.Task != entry.Task {
 		return nil, "the checkout is not the receipt's task"
 	}
-	if !validLaneBranchName(receipt.DefaultBranch) || !isGitObjectID(receipt.DefaultTip) || strings.TrimSpace(receipt.OriginURL) == "" {
-		return nil, "the receipt names no pinned default branch tip and origin"
+	if !validLaneBranchName(receipt.DefaultBranch) || strings.TrimSpace(receipt.OriginURL) == "" {
+		return nil, "the receipt names no default branch and origin"
 	}
 	if entry.OwnerState == "active" {
 		return nil, "a live session holds the checkout"
@@ -81,8 +76,9 @@ func laneCutReceiptRejection(ctx context.Context, receipt LaneCutReceipt, entry 
 	if entry.HeadSHA != receipt.Cut.WorkHead {
 		return nil, fmt.Sprintf("the work branch is at %s, not the work head %s its last cut %s recorded", shortSHA(entry.HeadSHA), shortSHA(receipt.Cut.WorkHead), receipt.Cut.Lane)
 	}
-	if entry.RemoteHeadSHA != receipt.Cut.WorkHead {
-		return nil, fmt.Sprintf("origin/%s is at %q, not the work head %s its last cut %s recorded", entry.Branch, shortSHA(entry.RemoteHeadSHA), shortSHA(receipt.Cut.WorkHead), receipt.Cut.Lane)
+	// An origin work branch already gone was deleted by an interrupted cleanup.
+	if entry.RemoteHeadSHA != "" && entry.RemoteHeadSHA != receipt.Cut.WorkHead {
+		return nil, fmt.Sprintf("origin/%s is at %s, not the work head %s its last cut %s recorded", entry.Branch, shortSHA(entry.RemoteHeadSHA), shortSHA(receipt.Cut.WorkHead), receipt.Cut.Lane)
 	}
 	return cuts, ""
 }
@@ -128,111 +124,134 @@ func validLaneBranchName(name string) bool {
 	return receiptBranchPattern.MatchString(name) && !strings.Contains(name, "..") && !strings.HasSuffix(name, "/") && !strings.HasSuffix(name, ".lock")
 }
 
-// retireReceiptLanes deletes the receipt's recorded lanes from origin, each
-// under an exact lease on its recorded SHA, through the retained canonical
-// handle deleteRef. First it binds origin, for fetch and push, configured and
-// effective, to the receipt's OriginURL and repository, confirms the default
-// branch is still at the tip the receipt was judged against, and classifies
-// every lane: one already gone is done; one at another SHA, one heading or
-// based by an open pull request, or one it cannot read keeps the task, and
-// then nothing is deleted. An error keeps the task, naming each lane kept.
-func retireReceiptLanes(ctx context.Context, entry ListResult, validate func() error, deleteRef func(...string) error) ([]string, error) {
-	receipt := entry.laneReceipt
-	if err := validate(); err != nil {
-		return nil, err
+// laneCleanup is what lane cleanup reads and deletes through: the retained
+// canonical handle's check, byte-exact reader and leased push, the work
+// branch's open pull requests, and the checkout's live custody.
+type laneCleanup struct {
+	validate     func() error
+	read         func(...string) ([]byte, error)
+	deleteRef    func(...string) error
+	pullRequests func() error
+	owned        func() error
+}
+
+// retireLaneCutRemotes deletes a lane-cut task's lanes, then its origin work
+// branch, while the claim exists, so an interruption leaves the task
+// judgeable again. It binds origin to the receipt's OriginURL and pushes every
+// leased deletion there. Before each stage, and before it returns to the seal,
+// it proves the work is in the freshly fetched default branch
+// (laneWorkInTip). Any lane that cannot go keeps the task, deleting nothing.
+// It returns the lanes it deleted and whether the work branch went.
+func retireLaneCutRemotes(ctx context.Context, entry *ListResult, cleanup laneCleanup) ([]string, bool, error) {
+	origin := entry.laneReceipt.OriginURL
+	if err := cleanup.validate(); err != nil {
+		return nil, false, err
 	}
 	if err := originsAgree(ctx, entry.CanonicalDir, "lane cleanup origin", func(raw string) error {
-		return laneOriginURL(entry.Repository, receipt.OriginURL, raw)
+		return laneOriginURL(entry.Repository, origin, raw)
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	tip, err := originBranchSHA(ctx, entry.CanonicalDir, receipt.DefaultBranch)
-	if err != nil {
-		return nil, err
+	if _, err := laneWorkInTip(ctx, *entry, cleanup.read); err != nil {
+		return nil, false, err
 	}
-	if tip != receipt.DefaultTip {
-		return nil, fmt.Errorf("origin/%s moved from %s to %q since the landing was judged", receipt.DefaultBranch, shortSHA(receipt.DefaultTip), shortSHA(tip))
-	}
-	if err := laneWorkSurvives(ctx, entry.CanonicalDir, *receipt, entry.laneCuts); err != nil {
-		return nil, err
-	}
-	var present, kept []string
+	var present []LaneCut
+	var kept []string
 	for _, cut := range entry.laneCuts {
-		reason, err := laneKeptReason(ctx, entry, cut)
-		switch {
-		case err != nil:
-			kept = append(kept, cut.Lane+": "+err.Error())
-		case reason != "":
-			kept = append(kept, reason)
-		default:
-			if sha, _ := originBranchSHA(ctx, entry.CanonicalDir, cut.Lane); sha != "" {
-				present = append(present, cut.Lane)
-			}
+		if there, keep := laneState(ctx, *entry, cut); keep != "" {
+			kept = append(kept, keep)
+		} else if there {
+			present = append(present, cut)
 		}
 	}
 	if len(kept) > 0 {
-		return nil, fmt.Errorf("kept lanes: %s", strings.Join(kept, "; "))
+		return nil, false, fmt.Errorf("kept lanes: %s", strings.Join(kept, "; "))
 	}
-	if err := validate(); err != nil {
-		return nil, err
+	if err := cleanup.validate(); err != nil {
+		return nil, false, err
 	}
 	var retired []string
-	for _, cut := range entry.laneCuts {
-		if !slices.Contains(present, cut.Lane) {
-			continue
-		}
-		if err := invokeCleanupExactRefDelete(cleanupRemoteRef, cut.Lane, cut.LaneSHA, deleteRef); err != nil {
-			return retired, fmt.Errorf("delete lane %s at %s: %w", cut.Lane, shortSHA(cut.LaneSHA), err)
+	for _, cut := range present {
+		if err := invokeCleanupExactRefDeleteAt(cleanupRemoteRef, origin, cut.Lane, cut.LaneSHA, cleanup.deleteRef); err != nil {
+			return retired, false, fmt.Errorf("delete lane %s at %s: %w", cut.Lane, shortSHA(cut.LaneSHA), err)
 		}
 		retired = append(retired, cut.Lane)
 	}
-	return retired, nil
+	remoteDeleted := entry.RemoteHeadSHA != ""
+	if remoteDeleted {
+		if _, err := laneWorkInTip(ctx, *entry, cleanup.read); err != nil {
+			return retired, false, err
+		}
+		if err := errors.Join(cleanup.pullRequests(), cleanup.validate()); err != nil {
+			return retired, false, err
+		}
+		if err := invokeCleanupExactRefDeleteAt(cleanupRemoteRef, origin, entry.Branch, entry.RemoteHeadSHA, cleanup.deleteRef); err != nil {
+			return retired, false, fmt.Errorf("delete remote branch %s at %s: %w", entry.Branch, entry.RemoteHeadSHA, err)
+		}
+		entry.RemoteHeadSHA = ""
+	}
+	tip, err := laneWorkInTip(ctx, *entry, cleanup.read)
+	if err != nil {
+		return retired, remoteDeleted, err
+	}
+	entry.AbsorbedBySHA = tip
+	return retired, remoteDeleted, cleanup.owned()
 }
 
-// laneWorkSurvives errs unless origin's default branch at the receipt's
-// pinned tip still carries the task's work: the lane merge is not reverted
-// there (landingReverted, as branch cleanup judges a landing), and on every
-// path any of the task's lanes in the tip changed, the tip equals the last
-// lane. A lane merged after a later one, a revert on the integration branch
-// or the default branch, a later merge that drops the lane's content, or any
-// later edit keeps the task (B8).
-func laneWorkSurvives(ctx context.Context, canonical string, receipt LaneCutReceipt, cuts []LaneCut) error {
-	reverted, err := landingReverted(ctx, canonical, receipt.Merge, receipt.DefaultTip)
+// laneWorkInTip fetches origin's default branch and returns its tip when it
+// holds, byte for byte, every path the work's own first-parent commits touched
+// since the recorded base (a sync merge contributes only what it resolved) as
+// the work head has it, and errs naming why otherwise. It judges content,
+// never history, so a revert, a squash or a dropped merge all fail it.
+func laneWorkInTip(ctx context.Context, entry ListResult, read func(...string) ([]byte, error)) (string, error) {
+	receipt := entry.laneReceipt
+	work := receipt.Cut.WorkHead
+	manifest, err := ReadManifest(entry.WorktreeDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if reverted {
-		return fmt.Errorf("origin/%s reverted lane merge %s", receipt.DefaultBranch, shortSHA(receipt.Merge))
+	if !isGitObjectID(manifest.BaseSHA) {
+		return "", fmt.Errorf("the checkout records no base, so nothing bounds the work")
 	}
+	if _, err := read("merge-base", "--is-ancestor", manifest.BaseSHA, work); err != nil {
+		return "", fmt.Errorf("the work head %s does not descend from its base %s, so nothing bounds the work", shortSHA(work), shortSHA(manifest.BaseSHA))
+	}
+	tip, err := worktreelanding.FetchRemoteTargetHeadUncached(ctx, entry.CanonicalDir, receipt.DefaultBranch, remoteTargetFetchTimeout, fetchRemoteTargetPrivate)
+	if err != nil {
+		return "", err
+	}
+	touched, err := read("log", "--first-parent", "--no-renames", "--cc", "--name-only", "-z", "--format=", manifest.BaseSHA+".."+work)
+	if err != nil {
+		return "", err
+	}
+	differ, err := read("diff", "-z", "--no-renames", "--no-relative", "--ignore-submodules=none", "--name-only", work, tip)
+	if err != nil {
+		return "", err
+	}
+	paths, differs := nulPaths(touched), map[string]bool{}
+	if len(paths) == 0 {
+		return "", fmt.Errorf("the work changes nothing since its base, so nothing proves it landed")
+	}
+	for _, path := range nulPaths(differ) {
+		differs[path] = true
+	}
+	for _, path := range paths {
+		if differs[path] {
+			return "", fmt.Errorf("origin/%s at %s does not hold the work's %q", receipt.DefaultBranch, shortSHA(tip), path)
+		}
+	}
+	return tip, nil
+}
+
+// nulPaths splits git's -z path output exactly, byte for byte.
+func nulPaths(output []byte) []string {
 	var paths []string
-	for _, cut := range cuts {
-		in, err := isAncestor(ctx, canonical, cut.LaneSHA, receipt.DefaultTip)
-		if err != nil {
-			return err
-		}
-		if !in {
-			continue
-		}
-		changed, err := git(ctx, canonical, "diff-tree", "-r", "-z", "--name-only", "--no-commit-id", cut.LaneSHA)
-		if err != nil {
-			return err
-		}
-		for _, path := range strings.Split(changed, "\x00") {
-			if path = strings.TrimSpace(path); path != "" && !slices.Contains(paths, path) {
-				paths = append(paths, path)
-			}
+	for _, path := range bytes.Split(output, []byte{0}) {
+		if len(path) > 0 {
+			paths = append(paths, string(path))
 		}
 	}
-	// With no lane in the tip, paths is empty and the whole tree must equal
-	// the last lane's.
-	differ, err := git(ctx, canonical, append([]string{"--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z", receipt.Cut.LaneSHA, receipt.DefaultTip, "--"}, paths...)...)
-	if err != nil {
-		return err
-	}
-	if differ = strings.Trim(differ, "\x00\n"); differ != "" {
-		return fmt.Errorf("origin/%s differs from %s on %s, which its lanes changed (a later revert or edit)", receipt.DefaultBranch, receipt.Cut.Lane, strings.ReplaceAll(differ, "\x00", ", "))
-	}
-	return nil
+	return paths
 }
 
 // laneOriginURL accepts raw only when it is pin, the origin the landing was
@@ -246,40 +265,41 @@ func laneOriginURL(repository, pin, raw string) error {
 	return nil
 }
 
-// laneKeptReason says why cut keeps the task, "" when its lane is gone from
-// origin or at its recorded SHA with no open pull request heading or based on
-// it.
-func laneKeptReason(ctx context.Context, entry ListResult, cut LaneCut) (string, error) {
-	sha, err := originBranchSHA(ctx, entry.CanonicalDir, cut.Lane)
+// laneState reads cut's lane on origin once and returns whether it is there
+// and, when it keeps the task, why: at another SHA, heading or based by an
+// open pull request, or unreadable (M22: one classification).
+func laneState(ctx context.Context, entry ListResult, cut LaneCut) (bool, string) {
+	listed, err := git(ctx, entry.CanonicalDir, "ls-remote", "origin", "refs/heads/"+cut.Lane)
+	fields := strings.Fields(listed)
 	switch {
 	case err != nil:
-		return "", err
-	case sha == "":
-		return "", nil
-	case sha != cut.LaneSHA:
-		return fmt.Sprintf("%s is at %s, not the recorded %s", cut.Lane, shortSHA(sha), shortSHA(cut.LaneSHA)), nil
+		return false, cut.Lane + ": " + err.Error()
+	case len(fields) == 0:
+		return false, ""
+	case fields[0] != cut.LaneSHA:
+		return true, fmt.Sprintf("%s is at %s, not the recorded %s", cut.Lane, shortSHA(fields[0]), shortSHA(cut.LaneSHA))
 	}
 	evidence := openBranchPullRequests(ctx, entry.CanonicalDir, entry.Repository, cut.Lane)
 	switch {
 	case evidence.err != nil:
-		return "", evidence.err
+		return true, cut.Lane + ": " + evidence.err.Error()
 	case evidence.openHead != nil:
-		return cut.Lane + " heads open pull request " + evidence.openHead.URL, nil
+		return true, cut.Lane + " heads open pull request " + evidence.openHead.URL
 	case evidence.openBase != nil:
-		return cut.Lane + " is the base of open pull request " + evidence.openBase.URL, nil
+		return true, cut.Lane + " is the base of open pull request " + evidence.openBase.URL
 	}
-	return "", nil
+	return true, ""
 }
 
-// originBranchSHA is the SHA origin's branch is at, "" when origin has none.
-func originBranchSHA(ctx context.Context, canonical, branch string) (string, error) {
-	listed, err := git(ctx, canonical, "ls-remote", "origin", "refs/heads/"+branch)
+// laneCustodyFree errs when a live session has taken custody of the checkout
+// since cleanup judged it.
+func laneCustodyFree(home, worktree string) error {
+	owners, err := lifecycleOwnerViews(home, worktree)
 	if err != nil {
-		return "", err
+		return err
 	}
-	fields := strings.Fields(listed)
-	if len(fields) == 0 {
-		return "", nil
+	if worktreeOwnerState(owners) == "active" {
+		return fmt.Errorf("a live session took custody of %s", worktree)
 	}
-	return fields[0], nil
+	return nil
 }

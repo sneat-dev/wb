@@ -82,6 +82,12 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if err := normalizeCompletedWorktreeMergeReceipt(&receipt); err != nil {
 			return receipt, err
 		}
+		// A call asking for cleanup judges the lane-cut tasks an earlier
+		// --cleanup=false call completed the landing without judging.
+		if options.laneCleanup && receipt.LaneCleanup == nil && receipt.ServerLandingSHA != "" {
+			retireWorktreeLandLaneTasksFor(ctx, options, &receipt)
+			return receipt, save(receipt)
+		}
 		return receipt, nil
 	}
 	// The landing-lane guard runs before any push, merge, or check

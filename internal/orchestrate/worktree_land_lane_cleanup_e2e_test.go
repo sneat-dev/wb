@@ -109,7 +109,7 @@ func (carrier *laneCarrier) assertKept(t *testing.T) {
 // a promotion does (REQ lane-cut-cleanup).
 //
 //nolint:paralleltest // Engine fixture installs the process-wide GH/PATH shim with t.Setenv.
-func TestE2ELandWorktreeMergeRetiresALaneCutTaskItCarriedInExactly(t *testing.T) {
+func TestE2ELandWorktreeMergeRetiresALaneCutTaskItCarriedIn(t *testing.T) {
 	carrier := newLaneCarrier(t, false)
 	landed := carrier.land(t, true)
 	if landed.Status != WorktreeMergeComplete || len(landed.LaneCleanup) != 1 || !landed.LaneCleanup[0].Retired || landed.LaneCleanup[0].Task != "lane-task" {
@@ -135,15 +135,15 @@ func TestE2ELandWorktreeMergeRetiresALaneCutTaskItCarriedInExactly(t *testing.T)
 func TestE2ELandWorktreeMergeKeepsALaneCutTaskItsCarrierReverted(t *testing.T) {
 	carrier := newLaneCarrier(t, true)
 	landed := carrier.land(t, true)
-	if len(landed.LaneCleanup) != 1 || landed.LaneCleanup[0].Retired || !strings.Contains(landed.LaneCleanup[0].Reason, "reverted lane merge") {
+	if len(landed.LaneCleanup) != 1 || landed.LaneCleanup[0].Retired || !strings.Contains(landed.LaneCleanup[0].Reason, `does not hold the work's "feature.txt"`) {
 		t.Fatalf("lane cleanup %+v", landed.LaneCleanup)
 	}
 	carrier.assertKept(t)
 }
 
 // Opus m1: --cleanup=false skips lane cleanup on that call, even resuming a
-// receipt an earlier call asked to clean up, and a resume that asks for
-// cleanup runs it.
+// receipt an earlier call asked to clean up, and a later call that asks for
+// cleanup runs it, also on a receipt already complete (Astra m6).
 //
 //nolint:paralleltest // Engine fixture installs the process-wide GH/PATH shim with t.Setenv.
 func TestE2ELandWorktreeMergeRunsLaneCleanupOnlyOnACallThatAsksForIt(t *testing.T) {
@@ -172,6 +172,11 @@ func TestE2ELandWorktreeMergeRunsLaneCleanupOnlyOnACallThatAsksForIt(t *testing.
 		t.Fatalf("a --cleanup=false resume judged %+v", resumed.LaneCleanup)
 	}
 	sticky.assertKept(t)
+	// Astra m6: a third call that asks for cleanup still judges the
+	// complete receipt that never ran lane cleanup.
+	if third := sticky.land(t, true); len(third.LaneCleanup) != 1 || !third.LaneCleanup[0].Retired {
+		t.Fatalf("the third call with cleanup judged %+v (status %s)", third.LaneCleanup, third.Status)
+	}
 }
 
 // Opus m2: a resume that finds the landing's own cleanup already terminal

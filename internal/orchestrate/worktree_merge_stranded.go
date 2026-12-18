@@ -229,10 +229,11 @@ func recoverAlreadyMergedPublishedWorktreeMerge(ctx context.Context, receipt *Wo
 	if err := validateStrandedLandingReceipt(*receipt, receipt.ReceiptPath); err != nil {
 		return false, err
 	}
-	_, currentTarget, _, _, _, err := proveStrandedPullRequestLanding(ctx, *receipt)
+	landing, currentTarget, _, _, _, err := proveStrandedPullRequestLanding(ctx, *receipt)
 	if err != nil {
 		return false, err
 	}
+	receipt.ServerLandingSHA = landing
 	if receipt.PreviousTargetSHA == "" {
 		receipt.PreviousTargetSHA = receipt.TargetSHA
 	}

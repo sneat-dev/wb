@@ -23,18 +23,27 @@ func laneCutGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(result.CombinedOutput)
 }
 
-func TestLaneCutsReadOnlyWellFormedRecords(t *testing.T) {
+func TestLaneCutsDecodeEveryRecordStrictly(t *testing.T) {
 	t.Parallel()
 	sha := strings.Repeat("a", 40)
-	cuts := laneCutsIn([]LocalWorkLogEvent{
-		{Type: LocalEventCheckpoint},
-		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/1", "lane_sha": sha, "work_head": sha, "integration": "integration/d"}},
-		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "", "lane_sha": sha}},
-		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/2", "lane_sha": "short"}},
-		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/3", "lane_sha": 7.0}},
-	})
-	if len(cuts) != 1 || cuts[0] != (LaneCut{Lane: "lane/t/1", LaneSHA: sha, WorkHead: sha, Integration: "integration/d"}) {
-		t.Fatalf("cuts = %+v", cuts)
+	good := map[string]any{"lane": "lane/t/1", "lane_sha": sha, "work_head": sha, "integration": "integration/d"}
+	cuts, err := laneCutsIn([]LocalWorkLogEvent{{Type: LocalEventCheckpoint}, {Type: LocalEventLaneCut, Extra: good}})
+	if err != nil || len(cuts) != 1 || cuts[0] != (LaneCut{Lane: "lane/t/1", LaneSHA: sha, WorkHead: sha, Integration: "integration/d"}) {
+		t.Fatalf("cuts = %+v (%v)", cuts, err)
+	}
+	// M23: any malformed lane_cut record, even before a good last one,
+	// fails the whole read.
+	for _, bad := range []map[string]any{
+		{"lane": "", "lane_sha": sha, "work_head": sha},
+		{"lane": " lane/t/2", "lane_sha": sha, "work_head": sha},
+		{"lane": "lane/t/2", "lane_sha": "short", "work_head": sha},
+		{"lane": "lane/t/3", "lane_sha": 7.0, "work_head": sha},
+		{"lane": "lane/t/4", "lane_sha": sha},
+		{"lane": "lane/t/5", "lane_sha": " " + sha, "work_head": sha},
+	} {
+		if cuts, err := laneCutsIn([]LocalWorkLogEvent{{Seq: 3, Type: LocalEventLaneCut, Extra: bad}, {Type: LocalEventLaneCut, Extra: good}}); err == nil || !strings.Contains(err.Error(), "seq 3 is malformed") {
+			t.Errorf("record %v: cuts %+v err %v", bad, cuts, err)
+		}
 	}
 	empty := t.TempDir()
 	laneCutGit(t, empty, "init", "--quiet")

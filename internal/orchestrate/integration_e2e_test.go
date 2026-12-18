@@ -676,3 +676,53 @@ func TestE2EIntegrationMergeGatesAHandMadeRecordedMerge(t *testing.T) {
 		t.Fatalf("the gated merge was pushed: %s -> %s", before, after)
 	}
 }
+
+// namedLane pushes branch off base changing file and reviews it; it returns
+// the pin.
+func (fixture *integrationFixture) namedLane(branch, file string) string {
+	t := fixture.t
+	fixture.nextLane++
+	dir := filepath.Join(t.TempDir(), "lane")
+	igit(t, filepath.Dir(dir), "clone", "--quiet", fixture.origin, dir)
+	igit(t, dir, "switch", "--quiet", "--detach", fixture.base)
+	writeIntegrationFile(t, dir, file, "package a\n")
+	igit(t, dir, "add", "-A")
+	igit(t, dir, "commit", "--quiet", "-m", branch)
+	igit(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+	sha := igit(t, dir, "rev-parse", "HEAD")
+	id := int64(100 + fixture.nextLane)
+	fixture.gh.comments[id] = CommitComment{CommitID: sha, Body: fmt.Sprintf("**Review by opus@codex@reviewer**\n\nLGTM\n\nVERDICT: blockers=0 majors=0 minors=0 land=yes\nReviewed-Head: %s\n", sha)}
+	return pinFor(branch, sha, id)
+}
+
+// Astra M21: a later lane of the task cut while the checks ran supersedes the
+// lane being merged, so nothing is pushed; a supersession read that fails
+// pushes nothing either.
+func TestE2EIntegrationMergeRechecksSupersessionBeforeItPushes(t *testing.T) {
+	t.Parallel()
+	fixture := newIntegrationFixture(t)
+	options := fixture.options(fixture.namedLane("lane/t/1", "b.go"))
+	options.verify = func(context.Context, string, string, []quality.Check, time.Duration) quality.VerificationReport {
+		igit(t, fixture.work, "push", "--quiet", "origin", fixture.base+":refs/heads/lane/t/2")
+		return passedChecks()
+	}
+	refused := mustIntegration(t, LandRefused)(MergeIntegration(context.Background(), options))
+	if refused.RefusalCode != IntegrationRefusalLaneSuperseded || refused.Pushed || !strings.Contains(refused.Reason, "superseded by lane/t/2") || !strings.Contains(refused.Reason, "nothing was pushed") {
+		t.Fatalf("refused = %+v", refused)
+	}
+	if igit(t, fixture.origin, "rev-parse", "public-demo") != fixture.base {
+		t.Fatal("a superseded lane was pushed")
+	}
+
+	unread := newIntegrationFixture(t)
+	options = unread.options(unread.namedLane("lane/u/1", "b.go"))
+	options.verify = func(context.Context, string, string, []quality.Check, time.Duration) quality.VerificationReport {
+		if err := os.Rename(unread.origin, unread.origin+".gone"); err != nil {
+			t.Error(err)
+		}
+		return passedChecks()
+	}
+	if result, err := MergeIntegration(context.Background(), options); err == nil || result.Pushed {
+		t.Fatalf("an unreadable supersession check: result %+v err %v", result, err)
+	}
+}

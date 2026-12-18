@@ -77,18 +77,23 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		if err := recheckGCCleanupActivity(run.ctx, run.normalized, refreshed, run.now); err != nil {
 			return err
 		}
-		// A lane-cut receipt's lanes go just before the seal, while the claim
-		// and the work branch still exist: an interruption leaves the task
-		// active and judgeable again, and lanes, derived from the work
-		// branch, are safe to lose early (REQ lane-cut-cleanup).
+		// A lane-cut task's lanes and origin work branch go before the seal,
+		// while the claim still exists: an interruption leaves the task
+		// active and judgeable again (REQ lane-cut-cleanup).
 		if refreshed.laneReceipt != nil {
-			retired, err := retireReceiptLanes(run.ctx, refreshed, func() error { return ports.ValidateCanonical(canonical) }, func(args ...string) error {
-				if run.normalized.afterCleanupGitAuthorization != nil {
-					run.normalized.afterCleanupGitAuthorization("delete lane")
-				}
-				return ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, args...)
+			retired, remoteDeleted, err := retireLaneCutRemotes(run.ctx, &refreshed, laneCleanup{
+				validate: func() error { return ports.ValidateCanonical(canonical) },
+				read:     func(args ...string) ([]byte, error) { return gitCanonicalBytes(run.ctx, canonical, args...) },
+				deleteRef: func(args ...string) error {
+					if run.normalized.afterCleanupGitAuthorization != nil {
+						run.normalized.afterCleanupGitAuthorization("delete lane")
+					}
+					return ports.WorktreeGit(run.ctx, canonical, worktree, refreshed.WorktreeDir, args...)
+				},
+				pullRequests: func() error { return ports.RemotePullRequests(run.ctx, refreshed) },
+				owned:        func() error { return laneCustodyFree(run.resolution.Write.Home, refreshed.WorktreeDir) },
 			})
-			run.outcome.Results[index].LanesRetired = retired
+			run.outcome.Results[index].LanesRetired, run.outcome.Results[index].RemoteDeleted = retired, remoteDeleted
 			if err != nil {
 				return fmt.Errorf("lane cleanup kept %s: %w", refreshed.Task, err)
 			}
