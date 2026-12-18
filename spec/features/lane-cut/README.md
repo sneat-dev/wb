@@ -12,7 +12,10 @@ status: Draft
 
 ## Summary
 
-Each task has a **work branch** and **lane branches**. The work branch is the
+Each task has a **work branch** and **lane branches**. Every "lane" in this
+feature is an integration lane (`wb lane cut`): a `lane/<task>/<n>` branch. It
+is unrelated to the landing lane (`wb lane release`), WB's per-target landing
+ownership record. The work branch is the
 worktree's own branch: it is pushed as often as wanted and is never reviewed,
 merged or rewritten. `wb lane cut` makes `lane/<task>/<n>`, one commit against
 the integration branch whose tree is the work branch merged onto it. Reviews

@@ -104,7 +104,7 @@ When the target's active rules include a `merge_queue` rule, `wb pr land`:
 The queue merges with its own configured method and message, so an explicit
 `--merge-method` that differs from it, `--subject`, or `--keep-commits` is
 refused before anything is written. Once the pull request is queued WB releases
-its landing lane, because the queue now serializes the target. `wb worktree
+its landing lane (`wb lane release`), because the queue now serializes the target. `wb worktree
 land` routes a queue target through the same pull-request path.
 
 Detection reads the target's active ruleset rules (`rules/branches/<target>`);
@@ -117,7 +117,7 @@ ruleset is not detected yet.
 
 ## Release an interrupted landing claim
 
-Once the WB landing command has stopped, `wb lane release owner/repository --target main` releases only your registered session's idle lane claim. An absent
+Once the WB landing command has stopped, `wb lane release owner/repository --target main` releases only your registered session's idle landing lane (`wb lane release`) claim. An absent
 claim succeeds; another owner or a running operation is refused. It leaves the
 PR, branches and worktrees intact. Legacy claims conservatively require no
 other WB executable to be running; see the
@@ -377,8 +377,9 @@ The receipt records each waived check's name, head conclusion, target tip SHA, b
 
 The worktree's own branch is the **work branch**: push it as often as you like
 (`wb git push`); it is never reviewed, merged or rewritten. When it is ready,
-cut a **lane**, `lane/<task>/<n>`, one commit on the integration branch whose
-tree is the work branch merged onto it:
+cut an **integration lane** (`wb lane cut`), `lane/<task>/<n>`, one commit on
+the integration branch whose tree is the work branch merged onto it. It is
+unrelated to the landing lane (`wb lane release`) that serialises landings:
 
 ```sh
 wb lane cut --integration <integration>
@@ -388,7 +389,7 @@ wb lane cut --integration <integration>
   branch (files listed), an empty delta and a task another WB operation
   holds, creating no ref (exit 1).
 - The cut is pushed, then recorded in the task's Work Log. A cut never
-  deletes a lane, and never rewrite one. After a lane merges, run `git merge
+  deletes a lane, and never rewrites one. After a lane merges, run `git merge
   origin/<integration>` in the work branch before the next cut
   (`lane-cut-sync-needed` otherwise), then fix or revert freely; lanes never
   merged (a `land=no` review) need no sync.
