@@ -67,6 +67,7 @@ func productionCleanupMemberRecheckPorts(worktree *cleanupWorktreeHandle) cleanu
 		},
 		MergeProof: func(ctx context.Context, options CleanupOptions, result *ListResult) error {
 			applyMergeReceiptCleanupProof(ctx, options.MergeReceiptProofs, result)
+			applyLaneCutReceipts(options.LaneCutReceipts, result)
 			return nil
 		},
 		Acknowledgement: applyAbsorbedConflictAcknowledgementCleanupProof,

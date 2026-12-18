@@ -43,7 +43,7 @@ type LaneCutOptions struct {
 
 	run      runner.Runner
 	resolve  func(ctx context.Context, projectsRoot, path string) (worktrees.LaneCutWorktree, error)
-	lock     func(projectsRoot, task string) (func(), error)
+	lock     func(lockRoot, task string) (func(), error)
 	record   func(ctx context.Context, projectsRoot, worktree string, cut worktrees.LaneCut) error
 	recorded func(worktree string) ([]worktrees.LaneCut, error)
 }

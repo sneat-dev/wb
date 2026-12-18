@@ -200,6 +200,8 @@ type PullRequestLandOptions struct {
 	readPullRequest func(ctx context.Context, repository, selector string) (githubchecks.PullRequestView, error)
 	// promotePorts is the promotion-landing seam; nil reads GitHub.
 	promotePorts *promoteLandingPorts
+	// laneCleanup is the automatic lane-cleanup seam; nil uses worktrees.
+	laneCleanup *laneCleanupPorts
 	// pullRequestsOnto is the seam for "has any pull request targeted the
 	// head branch"; nil reads GitHub.
 	pullRequestsOnto func(ctx context.Context, repository, branch string) (int, error)
@@ -390,6 +392,9 @@ type PullRequestLandResult struct {
 	// Promotion is what WB verified when this pull request promotes an
 	// integration branch.
 	Promotion *PromotionReceipt `json:"promotion,omitempty"`
+	// LaneCleanup is what a landed promotion retired or kept of the lane-cut
+	// tasks it carried in (spec/features/lane-cut, REQ lane-cut-cleanup).
+	LaneCleanup []LaneCleanup `json:"lane_cleanup,omitempty"`
 	// Umbrella is the canonical typed umbrella reference updated by this landing.
 	Umbrella string `json:"umbrella,omitempty"`
 }
@@ -1564,7 +1569,11 @@ func finalizeLandedPullRequest(ctx context.Context, options PullRequestLandOptio
 	result.HeadRetained = integrationHeadReason(ctx, options, view, number, result.Promotion)
 	if result.HeadRetained != "" {
 		// An integration branch outlives every promotion: neither the branch
-		// nor the worktrees on it are retired.
+		// nor the worktrees on it are retired. The lane-cut tasks it carried
+		// in exactly are.
+		if isPromotion(view) && !options.Keep {
+			result.LaneCleanup = retireLandedLaneTasks(ctx, options, canonical, landed.MergeCommitSHA)
+		}
 		result.Evidence["head_branch"] = "retained " + view.Head.Ref + ": " + result.HeadRetained
 		return finishLandedPullRequest(ctx, options, result, headRepo, number)
 	}

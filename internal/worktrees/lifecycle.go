@@ -349,6 +349,9 @@ type ListResult struct {
 	// while the source checkout is at an ancestor; no other remote mismatch is
 	// eligible for cleanup.
 	mergeReceiptCandidateSHA string
+	// laneCuts are the recorded cuts a verified lane-cut receipt retires with
+	// the checkout.
+	laneCuts []LaneCut
 	// RecordedBase preserves the immutable manifest/claim target in a cleanup
 	// receipt when exact landing evidence authorizes another target.
 	RecordedBase string `json:"recorded_base,omitempty"`
@@ -592,6 +595,10 @@ type CleanupOptions struct {
 	// candidate, landing, and freshly fetched target before it can affect one
 	// matching source worktree.
 	MergeReceiptProofs []MergeReceiptCleanupProof
+	// LaneCutReceipts are orchestrator-produced proofs, made only by the verb
+	// that lands a promotion, that a task's last lane cut reached the default
+	// branch exactly. Like MergeReceiptProofs they are unavailable to wb clean.
+	LaneCutReceipts []LaneCutReceipt
 	// Progress is passed straight through to the inventory walk; see
 	// ListOptions. A fleet-wide run is unobservable without it.
 	Progress func(ListProgress)
@@ -740,6 +747,11 @@ type CleanupResult struct {
 	// "absorbed_conflict_acknowledgement" -- so the report and terminal Work
 	// Log both distinguish this from an ordinary pushed/merged landing.
 	Proof string `json:"proof,omitempty"`
+
+	// LanesRetired and LaneResidue name the recorded lanes a lane-cut receipt
+	// deleted from origin, and those it left with the reason.
+	LanesRetired []string `json:"lanes_retired,omitempty"`
+	LaneResidue  []string `json:"lane_residue,omitempty"`
 }
 
 // cleanupResultProof names the landing-proof mechanism a CleanupResult should
@@ -2994,6 +3006,7 @@ func (run *cleanupRun) gatherInventory() error {
 	}
 	for index := range run.listed.Results {
 		applyMergeReceiptCleanupProof(run.ctx, run.normalized.MergeReceiptProofs, &run.listed.Results[index])
+		applyLaneCutReceipts(run.normalized.LaneCutReceipts, &run.listed.Results[index])
 		if err := applyAbsorbedConflictAcknowledgementCleanupProof(run.ctx, run.resolution.Write.Home, &run.listed.Results[index]); err != nil {
 			return err
 		}

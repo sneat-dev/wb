@@ -390,6 +390,11 @@ func printPullRequestLand(command *cobra.Command, result orchestrate.PullRequest
 				return err
 			}
 		}
+		for _, judged := range result.LaneCleanup {
+			if _, err := fmt.Fprintln(out, judged.Line()); err != nil {
+				return err
+			}
+		}
 		if result.Kept {
 			if _, err := fmt.Fprintln(out, "kept the worktree (--keep)"); err != nil {
 				return err

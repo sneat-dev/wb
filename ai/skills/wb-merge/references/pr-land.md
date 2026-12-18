@@ -399,10 +399,11 @@ wb lane cut --integration <integration>
   make from a pin in the same run must name a cut this machine's Work Log
   records (`batch-lane-unrecorded`), and a conflict-free one must carry
   exactly the plain merge of its parents (`batch-merge-tree-mismatch`).
-- Promote with a merge commit (a squashed promotion is not supported). `wb
-  clean` never judges lane-cut work landed: the work branch and every
-  `lane/<task>/*` stay until explicitly retired (#1126), and the branch sweep
-  never deletes a lane.
+- Promote with a merge commit (a squashed promotion is not supported). When
+  `wb pr land` lands the promotion it retires each task whose last lane it
+  carried in exactly (checkout, work branch, every `lane/<task>/*`) and
+  reports every task it kept and why; `--keep` skips this. `wb clean` never
+  judges lane-cut work landed, and the branch sweep never deletes a lane.
 - `wb history line <path>:<line>` names the lane, task and review that last
   changed a line on main.
 

@@ -527,6 +527,9 @@ case "$*" in
       printf '%s' "$raced" >"$S/pending-force-push"
     fi
     printf '{"message":"Updating pull request branch.","url":"https://api.github.com/repos/acme/app/pulls/7"}\n' ;;
+  'api --paginate repos/acme/app/pulls?'*)
+    # Open pull requests by head or base, as cleanup's guard asks.
+    if [ -f "$S/open-pulls" ]; then cat "$S/open-pulls"; else printf '[]\n'; fi ;;
   *) echo "unexpected gh command: $*" >&2; exit 2 ;;
 esac
 `

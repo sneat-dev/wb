@@ -114,6 +114,37 @@ func RecordLaneCut(ctx context.Context, projectsRoot, worktree string, cut LaneC
 	return err
 }
 
+// LaneCutTask is an active task on this machine whose Work Log records lane
+// cuts, oldest first.
+type LaneCutTask struct {
+	Task     string
+	Worktree string
+	Cuts     []LaneCut
+}
+
+// LaneCutTasks lists every active task on repository on this machine whose
+// Work Log records a lane cut.
+func LaneCutTasks(projectsRoot, repository string) ([]LaneCutTask, error) {
+	claims, err := ListActiveClaimSummaries(projectsRoot, "")
+	if err != nil {
+		return nil, err
+	}
+	var tasks []LaneCutTask
+	for _, claim := range claims {
+		if !strings.EqualFold(claim.Repository, repository) {
+			continue
+		}
+		cuts, err := LaneCuts(claim.Worktree)
+		if err != nil {
+			return nil, err
+		}
+		if len(cuts) > 0 {
+			tasks = append(tasks, LaneCutTask{Task: claim.Task, Worktree: claim.Worktree, Cuts: cuts})
+		}
+	}
+	return tasks, nil
+}
+
 // RecordedLaneCut reports whether the task a lane lane/<task>/<n> names has an
 // active claim on repository on this machine whose Work Log records a cut of
 // exactly that lane at sha. Any other branch names no task.
@@ -122,20 +153,13 @@ func RecordedLaneCut(projectsRoot, repository, lane, sha string) (bool, error) {
 	if len(parts) != 3 || parts[0] != "lane" {
 		return false, nil
 	}
-	claims, err := ListActiveClaimSummaries(projectsRoot, "")
+	tasks, err := LaneCutTasks(projectsRoot, repository)
 	if err != nil {
 		return false, err
 	}
-	for _, claim := range claims {
-		if !strings.EqualFold(claim.Repository, repository) || claim.Task != parts[1] {
-			continue
-		}
-		cuts, err := LaneCuts(claim.Worktree)
-		if err != nil {
-			return false, err
-		}
-		for _, cut := range cuts {
-			if cut.Lane == lane && cut.LaneSHA == sha {
+	for _, task := range tasks {
+		for _, cut := range task.Cuts {
+			if task.Task == parts[1] && cut.Lane == lane && cut.LaneSHA == sha {
 				return true, nil
 			}
 		}

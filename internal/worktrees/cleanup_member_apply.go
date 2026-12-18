@@ -142,6 +142,7 @@ func (run *cleanupRun) applyCleanupMemberWithPorts(task *cleanupTaskHandle, inde
 		if err := ports.Persist(run.resolution.Write.Home, &backlogRecord, lifecycleStageRemoteRetired); err != nil {
 			return err
 		}
+		run.outcome.Results[index].LanesRetired, run.outcome.Results[index].LaneResidue = retireRecordedLanes(run.ctx, refreshed.CanonicalDir, refreshed.laneCuts)
 	}
 	if err := ports.ValidateWorktree(worktree); err != nil {
 		return err

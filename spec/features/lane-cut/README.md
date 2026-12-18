@@ -17,9 +17,10 @@ worktree's own branch: it is pushed as often as wanted and is never reviewed,
 merged or rewritten. `wb lane cut` makes `lane/<task>/<n>`, one commit against
 the integration branch whose tree is the work branch merged onto it. Reviews
 pin the lane SHA, `wb integration merge` merges lanes, and the promotion
-pull request reaches main through merge commits. The work branch and its
-lanes stay until explicitly retired. `wb history line` traces a line on main
-back to its lane and review.
+pull request reaches main through merge commits. Landing that promotion
+retires each task whose last lane it carried in exactly: its checkout, work
+branch and lanes. `wb history line` traces a line on main back to its lane
+and review.
 
 ## Problem
 
@@ -137,6 +138,46 @@ no recorded lane merge brought in exits `1` with `history-line-no-lane`; a
 location that is not `<path>:<line>`, a line the file does not have at that
 ref, or a ref WB does not accept exits `1` with `history-line-invalid`.
 
+### REQ: lane-cut-cleanup
+
+Founder, 2026-12-18: "yes, I want automatic cleanup in PR or branch merge to
+main". The verb that merges an integration branch into the default branch
+MUST, only after that merge is confirmed on origin, judge every task that has
+a recorded lane cut among the commits the merge brought in (`git rev-list
+<merge>^1..<merge>`), and retire a task only when all of these hold:
+
+1. its local work branch head and its origin work branch head both equal the
+   `work_head` its last recorded cut names;
+2. that last cut's lane SHA is an ancestor of the new default branch;
+3. that lane entered history as the second parent of a merge whose tree is
+   byte-for-byte the first line of `git merge-tree --write-tree <first
+   parent> <lane>` with the integration verbs' merge options (the B5 gate's
+   function); a conflicted merge-tree never matches;
+4. the task lock a cut takes (REQ lane-cut, step 1) is held for the whole
+   retirement.
+
+Retirement runs through WB's cleanup transaction with the proof as a
+receipt, which re-checks (1) and the last cut under that lock: a dirty
+checkout, an open pull request on the work branch or a live claim keeps the
+task. It deletes the origin work branch and then every recorded lane, each
+under an exact lease on its recorded SHA (a lane already gone is done; one at
+another SHA, or one origin refuses, stays and is reported), then removes the
+checkout and the local branch. A task that fails any proof is kept, its
+reason reported in the landing output; landing never fails because of
+cleanup, and a cleanup error is reported, not returned. `--keep` skips it.
+`wb clean` never receives such a receipt, so it never judges lane-cut work
+landed.
+
+In WB today that verb is `wb pr land` of a promotion pull request (also when
+it resumes one already merged): `wb integration promote` only opens the pull
+request, and `wb worktree land` lands task branches, never an integration
+branch.
+
+**Decision (2026-12-18, this build): a failed receipt is final.** When the
+receipt is rejected the checkout is not landed, even if ordinary cleanup
+evidence (a merged pull request listing the commit) would say so: a squashed
+lane breaks history, so only the receipt can prove lane-cut work landed.
+
 ## Acceptance Criteria
 
 ### AC: cut-makes-one-commit-lane
@@ -215,6 +256,41 @@ a promotion merge
 **When** `wb history line <file>:<line>` runs
 **Then** it prints that lane branch, its task and its review URL.
 
+### AC: promotion-land-retires-an-exactly-landed-task
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** a task whose first lane merged, whose work branch synced, and whose
+second cut's lane merged unchanged into the integration branch
+**When** `wb pr land` lands (or resumes) the promotion of that branch
+**Then** the task's checkout, local branch, origin work branch and both lanes
+are gone and the output says so.
+
+### AC: promotion-land-keeps-a-task-it-cannot-prove
+
+**Requirements:** lane-cut#req:lane-cut-cleanup
+
+**Given** separately a task with a commit after its last cut (local only, then
+pushed), a task whose origin work branch moved alone, a task whose lane merge
+committed a tree other than merge-tree's, a task whose last cut is not in the
+promotion, and a task a cut holds locked
+**When** `wb pr land` lands the promotion
+**Then** each task is kept with its reason in the output, its checkout, work
+branch and lanes untouched, and the landing succeeds; a task none of whose
+lanes the promotion carried is not judged.
+
+### AC: lane-cut-retirement-holds-the-cut-lock
+
+**Requirements:** lane-cut#req:lane-cut-cleanup, lane-cut#req:lane-cut
+
+**Given** a lane-cut receipt for a task, a recorded lane moved on origin, one
+already gone and one origin refuses to delete
+**When** the cleanup transaction retires the task
+**Then** a cut attempted mid-retirement is refused with the lock held, the
+matching lane is deleted, the moved and refused ones are reported, and a
+receipt naming another repository or a cut that is no longer the last keeps
+the checkout.
+
 ## Out of Scope
 
 - `wb worktree squash` (dropped by the design) and #1126 (`--discard`).
@@ -229,8 +305,6 @@ a promotion merge
   judged by that sync merge with git's own merge base: a deletion of a file
   the lane added comes back without a conflict. Sync before changing what a
   merged lane carried.
-- Work branches and lanes stay until explicitly retired (#1126); wb clean
-  never judges lane-cut work landed.
 - `wb worktree retire --saved` without remote deletion removes the Work Log
   but leaves the task's lanes on origin, and the branch sweep skips `lane/*`:
   retiring them is #1126's.
