@@ -146,10 +146,10 @@ func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	// the isolated client selects it from its private copy of that store.
 	t.Setenv("DOCKER_HOST", "")
 	_ = os.Unsetenv("DOCKER_HOST")
-	t.Setenv("DOCKER_CONTEXT", "wb-e2e-helpers")
 	if out, err := exec.Command(dockerPath, "context", "create", "wb-e2e-helpers", "--docker", "host="+host).CombinedOutput(); err != nil {
 		t.Fatalf("docker context create: %v\n%s", err, out)
 	}
+	t.Setenv("DOCKER_CONTEXT", "wb-e2e-helpers")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(directory, "xdg"))
 	t.Setenv("DEEPSEEK_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -228,12 +228,13 @@ func TestE2EIsolatedClientKeepsANamedContextsTLSSettings(t *testing.T) {
 	userConfig := filepath.Join(directory, "docker-config")
 	ca := filepath.Join(directory, "ca.pem")
 	writeE2ECertificate(t, ca)
-	user := []string{"DOCKER_CONFIG=" + userConfig, "HOME=" + directory, "PATH=" + filepath.Dir(dockerPath), "DOCKER_CONTEXT=wb-e2e-tls"}
+	base := []string{"DOCKER_CONFIG=" + userConfig, "HOME=" + directory, "PATH=" + filepath.Dir(dockerPath)}
 	create := exec.Command(dockerPath, "context", "create", "wb-e2e-tls", "--docker", "host=tcp://127.0.0.1:9,ca="+ca+",skip-tls-verify=true")
-	create.Env = user
+	create.Env = base
 	if out, err := create.CombinedOutput(); err != nil {
 		t.Fatalf("docker context create: %v\n%s", err, out)
 	}
+	user := append(base, "DOCKER_CONTEXT=wb-e2e-tls")
 	userInspect := func(ctx context.Context, args []string) ([]byte, error) {
 		command := exec.CommandContext(ctx, dockerPath, args...)
 		command.Env = user
