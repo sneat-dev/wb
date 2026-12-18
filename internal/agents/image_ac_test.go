@@ -155,6 +155,21 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 		})
 	}
 
+	t.Run("a digest-shaped architecture is never echoed", func(t *testing.T) {
+		engine := newFakeEngine()
+		image := engine.add(newGoodImage(goodID("a"), digestShaped))
+		service, _, _ := acCredentialHost(t, engine)
+		result, err := service.Verify(context.Background(), image.id)
+		if err != nil || result.Status != ImageStatusInvalid || !strings.Contains(strings.Join(result.Findings, "\n"), "contract.platform") {
+			t.Fatalf("verify = %+v, %v", result, err)
+		}
+		text, _ := json.Marshal(result)
+		assertNoLeak(t, "the result", string(text), digestShaped, strings.TrimPrefix(digestShaped, "sha256:"))
+		if result.Platform != "" {
+			t.Fatalf("an unmatched platform was reported: %q", result.Platform)
+		}
+	})
+
 	t.Run("a removed credential file and a truncated save stream are invalid", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.add(base)

@@ -271,3 +271,46 @@ func TestProbeStartFailsWhenThePipeCannotBeMade(t *testing.T) {
 	}
 	_ = context.Background()
 }
+
+// A later layer that replaces a directory with a link or a file hides the
+// directory's children on extraction, so the merged inventory drops them and
+// the contract checks see the replacement.
+func TestMergeInventoryDropsTheChildrenOfAReplacedDirectory(t *testing.T) {
+	t.Parallel()
+	lower := func() *layerScan {
+		return &layerScan{Entries: []inventoryEntry{
+			{Path: "opt/agent", Kind: 'd', Mode: 0o755},
+			{Path: "opt/agent/node_modules", Kind: 'd', Mode: 0o755},
+			{Path: "opt/wb-dsh-profile", Kind: 'd', Mode: 0o755},
+			{Path: "opt/wb-dsh-profile/package.json", Kind: 'f', Mode: 0o644},
+			{Path: "opt/wb-dsh-profile/pnpm-workspace.yaml", Kind: 'f', Mode: 0o644},
+			{Path: "opt/wb-dsh-profile/cordis.yml", Kind: 'f', Mode: 0o644},
+			{Path: "opt/wb-dsh-profile/node_modules", Kind: 'l', Mode: 0o777, Link: "/opt/agent/node_modules"},
+		}}
+	}
+	for name, replacement := range map[string]inventoryEntry{
+		"a symlink to a writable tree": {Path: "opt/agent", Kind: 'l', Mode: 0o777, Link: "/var/tmp/agent"},
+		"a regular file":               {Path: "opt/agent", Kind: 'f', Mode: 0o644},
+	} {
+		merged := mergeInventory([]*layerScan{lower(), {Entries: []inventoryEntry{replacement}}})
+		for _, entry := range merged {
+			if entry.Path == "opt/agent/node_modules" {
+				t.Fatalf("%s: the replaced directory's child survived the merge", name)
+			}
+		}
+		findings := findingSet{}
+		checkContractPaths(merged, findings)
+		if len(findings.sorted()) == 0 {
+			t.Fatalf("%s: the contract accepted /opt/agent replaced by %c", name, replacement.Kind)
+		}
+	}
+	// A directory re-declared by a later layer keeps its children.
+	merged := mergeInventory([]*layerScan{lower(), {Entries: []inventoryEntry{{Path: "opt/agent", Kind: 'd', Mode: 0o755}}}})
+	kept := false
+	for _, entry := range merged {
+		kept = kept || entry.Path == "opt/agent/node_modules"
+	}
+	if !kept {
+		t.Fatal("a re-declared directory lost its children")
+	}
+}
