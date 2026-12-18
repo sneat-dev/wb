@@ -346,6 +346,126 @@ func TestContainerRuntimeWaitsForARunningVerifiedContainer(t *testing.T) {
 	})
 }
 
+// TestContainerRuntimeRefusesTheCreatedContainerBeforeItStarts is the
+// admission binding: between admission and PID1 the engine is reconfirmed and
+// the created container must run the admitted image with the admitted
+// configuration. A refusal attaches nothing (nothing started) and removes the
+// container.
+func TestContainerRuntimeRefusesTheCreatedContainerBeforeItStarts(t *testing.T) {
+	t.Parallel()
+	policy := executionTestPolicy()
+	created := func(t *testing.T, fake *fakeContainerDocker, change func(*containerInspectDocument)) {
+		fake.onCreate = func(args []string, containerID string) {
+			name, runID, nonce, owner := testContainerCreateIdentity(t, args)
+			document := mustContainerInspectDocument(t, testContainerRuntimeDocument(t, containerID, name, runID, nonce, owner, policy, true))
+			change(&document)
+			raw, err := json.Marshal([]any{document})
+			if err != nil {
+				t.Fatalf("marshal the created container: %v", err)
+			}
+			fake.setDocument(containerID, raw)
+		}
+	}
+	cases := map[string]struct {
+		setup func(*testing.T, *fakeContainerDocker)
+		want  string
+	}{
+		"the engine changed after admission": {func(t *testing.T, fake *fakeContainerDocker) {
+			ready := fake.onCreate
+			fake.onCreate = func(args []string, containerID string) {
+				ready(args, containerID)
+				fake.mutex.Lock()
+				fake.daemonID = "OTHR:ENGINE:0000:0000:0000:0000:0000:0000:0000:0000:0000:0002"
+				fake.mutex.Unlock()
+			}
+		}, "the Docker Engine changed after image admission"},
+		"the container runs another image": {func(t *testing.T, fake *fakeContainerDocker) {
+			created(t, fake, func(document *containerInspectDocument) { document.Image = "sha256:" + strings.Repeat("e", 64) })
+		}, "container.image-mismatch"},
+		"the container kept the image healthcheck": {func(t *testing.T, fake *fakeContainerDocker) {
+			created(t, fake, func(document *containerInspectDocument) {
+				document.Config.Healthcheck = &struct {
+					Test []string `json:"Test"`
+				}{Test: []string{"CMD-SHELL", "true"}}
+			})
+		}, "container.healthcheck-enabled"},
+	}
+	for name, testCase := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := newReadyFake(t, policy)
+			testCase.setup(t, fake)
+			runtime, err := OpenContainerRuntime(context.Background(), testContainerRuntimeOptions(testContainerSlotStateDir(t), fake))
+			if err == nil {
+				_ = runtime.Close()
+				t.Fatal("the created container was accepted")
+			}
+			if !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("error = %v, want %q", err, testCase.want)
+			}
+			fake.mutex.Lock()
+			attached, removed := len(fake.attached), append([]string(nil), fake.removed...)
+			fake.mutex.Unlock()
+			if attached != 0 {
+				t.Fatalf("the refused container was attached (started) %d times", attached)
+			}
+			if testCase.want != "the Docker Engine changed after image admission" && (len(removed) != 1 || removed[0] != testContainerID) {
+				t.Fatalf("removed = %v, want the refused container removed", removed)
+			}
+		})
+	}
+
+	t.Run("a readiness poll that cannot inspect is refused", func(t *testing.T) {
+		t.Parallel()
+		fake := newReadyFake(t, policy)
+		inspections := 0
+		fake.onInspect = func(identity string) {
+			inspections++
+			if inspections == 2 {
+				fake.mutex.Lock()
+				fake.inspectErrors[identity] = errors.New("inspect transport failed")
+				fake.mutex.Unlock()
+			}
+		}
+		runtime, err := OpenContainerRuntime(context.Background(), testContainerRuntimeOptions(testContainerSlotStateDir(t), fake))
+		if err == nil {
+			_ = runtime.Close()
+			t.Fatal("a failed readiness inspection was accepted")
+		}
+		if !strings.Contains(err.Error(), "inspect the new container") {
+			t.Fatalf("error = %v, want the readiness inspection named", err)
+		}
+	})
+	t.Run("a container whose image changes once started is refused", func(t *testing.T) {
+		t.Parallel()
+		fake := newReadyFake(t, policy)
+		var name, runID, nonce, owner string
+		ready := fake.onCreate
+		fake.onCreate = func(args []string, containerID string) {
+			name, runID, nonce, owner = testContainerCreateIdentity(t, args)
+			ready(args, containerID)
+		}
+		inspections := 0
+		fake.onInspect = func(identity string) {
+			inspections++
+			if inspections == 2 {
+				document := mustContainerInspectDocument(t, testContainerRuntimeDocument(t, identity, name, runID, nonce, owner, policy, true))
+				document.Image = "sha256:" + strings.Repeat("e", 64)
+				raw, _ := json.Marshal([]any{document})
+				fake.setDocument(identity, raw)
+			}
+		}
+		runtime, err := OpenContainerRuntime(context.Background(), testContainerRuntimeOptions(testContainerSlotStateDir(t), fake))
+		if err == nil {
+			_ = runtime.Close()
+			t.Fatal("a container whose image changed was accepted")
+		}
+		if !strings.Contains(err.Error(), "container.image-mismatch") {
+			t.Fatalf("error = %v, want the image mismatch named", err)
+		}
+	})
+}
+
 // TestContainerRuntimeRefusesMalformedCreateOutcomes drives every bad `docker
 // create` / inspect answer through the real Open path.
 func TestContainerRuntimeRefusesMalformedCreateOutcomes(t *testing.T) {

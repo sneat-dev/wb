@@ -3,6 +3,7 @@ package cmdagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -64,6 +65,17 @@ func TestImageBuildExitsOneWithFindingsAndTwoOnUsage(t *testing.T) {
 	if code != exitFindings || !strings.Contains(out, "not built: verify.invalid, credential.exact-value") {
 		t.Fatalf("code=%d out=%q", code, out)
 	}
+	if strings.Contains(out, "rejected image removed") {
+		t.Fatalf("a build that made no image reports a removal: %q", out)
+	}
+	for _, removed := range []bool{true, false} {
+		fake.build.RejectedImageRemoved = &removed
+		_, out, _ = runFake(t, imageDeps(fake), "agent", "image", "build")
+		if want := fmt.Sprintf("rejected image removed: %t\n", removed); !strings.Contains(out, want) {
+			t.Fatalf("out=%q, want %q", out, want)
+		}
+	}
+	fake.build.RejectedImageRemoved = nil
 	if code, _, _ := runFake(t, imageDeps(fake), "agent", "image", "build", "--to", "x"); code != exitUsage {
 		t.Fatalf("--to exit = %d", code)
 	}

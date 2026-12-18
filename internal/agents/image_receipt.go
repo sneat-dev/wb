@@ -41,6 +41,13 @@ type credentialEntry struct {
 	Value string
 }
 
+// String and GoString keep the value out of every formatted message, log or
+// test failure: only the name is ever printed.
+func (entry credentialEntry) String() string { return entry.Name + "=<redacted>" }
+
+// GoString is String for %#v.
+func (entry credentialEntry) GoString() string { return entry.String() }
+
 // credentialSnapshot is the whole configured credential set, resolved once.
 type credentialSnapshot []credentialEntry
 
@@ -69,11 +76,9 @@ func loadCredentialSnapshot(configPath string) (credentialSnapshot, error) {
 	sort.Strings(names)
 	snapshot := credentialSnapshot{}
 	for _, name := range names {
-		provider := config.Providers[name]
-		if strings.TrimSpace(provider.CredentialEnv) == "" && strings.TrimSpace(provider.CredentialFile) == "" {
-			continue
-		}
-		credential, err := ResolveCredential(provider)
+		// LoadConfigFile refuses a provider without a credential source, so
+		// every merged provider names one.
+		credential, err := ResolveCredential(config.Providers[name])
 		if err != nil {
 			if required[name] {
 				return nil, fmt.Errorf("provider %s: %w", name, err)
@@ -228,9 +233,6 @@ func (store imageReceiptStore) key(create bool) ([]byte, error) {
 	if !errors.Is(err, fs.ErrNotExist) || !create {
 		return raw, err
 	}
-	if store.beforeKeyPublish != nil {
-		store.beforeKeyPublish()
-	}
 	fresh := make([]byte, imageFingerprintKeyBytes)
 	// crypto/rand.Read never returns an error.
 	_, _ = rand.Read(fresh)
@@ -241,6 +243,9 @@ func (store imageReceiptStore) key(create bool) ([]byte, error) {
 	defer func() { _ = os.Remove(temporary.Name()) }()
 	_, writeErr := temporary.Write(fresh)
 	err = errors.Join(writeErr, temporary.Close())
+	if store.beforeKeyPublish != nil {
+		store.beforeKeyPublish()
+	}
 	if err == nil {
 		err = os.Link(temporary.Name(), path)
 	}
@@ -294,12 +299,8 @@ func (store imageReceiptStore) write(receipt imageReceipt) error {
 	if err != nil {
 		return err
 	}
-	target := store.path(receipt.EngineID, receipt.ImageID)
-	if err := store.checkPrivate(target, false); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	raw, _ := json.MarshalIndent(receipt, "", "  ")
-	if err := filewrite.WriteBytesAtomic(directory, filepath.Base(target), raw, 0o600); err != nil {
+	if err := filewrite.WriteBytesAtomic(directory, filepath.Base(store.path(receipt.EngineID, receipt.ImageID)), raw, 0o600); err != nil {
 		return fmt.Errorf("write the image receipt: %w", err)
 	}
 	return nil

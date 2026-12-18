@@ -75,10 +75,11 @@ func isolatedDockerTransport(ctx context.Context, dockerPath string, user []stri
 		return nil, "", fmt.Errorf("create the private Docker client configuration: %w", err)
 	}
 	configDir, homeDir, binDir := filepath.Join(dir, "config"), filepath.Join(dir, "home"), filepath.Join(dir, "bin")
-	for _, sub := range []string{configDir, homeDir, binDir} {
-		if err = os.Mkdir(sub, 0o700); err != nil {
-			break
-		}
+	// The directory was just created private, so only the link can fail
+	// (an empty docker path); errors.Join keeps the creation in one step.
+	err = errors.Join(os.Mkdir(configDir, 0o700), os.Mkdir(homeDir, 0o700), os.Mkdir(binDir, 0o700))
+	if err == nil && dockerPath == "" {
+		err = errors.New("no docker client to run")
 	}
 	if err == nil {
 		err = os.Symlink(dockerPath, filepath.Join(binDir, "docker"))

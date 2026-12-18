@@ -25,6 +25,9 @@ func TestProductionImageDepsReadTheUsersConfiguration(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("WB_TEST_PROD_CREDENTIAL", "prod-value")
+	// The built-in providers' variables, unset: an exported one would count.
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
 	deps := productionImageDeps()
 	service := NewImageService()
 	if service.deps.openEngine == nil || service.deps.probeLifetime != deps.probeLifetime {

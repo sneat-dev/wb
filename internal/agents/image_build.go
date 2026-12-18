@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agentimage "github.com/sneat-dev/wb/images/agent"
+	"github.com/sneat-dev/wb/internal/filewrite"
 	"gopkg.in/yaml.v3"
 )
 
@@ -298,7 +299,7 @@ func rewriteExecutionImage(ctx context.Context, configPath, imageID string, now 
 		{base + ".bak-" + now().UTC().Format("20060102T150405Z") + "-*", raw},
 		{"." + base + ".tmp-*", []byte(strings.Join(lines, ""))},
 	} {
-		path, err := writeUniqueFile(directory, file.pattern, file.content, info.Mode().Perm())
+		path, err := writeUniqueFile(directory, file.pattern, file.content, info.Mode().Perm(), nil)
 		if err != nil {
 			return "", fmt.Errorf("write the wb.yaml backup and its replacement: %w; nothing was changed", err)
 		}
@@ -320,19 +321,17 @@ func rewriteExecutionImage(ctx context.Context, configPath, imageID string, now 
 }
 
 // writeUniqueFile writes content to a new file with a unique name made from
-// pattern (as os.CreateTemp does) and the given mode, and returns its path.
-func writeUniqueFile(directory, pattern string, content []byte, mode os.FileMode) (string, error) {
-	file, err := os.CreateTemp(directory, pattern)
+// pattern (as os.CreateTemp does) and the given mode, and returns its path. A
+// partly written file is removed.
+func writeUniqueFile(directory, pattern string, content []byte, mode os.FileMode, inject *filewrite.Injector) (string, error) {
+	path, err := filewrite.CreateScratch(directory, pattern, mode, content, inject)
+	if err != nil && path != "" {
+		_ = os.Remove(path)
+	}
 	if err != nil {
 		return "", err
 	}
-	_, writeErr := file.Write(content)
-	err = errors.Join(writeErr, file.Chmod(mode), file.Close())
-	if err != nil {
-		_ = os.Remove(file.Name())
-		return "", err
-	}
-	return file.Name(), nil
+	return path, nil
 }
 
 // waitForLock takes an exclusive lock on file, waiting while another process

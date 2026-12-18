@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,9 @@ func TestLoadCredentialSnapshotReadsEveryConfiguredCredential(t *testing.T) {
 	}
 	if !snapshot.envNames()["WB_TEST_SET_CREDENTIAL"] {
 		t.Fatal("envNames lacks the configured variable")
+	}
+	if printed := fmt.Sprintf("%v %+v %#v %s", snapshot, snapshot, snapshot, snapshot[0]); strings.Contains(printed, "value-1") || !strings.Contains(printed, "p/WB_TEST_SET_CREDENTIAL=<redacted>") {
+		t.Fatalf("a formatted snapshot shows its value: %s", printed)
 	}
 }
 
@@ -270,7 +274,14 @@ func TestImageFingerprintKeyIsCreatedOnceAndOnlyWhenMissing(t *testing.T) {
 	if _, err := locked.key(true); err == nil {
 		t.Fatal("a key was created in an unwritable directory")
 	}
-	// A link that fails for another reason than an existing key is reported.
+	// A link refused by the directory is reported, not retried.
+	sealed := imageReceiptStore{root: filepath.Join(t.TempDir(), "receipts")}
+	sealed.beforeKeyPublish = func() { _ = os.Chmod(sealed.root, 0o500) }
+	t.Cleanup(func() { _ = os.Chmod(sealed.root, 0o700) })
+	if _, err := sealed.key(true); err == nil || !strings.Contains(err.Error(), "write the image fingerprint key") {
+		t.Fatalf("a refused key link = %v", err)
+	}
+	// A link that fails because a non-key appeared is reported.
 	linkless := imageReceiptStore{root: filepath.Join(t.TempDir(), "receipts")}
 	linkless.beforeKeyPublish = func() { _ = os.Mkdir(filepath.Join(linkless.root, imageFingerprintKeyName), 0o700) }
 	if _, err := linkless.key(true); err == nil {

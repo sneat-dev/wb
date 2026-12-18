@@ -10,6 +10,7 @@ import (
 	"time"
 
 	agentimage "github.com/sneat-dev/wb/images/agent"
+	"github.com/sneat-dev/wb/internal/filewrite"
 )
 
 func verifyFindings(t *testing.T, service *ImageService, id string) ImageVerifyResult {
@@ -721,5 +722,17 @@ func TestBuildProgressNeverEchoesInstallOutput(t *testing.T) {
 	_, _ = big.Write([]byte(strings.Repeat("x", maxBuildProgressLine+1)))
 	if big.pending != nil {
 		t.Fatal("an unbounded progress line was kept")
+	}
+}
+
+func TestWriteUniqueFileLeavesNothingWhenTheWriteFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	failing := &filewrite.Injector{Step: filewrite.StepWrite, Err: errors.New("disk full")}
+	if _, err := writeUniqueFile(dir, "wb.yaml.bak-*", []byte("content"), 0o600, failing); err == nil {
+		t.Fatal("a failed write was reported as written")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("a partly written file remains: %v", entries)
 	}
 }

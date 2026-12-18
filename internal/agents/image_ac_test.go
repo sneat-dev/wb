@@ -24,6 +24,7 @@ func acCredentialHost(t *testing.T, engine *fakeEngine) (*ImageService, string, 
 	t.Helper()
 	directory := t.TempDir()
 	t.Setenv("DEEPSEEK_API_KEY", acEnvCredential)
+	t.Setenv("OPENROUTER_API_KEY", "")
 	credentialFile := filepath.Join(directory, "credential")
 	if err := os.WriteFile(credentialFile, []byte(acFileCredential+"\n"), 0o600); err != nil {
 		t.Fatal(err)
