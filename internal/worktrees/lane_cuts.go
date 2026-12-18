@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/sneat-dev/wb/internal/wbhome"
@@ -22,12 +23,14 @@ type LaneCut struct {
 }
 
 // LaneCutWorktree is the WB worktree a cut runs in: its root, its task and
-// branch, and the base SHA it was created from.
+// branch, the base SHA it was created from, and the worktrees root cleanup
+// locks the task under.
 type LaneCutWorktree struct {
-	Root    string
-	Task    string
-	Branch  string
-	BaseSHA string
+	Root     string
+	Task     string
+	Branch   string
+	BaseSHA  string
+	LockRoot string
 }
 
 // ResolveLaneCutWorktree resolves path to the WB worktree containing it and
@@ -42,33 +45,35 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 	if err != nil {
 		return LaneCutWorktree{}, err
 	}
-	task, active, ok, err := IdentifyManagedCheckout(projectsRoot, root)
-	if err != nil || !ok || !active {
+	resolution, err := wbhome.Resolve(projectsRoot)
+	if err != nil {
+		return LaneCutWorktree{}, err
+	}
+	claim, terminal, _, err := claimForRelocationAcrossHomes(resolution, root)
+	if err != nil || terminal != nil {
 		return LaneCutWorktree{}, fmt.Errorf("%s has no active WB task (%v)", root, err)
 	}
-	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA}, nil
+	// Cleanup locks a task under the shared store holding its checkout, or
+	// under the write home for a repository-local checkout.
+	lockRoot := filepath.Join(resolution.Write.Home, "worktrees")
+	if layout, layoutErr := claimedSharedWorktreeLayout(root, claim); layoutErr == nil {
+		lockRoot = layout.WorktreesRoot
+	}
+	return LaneCutWorktree{Root: root, Task: claim.Task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA, LockRoot: lockRoot}, nil
 }
 
-// LockLaneCutTask takes the task's operation lock and returns its release. A
-// cut holds it from numbering through publication and recording, so two cuts
-// of one task never interleave.
-func LockLaneCutTask(projectsRoot, task string) (func(), error) {
-	home, err := wbhome.Root(projectsRoot)
+// LockLaneCutTask takes exactly the task lock cleanup takes under lockRoot
+// (LaneCutWorktree.LockRoot) and returns its release. A cut holds it from
+// numbering through publication and recording, so two cuts of one task, or a
+// cut and a cleanup or retirement of it, never interleave.
+func LockLaneCutTask(lockRoot, task string) (func(), error) {
+	held, err := acquireCleanupTaskAtOrCreate(lockRoot, task)
 	if err != nil {
-		return nil, err
-	}
-	operation, err := prepareOperationRoot(home, task, nil)
-	if err != nil {
-		return nil, err
-	}
-	lock, err := acquireLockAt(operation.Directory, task)
-	if err != nil {
-		operation.close()
 		return nil, err
 	}
 	return func() {
-		_ = lock.release()
-		operation.close()
+		_ = held.lock.release()
+		held.close()
 	}, nil
 }
 

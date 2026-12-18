@@ -81,16 +81,16 @@ func TestLaneCutWorktreeResolutionAndRecordingRefuseWhatIsNotATask(t *testing.T)
 
 func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 	t.Parallel()
-	projects := t.TempDir()
-	release, err := LockLaneCutTask(projects, "task")
+	root := filepath.Join(t.TempDir(), "home", "worktrees")
+	release, err := LockLaneCutTask(root, "task")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(projects, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+	if _, err := LockLaneCutTask(root, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
 		t.Fatalf("a second holder was admitted: %v", err)
 	}
 	release()
-	again, err := LockLaneCutTask(projects, "task")
+	again, err := LockLaneCutTask(root, "task")
 	if err != nil {
 		t.Fatalf("the released lock was not free: %v", err)
 	}
@@ -100,15 +100,15 @@ func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(blocked, ".wb"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(blocked, "task"); err == nil {
+	if _, err := LockLaneCutTask(filepath.Join(blocked, ".wb", "worktrees"), "task"); err == nil {
 		t.Fatal("a home that is a file was locked")
 	}
 	loop := filepath.Join(t.TempDir(), "loop")
 	if err := os.Symlink(loop, loop); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LockLaneCutTask(loop, "task"); err == nil {
-		t.Fatal("an unresolvable projects root was locked")
+	if _, err := LockLaneCutTask(filepath.Join(loop, "worktrees"), "task"); err == nil {
+		t.Fatal("an unresolvable worktrees root was locked")
 	}
 	if _, err := RecordedLaneCut(loop, "acme/app", "lane/task/1", strings.Repeat("a", 40)); err == nil {
 		t.Fatal("an unresolvable projects root read as no cut")

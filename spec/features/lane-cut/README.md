@@ -54,20 +54,21 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    hold the task's operation lock (the one cleanup takes) for the rest of the
    cut;
 2. refuse (REQ lane-cut-refusals) a dirty tree, a head not on
-   `origin/<branch>`, a conflict, or an empty delta;
+   `origin/<branch>`, a work branch that has not synced a merged lane, a
+   conflict, or an empty delta;
 3. fetch `origin/<integration>`, resolve it once to a commit that every later
    step uses, and compute the lane tree as the first line of `git merge-tree
    --write-tree <integration-commit> <work-head>`, run with the integration
-   verbs' fixed merge options. The merge base comes from the newest recorded
-   cut whose lane is an ancestor of the integration commit or of origin's
-   default branch (resolved with `git ls-remote --symref origin HEAD`, then
-   fetched; an origin that names none has nothing merged into it) and whose
-   work head the work head descends from: that work head is passed as
-   `--merge-base` only when it descends from `git merge-base <integration>
-   HEAD`; otherwise (the work branch merged integration history the cut does
-   not hold) git's own merge base applies. Recorded cuts never merged are
-   skipped; with no merged cut, git's own merge base applies, as for a first
-   cut. Any merge-tree conflict refuses, even one that names no file;
+   verbs' fixed merge options and git's own merge base (never
+   `--merge-base`). Before it, every recorded cut whose lane is an ancestor
+   of the integration commit MUST be an ancestor of the work head (the work
+   branch merged `origin/<integration>` after that lane merged), and no
+   recorded lane may be an ancestor of origin's default branch (resolved with
+   `git ls-remote --symref origin HEAD`, then fetched; an origin that names
+   none has nothing merged into it) without being one of the integration
+   commit; otherwise the cut refuses `lane-cut-sync-needed` naming the lane
+   and the fix. Recorded cuts never merged need no sync. Any merge-tree
+   conflict refuses, even one that names no file;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
    n = 1 + the highest number found there or recorded in the Work Log (1
    when none), so a lane already deleted is never reused;
@@ -81,25 +82,24 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    `lane_cut` event whose id is derived from the lane name; a failed push
    records nothing;
 7. print the lane name and SHA; `--format json` (or `--json`) prints one JSON
-   object with `lane`, `lane_sha`, `work_head`, `tree`, `merge_base`,
-   `integration` and `task`.
+   object with `lane`, `lane_sha`, `work_head`, `tree`, `integration` and
+   `task`.
 
 A cut never deletes a lane, and the branch sweep of `wb clean` skips every
 `lane/*` ref in every scope.
 
-**Decision (2026-12-17, this build): a merged cut is the merge base of the
-next.** A lane is a single squashed commit, so after it merges the
-integration branch and the work branch share no history past the base. A
-review fix to a line the merged lane changed would then be an add/add or
-content conflict, and a line the work branch later reverted would silently
-come back. The integration branch already holds the work branch as of that
-cut's work head, so that head is the true merge base.
-
-**Decision (2026-12-18, coordinator): unmerged cuts are skipped.** A cut
-whose review said `land=no` never entered the integration branch, so nothing
-can conflict with its content or bring it back; the next cut skips it and
-merges from the newest merged cut, or from git's own merge base when none
-merged. The fix loop never stalls on a rejected lane.
+**Decision (2026-12-18, coordinator, round 4): sync, never a synthetic merge
+base.** A lane is a single squashed commit, so after it merges the
+integration branch and the work branch share no history past the base, and
+git's own merge base would bring back what the work branch changed after the
+cut. Instead of passing a recorded work head as `--merge-base` (two rounds of
+review found lost reverts in that logic), the cut refuses until the work
+branch has merged `origin/<integration>`: then the lane commit is in the work
+branch's history and git's three-way merge carries every later fix and
+revert. A lane that reached only the default branch needs the integration
+branch refreshed from it first, or the next promotion would bring back what
+the work branch reverted. A cut whose review said `land=no` never entered the
+integration branch, so it needs no sync and the fix loop never stalls on it.
 
 **Decision (2026-12-18, fix round): push, then record, under the task
 lock.** Recording first let a failed or racing push leave a record that
@@ -119,6 +119,7 @@ error naming the published lane.
 | `lane-cut-conflict` | `merge-tree` exits with a conflict; the conflicting files are listed |
 | `lane-cut-empty` | merging the work head onto `origin/<integration>` changes nothing |
 | `lane-cut-busy` | another WB operation holds the task's lock |
+| `lane-cut-sync-needed` | a recorded lane is in `origin/<integration>` but not in the work head (fix: `git merge origin/<integration>` into the work branch, resolving conflicts there), or in origin's default branch but not in `origin/<integration>` (fix: refresh the integration branch first) |
 | `lane-cut-invalid` | the checkout is not a WB worktree with a task and branch, the task is not one path segment, or `--integration` is not a branch name WB accepts |
 
 ### REQ: history-line
@@ -187,23 +188,23 @@ only recorded lanes, and a later cut succeeds.
 
 **Requirements:** lane-cut#req:lane-cut
 
-**Given** a first cut reviewed `land=no` and never merged, then a fix; and
-separately a first cut merged, a second never merged, then a fix
+**Given** a first cut reviewed `land=no` and never merged, then a fix
 **When** the next cut runs
-**Then** in the first case it succeeds against the integration branch with
-git's own merge base, holding the first cut's content plus the fix; in the
-second it uses the first cut's work head as its merge base.
+**Then** it succeeds against the integration branch with git's own merge
+base, holding the first cut's content plus the fix, and no sync is asked.
 
-### AC: cut-after-a-merged-lane-merges-from-its-work-head
+### AC: cut-after-a-merged-lane-waits-for-the-sync
 
-**Requirements:** lane-cut#req:lane-cut
+**Requirements:** lane-cut#req:lane-cut, lane-cut#req:lane-cut-refusals
 
-**Given** a task whose first lane is merged into the integration branch and a
-later work-branch commit changing a line that lane added
-**When** a new cut runs
-**Then** it uses the merged cut's work head as the merge base, cuts without a
-conflict, and the new lane changes only that line; a file the work branch
-reverts after the merged cut stays reverted in the new lane.
+**Given** a task whose first lane is merged into the integration branch (or
+only into origin's default branch), and a later lane merged before an earlier
+one
+**When** a new cut runs before the work branch merged `origin/<integration>`
+**Then** it refuses `lane-cut-sync-needed` naming the unsynced lane and
+publishes nothing; once the integration branch holds the lane and the work
+branch merged it, a fix to a line the lane added and a revert of a file it
+added both reach the next lane.
 
 ### AC: history-line-names-lane-and-review
 
@@ -223,10 +224,11 @@ a promotion merge
 
 ## Accepted Risks
 
-- Rule D promotes with merge commits only, so a squashed promotion is
-  unsupported: a lane that reached main only through a squash is not a
-  merged cut, and a revert made on the work branch after that cut is not
-  carried into the next lane.
+- A change the work branch made after a cut and before merging
+  `origin/<integration>` to a file that cut's lane added or changed is
+  judged by that sync merge with git's own merge base: a deletion of a file
+  the lane added comes back without a conflict. Sync before changing what a
+  merged lane carried.
 - Work branches and lanes stay until explicitly retired (#1126); wb clean
   never judges lane-cut work landed.
 - `wb worktree retire --saved` without remote deletion removes the Work Log

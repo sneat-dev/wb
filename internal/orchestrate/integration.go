@@ -773,7 +773,7 @@ func (options IntegrationOptions) localLaneMergeGate(ctx context.Context, git ba
 	if err != nil || code != "" {
 		return code, reason, err
 	}
-	want, conflicts, err := laneTree(ctx, git, first, record.SHA, "")
+	want, conflicts, err := laneTree(ctx, git, first, record.SHA)
 	if err != nil || conflicts != nil {
 		return "", "", err
 	}

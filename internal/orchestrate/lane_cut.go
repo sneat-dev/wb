@@ -29,6 +29,7 @@ const (
 	LaneCutEmpty    = "lane-cut-empty"
 	LaneCutInvalid  = "lane-cut-invalid"
 	LaneCutBusy     = "lane-cut-busy"
+	LaneCutSync     = "lane-cut-sync-needed"
 )
 
 // laneTaskPattern is one branch-name path segment.
@@ -59,10 +60,7 @@ type LaneCutResult struct {
 	LaneSHA       string      `json:"lane_sha,omitempty"`
 	WorkHead      string      `json:"work_head,omitempty"`
 	Tree          string      `json:"tree,omitempty"`
-	// MergeBase is the previous cut's work head when it was used as the merge
-	// base of this cut.
-	MergeBase string   `json:"merge_base,omitempty"`
-	Conflicts []string `json:"conflicts,omitempty"`
+	Conflicts     []string    `json:"conflicts,omitempty"`
 }
 
 // ExitCode is 0 for a cut and 1 for every finding.
@@ -133,7 +131,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	}
 	// One cut of a task at a time: numbering, publication and
 	// the record happen under the task's operation lock.
-	release, err := options.lock(options.ProjectsRoot, worktree.Task)
+	release, err := options.lock(worktree.LockRoot, worktree.Task)
 	if errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
 		return result.finding(LaneCutBusy, fmt.Sprintf("another WB operation holds task %s; rerun when it finishes", worktree.Task)), nil
 	}
@@ -167,12 +165,10 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if err != nil {
 		return result, err
 	}
-	base, err := mergedCutBase(ctx, git, cuts, integration)
-	if err != nil {
-		return result, err
+	if reason, err := syncNeeded(ctx, git, cuts, integration, options.Integration, worktree.Branch); err != nil || reason != "" {
+		return result.finding(LaneCutSync, reason), err
 	}
-	result.MergeBase = base
-	tree, conflicts, err := laneTree(ctx, git, integration, result.WorkHead, base)
+	tree, conflicts, err := laneTree(ctx, git, integration, result.WorkHead)
 	if err != nil {
 		return result, err
 	}
@@ -231,32 +227,41 @@ func workHeadPushed(ctx context.Context, git batchGit, branch, head string) (str
 	return fmt.Sprintf("HEAD %s is not on origin/%s; push it first (wb git push)", shortMergeRevision(head), branch), nil
 }
 
-// mergedCutBase applies REQ lane-cut's merge-base rule. The newest recorded
-// cut whose lane is history of the integration branch or of origin's default
-// branch (rule D promotes into it with merge commits), and whose work head
-// HEAD descends from, is the merged cut. The squashed lane and the work branch
-// share no history, so without its work head as the base a fix to a line that
-// lane changed would conflict and a revert on the work branch would be lost.
-// Cuts never merged are skipped: their content never entered the integration
-// branch. That work head is used only when it descends from the real merge
-// base of the integration branch and HEAD; otherwise the work branch merged
-// integration history the cut does not hold, and the real merge base ("")
-// wins, as it does when no cut merged.
-func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration string) (string, error) {
+// syncNeeded applies REQ lane-cut's sync rule. A lane is a squashed commit
+// that shares no history with the work branch, so once one merged, git's own
+// merge base would bring back what the work branch later changed or reverted.
+// Every recorded cut whose lane is history of the integration branch must
+// therefore be history of HEAD too: the work branch merged origin/<integration>
+// after it. A lane that reached origin's default branch but not the
+// integration branch needs the integration branch refreshed first. It returns
+// why the cut must wait, or "".
+func syncNeeded(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration, integrationName, branch string) (string, error) {
 	trunk, fetched := "", false
 	for index := len(cuts) - 1; index >= 0; index-- {
 		cut := cuts[index]
-		landed, err := laneIn(ctx, git, cut.LaneSHA, integration)
+		merged, err := laneIn(ctx, git, cut.LaneSHA, integration)
 		if err != nil {
 			return "", err
 		}
-		if !landed && !fetched {
+		if merged {
+			synced, err := laneIn(ctx, git, cut.LaneSHA, "HEAD")
+			if err != nil {
+				return "", err
+			}
+			if synced {
+				continue
+			}
+			return fmt.Sprintf("%s at %s is merged into origin/%s but not into %s; git merge origin/%s into %s, resolve any conflicts there, push, and cut again",
+				cut.Lane, shortMergeRevision(cut.LaneSHA), integrationName, branch, integrationName, branch), nil
+		}
+		if !fetched {
 			if trunk, err = fetchDefaultBranch(ctx, git); err != nil {
 				return "", err
 			}
 			fetched = true
 		}
-		if !landed && trunk != "" {
+		landed := false
+		if trunk != "" {
 			if landed, err = laneIn(ctx, git, cut.LaneSHA, trunk); err != nil {
 				return "", err
 			}
@@ -264,21 +269,8 @@ func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, 
 		if !landed {
 			continue
 		}
-		descends, err := laneIn(ctx, git, cut.WorkHead, "HEAD")
-		if err != nil {
-			return "", err
-		}
-		if !descends {
-			continue
-		}
-		shared, err := git.out(ctx, "merge-base", integration, "HEAD")
-		if err != nil {
-			return "", err
-		}
-		if holds, err := laneIn(ctx, git, shared, cut.WorkHead); err != nil || !holds {
-			return "", err
-		}
-		return cut.WorkHead, nil
+		return fmt.Sprintf("%s at %s reached origin/%s but not origin/%s; refresh origin/%s from it (wb integration merge), then git merge origin/%s into %s, resolve any conflicts there, push, and cut again",
+			cut.Lane, shortMergeRevision(cut.LaneSHA), strings.TrimPrefix(trunk, "refs/remotes/origin/"), integrationName, integrationName, integrationName, branch), nil
 	}
 	return "", nil
 }
@@ -322,15 +314,11 @@ func laneIn(ctx context.Context, git batchGit, sha, ref string) (bool, error) {
 }
 
 // laneTree is the first line of `git merge-tree --write-tree <integration>
-// <head>` (with --merge-base base when one is given). On a conflict it
+// <head>`, with git's own merge base. On a conflict it
 // returns the conflicting paths, never nil, even when git names none (a
 // directory rename conflict).
-func laneTree(ctx context.Context, git batchGit, integration, head, base string) (string, []string, error) {
-	args := []string{"merge-tree", "--write-tree", "--name-only", "--no-messages"}
-	if base != "" {
-		args = append(args, "--merge-base", base)
-	}
-	result, err := git.exec(ctx, configArgs(batchMergeOptions, append(args, integration, head)...)...)
+func laneTree(ctx context.Context, git batchGit, integration, head string) (string, []string, error) {
+	result, err := git.exec(ctx, configArgs(batchMergeOptions, "merge-tree", "--write-tree", "--name-only", "--no-messages", integration, head)...)
 	if err != nil && result.ExitCode != 1 {
 		return "", nil, fmt.Errorf("git merge-tree %s %s: %w: %s", integration, head, err, strings.TrimSpace(result.Stderr))
 	}

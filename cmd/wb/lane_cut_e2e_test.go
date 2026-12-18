@@ -110,8 +110,15 @@ func TestE2ELaneCutPushesARecordedOneCommitLane(t *testing.T) {
 	if lanes := laneGitOutput(t, remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/"); lanes != "lane/gc-cli/1\nlane/gc-cli/2\nlane/gc-cli/3" {
 		t.Fatalf("origin lanes = %q", lanes)
 	}
-	// A revert after a merged cut stays reverted in the next lane.
+	// After lane 3 merges, a cut waits for the work branch to sync; after
+	// the sync a revert stays reverted in the next lane.
 	laneMergeIntoIntegration(t, worktree, third)
+	stdout, err = laneCutCLI(t, projects, "--integration", "integration/d", "--worktree", worktree)
+	if exitCodeOf(t, err) != exitFindings || !strings.Contains(stdout, orchestrate.LaneCutSync) || !strings.Contains(stdout, "lane/gc-cli/3") {
+		t.Fatalf("unsynced cut: %v\n%s", err, stdout)
+	}
+	gcGit(t, worktree, "fetch", "--quiet", "origin")
+	gcGit(t, worktree, "merge", "--quiet", "--no-edit", "origin/integration/d")
 	gcGit(t, worktree, "rm", "--quiet", "feature.txt")
 	gcGit(t, worktree, "commit", "--quiet", "-m", "revert: drop the feature")
 	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/gc-cli")
@@ -215,6 +222,7 @@ func TestE2EConcurrentLaneCutsNeverWedgeTheTask(t *testing.T) {
 	}
 
 	laneMergeIntoIntegration(t, worktree, published[0].LaneSHA)
+	gcGit(t, worktree, "merge", "--quiet", "--no-edit", "origin/integration/d")
 	if err := os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("feature, fixed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

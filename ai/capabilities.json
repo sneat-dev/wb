@@ -9621,7 +9621,7 @@
               ],
               "modes": [
                 "Makes lane/<task>/<n> as one commit on origin/<integration> whose tree is the work branch merged onto it, pushes it without force under the task lock, then records the cut in the Work Log",
-                "Refuses a dirty tree, an unpushed head, a conflict, an empty delta and a busy task with exit 1, creating no ref",
+                "Refuses a dirty tree, an unpushed head, a merged lane the work branch has not synced, a conflict, an empty delta and a busy task with exit 1, creating no ref",
                 "Never deletes a lane; n is one more than the highest lane on origin or in the Work Log"
               ]
             }
