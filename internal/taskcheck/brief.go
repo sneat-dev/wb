@@ -8,6 +8,7 @@ package taskcheck
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"path"
 	"regexp"
 	"slices"
@@ -41,6 +42,9 @@ var (
 	// blanks are the only white space a check may hold.
 	blanks            = " \t"
 	assignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	// tagPattern is an HTML tag in goldmark's output, where every literal <
+	// is escaped.
+	tagPattern = regexp.MustCompile(`<[^>]*>`)
 	// frontMatterPattern is the one line shape front matter may hold.
 	frontMatterPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+:( .*)?$`)
 )
@@ -76,6 +80,15 @@ func (doc document) text(node ast.Node) string {
 	return text.String()
 }
 
+// rendered is a node's text exactly as CommonMark shows it: goldmark's HTML
+// for it with the tags stripped and the entities decoded, so `Ch&#101;cks`
+// and `Sc\ope` read as the headings a reader sees.
+func (doc document) rendered(node ast.Node) string {
+	var out bytes.Buffer
+	_ = goldmark.New().Renderer().Render(&out, doc.source, node)
+	return html.UnescapeString(tagPattern.ReplaceAllString(out.String(), ""))
+}
+
 // heading is a node's heading level, 0 for no heading, and the section it
 // opens, "" for none.
 func (doc document) heading(node ast.Node) (int, string) {
@@ -83,7 +96,7 @@ func (doc document) heading(node ast.Node) (int, string) {
 	if !ok {
 		return 0, ""
 	}
-	name := strings.ToLower(strings.TrimSpace(doc.text(heading)))
+	name := strings.ToLower(strings.TrimSpace(doc.rendered(heading)))
 	if strings.HasPrefix(name, "acceptance criteria") {
 		return heading.Level, sections[0]
 	}
@@ -91,8 +104,8 @@ func (doc document) heading(node ast.Node) (int, string) {
 }
 
 // section returns the top-level blocks under the first top-level heading
-// that matches, up to the next heading of the same or a higher level, and
-// the byte offset where the section ends.
+// that matches, up to the next heading (of the same or a higher level for
+// Acceptance criteria), and the byte offset where the section ends.
 func (doc document) section(want string) ([]ast.Node, int, bool) {
 	for node := doc.root.FirstChild(); node != nil; node = node.NextSibling() {
 		level, name := doc.heading(node)
@@ -101,7 +114,9 @@ func (doc document) section(want string) ([]ast.Node, int, bool) {
 		}
 		var blocks []ast.Node
 		for next := node.NextSibling(); next != nil; next = next.NextSibling() {
-			if other, _ := doc.heading(next); other > 0 && other <= level {
+			// Scope and Checks end at any heading, so a `### Out of
+			// scope` sub-heading never widens them; criteria keep theirs.
+			if other, _ := doc.heading(next); other > 0 && (other <= level || want != sections[0]) {
 				return blocks, next.Pos(), true
 			}
 			blocks = append(blocks, next)

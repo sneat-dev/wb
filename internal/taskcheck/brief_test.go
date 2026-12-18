@@ -139,6 +139,20 @@ func TestParseBriefRefusesARepeatedSectionHeading(t *testing.T) {
 	}
 }
 
+// Headings are counted by their rendered text, so an entity spelling of a
+// section name is the same section, repeated or nested.
+func TestParseBriefCountsHeadingsByTheirRenderedText(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("## Scope\n- `a/`\n\n## Sc&#111;pe\n- `b/`\n\n> ## Ch&#101;cks\n")
+	want := []string{
+		"nested-section: the Checks heading on line 7 is inside a list item or quote; task check reads only top-level sections",
+		"duplicate-section: the brief has more than one Scope heading (lines 1, 4)",
+	}
+	if !reflect.DeepEqual(brief.Findings, want) || !reflect.DeepEqual(brief.Scope, []string{"a/"}) {
+		t.Fatalf("findings = %q, scope %q", brief.Findings, brief.Scope)
+	}
+}
+
 // A section heading inside a list item or quote opens no top-level
 // section, so it is refused rather than leaving its entries unread.
 func TestParseBriefRefusesASectionHeadingInsideAListItemOrQuote(t *testing.T) {
@@ -281,6 +295,10 @@ var sectionCases = []struct {
 	{"a code span split over lines", "## Checks\n- `go\n  test`\n", nil, [][]string{{"go", "test"}}},
 	{"prose spans outside list items", "## Scope\nSee `elsewhere/`.\n- `a/`\n", []string{"a/"}, nil},
 	{"a criterion holding a fence of fake items", "## Acceptance criteria\n- One:\n  ```\n  - fake\n  - fake\n  ```\n- Two\n", nil, nil},
+	{"a sub-heading ends Scope", "## Scope\n- `docs/`\n\n### Out of scope\n- `internal/`\n", []string{"docs/"}, nil},
+	{"an entity in a setext Checks heading", "## Acceptance criteria\n- Add Sub\n\nCh&#101;cks\n----------\n- `go test ./...`\n", nil, [][]string{{"go", "test", "./..."}}},
+	{"an entity in an ATX Scope heading", "## Sc&#111;pe\n- `docs/`\n", []string{"docs/"}, nil},
+	{"an escaped closing # keeps a heading from being Checks", "## Checks \\#\n- `go vet ./...`\n\n## Checks #\n- `go test ./...`\n", nil, [][]string{{"go", "test", "./..."}}},
 	{"setext sub-headings in criteria", "# Acceptance criteria\nAC1 Fast\n--------\nIt is fast.\n\n### AC2 Small\n- tiny\n- lean\n", nil, nil},
 	{"ordered criteria and a lazy paragraph", "## Acceptance criteria\n1) First\n2) Second\n\n*Verify:* a test.\n\n# Next\n- not a criterion\n", nil, nil},
 }
@@ -360,13 +378,15 @@ func headingLevel(node *htmlNode) int {
 }
 
 // renderedSection is the top-level rendered blocks under the first heading
-// whose text is name (or starts with it, with prefix set), up to the next heading of the same or a higher level.
+// whose text is name (or starts with it, with prefix set, as criteria are
+// matched), up to the next heading: any heading for an exact name, one of the
+// same or a higher level with prefix set.
 func renderedSection(root *htmlNode, name string, prefix bool) []*htmlNode {
 	var blocks []*htmlNode
 	level := 0
 	for _, node := range root.children {
 		if current := headingLevel(node); current > 0 {
-			if level > 0 && current <= level {
+			if level > 0 && (current <= level || !prefix) {
 				break
 			}
 			if text := strings.ToLower(strings.TrimSpace(node.textContent())); level == 0 && (text == name || prefix && strings.HasPrefix(text, name)) {
