@@ -85,9 +85,13 @@ Everything is pinned:
 - Debian packages from the `snapshot.debian.org` snapshot `20261027T000000Z`,
   with `git`, `ca-certificates` and `curl` at exact versions;
 - Go 1.27.3 from go.dev, checked against `images/agent/go.sha256`;
-- pnpm 12.29.0, and `dsh` 0.1.1-rc.2 installed with `pnpm install
-  --frozen-lockfile` from a committed lockfile;
-- Playwright 1.66.0 with Chromium only.
+- pnpm 12.29.0 from its registry tarball, checked against a pinned SHA-256;
+- `dsh` 0.1.1-rc.2 installed with `pnpm install --frozen-lockfile` from a
+  committed lockfile, with copy import (so `/opt` holds no hard links) and the
+  package store removed afterwards.
+
+The image carries no browser: no requirement needs one, so Playwright is not in
+the recipe.
 
 The recipe is keyless: no `ARG`, no secret or ssh mount, no `--build-arg`, and no
 token. The `@deepseek-ai` packages come from the public npm registry. The
@@ -113,17 +117,26 @@ wb agent image verify sha256:<64 hex>
 Real output of `wb agent image build --apply` on a linux/arm64 Docker Engine:
 
 ```text
-image: sha256:f6b878dfdf10d80ddf842c6e1a4b168bda893a7f163c32e2b8a00fed1d4f4409
+image: sha256:c2ce62d68c2b9bf2980c0aa20374d37fd26897dcb25f0a3c6973d527aadf86ce
 platform: linux/arm64
-recipe: 76d324a5b507501f05180dbd7123118d9c609d193b45b40bb65b7139840baefd
+recipe: e082785c0fd8ab77732937da4cf0df400ebb74a68e0d9f960d74fea26a314bd9
 contract: 1
-applied: agents.execution.image updated (backup <wb.yaml>.bak-20261217T193142Z)
+applied: agents.execution.image updated (backup <wb.yaml>.bak-20261218T140102Z-3668107782)
+```
+
+A build whose verification fails prints no ID and removes the image it built:
+
+```text
+not built: verify.invalid, credential.unresolved
+rejected image removed: true
 ```
 
 Progress goes to stderr, one line per recipe step; the raw build log, which can
 include text from package install scripts, is never printed. `--apply` rewrites
-only the `agents.execution.image` value, after copying `wb.yaml` to a
-timestamped backup beside it; it needs an existing `agents.execution.image` key.
+only the `agents.execution.image` value, after copying `wb.yaml` to a uniquely
+named, timestamped backup beside it. It needs an existing
+`agents.execution.image` key, holds a lock on `wb.yaml` while it applies, and
+refuses (changing nothing) if `wb.yaml` was edited in the meantime.
 
 `wb agent image verify --json` reports one of four statuses and exits `0` only
 for `current`:
@@ -133,20 +146,26 @@ for `current`:
 | `current` | Every check passed; the receipt is written or refreshed | 0 |
 | `stale` | A passing receipt exists for another recipe; run `wb agent image build` | 1 |
 | `missing` | This host's engine does not have the image | 1 |
-| `invalid` | A check failed; any earlier receipt is revoked | 1 |
+| `invalid` | A check failed, or verify could not finish; any earlier receipt is revoked | 1 |
+
+A failure inside verify itself, such as an unreadable receipt directory, is
+`invalid` with a fixed finding, never a usage error.
 
 ```json
 {
   "status": "current",
-  "image_id": "sha256:f6b878dfdf10d80ddf842c6e1a4b168bda893a7f163c32e2b8a00fed1d4f4409",
+  "image_id": "sha256:189b80e7fd3e47c8b1d761989d5d573af0e9d24e1b9d5267e7d112cf6d620654",
   "platform": "linux/arm64",
-  "recipe_digest": "76d324a5b507501f05180dbd7123118d9c609d193b45b40bb65b7139840baefd",
+  "recipe_digest": "e082785c0fd8ab77732937da4cf0df400ebb74a68e0d9f960d74fea26a314bd9",
   "contract": "1",
-  "inventory_digest": "29916fbd3b2bd113ce31c44b631d126069f1f9bad31f976c190c1ca5a30c81c0",
-  "manifest_sha256": "f8b1afb6737f8ed4c4b9fbcd35ad91b6d81beb66e4cab26b37263ce7fada9293",
+  "inventory_digest": "bef51a214afe3fe3d48040b5124f3be00cb4e9c32dd19dbee01713ebe7c07b35",
+  "manifest_sha256": "a940dc13da6d6b19cd00ceaed81957dbb7eb949e05f7621f18330b53a3e4f590",
   "findings": []
 }
 ```
+
+A second build of the same recipe with an empty cache got another image ID
+(`sha256:84dc1e5f…`) and the same `inventory_digest` and `manifest_sha256`.
 
 Verify runs the checks on the image configuration, scans the saved layers, and
 then starts one probe container: no network, a read-only root, `/tmp` as a tmpfs,
@@ -158,14 +177,23 @@ probe container is left behind.
 ### The isolated Docker client
 
 Your Docker client configuration can add proxies and registry credentials to
-builds and containers. Every Docker command `build` and `verify` run therefore
-uses a private `DOCKER_CONFIG` whose only content is a link to the
-`docker-buildx` plugin. The endpoint is resolved once from your Docker context.
-Builds use the default builder only, with no `--build-arg`, `--secret` or
-`--ssh`. After `create` and before any command starts in the container, WB
-inspects the container's real `Config.Env`; a variable outside the recipe's
-declared set (for example one an engine proxy added) refuses the probe or run,
-and only the SHA-256 of the variable name is reported.
+builds and containers. Every Docker command `build`, `verify` and a contained
+run issue therefore uses a private `DOCKER_CONFIG` whose only content is a link
+to the `docker-buildx` plugin, an empty private `HOME`, and a `PATH` that holds
+only the `docker` client, so no credential helper (`osxkeychain`, `desktop`,
+`pass`, `secretservice`) can be found or run. Which engine to use is asked of
+your own Docker client once (`docker context inspect` with your environment),
+so Docker's own precedence between `DOCKER_HOST` and `DOCKER_CONTEXT` decides;
+that endpoint, and its TLS settings, are then pinned. Builds use the default
+builder only, with no `--build-arg`, `--secret` or `--ssh`.
+
+After `create` and before PID 1 starts, WB re-reads the engine ID and inspects
+the created container: it must be the engine admission checked
+(`engine.changed`), the container must run the admitted image ID
+(`container.image-mismatch`), its healthcheck must be disabled
+(`container.healthcheck-enabled`), and its real `Config.Env` must hold only the
+recipe's declared names (`container.env-unexpected`, reported by the SHA-256 of
+the name, for example one an engine proxy added). A refusal starts nothing.
 
 ## The receipt
 
@@ -176,8 +204,13 @@ the recipe digest and contract, the inventory digest, the WB revision and an
 HMAC of the configured credentials keyed by a per-host `fingerprint.key`. It
 holds no credential value.
 
-A contained run is admitted only if the receipt's engine ID, image ID, recipe
-digest and contract equal this binary's, the architecture matches both the
+The receipt directory, each receipt and the key must be yours, private (no group
+or other access) and not symlinks; anything else is refused, never repaired.
+The key is created once, on first use, and never overwritten.
+
+A contained run is admitted only if the receipt is complete and records exactly
+this engine's ID, the image ID and `Os` `linux`, its recipe digest and contract
+equal this binary's, the architecture matches both the
 engine's and the image's real architecture, and the credential fingerprint
 matches the current credentials. Otherwise the run is refused at preflight,
 before a container is created, and the message names the next command. If you
@@ -191,8 +224,11 @@ better rebuilt with `wb agent image build`.
 
 ## What the credential scan does and does not prove
 
-Verify resolves every provider credential named in `agents.providers`
-(`credential_env`, `credential_file`) and looks for each exact value in the image
+Verify resolves the credential of every provider WB knows: the built-in
+providers overlaid with `agents.providers`. A provider your `wb.yaml` names a
+credential for, or that a profile uses, must resolve or verify fails closed; a
+built-in you never configured counts when its variable is set. It looks for each
+exact value in the image
 configuration JSON (including `\u`-escaped forms), in every layer's file names,
 link targets and file contents, including layers whose content a later layer
 deleted. It also refuses forbidden paths in any layer (`~/.dsh/.credentials*`,
@@ -212,22 +248,19 @@ WB-configured credential names, layer digests and SHA-256 values WB computed.
 
 ## Setting up a host
 
-1. Install `wb` and Docker with BuildKit (on Debian, the `docker-buildx`
-   package).
-2. Build the image: `wb agent image build`.
-3. Configure `~/.config/wb/wb.yaml` (replace the image with the ID printed in
-   step 2, or use `--apply` on a file that already has the `image` key):
+1. **Prerequisites.** Install `wb`, a Docker Engine for `linux/arm64` or
+   `linux/amd64`, and BuildKit (on Debian, the `docker-buildx` package; on macOS
+   the `docker-buildx` plugin in `~/.docker/cli-plugins`). `docker info` must
+   work for your user.
+2. **Export the provider credential** in the shell you will build, verify and
+   run from, for example `export DEEPSEEK_API_KEY=…`. Build and verify resolve
+   every configured credential and fail closed without it (the build then
+   reports `credential.unresolved` and removes its image).
+3. **Configure the provider, profile and task type** in
+   `~/.config/wb/wb.yaml`:
 
    ```yaml
    agents:
-     execution:
-       mode: linux-container
-       image: sha256:<ID printed by this host's wb agent image build>
-       memory_bytes: 8589934592
-       memory_swap_bytes: 8589934592
-       cpu_count: 2
-       pids_limit: 128
-       max_parallel: 1
      providers:
        deepseek-official:
          base_url: https://api.deepseek.com
@@ -243,15 +276,40 @@ WB-configured credential names, layer digests and SHA-256 values WB computed.
          profile: dsh-flash
    ```
 
-4. Verify: `wb agent image verify` (expect `current`), then run a task:
+4. **Build:** `wb agent image build`. It prints the `image:` line.
+5. **Add `agents.execution`** with that ID:
+
+   ```yaml
+     execution:
+       mode: linux-container
+       image: sha256:<ID printed by this host's wb agent image build>
+       memory_bytes: 8589934592
+       memory_swap_bytes: 8589934592
+       cpu_count: 2
+       pids_limit: 128
+       max_parallel: 1
+   ```
+
+   Later builds can write the ID for you with `wb agent image build --apply`,
+   which only replaces an existing `agents.execution.image` value; it never adds
+   the block.
+6. **Verify:** `wb agent image verify` (expect `status: current`).
+7. **Run a task.** From an agent harness or any other non-interactive shell,
+   register the session first: creating a worktree for a run needs a live
+   registered session.
 
    ```sh
-   wb agent run --task-type coding --task "<a small real change>" --wait
+   wb session register --pid $PPID --runtime <harness> --model <model>
+   wb agent run --task-type coding --new-worktree <name> --task "<a small real change>" --wait
    wb agent status <run-id> --json
    ```
 
+   The worker can write only to its worktree; the Git common directory and the
+   scoped input directory are mounted read-only.
+
 An image ID is meaningful only on the host that built it; run these steps on
-every host.
+every host. If you later change a credential, run `wb agent image verify` again
+before the next contained run.
 
 ## When the recipe changes
 
@@ -273,8 +331,16 @@ remove them with `docker image rm <id>` when you no longer need them.
   hosts; run `wb agent image build` here.
 - **`stale`.** See [When the recipe changes](#when-the-recipe-changes).
 - **`invalid`.** Read the finding rule IDs: `contract.*` names a contract path or
-  platform rule, `pin.*` a version that differs from this binary's, `probe.*` a
-  probe step, `save.*` an unreadable image.
+  platform rule (`contract.tmp`: `/tmp` is not a `1777` directory;
+  `contract.paths-hardlink`: a hard link under a contract path), `pin.*` a
+  version that differs from this binary's, `probe.*` a probe step, `save.*` an
+  unreadable image, `container.*` a created probe container that was refused
+  before it started, `engine.*` the engine (`engine.changed`: it changed during
+  verify), and `receipt.*` WB's own receipt state (`receipt.root`,
+  `receipt.lock`, `receipt.read`, `receipt.key`, `receipt.write`; fix the
+  ownership or mode the message names). `receipt.revoke-impossible` and
+  `receipt.revoke-failed` mean an earlier receipt could not be removed; run
+  verify again once the engine is reachable.
 - **A credential finding.** `credential.exact-value`, `path.*` or
   `env.credential-name`. The finding names the configured credential (for
   example `deepseek-official/DEEPSEEK_API_KEY`) and a layer digest, never the
