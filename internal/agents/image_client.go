@@ -20,10 +20,9 @@ import (
 // child WB starts for the agent image runs with a fresh private directory:
 //
 //   - config/ is DOCKER_CONFIG. It holds a link to docker-buildx and, for a
-//     named context, a private copy of that one context's store entry
-//     (contexts/meta and contexts/tls hold endpoints and TLS material, never
-//     registry credentials); for the default context, a copy of the user's
-//     default TLS files (ca.pem, cert.pem, key.pem) when they exist;
+//     named context, copies of exactly that context's meta.json and docker
+//     ca.pem, cert.pem and key.pem; for the default context with TLS on and no
+//     DOCKER_CERT_PATH, copies of the user's default certificates;
 //   - home/ is HOME, empty, so nothing in the user's home is read;
 //   - bin/ is the whole PATH and holds only a link to the docker binary.
 //
@@ -47,6 +46,10 @@ const (
 	dockerDefaultContextName = "default"
 	// maxDockerContextFileBytes bounds one copied context store file.
 	maxDockerContextFileBytes = 1 << 20
+	// dockerContextMetaFile is the endpoint metadata file of a stored context.
+	dockerContextMetaFile = "meta.json"
+	// maxReportedContextFiles bounds the names a notice lists.
+	maxReportedContextFiles = 20
 )
 
 // dockerTLSEnvironmentNames are the user's TLS settings for the default
@@ -85,6 +88,12 @@ type dockerContextInspect struct {
 // own environment. It returns the isolated environment and the private
 // directory the caller must remove.
 func isolatedDockerTransport(ctx context.Context, dockerPath string, user []string, inspect containerDockerCommand, lookup func(string) (string, bool), home func() (string, error)) ([]string, string, error) {
+	return isolatedDockerTransportNoticing(ctx, dockerPath, user, inspect, lookup, home, os.Stderr)
+}
+
+// isolatedDockerTransportNoticing is isolatedDockerTransport with the writer
+// that receives the one-line notice naming context store files left behind.
+func isolatedDockerTransportNoticing(ctx context.Context, dockerPath string, user []string, inspect containerDockerCommand, lookup func(string) (string, bool), home func() (string, error), notices io.Writer) ([]string, string, error) {
 	selected, err := resolveDockerContext(ctx, inspect)
 	if err != nil {
 		return nil, "", err
@@ -110,9 +119,14 @@ func isolatedDockerTransport(ctx context.Context, dockerPath string, user []stri
 	named := selected.Name != dockerDefaultContextName
 	var endpoint string
 	if named {
-		endpoint, err = "DOCKER_CONTEXT="+selected.Name, copyDockerContext(configDir, selected)
+		var ignored []string
+		ignored, err = copyDockerContext(configDir, selected)
+		endpoint = "DOCKER_CONTEXT=" + selected.Name
+		if len(ignored) > 0 {
+			_, _ = fmt.Fprintf(notices, "wb: the Docker context store holds files that are not endpoint metadata or TLS certificates; they were not copied: %s\n", strings.Join(ignored, ", "))
+		}
 	} else {
-		endpoint, err = "DOCKER_HOST="+strings.TrimSpace(selected.Endpoints.Docker.Host), copyDefaultTLSFiles(configDir, userDockerConfigDir(user, home))
+		endpoint, err = "DOCKER_HOST="+strings.TrimSpace(selected.Endpoints.Docker.Host), copyDefaultTLSFiles(configDir, user, home)
 	}
 	if err != nil {
 		removeDockerConfigDir(dir)
@@ -168,66 +182,100 @@ func resolveDockerContext(ctx context.Context, inspect containerDockerCommand) (
 	return document, nil
 }
 
-// copyDockerContext copies one named context's store entry into the private
-// configuration, under the directory names Docker derives from the context
-// name, so the client selects it by name with its own TLS handling. The copy
+// copyDockerContext copies one named context's endpoint metadata and TLS
+// certificates into the private configuration, under the directory names
+// Docker derives from the context name, so the client selects it by name with
+// its own TLS handling. Only the exact files Docker reads are copied
+// (meta.json, and ca.pem, cert.pem and key.pem of the docker endpoint); every
+// other file is left behind and returned by its store-relative name. The copy
 // pins the context for the client's lifetime; the user's store is only read.
-func copyDockerContext(configDir string, selected dockerContextInspect) error {
+func copyDockerContext(configDir string, selected dockerContextInspect) ([]string, error) {
 	digest := sha256Hex(selected.Name)
 	metadata := strings.TrimSpace(selected.Storage.MetadataPath)
 	if filepath.Base(metadata) != digest || !filepath.IsAbs(metadata) {
-		return errors.New("the selected context reports no stored metadata under its own name")
+		return nil, errors.New("the selected context reports no stored metadata under its own name")
 	}
-	if err := copyDockerContextTree(metadata, filepath.Join(configDir, "contexts", "meta", digest)); err != nil {
-		return err
+	target := filepath.Join(configDir, "contexts", "meta", digest)
+	// A directory that cannot be made also fails the copy into it.
+	if err := errors.Join(os.MkdirAll(target, 0o700), copyContextFile(filepath.Join(metadata, dockerContextMetaFile), filepath.Join(target, dockerContextMetaFile), true)); err != nil {
+		return nil, err
 	}
+	ignored := otherContextFiles(metadata, "meta", map[string]bool{dockerContextMetaFile: true})
 	tls := strings.TrimSpace(selected.Storage.TLSPath)
 	if filepath.Base(tls) != digest || !filepath.IsAbs(tls) {
-		return nil
+		return ignored, nil
 	}
-	if _, err := os.Lstat(tls); errors.Is(err, os.ErrNotExist) {
-		return nil
+	wanted := map[string]bool{}
+	for _, name := range dockerDefaultTLSFiles {
+		source := filepath.Join(tls, "docker", name)
+		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		wanted[filepath.Join("docker", name)] = true
+		target := filepath.Join(configDir, "contexts", "tls", digest, "docker")
+		if err := errors.Join(os.MkdirAll(target, 0o700), copyContextFile(source, filepath.Join(target, name), true)); err != nil {
+			return nil, err
+		}
 	}
-	return copyDockerContextTree(tls, filepath.Join(configDir, "contexts", "tls", digest))
+	return append(ignored, otherContextFiles(tls, "tls", wanted)...), nil
 }
 
-// copyDockerContextTree copies a directory of regular files, private, and
-// refuses anything else: a link, a device, or a file above the size bound.
-func copyDockerContextTree(source, target string) error {
-	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+// otherContextFiles names, relative to the store, every file under root that
+// is not in wanted, up to a bound; reading names never follows a link.
+func otherContextFiles(root, label string, wanted map[string]bool) []string {
+	var others []string
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
 		}
-		relative, _ := filepath.Rel(source, path)
-		destination := filepath.Join(target, relative)
-		switch {
-		case entry.IsDir():
-			return os.MkdirAll(destination, 0o700)
-		case !entry.Type().IsRegular():
-			return fmt.Errorf("%s is not a regular file", relative)
+		relative, _ := filepath.Rel(root, path)
+		if !wanted[relative] && len(others) < maxReportedContextFiles {
+			others = append(others, filepath.ToSlash(filepath.Join(label, relative)))
 		}
-		return copyPrivateFile(path, destination)
+		return nil
 	})
+	return others
 }
 
-// copyDefaultTLSFiles copies the default context's TLS files from the user's
-// Docker configuration directory, where the client looks for them when
-// DOCKER_CERT_PATH is unset. A missing file is skipped: Docker reads them only
-// when TLS is enabled, and then reports a missing one itself.
-func copyDefaultTLSFiles(configDir, userConfigDir string) error {
+// copyContextFile copies one bounded file to a new mode 0600 file. With
+// strict, the source must be a regular file itself; otherwise a link is
+// followed, and its target must be a regular file.
+func copyContextFile(source, destination string, strict bool) error {
+	stat := os.Stat
+	if strict {
+		stat = os.Lstat
+	}
+	info, err := stat(source)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", filepath.Base(source))
+	}
+	return copyPrivateFile(source, destination)
+}
+
+// copyDefaultTLSFiles copies the default context's certificates only when the
+// user's client would read them from its configuration directory: TLS is in
+// effect (DOCKER_TLS or DOCKER_TLS_VERIFY is set) and DOCKER_CERT_PATH is
+// unset. When DOCKER_CERT_PATH is set it passes through unchanged and Docker
+// reads the certificates there itself. A missing file is skipped (Docker
+// reports it); with TLS off nothing is read, so no certificate file, present,
+// missing or a dangling link, can block the client.
+func copyDefaultTLSFiles(configDir string, user []string, home func() (string, error)) error {
+	if environmentValue(user, "DOCKER_TLS") == "" && environmentValue(user, "DOCKER_TLS_VERIFY") == "" {
+		return nil
+	}
+	if environmentValue(user, "DOCKER_CERT_PATH") != "" {
+		return nil
+	}
+	userConfigDir := userDockerConfigDir(user, home)
 	if userConfigDir == "" {
 		return nil
 	}
 	for _, name := range dockerDefaultTLSFiles {
 		source := filepath.Join(userConfigDir, name)
-		info, err := os.Lstat(source)
-		if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", name)
-		}
-		if err := copyPrivateFile(source, filepath.Join(configDir, name)); err != nil {
+		if err := copyContextFile(source, filepath.Join(configDir, name), false); err != nil {
 			return err
 		}
 	}

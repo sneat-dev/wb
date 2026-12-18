@@ -363,19 +363,27 @@ therefore run the Docker client with:
   when both `DOCKER_HOST` and `DOCKER_CONTEXT` are set.) WB never rebuilds
   Docker's TLS settings; the Docker CLI applies TLS, `SkipTLSVerify` and the
   certificates itself:
-  - a named context's store entry (`contexts/meta` and `contexts/tls` under
-    the directory the client reported) is copied, regular files only, size
-    bounded and mode `0600`, into the private `DOCKER_CONFIG`, and the client
-    selects it with `DOCKER_CONTEXT=<name>`; the user's `DOCKER_HOST` and
-    `DOCKER_TLS*` variables are dropped. A store entry that cannot be copied
-    exactly refuses the operation. The copy pins the context for the client's
-    lifetime; the engine-ID checks below are what bind it to one engine;
+  - for a named context WB copies exactly the files Docker reads from its
+    store entry, under the directories the client reported:
+    `contexts/meta/<id>/meta.json` and `contexts/tls/<id>/docker/{ca.pem,
+    cert.pem,key.pem}` (each a regular file, not a link, size bounded, copied
+    with mode `0600`; a missing certificate is skipped). Nothing is copied
+    recursively: any other file in the entry, such as a planted
+    `config.json` or a credential helper, is left behind and named in a
+    one-line notice. The client selects the copy with `DOCKER_CONTEXT=<name>`;
+    the user's `DOCKER_HOST` and `DOCKER_TLS*` variables are dropped. Metadata
+    or a certificate that cannot be copied exactly refuses the operation. The
+    copy pins the context for the client's lifetime; the engine-ID checks
+    below are what bind it to one engine;
   - for the `default` context WB sets `DOCKER_HOST` to the reported endpoint
     and passes `DOCKER_TLS`, `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` through
-    unchanged, and copies the user's default certificate files (`ca.pem`,
-    `cert.pem`, `key.pem` from their `DOCKER_CONFIG` or `~/.docker`), when they
-    exist, into the private `DOCKER_CONFIG`, where the client looks for them
-    without `DOCKER_CERT_PATH`;
+    unchanged. Only when TLS is in effect (`DOCKER_TLS` or `DOCKER_TLS_VERIFY`
+    set) and `DOCKER_CERT_PATH` is unset does it copy the user's default
+    certificates (`ca.pem`, `cert.pem`, `key.pem` from their `DOCKER_CONFIG`
+    or `~/.docker`, following a link to a regular file) into the private
+    `DOCKER_CONFIG`, where the client then looks for them; with
+    `DOCKER_CERT_PATH` set, Docker reads them there itself. With TLS off no
+    certificate is read, so a missing, unused or dangling one never blocks;
 - no `--ssh`, no `--secret`, no `--build-arg`, and the default builder of that
   engine only (no remote or `docker-container` builder).
 

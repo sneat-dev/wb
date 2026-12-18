@@ -184,11 +184,13 @@ credential helper (`osxkeychain`, `desktop`, `pass`, `secretservice`) can be
 found or run. Which engine to use is asked of your own Docker client once
 (`docker context inspect` with your environment), so Docker's own precedence
 between `DOCKER_HOST` and `DOCKER_CONTEXT` decides. WB does not rebuild your TLS
-settings: a named context is copied (its metadata and TLS files only) into the
-private configuration and selected by name, and the default context keeps your
+settings: for a named context exactly its `meta.json` and its docker
+`ca.pem`, `cert.pem` and `key.pem` are copied into the private configuration
+and the context is selected by name (any other file in the context store is
+left behind and named in a notice), and the default context keeps your
 `DOCKER_HOST` endpoint and your `DOCKER_TLS`, `DOCKER_TLS_VERIFY` and
 `DOCKER_CERT_PATH` unchanged, with your default `ca.pem`, `cert.pem` and
-`key.pem` copied when present. Docker itself then applies TLS and
+`key.pem` copied only when TLS is on and `DOCKER_CERT_PATH` is unset. Docker itself then applies TLS and
 `SkipTLSVerify`. Builds use the default builder only, with no `--build-arg`,
 `--secret` or `--ssh`.
 
