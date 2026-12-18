@@ -60,6 +60,15 @@ type session struct {
 }
 
 func openSession(runtime shared.Runtime, deps Dependencies, configPath string) (session, error) {
+	state, err := loadSession(runtime, deps, configPath)
+	if err != nil {
+		return session{}, err
+	}
+	return state, state.openStore(runtime, deps)
+}
+
+// loadSession reads the configuration; openStore then resolves the store.
+func loadSession(runtime shared.Runtime, deps Dependencies, configPath string) (session, error) {
 	if configPath == "" {
 		configPath = deps.DefaultConfigPath()
 	}
@@ -67,16 +76,21 @@ func openSession(runtime shared.Runtime, deps Dependencies, configPath string) (
 	if err != nil {
 		return session{}, runtime.ExitError(shared.ExitUsage, err.Error())
 	}
-	dir := briefs.Store
-	if dir == "" {
-		dir, err = deps.StoreDir(runtime.Flags().ProjectsRoot)
-		if err != nil {
-			// The invocation was valid; the machine could not provide the
-			// store, which is an operational failure.
-			return session{}, runtime.ExitError(shared.ExitFindings, "resolve the brief store: "+err.Error())
-		}
+	return session{configPath: configPath, decisions: decisions, briefs: briefs, store: briefcheck.Store{Dir: briefs.Store}}, nil
+}
+
+func (state *session) openStore(runtime shared.Runtime, deps Dependencies) error {
+	if state.store.Dir != "" {
+		return nil
 	}
-	return session{configPath: configPath, decisions: decisions, briefs: briefs, store: briefcheck.Store{Dir: dir}}, nil
+	dir, err := deps.StoreDir(runtime.Flags().ProjectsRoot)
+	if err != nil {
+		// The invocation was valid; the machine could not provide the
+		// store, which is an operational failure.
+		return runtime.ExitError(shared.ExitFindings, "resolve the brief store: "+err.Error())
+	}
+	state.store.Dir = dir
+	return nil
 }
 
 // maxInputBytes bounds every input read: the brief, the original prompt and

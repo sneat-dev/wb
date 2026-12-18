@@ -12,6 +12,8 @@ cmd/wb/ci.go	1	task-16
 internal/agents/changes.go	4	task-15
 internal/agents/owner.go	1	task-15
 internal/archiveprune/archiveprune.go	5	task-15
+# Reviewed: exact process semantics (stdin, wait-delay, start-error, bounded stderr) the shared runner does not provide.
+internal/briefcheck/arbiter.go	1	task-8
 internal/browser/browser.go	1	task-16
 internal/canonicalrescue/canonicalrescue.go	2	task-15
 internal/checkoutsetup/marker_run.go	1	task-16
@@ -24,7 +26,7 @@ internal/defaultbranch/policy.go	6	task-22
 internal/deps/command.go	1	task-14
 internal/depsrun/selection.go	1	task-16
 internal/diskprune/env.go	1	task-15
-internal/envguard/envguard.go	3	task-15
+internal/envguard/envguard.go	1	task-15
 internal/githubobserver/observer.go	1	task-15
 internal/gitops/gitops.go	2	task-8
 internal/graduation/observe.go	1	task-16
@@ -48,6 +50,8 @@ internal/qualityrun/batch.go	1	task-16
 internal/recipe/command.go	1	task-15
 internal/remoterun/enroll.go	1	task-16
 internal/remotessh/remotessh.go	1	task-8
+# Reviewed: exact process semantics (stdin, wait-delay, start-error, bounded stderr) the shared runner does not provide.
+internal/runlog/head.go	1	task-8
 internal/runqueue/queue.go	1	task-14
 internal/sessioncourier/ssh.go	1	task-15
 internal/sessionlaunch/launch.go	1	task-14
@@ -57,6 +61,8 @@ internal/sessionparkcourier/ssh.go	1	task-8
 internal/streams/execports.go	1	task-15
 internal/streamsync/execports.go	1	task-15
 internal/syncreport/validate.go	1	task-8
+# Reviewed: exact process semantics (stdin, wait-delay, start-error, bounded stderr) the shared runner does not provide.
+internal/taskcheck/gather.go	2	task-8
 internal/testenv/git_fixture.go	1	task-24
 internal/testenv/testenv.go	2	task-15
 internal/wbupdate/child.go	1	task-16
@@ -66,4 +72,4 @@ internal/worktrees/git_capability_darwin.go	1	task-18
 internal/worktrees/git_executable_darwin.go	1	task-18
 internal/worktrees/heartbeat.go	1	task-18
 internal/worktrees/patchid.go	2	task-18
-internal/worktrees/worktrees.go	4	task-18
+internal/worktrees/worktrees.go	2	task-18

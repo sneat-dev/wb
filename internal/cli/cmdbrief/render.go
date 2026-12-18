@@ -65,7 +65,12 @@ func renderCheck(record briefcheck.CheckRecord) string {
 }
 
 func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
-	outcome := record.Outcome
+	return renderOutcomeBody(record.Outcome, record.CheckID, withReasoning) + fmt.Sprintf("check: %s\n", record.CheckID)
+}
+
+// renderOutcomeBody is one outcome's table, verdict, failures and rulings;
+// checkID is where wb brief show finds the arbiter's reasoning.
+func renderOutcomeBody(outcome briefcheck.Outcome, checkID string, withReasoning bool) string {
 	var text strings.Builder
 	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
 	header := []string{"QUESTION"}
@@ -119,10 +124,9 @@ func renderOutcome(record briefcheck.CheckRecord, withReasoning bool) string {
 		if withReasoning {
 			fmt.Fprintf(&text, "Arbiter on %s: %s. %s\n", question.Key, yesNo(*question.ArbiterYes), question.ArbiterWhy)
 		} else {
-			fmt.Fprintf(&text, "Arbiter on %s: %s (reasoning: wb brief show %s)\n", question.Key, yesNo(*question.ArbiterYes), record.CheckID)
+			fmt.Fprintf(&text, "Arbiter on %s: %s (reasoning: wb brief show %s)\n", question.Key, yesNo(*question.ArbiterYes), checkID)
 		}
 	}
-	fmt.Fprintf(&text, "check: %s\n", record.CheckID)
 	return text.String()
 }
 
