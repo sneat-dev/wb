@@ -34,6 +34,13 @@ func TestE2ELaneCutsRecordAndResolveAgainstACreatedTask(t *testing.T) {
 	if err != nil || resolved.Task != "lane-task" || resolved.Branch != created[0].Branch || resolved.BaseSHA != created[0].BaseSHA {
 		t.Fatalf("resolved = %+v err = %v", resolved, err)
 	}
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveLaneCutWorktree(ctx, loop, worktree); err == nil {
+		t.Fatal("a worktree resolved against an unresolvable projects root")
+	}
 	sha := gitTestOutput(t, worktree, "rev-parse", "HEAD")
 	cut := LaneCut{Lane: "lane/lane-task/1", LaneSHA: sha, WorkHead: sha, Integration: "integration/d"}
 	for range 2 {
