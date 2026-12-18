@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"fmt"
+	"html"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,7 +108,7 @@ func reviewStillBinds(ctx context.Context, github commitCommentReader, repositor
 	}
 	reviewed, err := parseReviewedHeadLine(comment.Body)
 	reviewer := declaredReviewer(comment.Body)
-	return err == nil && reviewed == record.SHA && identityComplete(reviewer) && !strings.EqualFold(reviewer.Session, record.MergedBy.Session)
+	return err == nil && reviewed == record.SHA && identityComplete(reviewer) && !strings.EqualFold(reviewer.Session, record.MergedBy.Session) && landableVerdict(comment.Body)
 }
 
 // PromoteOptions configures `wb pr batch delta` and `wb integration promote`.
@@ -460,9 +461,17 @@ func promoteBody(options PromoteOptions, verdict provenance) string {
 		body.WriteString(legacyInventoryPrefix + legacyJSON(verdict.LegacyBindings) + " -->\n")
 		fmt.Fprintf(&body, "Legacy provenance is not historical review approval. All legacy merge diffs remain visible. Independent current-head review must also end `Reviewed-Legacy-Provenance: %s`.\n\n", legacyInventoryDigest(verdict.LegacyBindings))
 	}
-	body.WriteString("| Lane | Commit | Subject | Review | Reviewer |\n|---|---|---|---|---|\n")
+	body.WriteString("| Lane | Commit | Review | Reviewer |\n|---|---|---|---|\n")
 	for _, lane := range verdict.Lanes {
-		fmt.Fprintf(&body, "| `%s` | `%s` | %s | %s | %s |\n", lane.Branch, lane.SHA, strings.ReplaceAll(lane.Subject, "|", "\\|"), lane.Review, lane.Reviewer)
+		fmt.Fprintf(&body, "| `%s` | `%s` | %s | %s |\n", lane.Branch, lane.SHA, lane.Review, lane.Reviewer)
+	}
+	// Subjects are author text: they sit in their own list, HTML-escaped, so
+	// none can forge the table or a machine-read marker.
+	if len(verdict.Lanes) > 0 {
+		body.WriteString("\nLane subjects:\n\n")
+		for _, lane := range verdict.Lanes {
+			fmt.Fprintf(&body, "- `%s`: %s\n", lane.Branch, html.EscapeString(lane.Subject))
+		}
 	}
 	fmt.Fprintf(&body, "\nReview the integration delta of this pull request's head, even when it is empty:\n\n```sh\n%s --overlap\n```\n\n", options.deltaCommand())
 	body.WriteString("Then land it with a review comment on this pull request ending `Reviewed-Head: <head>`:\n\n```sh\nwb pr land " + options.Repository + "#<number> --approved-by <review-comment-url>\n```\n")

@@ -9619,9 +9619,9 @@
                 "--worktree"
               ],
               "modes": [
-                "Makes lane/<task>/<n> as one commit on origin/<integration> whose tree is the work branch merged onto it, records the cut in the Work Log and pushes it without force",
-                "Refuses a dirty tree, an unpushed head, a conflict and an empty delta with exit 1, creating no ref",
-                "Deletes the task's earlier unmerged lanes under an exact lease on their recorded SHAs and keeps merged ones"
+                "Makes lane/<task>/<n> as one commit on origin/<integration> whose tree is the work branch merged onto it, pushes it without force under the task lock, then records the cut in the Work Log",
+                "Refuses a dirty tree, an unpushed head, an unmerged previous lane, a conflict, an empty delta and a busy task with exit 1, creating no ref",
+                "Never deletes a lane; n is one more than the highest lane on origin or in the Work Log"
               ]
             }
           ],
@@ -9665,7 +9665,7 @@
           "limitation": null
         }
       },
-      "notes": "The work branch is never rewritten; wb clean retires it and every lane/<task>/* once the promotion reaches main."
+      "notes": "The work branch is never rewritten; wb clean --scope all retires it and every lane/<task>/* once its last cut, exactly its work head, reaches main through merge commits. Squashed promotions are not supported."
     },
     {
       "id": "wb.lane.release",

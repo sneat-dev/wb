@@ -266,6 +266,10 @@ func PlanBranchCleanup(entries []BranchEntry, sweep PolicyOptions) []BranchClean
 	for _, entry := range entries {
 		result := BranchCleanupResult{BranchEntry: entry, Outcome: "skipped"}
 		switch {
+		case strings.HasPrefix(entry.Branch, "lane/"):
+			// spec/features/lane-cut, REQ lane-cleanup: a lane is deleted
+			// only with its task, under a lease on its recorded SHA.
+			result.SkipReason = "a lane branch is retired only with its task (wb clean --scope all)"
 		case !EligibleBranchCleanupDisposition(entry):
 			result.SkipReason = SkipReasonForDisposition(entry)
 		case sweep.OlderThan > 0 && !entry.CommitterDate.IsZero() && sweep.Now.Sub(entry.CommitterDate) < sweep.OlderThan:

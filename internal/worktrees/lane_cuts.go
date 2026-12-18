@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
 // LocalEventLaneCut records one `wb lane cut` in the task's Work Log
@@ -47,9 +49,33 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA}, nil
 }
 
-// RecordLaneCut appends cut to the worktree's Work Log under its claim fence.
-// The event id is derived from the lane SHA, so recording the same cut twice
-// is idempotent.
+// LockLaneCutTask takes the task's operation lock, the one cleanup and every
+// other task operation take, and returns its release. A cut holds it from
+// numbering through publication and recording, so two cuts, or a cut and a
+// cleanup, never interleave.
+func LockLaneCutTask(projectsRoot, task string) (func(), error) {
+	home, err := wbhome.Root(projectsRoot)
+	if err != nil {
+		return nil, err
+	}
+	operation, err := prepareOperationRoot(home, task, nil)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := acquireLockAt(operation.Directory, task)
+	if err != nil {
+		operation.close()
+		return nil, err
+	}
+	return func() {
+		_ = lock.release()
+		operation.close()
+	}, nil
+}
+
+// RecordLaneCut appends a published cut to the worktree's Work Log under its
+// claim fence. The event id is derived from the lane name, which a cut never
+// reuses, so recording the same cut twice is idempotent.
 func RecordLaneCut(ctx context.Context, projectsRoot, worktree string, cut LaneCut) error {
 	fence, err := withOptionalClaimFence(projectsRoot, worktree, true)
 	if err != nil {
@@ -58,7 +84,7 @@ func RecordLaneCut(ctx context.Context, projectsRoot, worktree string, cut LaneC
 	defer fence.unlock()
 	gitEvidence := observeLocalGit(ctx, worktree)
 	_, _, err = appendLocalEvent(worktree, LocalWorkLogEvent{
-		ID: "lane-cut-" + cut.LaneSHA, Type: LocalEventLaneCut, Message: "cut " + cut.Lane, Git: &gitEvidence,
+		ID: "lane-cut-" + strings.ReplaceAll(cut.Lane, "/", "-"), Type: LocalEventLaneCut, Message: "cut " + cut.Lane, Git: &gitEvidence,
 		Extra: map[string]any{"lane": cut.Lane, "lane_sha": cut.LaneSHA, "work_head": cut.WorkHead, "integration": cut.Integration},
 	})
 	return err

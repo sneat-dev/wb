@@ -66,6 +66,12 @@ func TestClaimSessionAndDeclaredReviewer(t *testing.T) {
 	if claimSessionIn(claims, "acme/app", "lane") != "s1" || claimSessionIn(claims, "acme/app", "other") != "" {
 		t.Fatal("claim session lookup is wrong")
 	}
+	// A cut lane's author is the claim of the task it was cut from.
+	claims = append(claims, worktrees.ActiveClaimSummary{Task: "wb-task", Repository: "acme/app", Branch: "wb-task", WBSessionID: "s2"})
+	if claimSessionIn(claims, "acme/app", "lane/wb-task/3") != "s2" || claimSessionIn(claims, "acme/app", "lane/other/3") != "" ||
+		claimSessionIn(claims, "acme/app", "lane/wb-task") != "" {
+		t.Fatal("a cut lane's author session is wrong")
+	}
 	if claimSessionForBranch(t.TempDir(), "acme/app", "lane") != "" {
 		t.Fatal("an empty projects root has a claim")
 	}

@@ -6,23 +6,25 @@ import (
 )
 
 // Lane-cut landing (spec/features/lane-cut, REQ lane-cleanup): a work branch
-// is never merged itself. It landed when one of its recorded lane cuts
-// reached the target, directly or through a merged promotion pull request,
-// and the work head adds nothing to that cut. Its lanes are then retired with
-// it, each under an exact lease on its recorded SHA.
+// is never merged itself. It landed through lane evidence only when, exactly,
+// (a) its local and origin heads are the work head its last cut recorded,
+// (b) that lane is history of origin's default branch, and (c) the lane
+// entered history as the second parent of a merge whose diff against its
+// first parent is the lane's own diff. No content-containment judgement is
+// made, and lane evidence never replaces an explicit --absorbed-by result.
 
 // inspectLaneCuts applies the lane-cut landing rule. Evidence it cannot read
 // proves nothing: the row is kept and says why, and the sweep goes on.
-func (i *lifecycleInspection) inspectLaneCuts(repository string) {
-	if err := i.laneCutEvidence(repository); err != nil {
+func (i *lifecycleInspection) inspectLaneCuts() {
+	if err := i.laneCutEvidence(); err != nil {
 		i.result.LaneCutRejection = "lane cut evidence unreadable: " + err.Error()
 	}
 }
 
 // laneCutEvidence reads the worktree's recorded cuts, lists which of its
 // lanes are still on origin at their recorded SHA, and, when nothing else
-// proved the head landed, proves it through the newest landed cut.
-func (i *lifecycleInspection) laneCutEvidence(repository string) error {
+// proved the head landed, applies the exact rule to the last cut.
+func (i *lifecycleInspection) laneCutEvidence() error {
 	events, err := readLocalEvents(i.worktree)
 	if err != nil {
 		return nil //nolint:nilerr // an unreadable journal is reported by the Work Log checks; it only means no lane evidence
@@ -46,76 +48,79 @@ func (i *lifecycleInspection) laneCutEvidence(repository string) error {
 			i.result.LaneBranches = append(i.result.LaneBranches, LaneCut{Lane: strings.TrimPrefix(fields[1], "refs/heads/"), LaneSHA: fields[0]})
 		}
 	}
-	if i.result.IntegratedAtOrigin {
+	if i.result.IntegratedAtOrigin || i.absorbedBy != "" || i.result.AbsorbedByRejection != "" {
 		return nil
 	}
-	for index := len(cuts) - 1; index >= 0; index-- {
-		cut := cuts[index]
-		landing, pullRequest, err := i.laneLanding(repository, cut)
-		if err != nil {
-			return err
-		}
-		if landing == "" {
-			continue
-		}
-		contained, err := contentContained(i.ctx, i.canonical, i.head, cut.LaneSHA)
-		if err != nil || !contained {
-			if err == nil {
-				i.result.LaneCutRejection = "commits after last cut " + cut.Lane + " at " + shortSHA(cut.LaneSHA) + "; cut again (wb lane cut) and land it"
-			}
-			return err
-		}
-		i.result.IntegratedAtOrigin, i.result.AbsorbedAtOrigin, i.result.AbsorbedBySHA = true, true, landing
-		i.result.IntegrationProof = fmt.Sprintf("landed as lane %s at %s, which holds the whole work branch", cut.Lane, shortSHA(cut.LaneSHA))
-		if pullRequest != nil && i.result.MergedPullRequest == nil {
-			i.result.MergedPullRequest = pullRequest
-		}
+	last := cuts[len(cuts)-1]
+	if !strings.EqualFold(i.head, last.WorkHead) || !strings.EqualFold(i.result.RemoteHeadSHA, last.WorkHead) {
+		i.result.LaneCutRejection = fmt.Sprintf("the work branch is not exactly the work head %s its last cut %s recorded; cut again (wb lane cut) and land it",
+			shortSHA(last.WorkHead), last.Lane)
 		return nil
 	}
+	merge, reason, err := i.laneMergedIntoTrunk(last)
+	if err != nil || reason != "" {
+		i.result.LaneCutRejection = reason
+		return err
+	}
+	i.result.IntegratedAtOrigin, i.result.AbsorbedAtOrigin, i.result.AbsorbedBySHA = true, true, last.LaneSHA
+	i.result.IntegrationProof = fmt.Sprintf("landed as lane %s at %s, merged unchanged by %s", last.Lane, shortSHA(last.LaneSHA), shortSHA(merge))
 	return nil
 }
 
-// laneLanding returns the commit on the target that landed cut ("" when it
-// has not landed), and the merged pull request that did, if one did.
-func (i *lifecycleInspection) laneLanding(repository string, cut LaneCut) (string, *PullRequest, error) {
-	if !isGitObjectID(i.result.RemoteTargetSHA) {
-		return "", nil, nil
-	}
+// laneMergedIntoTrunk returns the merge that brought cut's lane into
+// origin's default branch with the lane's own diff, or why there is none.
+func (i *lifecycleInspection) laneMergedIntoTrunk(cut LaneCut) (string, string, error) {
+	notLanded := fmt.Sprintf("the last cut %s at %s has not reached origin's default branch through a merge commit", cut.Lane, shortSHA(cut.LaneSHA))
 	if _, err := git(i.ctx, i.canonical, "rev-parse", "--verify", "--quiet", cut.LaneSHA+"^{commit}"); err != nil {
 		// The lane object is not here: fetch it while origin still has it.
 		if _, fetchErr := git(i.ctx, i.canonical, "fetch", "--quiet", "origin", "refs/heads/"+cut.Lane); fetchErr != nil {
-			return "", nil, nil //nolint:nilerr // a lane origin no longer has, and this clone never fetched, cannot be proved landed
+			return "", notLanded, nil //nolint:nilerr // a lane origin no longer has, and this clone never fetched, cannot be proved landed
 		}
 		if _, err := git(i.ctx, i.canonical, "rev-parse", "--verify", "--quiet", cut.LaneSHA+"^{commit}"); err != nil {
-			return "", nil, nil //nolint:nilerr // origin's lane moved on; the recorded commit is not here to prove anything
+			return "", notLanded, nil //nolint:nilerr // origin's lane moved on; the recorded commit is not here to prove anything
 		}
 	}
-	inTarget, err := isAncestor(i.ctx, i.canonical, cut.LaneSHA, i.result.RemoteTargetSHA)
+	trunk, err := i.defaultBranchSHA()
 	if err != nil {
-		return "", nil, err
+		return "", "", err
 	}
-	if inTarget {
-		return cut.LaneSHA, nil, nil
+	if in, err := isAncestor(i.ctx, i.canonical, cut.LaneSHA, trunk); err != nil || !in {
+		return "", notLanded, err
 	}
-	// A squashed promotion: the lane is in a merged pull request into the
-	// target whose merge commit is on the target and absorbs it.
-	pullRequests, _, err := githubPullRequestsForCommit(i.ctx, i.worktree, repository, cut.LaneSHA)
+	merges, err := git(i.ctx, i.canonical, "rev-list", "--merges", "--ancestry-path", "--parents", cut.LaneSHA+".."+trunk)
 	if err != nil {
-		return "", nil, err
+		return "", "", err
 	}
-	for _, candidate := range pullRequests {
-		if candidate.MergedAt == nil || candidate.Base.Ref != i.base || !isGitObjectID(candidate.MergeCommitSHA) {
+	want, err := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", cut.LaneSHA+"^", cut.LaneSHA)
+	if err != nil {
+		return "", "", err
+	}
+	for _, line := range strings.Split(merges, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !strings.EqualFold(fields[2], cut.LaneSHA) {
 			continue
 		}
-		onTarget, err := isAncestor(i.ctx, i.canonical, candidate.MergeCommitSHA, i.result.RemoteTargetSHA)
-		if err != nil || !onTarget {
-			continue //nolint:nilerr // a merge commit this clone cannot place on the target proves nothing
+		got, err := git(i.ctx, i.canonical, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", fields[1], fields[0])
+		if err != nil {
+			return "", "", err
 		}
-		// A merge-tree that fails proves nothing: the lane stays unproved.
-		if absorbed, err := contentAbsorbed(i.ctx, i.canonical, cut.LaneSHA, candidate.MergeCommitSHA, i.result.RemoteTargetSHA); err == nil && absorbed {
-			return candidate.MergeCommitSHA, &PullRequest{Number: candidate.Number, URL: candidate.URL, State: "MERGED", Repository: repository,
-				Base: candidate.Base.Ref, BaseSHA: candidate.Base.SHA, HeadSHA: candidate.Head.SHA, MergeSHA: candidate.MergeCommitSHA, Merged: candidate.MergedAt}, nil
+		if got == want {
+			return fields[0], "", nil
 		}
+		return "", fmt.Sprintf("merge %s of the last cut %s does not carry the lane's own diff; a conflict resolution changed it", shortSHA(fields[0]), cut.Lane), nil
 	}
-	return "", nil, nil
+	return "", notLanded, nil
+}
+
+// defaultBranchSHA is origin's default branch head: the inspected target when
+// that is the default branch, else the default branch fetched now.
+func (i *lifecycleInspection) defaultBranchSHA() (string, error) {
+	trunk, err := remoteDefaultBranch(i.ctx, i.canonical)
+	if err != nil {
+		return "", err
+	}
+	if trunk == i.base && isGitObjectID(i.result.RemoteTargetSHA) {
+		return i.result.RemoteTargetSHA, nil
+	}
+	return fetchRemoteTargetHead(i.ctx, i.canonical, trunk)
 }

@@ -19,8 +19,21 @@ func TestLandableVerdictReadsTheLastVerdictLine(t *testing.T) {
 		want bool
 	}{
 		"clean":                {"VERDICT: blockers=0 majors=0 minors=3 land=yes\n", true},
-		"spaced with commas":   {"VERDICT: blockers = 0, majors = 0, minors = 0, land = yes", true},
-		"case-insensitive":     {"verdict: Blockers=0 MAJORS=0 Land=YES", true},
+		"comma separated":      {"VERDICT: blockers=0, majors=0, minors=0, land=yes", true},
+		"spaced tokens":        {"VERDICT: blockers = 0, majors = 0, land = yes", false},
+		"lower-case line":      {"verdict: blockers=0 majors=0 land=yes", false},
+		"upper-case keys":      {"VERDICT: Blockers=0 MAJORS=0 land=yes", false},
+		"duplicate key":        {"VERDICT: blockers=1 blockers=0 majors=0 land=yes", false},
+		"fractional count":     {"VERDICT: blockers=0.5 majors=0 land=yes", false},
+		"land prefix":          {"VERDICT: blockers=0 majors=0 land=yes-no", false},
+		"land yes or no":       {"VERDICT: blockers=0 majors=0 land=yes/no", false},
+		"two lands":            {"VERDICT: blockers=0 majors=0 land=yes land=no", false},
+		"unknown key":          {"VERDICT: blockers=0 majors=0 nits=4 land=yes", false},
+		"stray word":           {"VERDICT: blockers=0 majors=0 land=yes ok", false},
+		"crlf line end":        {"VERDICT: blockers=0 majors=0 land=yes\r\n", true},
+		"prefixed key":         {"VERDICT: notblockers=1 blockers=0 majors=0 land=yes", false},
+		"missing blockers":     {"VERDICT: xblockers=0 majors=0 land=yes", false},
+		"later duplicate":      {"VERDICT: blockers=2 majors=0 land=yes blockers=0", false},
 		"last line wins":       {"VERDICT: blockers=1 majors=0 land=no\nfixed\nVERDICT: blockers=0 majors=0 land=yes", true},
 		"later rejection wins": {"VERDICT: blockers=0 majors=0 land=yes\nVERDICT: blockers=0 majors=0 land=no", false},
 		"land no":              {"VERDICT: blockers=0 majors=0 minors=0 land=no", false},
@@ -173,5 +186,57 @@ func TestVerifyPinsAppliesTheLaneGates(t *testing.T) {
 		if want[branch] != issue.Code {
 			t.Errorf("%s refused %s (%s), want %s", branch, issue.Code, issue.Reason, want[branch])
 		}
+	}
+}
+
+func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := newLaneGateRepo(t)
+	gh := &fakeLaneGateGitHub{comments: map[int64]CommitComment{}}
+	operator := ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"}
+	options := IntegrationOptions{Repository: "acme/app", Integration: "public-demo", Worktree: repo.work, GitHub: gh, run: runner.New(),
+		laneSession: func(_, _, branch string) string {
+			if branch == "lane/self/1" {
+				return "reviewer"
+			}
+			return "author"
+		},
+		operator: func() ReviewerIdentity { return operator }}
+	merge := func(branch, file, verdict string) {
+		gateGit(t, repo.work, "switch", "--quiet", "--detach", repo.base)
+		pin := repo.lane(gh, branch, repo.commit(file, file+"\n", branch), verdict)
+		sha := gateGit(t, repo.work, "rev-parse", "HEAD")
+		_, review, _ := strings.Cut(pin, "=")
+		lane := LaneMerge{Branch: branch, SHA: sha, Review: review, ReviewDigest: "d", Reviewer: "opus@codex@reviewer"}
+		gateGit(t, repo.work, "switch", "--quiet", "integration")
+		gateGit(t, repo.work, "merge", "--quiet", "--no-ff", "-m", "Merge "+branch, "-m", laneTrailers(lane, operator), sha)
+	}
+	gateGit(t, repo.work, "switch", "--quiet", "-c", "integration", repo.base)
+	// A merge already on origin is history and is not judged again.
+	merge("lane/published/1", "p.txt", "")
+	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:refs/heads/public-demo")
+	gateGit(t, repo.work, "fetch", "--quiet", "origin")
+	merge("lane/good/1", "b.txt", "VERDICT: blockers=0 majors=0 land=yes")
+	if issues, err := options.localLaneGateIssues(ctx, options.checkoutGit()); err != nil || len(issues) != 0 {
+		t.Fatalf("a landable local merge was refused: %+v %v", issues, err)
+	}
+	merge("lane/refused/1", "c.txt", "VERDICT: blockers=0 majors=0 land=no")
+	merge("lane/self/1", "d.txt", "VERDICT: blockers=0 majors=0 land=yes")
+	issues, err := options.localLaneGateIssues(ctx, options.checkoutGit())
+	if err != nil || len(issues) != 2 || issues[0].Code != BatchRefusalSourceSelfReview || issues[1].Code != BatchRefusalSourceNotLandable {
+		t.Fatalf("issues = %+v err = %v", issues, err)
+	}
+	if !strings.HasPrefix(issues[0].Source, "lane/self/1@") || !strings.Contains(issues[0].Reason, "local merge ") {
+		t.Fatalf("issue = %+v", issues[0])
+	}
+	failing := options
+	failing.run = failOn("log --first-parent --merges", 0)
+	if _, err := failing.localLaneGateIssues(ctx, failing.checkoutGit()); err == nil {
+		t.Fatal("a failed log was swallowed")
+	}
+	failing.run = failOn("rev-list --parents", 0)
+	if _, err := failing.localLaneGateIssues(ctx, failing.checkoutGit()); err == nil {
+		t.Fatal("a failed shape read was swallowed")
 	}
 }

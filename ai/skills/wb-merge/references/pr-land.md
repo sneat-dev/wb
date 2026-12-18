@@ -385,19 +385,22 @@ wb lane cut --integration <integration>
 ```
 
 - It refuses a dirty tree, an unpushed head, a conflict with the integration
-  branch (files listed) and an empty delta, creating no ref (exit 1).
-- The cut is recorded in the task's Work Log. A later cut (after a fix pushed
-  to the work branch) deletes the task's earlier unmerged lanes under an exact
-  lease on their recorded SHAs; merged lanes are kept. Never rewrite a lane.
-  Once a lane has merged, the next cut uses that cut's work head as its merge
-  base, so a review fix to a line the merged lane added cuts without conflict.
+  branch (files listed), an empty delta and a task another WB operation
+  holds, creating no ref (exit 1).
+- The cut is pushed, then recorded in the task's Work Log. A cut never
+  deletes a lane, and never rewrite one. The next cut needs the previous lane
+  merged into the integration branch or main
+  (`lane-cut-previous-lane-unproven` otherwise); it then uses that cut's work
+  head as its merge base, so a review fix or a revert cuts cleanly.
 - Review pins the lane SHA. A pin that is not one commit on the integration
   branch refuses `batch-lane-not-single-commit`, and a review whose last
   `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses
   `batch-source-not-landable`.
-- After the promotion pull request merges into main, `wb clean --repo
-  <owner/repository> --apply` retires the work branch, its worktree and every
-  `lane/<task>/*`; a work branch with commits after its last cut is kept.
+- Promote with a merge commit (a squashed promotion is not supported). Once
+  the last cut, exactly the work head, reached main unchanged, `wb clean --repo
+  <owner/repository> --scope all --apply` retires the work branch, its
+  worktree and every `lane/<task>/*`; a work branch with commits after its
+  last cut is kept, and the branch sweep never deletes a lane.
 - `wb history line <path>:<line>` names the lane, task and review that last
   changed a line on main.
 

@@ -17,8 +17,8 @@ worktree's own branch: it is pushed as often as wanted and is never reviewed,
 merged or rewritten. `wb lane cut` makes `lane/<task>/<n>`, one commit against
 the integration branch whose tree is the work branch merged onto it. Reviews
 pin the lane SHA, `wb integration merge` merges lanes, and once the promotion
-pull request reaches main, `wb clean` retires the work branch, its worktree
-and every lane of the task. `wb history line` traces a line on main back to
+pull request reaches main through merge commits, `wb clean --scope all`
+retires the work branch, its worktree and every lane of the task. `wb history line` traces a line on main back to
 its lane and review.
 
 ## Problem
@@ -50,29 +50,40 @@ it's time to merge we create a PR branch and drop the worktree branch", and
 `wb lane cut --integration <branch> [--worktree <path>] [--format text|json]
 [--json]` runs in a WB worktree (default the current directory). It MUST:
 
-1. resolve the worktree's task from its Work Log claim and its branch;
+1. resolve the worktree's task from its Work Log claim and its branch, then
+   hold the task's operation lock (the one cleanup takes) for the rest of the
+   cut;
 2. refuse (REQ lane-cut-refusals) a dirty tree, a head not on
-   `origin/<branch>`, a conflict, or an empty delta;
-3. fetch `origin/<integration>` and compute the lane tree as the first line of
-   `git merge-tree --write-tree origin/<integration> <work-head>`, run with
-   the integration verbs' fixed merge options. When an earlier recorded cut's
-   lane is already in `origin/<integration>` and the work head descends from
-   that cut's work head, the newest such work head is passed as
-   `--merge-base`;
+   `origin/<branch>`, an unproven previous cut, a conflict, or an empty delta;
+3. fetch `origin/<integration>`, resolve it once to a commit that every later
+   step uses, and compute the lane tree as the first line of `git merge-tree
+   --write-tree <integration-commit> <work-head>`, run with the integration
+   verbs' fixed merge options. The merge base follows the previous recorded
+   cut (the last one): with none, git's own; when its lane is an ancestor of
+   the integration commit or of a freshly fetched `origin/main` and the work
+   head descends from its work head, that work head is passed as
+   `--merge-base`, unless the real merge base of the integration commit and
+   the work head already contains the lane (the work branch merged history
+   holding it); otherwise the cut refuses `lane-cut-previous-lane-unproven`
+   naming the lane. Any merge-tree conflict refuses, even one that names no
+   file;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
    n = 1 + the highest number found there or recorded in the Work Log (1
    when none), so a lane a cleanup already deleted is never reused;
-5. write one commit with `git commit-tree <tree> -p origin/<integration>`.
+5. write one commit with `git commit-tree <tree> -p <integration-commit>`.
    Its subject is the subject of the work branch's first commit (the oldest
    first-parent commit after the worktree's recorded base SHA, else after the
    merge base with `origin/<integration>`); its body names the work branch and
    carries `Wb-Work-Head: <full work-head SHA>`. No local ref is created;
-6. record `{lane, lane_sha, work_head, integration}` in the task's Work Log
-   as a `lane_cut` event whose id is derived from the lane SHA, then push
-   `<lane-sha>:refs/heads/lane/<task>/<n>` without force;
+6. push `<lane-sha>:refs/heads/lane/<task>/<n>` without force, then record
+   `{lane, lane_sha, work_head, integration}` in the task's Work Log as a
+   `lane_cut` event whose id is derived from the lane name; a failed push
+   records nothing;
 7. print the lane name and SHA; `--format json` (or `--json`) prints one JSON
-   object with `lane`, `lane_sha`, `work_head`, `tree`, `integration`,
-   `task`, `replaced` and `kept`.
+   object with `lane`, `lane_sha`, `work_head`, `tree`, `merge_base`,
+   `integration` and `task`.
+
+A cut never deletes a lane (REQ lane-cleanup retires them).
 
 **Decision (2026-12-17, this build): a merged cut is the merge base of the
 next.** A lane is a single squashed commit, so after it merges the
@@ -80,14 +91,17 @@ integration branch and the work branch share no history past the base. A
 review fix to a line the merged lane changed would then be an add/add or
 content conflict, and a line the work branch later reverted would silently
 come back. The integration branch already holds the work branch as of that
-cut's work head, so that head is the true merge base; with no merged cut the
-plain merge-tree is unchanged. JSON output names it as `merge_base`.
+cut's work head, so that head is the true merge base. Promotions (rule D)
+merge with merge commits only; a squashed promotion is not supported, and a
+previous lane that only a squash brought to main refuses
+`lane-cut-previous-lane-unproven`.
 
-**Decision (2026-12-17, this build): record, then push.** The founder's
-comment orders it this way and it fails safe: a recorded cut that never
-reached origin is harmless (numbering and replacement read origin, cleanup
-skips a lane that is absent), whereas a pushed lane with no record could never
-be deleted under a recorded lease.
+**Decision (2026-12-18, fix round): push, then record, under the task
+lock.** Recording first let a failed or racing push leave a record that
+later cuts and cleanup trusted (two concurrent cuts wedged the task). With
+the lock, two cuts never interleave; with the push first, a record always
+names a published lane. A record that fails after the push is reported as an
+error naming the published lane.
 
 ### REQ: lane-cut-refusals
 
@@ -97,51 +111,43 @@ be deleted under a recorded lease.
 |---|---|
 | `lane-cut-dirty` | `git status --porcelain` is not empty |
 | `lane-cut-unpushed` | HEAD is not an ancestor of (or equal to) the freshly fetched `origin/<branch>` |
-| `lane-cut-conflict` | `merge-tree` reports conflicts; the conflicting files are listed |
-| `lane-cut-empty` | the lane tree equals the tree of `origin/<integration>` |
-| `lane-cut-lease-mismatch` | an earlier lane the cut would replace is on origin at a SHA other than the one the Work Log recorded |
+| `lane-cut-previous-lane-unproven` | the previous recorded cut's lane is in neither `origin/<integration>` nor `origin/main`, or the work head does not descend from its work head |
+| `lane-cut-conflict` | `merge-tree` exits with a conflict; the conflicting files are listed |
+| `lane-cut-empty` | merging the work head onto `origin/<integration>` changes nothing |
+| `lane-cut-busy` | another WB operation holds the task's lock |
 | `lane-cut-invalid` | the checkout is not a WB worktree with a task and branch, the task is not one path segment, or `--integration` is not a branch name WB accepts |
-
-### REQ: lane-replacement
-
-Before creating anything, a cut MUST read every earlier `lane/<task>/<m>` on
-origin. An earlier lane contained in `origin/<integration>` (merged) is kept.
-An unmerged earlier lane whose origin SHA equals the newest Work Log record for
-that lane name is deleted after the new lane is pushed, with
-`git push --force-with-lease=refs/heads/<lane>:<recorded-sha> origin
-:refs/heads/<lane>`. A lane with no record in this worktree's Work Log is kept
-and reported (WB never deletes what it cannot lease). A recorded lane whose
-origin SHA differs refuses `lane-cut-lease-mismatch` before the new lane is
-created.
 
 ### REQ: lane-cleanup
 
 During `wb clean` (and every cleanup that shares its inspection), a WB
-worktree whose Work Log records lane cuts MUST be judged landed when, for the
-newest recorded cut that landed in the work branch's target (its recorded
-base, normally main):
+worktree whose Work Log records lane cuts, and that nothing else (ancestry, a
+merged pull request, an explicit `--absorbed-by`) proved or refused, MUST be
+judged landed through lane evidence only when all of these hold for its last
+recorded cut:
 
-1. the lane SHA is an ancestor of the freshly fetched target, or GitHub's
-   commit-to-pull-request index names a merged pull request into that target
-   whose merge commit is in the target and whose content absorbs the lane
-   (the promotion was squashed), and
-2. `git merge-tree --write-tree <lane-sha> <work-head>` is clean and equals
-   the lane's tree: the work branch adds nothing to that cut.
+1. the checkout's head and its `origin/<branch>` head both equal exactly the
+   cut's `work_head`;
+2. the lane SHA is an ancestor of origin's default branch (fetched when the
+   work branch's base is another branch, such as the integration branch);
+3. the lane is the second parent of a merge on that history whose diff
+   against its first parent (`git diff --binary --full-index`) equals the
+   lane's own diff (`git diff <lane>^ <lane>`), so no conflict resolution
+   changed it.
 
-Such a checkout is `landed-clean`. When a cut landed but the work head adds
-content, the row is kept and its reason says `commits after last cut
-lane/<task>/<n>`. Lane evidence that cannot be read (origin's lane list, the
-GitHub index, a merge-tree) proves nothing: the row is kept with `lane cut
-evidence unreadable: <error>` and the sweep continues. Applying the cleanup deletes every recorded
-`lane/<task>/*` still on origin at its recorded SHA, under that exact lease,
-before the checkout (and with it the Work Log holding the records) is removed.
+No content-containment judgement is made, and a squashed promotion is not
+supported. Such a checkout is `landed-clean`. Otherwise the row is kept and
+its reason says why (the work branch is not exactly the cut's work head; the
+lane has not reached the default branch through a merge commit; the merge
+does not carry the lane's own diff). Lane evidence that cannot be read
+proves nothing: the row is kept with `lane cut evidence unreadable: <error>`
+and the sweep continues. Lane evidence never overrides or replaces an
+explicit `--absorbed-by` result.
 
-**Decision (2026-12-17, this build): lanes are deleted in every `--scope`.**
-They exist only on origin, WB created each one, the promotion landed their
-content, and after the checkout is removed no record remains to lease them,
-so leaving them for `--scope all` would turn them into unprovable residue. The
-work branch's own origin ref keeps the existing rule (deleted only under
-`--scope all`).
+When a retiring task's cleanup deletes remote branches (`wb clean --scope
+all`), it deletes every recorded `lane/<task>/*` still on origin at its
+recorded SHA, landed or not, under that exact lease, before the checkout
+(and with it the Work Log holding the records) is removed. No other path
+deletes a lane: the branch sweep skips every `lane/*` ref in every scope.
 
 ### REQ: history-line
 
@@ -184,15 +190,25 @@ contains
 **Then** each exits `1` with its own finding (the conflict lists its files)
 and origin has no `lane/` ref.
 
-### AC: later-cut-replaces-unmerged-lanes
+### AC: later-cut-leaves-earlier-lanes-untouched
 
-**Requirements:** lane-cut#req:lane-replacement
+**Requirements:** lane-cut#req:lane-cut
 
-**Given** a task with two earlier lanes, one merged into the integration
-branch and one not, and separately a recorded lane that moved on origin
+**Given** a task whose recorded lane is merged into the integration branch,
+a foreign lane of the task and a non-numeric one
 **When** a new cut runs
-**Then** the unmerged lane is deleted, the merged one is kept, and the moved
-lane refuses `lane-cut-lease-mismatch` without creating a lane.
+**Then** every earlier lane stays on origin, the new lane is numbered after
+the highest on origin or in the Work Log, and a cut while the previous lane
+is unmerged refuses `lane-cut-previous-lane-unproven` naming it.
+
+### AC: concurrent-cuts-never-wedge-the-task
+
+**Requirements:** lane-cut#req:lane-cut
+
+**Given** two cuts of one task started at once
+**When** both run
+**Then** exactly one publishes and records a lane, the other exits `1`
+leaving nothing, and a later cut succeeds.
 
 ### AC: cut-after-a-merged-lane-merges-from-its-work-head
 
@@ -202,18 +218,19 @@ lane refuses `lane-cut-lease-mismatch` without creating a lane.
 later work-branch commit changing a line that lane added
 **When** a new cut runs
 **Then** it uses the merged cut's work head as the merge base, cuts without a
-conflict, and the new lane changes only that line.
+conflict, and the new lane changes only that line; a file the work branch
+reverts after the merged cut stays reverted in the new lane.
 
 ### AC: clean-retires-work-branch-and-lanes
 
 **Requirements:** lane-cut#req:lane-cleanup
 
-**Given** a task whose last cut landed on main through a merged promotion
-pull request, and another whose work branch has a commit after its last cut
-**When** `wb clean --repo <r> --apply` runs
-**Then** the first task's worktree, local work branch and every
-`lane/<task>/*` are gone (with `--scope all`, its work branch on origin too),
-and the second is kept with `commits after last cut`.
+**Given** a task whose last cut, exactly its work head, reached main through
+merge commits, and another that reverted a change after its last cut landed
+**When** `wb clean --repo <r> --scope all --apply` runs
+**Then** the first task's worktree, work branch (local and origin) and every
+`lane/<task>/*` are gone, and the second task, its work branch and its lane
+are kept, its row saying the work branch is not exactly the cut's work head.
 
 ### AC: history-line-names-lane-and-review
 
@@ -228,6 +245,7 @@ a promotion merge
 
 - `wb worktree squash` (dropped by the design) and #1126 (`--discard`).
 - The promotion-review fallback of `wb history line` for a squashed promotion.
+- Squashed promotions (rule D promotes with merge commits only).
 - Rule text in sneat-co/backstage.
 
 ## Open Questions

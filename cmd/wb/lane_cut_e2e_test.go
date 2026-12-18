@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -90,23 +91,41 @@ func TestE2ELaneCutPushesARecordedOneCommitLane(t *testing.T) {
 		t.Fatalf("Work Log cuts = %+v err = %v", recorded, err)
 	}
 
-	// A fix on the work branch and a second cut: the unmerged lane 2 is
-	// replaced under its recorded lease, the merged lane 1 is kept.
+	// A fix on the work branch before lane 2 is merged refuses: the
+	// earlier cut is unproven.
 	if err := os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("feature, fixed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gcGit(t, worktree, "commit", "--quiet", "-am", "fix: review round")
 	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/gc-cli")
 	stdout, err = laneCutCLI(t, projects, "--integration", "integration/d", "--worktree", worktree)
+	if exitCodeOf(t, err) != exitFindings || !strings.Contains(stdout, orchestrate.LaneCutPreviousLaneUnproven) || !strings.Contains(stdout, "lane/gc-cli/2") {
+		t.Fatalf("unproven cut: %v\n%s", err, stdout)
+	}
+	// Once lane 2 is merged, the second cut makes lane 3 and leaves every
+	// earlier lane untouched.
+	laneMergeIntoIntegration(t, worktree, cut.LaneSHA)
+	stdout, err = laneCutCLI(t, projects, "--integration", "integration/d", "--worktree", worktree)
 	if err != nil {
 		t.Fatalf("second cut: %v\n%s", err, stdout)
 	}
 	third := laneGitOutput(t, remote, "rev-parse", "refs/heads/lane/gc-cli/3")
-	if !strings.HasPrefix(stdout, "lane/gc-cli/3 "+third+"\n") || !strings.Contains(stdout, "replaced: lane/gc-cli/2") {
+	if stdout != "lane/gc-cli/3 "+third+"\n" {
 		t.Fatalf("second cut stdout = %q", stdout)
 	}
-	if lanes := laneGitOutput(t, remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/"); lanes != "lane/gc-cli/1\nlane/gc-cli/3" {
+	if lanes := laneGitOutput(t, remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/lane/"); lanes != "lane/gc-cli/1\nlane/gc-cli/2\nlane/gc-cli/3" {
 		t.Fatalf("origin lanes = %q", lanes)
+	}
+	// A revert after a merged cut stays reverted in the next lane.
+	laneMergeIntoIntegration(t, worktree, third)
+	gcGit(t, worktree, "rm", "--quiet", "feature.txt")
+	gcGit(t, worktree, "commit", "--quiet", "-m", "revert: drop the feature")
+	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/gc-cli")
+	if stdout, err = laneCutCLI(t, projects, "--integration", "integration/d", "--worktree", worktree); err != nil {
+		t.Fatalf("revert cut: %v\n%s", err, stdout)
+	}
+	if files := laneGitOutput(t, remote, "ls-tree", "--name-only", "refs/heads/lane/gc-cli/4"); strings.Contains(files, "feature.txt") {
+		t.Fatalf("the revert was lost: lane 4 holds %q", files)
 	}
 
 	// A dirty tree refuses before anything else; bad usage is exit 2.
@@ -118,5 +137,85 @@ func TestE2ELaneCutPushesARecordedOneCommitLane(t *testing.T) {
 	}
 	if _, err := laneCutCLI(t, projects, "--worktree", worktree); exitCodeOf(t, err) != exitUsage {
 		t.Fatalf("missing --integration err = %v", err)
+	}
+}
+
+// laneMergeIntoIntegration merges lane into origin's integration/d with a
+// merge commit, as wb integration merge does, from a detached checkout.
+func laneMergeIntoIntegration(t *testing.T, worktree, lane string) {
+	t.Helper()
+	branch := laneGitOutput(t, worktree, "rev-parse", "--abbrev-ref", "HEAD")
+	gcGit(t, worktree, "fetch", "--quiet", "origin", "+refs/heads/integration/d:refs/remotes/origin/integration/d")
+	gcGit(t, worktree, "switch", "--quiet", "--detach", "origin/integration/d")
+	gcGit(t, worktree, "merge", "--quiet", "--no-ff", "--no-edit", lane)
+	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/integration/d")
+	gcGit(t, worktree, "switch", "--quiet", branch)
+}
+
+// TestE2EConcurrentLaneCutsPublishOneLaneAndNeverWedgeTheTask runs two cuts
+// of one task at once through the production ports: exactly one publishes
+// and records a lane, the other refuses with a finding and leaves nothing,
+// and a later cut succeeds.
+//
+//nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
+func TestE2EConcurrentLaneCutsPublishOneLaneAndNeverWedgeTheTask(t *testing.T) {
+	projects, _, worktree := initGCFixture(t)
+	if err := os.Remove(filepath.Join(worktree, "wip.txt")); err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(filepath.Dir(projects), "remote.git")
+	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/integration/d")
+	if err := os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("feature\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gcGit(t, worktree, "add", "feature.txt")
+	gcGit(t, worktree, "commit", "--quiet", "-m", "feat: concurrent cuts")
+	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/gc-cli")
+
+	options := orchestrate.LaneCutOptions{ProjectsRoot: projects, Worktree: worktree, Integration: "integration/d"}
+	type outcome struct {
+		result orchestrate.LaneCutResult
+		err    error
+	}
+	outcomes := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			result, err := orchestrate.CutLane(context.Background(), options)
+			outcomes <- outcome{result, err}
+		}()
+	}
+	var published []orchestrate.LaneCutResult
+	for range 2 {
+		got := <-outcomes
+		if got.err != nil {
+			t.Fatalf("a concurrent cut failed: %v", got.err)
+		}
+		switch {
+		case got.result.ExitCode() == 0:
+			published = append(published, got.result)
+		case got.result.Finding != orchestrate.LaneCutBusy && got.result.Finding != orchestrate.LaneCutPreviousLaneUnproven:
+			t.Fatalf("the losing cut = %+v", got.result)
+		}
+	}
+	if len(published) != 1 {
+		t.Fatalf("published = %+v, want exactly one", published)
+	}
+	lanes := laneGitOutput(t, remote, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/lane/")
+	if lanes != published[0].Lane+" "+published[0].LaneSHA {
+		t.Fatalf("origin lanes = %q, want only %s", lanes, published[0].Lane)
+	}
+	if recorded, err := worktrees.LaneCuts(worktree); err != nil || len(recorded) != 1 || recorded[0].LaneSHA != published[0].LaneSHA {
+		t.Fatalf("Work Log cuts = %+v err = %v", recorded, err)
+	}
+
+	laneMergeIntoIntegration(t, worktree, published[0].LaneSHA)
+	if err := os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("feature, fixed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gcGit(t, worktree, "commit", "--quiet", "-am", "fix: after the race")
+	gcGit(t, worktree, "push", "--quiet", "origin", "HEAD:refs/heads/gc-cli")
+	third, err := orchestrate.CutLane(context.Background(), options)
+	if err != nil || third.ExitCode() != 0 || third.Lane != "lane/gc-cli/2" {
+		t.Fatalf("the cut after the race = %+v err = %v", third, err)
 	}
 }

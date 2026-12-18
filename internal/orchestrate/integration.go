@@ -341,9 +341,16 @@ func claimSessionForBranch(projectsRoot, repository, branch string) string {
 	return claimSessionIn(claims, repository, branch)
 }
 
+// claimSessionIn finds the claim that authored branch: the claim on that
+// branch, or for a cut lane lane/<task>/<n> the claim of <task>, whose work
+// branch the lane was cut from.
 func claimSessionIn(claims []worktrees.ActiveClaimSummary, repository, branch string) string {
+	task := ""
+	if parts := strings.Split(branch, "/"); len(parts) == 3 && parts[0] == "lane" {
+		task = parts[1]
+	}
 	for _, claim := range claims {
-		if strings.EqualFold(claim.Repository, repository) && claim.Branch == branch {
+		if strings.EqualFold(claim.Repository, repository) && (claim.Branch == branch || task != "" && claim.Task == task) {
 			return claim.WBSessionID
 		}
 	}
@@ -516,41 +523,78 @@ func (options IntegrationOptions) verifyPins(ctx context.Context, git batchGit, 
 			lanes = append(lanes, lane)
 			continue
 		}
-		if reason, err := options.laneShapeRefusal(ctx, git, full); err != nil {
-			return nil, nil, err
-		} else if reason != "" {
-			issue(BatchRefusalLaneNotSingleCommit, reason)
-			continue
-		}
-		comment, err := github.CommitComment(ctx, options.Repository, pin.ReviewCommentID)
+		code, reason, comment, reviewer, err := options.laneGate(ctx, git, github, operator, pin.Branch, full, pin.ReviewCommentID, pin.ReviewURL)
 		if err != nil {
-			issue(BatchRefusalSourceUnreviewed, err.Error())
-			continue
+			return nil, nil, err
 		}
-		if !strings.EqualFold(comment.CommitID, full) {
-			issue(BatchRefusalSourceUnreviewed, fmt.Sprintf("review comment %d is on %s, not %s", pin.ReviewCommentID, shortMergeRevision(comment.CommitID), shortMergeRevision(full)))
-			continue
-		}
-		if reviewed, parseErr := parseReviewedHeadLine(comment.Body); parseErr != nil || reviewed != full {
-			issue(BatchRefusalSourceUnreviewed, fmt.Sprintf("review %s does not end Reviewed-Head: %s", pin.ReviewURL, full))
-			continue
-		}
-		reviewer := declaredReviewer(comment.Body)
-		author := options.resolveLaneSession()(options.ProjectsRoot, options.Repository, pin.Branch)
-		// Independence is judged on the session alone: the same session
-		// declaring another model name is still the same author.
-		if !identityComplete(reviewer) || (author != "" && strings.EqualFold(reviewer.Session, author)) || strings.EqualFold(reviewer.Session, operator.Session) {
-			issue(BatchRefusalSourceSelfReview, fmt.Sprintf("review identity %q is incomplete, the lane author's, or the operator's", reviewer.String()))
-			continue
-		}
-		if !landableVerdict(comment.Body) {
-			issue(BatchRefusalSourceNotLandable, fmt.Sprintf("review %s does not end with a VERDICT: line saying blockers=0 majors=0 land=yes", pin.ReviewURL))
+		if code != "" {
+			issue(code, reason)
 			continue
 		}
 		lane.ReviewDigest, lane.Reviewer = ReviewDigest(comment.Body), reviewer.String()
 		lanes = append(lanes, lane)
 	}
 	return lanes, issues, nil
+}
+
+// laneGate applies REQ batch-source-pins' review binding and REQ
+// batch-lane-gates to one lane commit: one commit on the integration branch,
+// a review comment on it ending Reviewed-Head naming it, by a complete
+// identity that is neither the work branch's author nor the operator, whose
+// last VERDICT: line is landable. It returns the refusal code and reason,
+// both "" when the lane passes.
+func (options IntegrationOptions) laneGate(ctx context.Context, git batchGit, github commitCommentReader, operator ReviewerIdentity, branch, sha string, commentID int64, reviewURL string) (string, string, CommitComment, ReviewerIdentity, error) {
+	if reason, err := options.laneShapeRefusal(ctx, git, sha); err != nil || reason != "" {
+		return BatchRefusalLaneNotSingleCommit, reason, CommitComment{}, ReviewerIdentity{}, err
+	}
+	comment, err := github.CommitComment(ctx, options.Repository, commentID)
+	if err != nil {
+		return BatchRefusalSourceUnreviewed, err.Error(), comment, ReviewerIdentity{}, nil
+	}
+	if !strings.EqualFold(comment.CommitID, sha) {
+		return BatchRefusalSourceUnreviewed, fmt.Sprintf("review comment %d is on %s, not %s", commentID, shortMergeRevision(comment.CommitID), shortMergeRevision(sha)), comment, ReviewerIdentity{}, nil
+	}
+	if reviewed, parseErr := parseReviewedHeadLine(comment.Body); parseErr != nil || reviewed != sha {
+		return BatchRefusalSourceUnreviewed, fmt.Sprintf("review %s does not end Reviewed-Head: %s", reviewURL, sha), comment, ReviewerIdentity{}, nil
+	}
+	reviewer := declaredReviewer(comment.Body)
+	author := options.resolveLaneSession()(options.ProjectsRoot, options.Repository, branch)
+	// Independence is judged on the session alone: the same session
+	// declaring another model name is still the same author.
+	if !identityComplete(reviewer) || (author != "" && strings.EqualFold(reviewer.Session, author)) || strings.EqualFold(reviewer.Session, operator.Session) {
+		return BatchRefusalSourceSelfReview, fmt.Sprintf("review identity %q is incomplete, the lane author's, or the operator's", reviewer.String()), comment, reviewer, nil
+	}
+	if !landableVerdict(comment.Body) {
+		return BatchRefusalSourceNotLandable, fmt.Sprintf("review %s does not end with a VERDICT: line saying blockers=0 majors=0 land=yes", reviewURL), comment, reviewer, nil
+	}
+	return "", "", comment, reviewer, nil
+}
+
+// localLaneGateIssues applies laneGate to every recorded lane merge in HEAD
+// that is not yet on origin/<integration>, so a merge made by hand, or one a
+// rerun recognised as already merged, is gated before it is pushed. Merges
+// already published are history and are not judged again.
+func (options IntegrationOptions) localLaneGateIssues(ctx context.Context, git batchGit) ([]BatchIssue, error) {
+	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	github, operator := options.resolveGitHub(), options.resolveOperator()
+	var issues []BatchIssue
+	for _, entry := range strings.Split(raw, "\x1e") {
+		merge, record, ok := laneMergeEntry(entry)
+		if !ok {
+			continue
+		}
+		code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, record.CommentID, record.Review)
+		if err != nil {
+			return nil, err
+		}
+		if code != "" {
+			issues = append(issues, BatchIssue{Code: code, Source: record.Branch + "@" + record.SHA, Reason: fmt.Sprintf("local merge %s: %s", shortMergeRevision(merge), reason)})
+		}
+	}
+	return issues, nil
 }
 
 // laneShapeRefusal applies REQ batch-lane-gates' shape rule: the pinned commit
@@ -573,20 +617,31 @@ func (options IntegrationOptions) laneShapeRefusal(ctx context.Context, git batc
 }
 
 var (
-	verdictLinePattern  = regexp.MustCompile(`(?mi)^VERDICT:(.*)$`)
-	verdictTokenPattern = regexp.MustCompile(`([A-Za-z]+)\s*=\s*([A-Za-z0-9]+)`)
+	verdictLinePattern  = regexp.MustCompile(`(?m)^VERDICT:(.*)$`)
+	verdictTokenPattern = regexp.MustCompile(`^(blockers|majors|minors|land)=(\S+)$`)
+	verdictCountPattern = regexp.MustCompile(`^[0-9]+$`)
 )
 
-// landableVerdict reports whether the last VERDICT: line of a review says
-// blockers=0, majors=0 and land=yes (REQ batch-lane-gates).
+// landableVerdict reports whether the last VERDICT: line of a review is well
+// formed and says blockers=0, majors=0 and land=yes (REQ batch-lane-gates).
+// Well formed means space- or comma-separated key=value tokens only, from
+// blockers, majors, minors and land, none repeated; integer counts; land
+// exactly yes or no; blockers, majors and land present.
 func landableVerdict(body string) bool {
 	lines := verdictLinePattern.FindAllStringSubmatch(body, -1)
 	if len(lines) == 0 {
 		return false
 	}
 	values := map[string]string{}
-	for _, token := range verdictTokenPattern.FindAllStringSubmatch(lines[len(lines)-1][1], -1) {
-		values[strings.ToLower(token[1])] = strings.ToLower(token[2])
+	for _, token := range strings.FieldsFunc(lines[len(lines)-1][1], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' }) {
+		match := verdictTokenPattern.FindStringSubmatch(token)
+		if match == nil || values[match[1]] != "" {
+			return false
+		}
+		if (match[1] == "land" && match[2] != "yes" && match[2] != "no") || (match[1] != "land" && !verdictCountPattern.MatchString(match[2])) {
+			return false
+		}
+		values[match[1]] = match[2]
 	}
 	return values["blockers"] == "0" && values["majors"] == "0" && values["land"] == "yes"
 }
@@ -893,6 +948,12 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 	} else if unrecorded != "" {
 		return result.refuse(BatchRefusalUnrecordedMerge,
 			fmt.Sprintf("local merge %s carries no Wb-Lane trailers naming its second parent; nothing was checked or pushed", shortMergeRevision(unrecorded)), ""), nil
+	}
+	if issues, err := options.localLaneGateIssues(ctx, git); err != nil {
+		return result, err
+	} else if len(issues) > 0 {
+		result.Refusals = issues
+		return result.refuse(issues[0].Code, fmt.Sprintf("%d local lane merge(s) fail the lane gates; nothing was checked or pushed", len(issues)), ""), nil
 	}
 	report := options.resolveVerify()(ctx, options.Repository, options.Worktree, options.Checks, options.CheckTimeout)
 	result.Checks = &report

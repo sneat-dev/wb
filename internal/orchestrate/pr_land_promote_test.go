@@ -33,9 +33,9 @@ type promoteWorld struct {
 
 func newPromoteWorld() *promoteWorld {
 	return &promoteWorld{
-		review:     "**Review by opus@codex@delta-reviewer**\nReviewed-Head: " + promoteHead + "\n",
+		review:     "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + promoteHead + "\n",
 		reviewPR:   7,
-		laneBody:   "**Review by opus@codex@lane-reviewer**\nReviewed-Head: " + promoteLane + "\n",
+		laneBody:   "**Review by opus@codex@lane-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + promoteLane + "\n",
 		laneCommit: promoteLane,
 		contained:  true,
 		operator:   "operator",
@@ -164,6 +164,9 @@ func TestPromotionGateRefusals(t *testing.T) {
 		"stale review": {func(w *promoteWorld, _ *githubchecks.PullRequestView, _ *[]SourceCommit) {
 			w.review = "**Review by opus@codex@r**\nReviewed-Head: " + promoteLane
 		}, promoteApproval, LandRefusalBatchDeltaUnreviewed},
+		"review says land=no": {func(w *promoteWorld, _ *githubchecks.PullRequestView, _ *[]SourceCommit) {
+			w.review = strings.Replace(w.review, "land=yes", "land=no", 1)
+		}, promoteApproval, LandRefusalBatchDeltaUnreviewed},
 		"anonymous review": {func(w *promoteWorld, _ *githubchecks.PullRequestView, _ *[]SourceCommit) {
 			w.review = "Reviewed-Head: " + promoteHead
 		}, promoteApproval, LandRefusalBatchDeltaSelfReview},
@@ -219,7 +222,7 @@ func TestPromotionGateTreatsTargetHistoryAsARefresh(t *testing.T) {
 	refresh := SourceCommit{SHA: strings.Repeat("5", 40), Subject: "Merge main", Parents: []string{promoteHead, promoteBase}}
 	view := promotionView()
 	view.Head.SHA = refresh.SHA
-	world.review = "**Review by opus@codex@delta-reviewer**\nReviewed-Head: " + refresh.SHA + "\n"
+	world.review = "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + refresh.SHA + "\n"
 	all := append([]SourceCommit{refresh}, commits...)
 	receipt, refusal, _, err := runPromotionGate(world, view, all, promoteApproval)
 	if err != nil || refusal != nil || len(receipt.Lanes) != 1 {

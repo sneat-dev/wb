@@ -4,14 +4,11 @@ package worktrees
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sneat-dev/wb/internal/githubobserver"
 )
 
 // laneTask is a WB task whose work branch is pushed and cut into lanes
@@ -65,10 +62,10 @@ func (task *laneTask) cut() LaneCut {
 	tree, _, _ := strings.Cut(gitTestOutput(t, task.worktree, append(mergeTree, "FETCH_HEAD", head)...), "\n")
 	sha := gitTestOutput(t, task.worktree, "commit-tree", tree, "-p", "FETCH_HEAD", "-m", "lane of "+task.result.Branch)
 	cut := LaneCut{Lane: "lane/" + task.name + "/" + string(rune('1'+len(task.lanes))), LaneSHA: sha, WorkHead: head, Integration: "integration/d"}
+	gitTest(t, task.worktree, "push", "--quiet", "origin", sha+":refs/heads/"+cut.Lane)
 	if err := RecordLaneCut(ctx, task.fixture.projectsRoot, task.worktree, cut); err != nil {
 		t.Fatal(err)
 	}
-	gitTest(t, task.worktree, "push", "--quiet", "origin", sha+":refs/heads/"+cut.Lane)
 	gitTest(t, task.fixture.canonical, "fetch", "--quiet", "origin", "integration/d")
 	gitTest(t, task.fixture.canonical, "switch", "--quiet", "--detach", "FETCH_HEAD")
 	gitTest(t, task.fixture.canonical, "merge", "--quiet", "--no-ff", "-m", "Merge "+cut.Lane, sha)
@@ -84,16 +81,16 @@ func originLanes(t *testing.T, fixture *gitFixture, task string) string {
 }
 
 // TestE2ECleanRetiresALandedWorkBranchAndEveryLane covers both outcomes of
-// REQ lane-cleanup in one sweep: a task whose last cut reached main through a
-// squashed promotion pull request (answered through the GitHub observer
-// seam) is retired with all its lanes; a task with a commit after its last
-// cut is kept and its row says why.
+// REQ lane-cleanup in one sweep after integration/d is promoted to main with
+// a merge commit: a task whose last cut is exactly its work head is retired
+// with all its lanes; a task that reverted a change after its last cut
+// (Opus sc5) is kept with its lane, and its row says why.
 //
 //nolint:paralleltest // the git fixture pins HOME and WB_PROJECTS_ROOT with t.Setenv.
 func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 	fixture := newGitFixture(t)
-	// A fake gh answers every other read with no pull request, so nothing
-	// reaches the network.
+	// A fake gh answers every read with no pull request, so nothing reaches
+	// the network.
 	installPullRequestResponses(t, "[]", "")
 	gitTest(t, fixture.canonical, "push", "--quiet", "origin", "main:refs/heads/integration/d")
 
@@ -111,44 +108,18 @@ func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 	kept.work("other.txt", "other\n")
 	keptCut := kept.cut()
 
-	// The promotion lands integration/d on main as one squash commit, so no
-	// lane is an ancestor of main: only the merged pull request proves it.
 	gitTest(t, fixture.canonical, "fetch", "--quiet", "origin", "integration/d")
-	gitTest(t, fixture.canonical, "merge", "--quiet", "--squash", "FETCH_HEAD")
-	gitTest(t, fixture.canonical, "commit", "--quiet", "-m", "Promote integration/d (#9)")
+	gitTest(t, fixture.canonical, "merge", "--quiet", "--no-ff", "-m", "Promote integration/d (#9)", "FETCH_HEAD")
 	gitTest(t, fixture.canonical, "push", "--quiet", "origin", "main")
-	squash := gitTestOutput(t, fixture.canonical, "rev-parse", "HEAD")
-	kept.work("other.txt", "other, after the cut\n")
+	// The kept task reverts its change after the cut that landed.
+	gitTest(t, kept.worktree, "rm", "--quiet", "other.txt")
+	gitTest(t, kept.worktree, "commit", "--quiet", "-m", "revert other.txt")
+	gitTest(t, kept.worktree, "push", "--quiet", "origin", "HEAD:refs/heads/"+kept.result.Branch)
 
-	mergedAt := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
-	promotion, err := json.Marshal([]map[string]any{{
-		"number": 9, "html_url": "https://github.com/acme/app/pull/9", "state": "closed", "merged_at": mergedAt.Format(time.RFC3339),
-		"head": map[string]any{"ref": "integration/d", "sha": strings.Repeat("e", 40)}, "base": map[string]any{"ref": "main", "sha": ""},
-		"merge_commit_sha": squash,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	laneCommits := map[string]bool{keptCut.LaneSHA: true}
-	for _, cut := range landed.lanes {
-		laneCommits[cut.LaneSHA] = true
-	}
-	var asked []string
-	ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{
-		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
-			endpoint := args[len(args)-1]
-			asked = append(asked, endpoint)
-			sha := strings.TrimSuffix(strings.TrimPrefix(endpoint, "repos/acme/app/commits/"), "/pulls")
-			if laneCommits[sha] {
-				return githubobserver.CommandResponse{Stdout: promotion}
-			}
-			return githubobserver.CommandResponse{Stdout: []byte("[]")}
-		},
-	})
-
+	now := time.Date(2026, time.December, 19, 12, 0, 0, 0, time.UTC)
 	options := CleanOptions{ProjectsRoot: fixture.projectsRoot, Repository: "acme/app", SkipSizes: true,
-		SessionFreshness: DisableSessionFreshness, Now: func() time.Time { return mergedAt.Add(48 * time.Hour) }}
-	plan, err := Clean(ctx, options)
+		SessionFreshness: DisableSessionFreshness, Now: func() time.Time { return now }}
+	plan, err := Clean(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,17 +127,18 @@ func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 	for _, entry := range plan.Worktrees.Entries {
 		rows[entry.Task] = entry
 	}
-	if row := rows["lane-landed"]; !row.Eligible || row.Class != GCClassLandedClean || !strings.Contains(row.Reason, shortSHA(squash)) {
-		t.Fatalf("landed row = %+v (asked %v)", row, asked)
+	if row := rows["lane-landed"]; !row.Eligible || row.Class != GCClassLandedClean || !strings.Contains(row.Reason, shortSHA(last.LaneSHA)) {
+		t.Fatalf("landed row = %+v reason=%q", row, row.Reason)
 	}
-	if row := rows["lane-kept"]; row.Eligible || !strings.Contains(row.Reason, "commits after last cut "+keptCut.Lane) {
+	if row := rows["lane-kept"]; row.Eligible || !strings.Contains(row.Reason, "not exactly the work head") {
 		t.Fatalf("kept row = %+v", row)
 	}
 
-	// --scope all also retires the work branch's origin ref (the default
-	// local scope keeps it, as for every other landed branch).
+	// --scope all also retires the work branch's origin ref and the task's
+	// lanes (the default local scope keeps them, as for every other landed
+	// branch).
 	options.Apply, options.Scope = true, CleanScopeAll
-	if _, err := Clean(ctx, options); err != nil {
+	if _, err := Clean(context.Background(), options); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(landed.worktree); !os.IsNotExist(err) {
@@ -178,19 +150,18 @@ func TestE2ECleanRetiresALandedWorkBranchAndEveryLane(t *testing.T) {
 	if branch := gitTestOutput(t, fixture.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+landed.result.Branch); branch != "" {
 		t.Fatalf("the landed work branch survived on origin: %q", branch)
 	}
-	if branch := gitTestOutput(t, fixture.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+kept.result.Branch); branch != kept.result.Branch {
-		t.Fatalf("the kept work branch on origin = %q", branch)
-	}
 	if lanes := originLanes(t, fixture, "lane-landed"); lanes != "" {
 		t.Fatalf("lanes survived on origin: %q (last cut %s)", lanes, last.Lane)
 	}
 	if _, err := os.Stat(kept.worktree); err != nil {
 		t.Fatalf("the kept checkout was removed: %v", err)
 	}
-	// The kept task's own lane landed with the promotion, so --scope all's
-	// sweep of landed origin branches may retire it; its checkout and work
-	// branch stay, and its Work Log still records the cut.
-	if cuts, err := LaneCuts(kept.worktree); err != nil || len(cuts) != 1 || cuts[0].Lane != keptCut.Lane {
-		t.Fatalf("the kept task's recorded cuts = %+v (%v)", cuts, err)
+	if branch := gitTestOutput(t, fixture.remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+kept.result.Branch); branch != kept.result.Branch {
+		t.Fatalf("the kept work branch on origin = %q", branch)
+	}
+	// The kept task's lane landed too, but the branch sweep never deletes a
+	// lane: it goes only with its task.
+	if lanes := originLanes(t, fixture, "lane-kept"); lanes != keptCut.Lane {
+		t.Fatalf("the kept task's lanes on origin = %q", lanes)
 	}
 }

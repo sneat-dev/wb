@@ -2,17 +2,15 @@ package worktrees
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/testenv"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
 
 func landingGit(t *testing.T, dir string, args ...string) string {
@@ -33,9 +31,6 @@ type landingRepo struct {
 	origin, canonical, work string
 	journal                 string
 	base, workHead, laneSHA string
-	laneTree                string
-	pullRequests            []byte
-	pullRequestsErr         error
 }
 
 func newLandingRepo(t *testing.T) *landingRepo {
@@ -56,8 +51,8 @@ func newLandingRepo(t *testing.T) *landingRepo {
 	landingGit(t, repo.work, "add", "-A")
 	landingGit(t, repo.work, "commit", "--quiet", "-m", "work")
 	repo.workHead = landingGit(t, repo.work, "rev-parse", "HEAD")
-	repo.laneTree, _, _ = strings.Cut(landingGit(t, repo.work, "merge-tree", "--write-tree", "origin/integration/d", repo.workHead), "\n")
-	repo.laneSHA = landingGit(t, repo.work, "commit-tree", repo.laneTree, "-p", repo.base, "-m", "lane")
+	laneTree, _, _ := strings.Cut(landingGit(t, repo.work, "merge-tree", "--write-tree", "origin/integration/d", repo.workHead), "\n")
+	repo.laneSHA = landingGit(t, repo.work, "commit-tree", laneTree, "-p", repo.base, "-m", "lane")
 	landingGit(t, repo.work, "push", "--quiet", "origin", repo.workHead+":refs/heads/task", repo.laneSHA+":refs/heads/lane/task/1")
 	// A linked worktree shares the canonical clone's objects.
 	landingGit(t, repo.canonical, "fetch", "--quiet", "origin", "task")
@@ -82,33 +77,36 @@ func (repo *landingRepo) record(cuts ...LaneCut) {
 	}
 }
 
-// promote lands the lane on main with a merge commit (squash false) or one
-// squash commit (squash true), and returns main's new head.
-func (repo *landingRepo) promote(squash bool) string {
+// promote merges the lane into branch with a merge commit (squash false) or
+// one squash commit (squash true); edit, when set, changes the merge before
+// it is committed, as a conflict resolution would. It returns branch's head.
+func (repo *landingRepo) promote(branch string, squash bool, edit func()) string {
 	repo.t.Helper()
-	landingGit(repo.t, repo.canonical, "fetch", "--quiet", "origin", "lane/task/1")
+	landingGit(repo.t, repo.canonical, "fetch", "--quiet", "origin", branch, "lane/task/1")
+	landingGit(repo.t, repo.canonical, "switch", "--quiet", "--detach", "origin/"+branch)
 	if squash {
-		landingGit(repo.t, repo.canonical, "merge", "--quiet", "--squash", "FETCH_HEAD")
-		landingGit(repo.t, repo.canonical, "commit", "--quiet", "-m", "promote")
+		landingGit(repo.t, repo.canonical, "merge", "--quiet", "--squash", repo.laneSHA)
 	} else {
-		landingGit(repo.t, repo.canonical, "merge", "--quiet", "--no-ff", "-m", "promote", "FETCH_HEAD")
+		landingGit(repo.t, repo.canonical, "merge", "--quiet", "--no-ff", "--no-commit", repo.laneSHA)
 	}
-	landingGit(repo.t, repo.canonical, "push", "--quiet", "origin", "HEAD:main")
+	if edit != nil {
+		edit()
+		landingGit(repo.t, repo.canonical, "add", "-A")
+	}
+	landingGit(repo.t, repo.canonical, "commit", "--quiet", "-m", "promote")
+	landingGit(repo.t, repo.canonical, "push", "--quiet", "origin", "HEAD:"+branch)
 	return landingGit(repo.t, repo.canonical, "rev-parse", "HEAD")
 }
 
+// inspect runs the lane evidence for a checkout whose local and origin heads
+// are head, against target as main's fetched head.
 func (repo *landingRepo) inspect(head, target string) (ListResult, error) {
-	ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{
-		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
-			if strings.Contains(args[len(args)-1], repo.laneSHA) {
-				return githubobserver.CommandResponse{Stdout: repo.pullRequests, Err: repo.pullRequestsErr}
-			}
-			return githubobserver.CommandResponse{Stdout: []byte("[]")}
-		},
-	})
-	inspection := &lifecycleInspection{ctx: ctx, worktree: repo.journal, canonical: repo.canonical, head: head, base: "main",
-		result: ListResult{Task: "task", RemoteTargetSHA: target}}
-	inspection.inspectLaneCuts("acme/app")
+	return repo.inspectWith(&lifecycleInspection{head: head, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: head, RemoteTargetSHA: target}})
+}
+
+func (repo *landingRepo) inspectWith(inspection *lifecycleInspection) (ListResult, error) {
+	inspection.ctx, inspection.worktree, inspection.canonical = context.Background(), repo.journal, repo.canonical
+	inspection.inspectLaneCuts()
 	if rejection := inspection.result.LaneCutRejection; strings.HasPrefix(rejection, "lane cut evidence unreadable") {
 		return inspection.result, errors.New(rejection)
 	}
@@ -119,20 +117,11 @@ func (repo *landingRepo) cut() LaneCut {
 	return LaneCut{Lane: "lane/task/1", LaneSHA: repo.laneSHA, WorkHead: repo.workHead, Integration: "integration/d"}
 }
 
-func pullRequestPayload(t *testing.T, entries ...map[string]any) []byte {
-	t.Helper()
-	raw, err := json.Marshal(entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
-
-func TestLaneCutLandingProvesAMergeCommitPromotionByAncestry(t *testing.T) {
+func TestLaneCutLandingProvesALaneMergedUnchangedIntoMain(t *testing.T) {
 	t.Parallel()
 	repo := newLandingRepo(t)
 	repo.record(LaneCut{Lane: "lane/task/9", LaneSHA: repo.base, WorkHead: repo.base}, repo.cut())
-	target := repo.promote(false)
+	target := repo.promote("main", false, nil)
 	result, err := repo.inspect(repo.workHead, target)
 	if err != nil || !result.IntegratedAtOrigin || !result.AbsorbedAtOrigin || result.AbsorbedBySHA != repo.laneSHA || result.MergedPullRequest != nil {
 		t.Fatalf("result = %+v err = %v", result, err)
@@ -141,129 +130,175 @@ func TestLaneCutLandingProvesAMergeCommitPromotionByAncestry(t *testing.T) {
 	if len(result.LaneBranches) != 1 || result.LaneBranches[0] != (LaneCut{Lane: "lane/task/1", LaneSHA: repo.laneSHA}) {
 		t.Fatalf("lane branches = %+v", result.LaneBranches)
 	}
-	if !strings.Contains(result.IntegrationProof, "lane/task/1") {
+	if !strings.Contains(result.IntegrationProof, "lane/task/1") || !strings.Contains(result.IntegrationProof, shortSHA(target)) {
 		t.Fatalf("proof = %q", result.IntegrationProof)
 	}
 }
 
-func TestLaneCutLandingProvesASquashedPromotionThroughItsPullRequest(t *testing.T) {
+func TestLaneCutLandingProvesALaneThatReachedMainThroughTheIntegrationBranch(t *testing.T) {
 	t.Parallel()
 	repo := newLandingRepo(t)
 	repo.record(repo.cut())
-	target := repo.promote(true)
-	merged := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
-	pr := func(number int, base, mergeSHA string, mergedAt any) map[string]any {
-		return map[string]any{"number": number, "html_url": "https://github.com/acme/app/pull/1", "state": "closed", "merged_at": mergedAt,
-			"head": map[string]any{"ref": "integration/d", "sha": strings.Repeat("e", 40)}, "base": map[string]any{"ref": base, "sha": ""}, "merge_commit_sha": mergeSHA}
+	integration := repo.promote("integration/d", false, nil)
+	landingGit(t, repo.canonical, "switch", "--quiet", "--detach", "origin/main")
+	landingGit(t, repo.canonical, "merge", "--quiet", "--no-ff", "-m", "promote integration/d", integration)
+	landingGit(t, repo.canonical, "push", "--quiet", "origin", "HEAD:main")
+	// The work branch's base is the integration branch, so main is fetched.
+	result, err := repo.inspectWith(&lifecycleInspection{head: repo.workHead, base: "integration/d",
+		result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: integration}})
+	if err != nil || !result.IntegratedAtOrigin || !strings.Contains(result.IntegrationProof, shortSHA(integration)) {
+		t.Fatalf("result = %+v err = %v", result, err)
 	}
-	repo.pullRequests = pullRequestPayload(t,
-		pr(1, "main", target, nil),                     // not merged
-		pr(2, "release", target, merged),               // another target
-		pr(3, "main", "not-a-sha", merged),             // no merge commit
-		pr(4, "main", strings.Repeat("d", 40), merged), // a merge commit this clone cannot place
-		pr(5, "main", repo.base, merged),               // on the target, but without the lane
-		pr(6, "main", target, merged))
-	result, err := repo.inspect(repo.workHead, target)
-	if err != nil || !result.IntegratedAtOrigin || result.AbsorbedBySHA != target || result.MergedPullRequest == nil || result.MergedPullRequest.Number != 6 {
+	// On the integration branch only, it has not landed.
+	repo2 := newLandingRepo(t)
+	repo2.record(repo2.cut())
+	integration = repo2.promote("integration/d", false, nil)
+	result, err = repo2.inspectWith(&lifecycleInspection{head: repo2.workHead, base: "integration/d",
+		result: ListResult{Task: "task", RemoteHeadSHA: repo2.workHead, RemoteTargetSHA: integration}})
+	if err != nil || result.IntegratedAtOrigin || !strings.Contains(result.LaneCutRejection, "has not reached origin's default branch") {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
 }
 
-func TestLaneCutLandingKeepsAWorkBranchWithCommitsAfterItsLastCut(t *testing.T) {
+func TestLaneCutLandingRefusesWhatIsNotExactlyTheLastCut(t *testing.T) {
 	t.Parallel()
-	repo := newLandingRepo(t)
-	repo.record(repo.cut())
-	target := repo.promote(false)
-	repo.write(repo.work, "c.txt", "c\n")
-	landingGit(t, repo.work, "add", "-A")
-	landingGit(t, repo.work, "commit", "--quiet", "-m", "after the cut")
-	result, err := repo.inspect(landingGit(t, repo.work, "rev-parse", "HEAD"), target)
-	if err != nil || result.IntegratedAtOrigin || !strings.Contains(result.LaneCutRejection, "commits after last cut lane/task/1") {
-		t.Fatalf("result = %+v err = %v", result, err)
-	}
-	if detail := targetRefusalDetail(result); !strings.Contains(detail, "commits after last cut") {
-		t.Fatalf("refusal detail = %q", detail)
-	}
-}
-
-func TestLaneCutLandingLeavesUnprovedWorkAlone(t *testing.T) {
-	t.Parallel()
-	for name, prepare := range map[string]func(*landingRepo) (string, string){
-		// No pull request and no ancestry: the lane has not landed.
-		"lane not landed": func(repo *landingRepo) (string, string) {
+	for name, test := range map[string]struct {
+		prepare func(*landingRepo) *lifecycleInspection
+		reason  string
+	}{
+		// A revert committed and pushed after the last cut (Opus sc5).
+		"commits after the last cut": {func(repo *landingRepo) *lifecycleInspection {
 			repo.record(repo.cut())
-			repo.pullRequests = []byte("[]")
-			return repo.workHead, repo.base
-		},
-		// No fetched target: nothing can be proved.
-		"no target": func(repo *landingRepo) (string, string) {
+			target := repo.promote("main", false, nil)
+			landingGit(repo.t, repo.work, "rm", "--quiet", "b.txt")
+			landingGit(repo.t, repo.work, "commit", "--quiet", "-m", "revert b")
+			head := landingGit(repo.t, repo.work, "rev-parse", "HEAD")
+			return &lifecycleInspection{head: head, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: head, RemoteTargetSHA: target}}
+		}, "not exactly the work head"},
+		// Origin's work branch moved on even though this checkout did not.
+		"origin head moved": {func(repo *landingRepo) *lifecycleInspection {
 			repo.record(repo.cut())
-			return repo.workHead, ""
-		},
+			target := repo.promote("main", false, nil)
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.base, RemoteTargetSHA: target}}
+		}, "not exactly the work head"},
+		// A conflict resolution changed the lane while merging it.
+		"merge changed the lane": {func(repo *landingRepo) *lifecycleInspection {
+			repo.record(repo.cut())
+			target := repo.promote("main", false, func() { repo.write(repo.canonical, "b.txt", "resolved differently\n") })
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: target}}
+		}, "does not carry the lane's own diff"},
+		// A squashed promotion is not supported.
+		"squashed": {func(repo *landingRepo) *lifecycleInspection {
+			repo.record(repo.cut())
+			target := repo.promote("main", true, nil)
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: target}}
+		}, "has not reached origin's default branch"},
 		// The lane commit is gone from origin and was never fetched here.
-		"lane gone": func(repo *landingRepo) (string, string) {
+		"lane gone": {func(repo *landingRepo) *lifecycleInspection {
 			repo.record(repo.cut())
 			landingGit(repo.t, repo.work, "push", "--quiet", "origin", ":refs/heads/lane/task/1")
-			return repo.workHead, repo.base
-		},
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: repo.base}}
+		}, "has not reached"},
 		// Origin's lane moved: the recorded commit is not what it serves.
-		"lane moved": func(repo *landingRepo) (string, string) {
+		"lane moved": {func(repo *landingRepo) *lifecycleInspection {
 			repo.record(repo.cut())
 			landingGit(repo.t, repo.work, "push", "--quiet", "--force", "origin", repo.workHead+":refs/heads/lane/task/1")
-			return repo.workHead, repo.base
-		},
-		// No recorded cut at all.
-		"no cuts": func(*landingRepo) (string, string) { return "", "" },
-		// A journal that cannot be read gives no lane evidence.
-		"unreadable journal": func(repo *landingRepo) (string, string) {
-			if err := os.MkdirAll(filepath.Join(repo.journal, ".wb", "local", "worklog"), 0o755); err != nil {
-				repo.t.Fatal(err)
+			return &lifecycleInspection{head: repo.workHead, base: "main", result: ListResult{Task: "task", RemoteHeadSHA: repo.workHead, RemoteTargetSHA: repo.base}}
+		}, "has not reached"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newLandingRepo(t)
+			result, err := repo.inspectWith(test.prepare(repo))
+			if err != nil || result.IntegratedAtOrigin || !strings.Contains(result.LaneCutRejection, test.reason) {
+				t.Fatalf("result = %+v err = %v, want %q", result, err, test.reason)
 			}
-			repo.write(filepath.Join(repo.journal, ".wb", "local", "worklog"), "events.jsonl", "not json\n")
-			return repo.workHead, repo.base
+			if detail := targetRefusalDetail(result); !strings.Contains(detail, test.reason) {
+				t.Fatalf("refusal detail = %q", detail)
+			}
+		})
+	}
+}
+
+func TestLaneCutLandingNeverOverridesAnExplicitAbsorbedBy(t *testing.T) {
+	t.Parallel()
+	for name, inspection := range map[string]func(string, string) *lifecycleInspection{
+		"pointer given": func(head, target string) *lifecycleInspection {
+			return &lifecycleInspection{head: head, base: "main", absorbedBy: "https://github.com/acme/app/pull/1",
+				result: ListResult{Task: "task", RemoteHeadSHA: head, RemoteTargetSHA: target}}
+		},
+		"pointer rejected": func(head, target string) *lifecycleInspection {
+			return &lifecycleInspection{head: head, base: "main",
+				result: ListResult{Task: "task", RemoteHeadSHA: head, RemoteTargetSHA: target, AbsorbedByRejection: "not merged"}}
+		},
+		"already proved": func(head, target string) *lifecycleInspection {
+			return &lifecycleInspection{head: head, base: "main",
+				result: ListResult{Task: "task", RemoteHeadSHA: head, RemoteTargetSHA: target, IntegratedAtOrigin: true}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			repo := newLandingRepo(t)
-			head, target := prepare(repo)
-			result, err := repo.inspect(head, target)
-			if err != nil || result.IntegratedAtOrigin || result.LaneCutRejection != "" {
+			repo.record(repo.cut())
+			target := repo.promote("main", false, nil)
+			result, err := repo.inspectWith(inspection(repo.workHead, target))
+			if err != nil || result.AbsorbedAtOrigin || result.LaneCutRejection != "" || len(result.LaneBranches) != 1 {
 				t.Fatalf("result = %+v err = %v", result, err)
 			}
 		})
 	}
 }
 
-func TestLaneCutLandingSurfacesGitAndGitHubFailures(t *testing.T) {
+func TestLaneCutLandingLeavesWorkWithoutCutsAlone(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(*landingRepo){
+		"no cuts": func(*landingRepo) {},
+		// A journal that cannot be read gives no lane evidence.
+		"unreadable journal": func(repo *landingRepo) {
+			if err := os.MkdirAll(filepath.Join(repo.journal, ".wb", "local", "worklog"), 0o755); err != nil {
+				repo.t.Fatal(err)
+			}
+			repo.write(filepath.Join(repo.journal, ".wb", "local", "worklog"), "events.jsonl", "not json\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := newLandingRepo(t)
+			prepare(repo)
+			result, err := repo.inspect(repo.workHead, repo.base)
+			if err != nil || result.IntegratedAtOrigin || result.LaneCutRejection != "" || len(result.LaneBranches) != 0 {
+				t.Fatalf("result = %+v err = %v", result, err)
+			}
+		})
+	}
+	repo := newLandingRepo(t)
+	repo.record(repo.cut())
+	if result, err := repo.inspectWith(&lifecycleInspection{head: repo.workHead}); err != nil || len(result.LaneBranches) != 0 {
+		t.Fatalf("a result with no task listed lanes: %+v %v", result, err)
+	}
+}
+
+func TestLaneCutLandingSurfacesGitFailures(t *testing.T) {
 	t.Parallel()
 	repo := newLandingRepo(t)
 	repo.record(repo.cut())
-	repo.pullRequests, repo.pullRequestsErr = []byte("boom"), errors.New("gh failed")
-	if result, err := repo.inspect(repo.workHead, repo.base); err == nil || !strings.Contains(err.Error(), "gh failed") ||
-		result.IntegratedAtOrigin || !strings.Contains(result.LaneCutRejection, "lane cut evidence unreadable") {
-		t.Fatalf("a GitHub failure was swallowed: %+v %v", result, err)
+	target := repo.promote("main", false, nil)
+	// A work branch based on another branch fetches main, which fails here.
+	repo2 := newLandingRepo(t)
+	repo2.record(repo2.cut())
+	landingGit(t, repo2.canonical, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
+	if _, err := repo2.inspectWith(&lifecycleInspection{head: repo2.workHead, base: "integration/d",
+		result: ListResult{Task: "task", RemoteHeadSHA: repo2.workHead}}); err == nil {
+		t.Fatal("a failed ls-remote was swallowed")
 	}
-	target := repo.promote(false)
 	if _, err := repo.inspect(repo.workHead, strings.Repeat("f", 40)); err == nil {
 		t.Fatal("a target this clone does not have was accepted")
 	}
-	// The canonical clone has no origin to list lanes from.
-	landingGit(t, repo.canonical, "remote", "remove", "origin")
+	// The canonical clone has no origin to read main's name from.
+	landingGit(t, repo.canonical, "remote", "set-head", "origin", "--delete")
+	landingGit(t, repo.canonical, "remote", "rename", "origin", "elsewhere")
 	if _, err := repo.inspect(repo.workHead, target); err == nil {
 		t.Fatal("a failed ls-remote was swallowed")
-	}
-	// A result already proved landed lists its lanes and changes nothing else.
-	other := newLandingRepo(t)
-	other.record(other.cut())
-	inspection := &lifecycleInspection{ctx: context.Background(), worktree: other.journal, canonical: other.canonical, head: other.workHead, base: "main",
-		result: ListResult{Task: "task", IntegratedAtOrigin: true}}
-	if err := inspection.laneCutEvidence("acme/app"); err != nil || len(inspection.result.LaneBranches) != 1 || inspection.result.AbsorbedAtOrigin {
-		t.Fatalf("result = %+v err = %v", inspection.result, err)
-	}
-	inspection.result = ListResult{}
-	if err := inspection.laneCutEvidence("acme/app"); err != nil || len(inspection.result.LaneBranches) != 0 {
-		t.Fatalf("a result with no task listed lanes: %+v %v", inspection.result, err)
 	}
 }
 
@@ -323,7 +358,7 @@ func TestLaneCutWorktreeResolutionAndRecordingRefuseWhatIsNotATask(t *testing.T)
 	}
 }
 
-func TestRetireLaneBranchesDeletesOnlyALandedCheckoutsLanesUnderTheirLeases(t *testing.T) {
+func TestRetireLaneBranchesDeletesEveryLaneUnderItsLeaseOnlyWithRemoteScope(t *testing.T) {
 	t.Parallel()
 	sha := strings.Repeat("a", 40)
 	lanes := []LaneCut{{Lane: "lane/t/1", LaneSHA: sha}, {Lane: "lane/t/2", LaneSHA: sha}}
@@ -337,10 +372,12 @@ func TestRetireLaneBranchesDeletesOnlyALandedCheckoutsLanesUnderTheirLeases(t *t
 	}
 	run := &cleanupRun{}
 	run.outcome.Results = []CleanupResult{{}}
-	if err := run.retireLaneBranches(0, ListResult{LaneBranches: lanes}, nil, push); err != nil || len(pushed) != 0 {
-		t.Fatalf("an unlanded checkout's lanes were touched: %v %v", pushed, err)
+	if err := run.retireLaneBranches(0, ListResult{IntegratedAtOrigin: true, LaneBranches: lanes}, nil, push); err != nil || len(pushed) != 0 {
+		t.Fatalf("a cleanup that keeps remote branches touched lanes: %v %v", pushed, err)
 	}
-	err := run.retireLaneBranches(0, ListResult{IntegratedAtOrigin: true, LaneBranches: lanes}, nil, push)
+	run.normalized.DeleteRemote = true
+	// A retiring task's lanes go whether or not they landed.
+	err := run.retireLaneBranches(0, ListResult{LaneBranches: lanes}, nil, push)
 	if err == nil || !strings.Contains(err.Error(), "delete lane branch lane/t/2") {
 		t.Fatalf("a lost lease was swallowed: %v", err)
 	}
@@ -349,5 +386,38 @@ func TestRetireLaneBranchesDeletesOnlyALandedCheckoutsLanesUnderTheirLeases(t *t
 	}
 	if got := run.outcome.Results[0].LanesDeleted; len(got) != 1 || got[0] != "lane/t/1" {
 		t.Fatalf("lanes deleted = %v", got)
+	}
+}
+
+func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
+	t.Parallel()
+	projects := t.TempDir()
+	release, err := LockLaneCutTask(projects, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(projects, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+		t.Fatalf("a second holder was admitted: %v", err)
+	}
+	release()
+	again, err := LockLaneCutTask(projects, "task")
+	if err != nil {
+		t.Fatalf("the released lock was not free: %v", err)
+	}
+	again()
+	// A home that is a file, and a projects root that is a symlink loop.
+	blocked := t.TempDir()
+	if err := os.WriteFile(filepath.Join(blocked, ".wb"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(blocked, "task"); err == nil {
+		t.Fatal("a home that is a file was locked")
+	}
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(loop, "task"); err == nil {
+		t.Fatal("an unresolvable projects root was locked")
 	}
 }

@@ -88,23 +88,33 @@ reported `already merged`, so a rerun is idempotent.
 
 ### REQ: batch-lane-gates
 
-Every pin that is not already merged MUST also pass two lane gates
-(sneat-dev/wb#1121, squash policy D), reported with the other pin refusals:
+Every pin that is not already merged, and every recorded lane merge in the
+integration worktree's HEAD that is not yet on `origin/<integration>` (a merge
+made by hand, or one a rerun recognises as already merged), MUST pass the
+review binding of REQ batch-source-pins and two lane gates (sneat-dev/wb#1121,
+squash policy D). `wb integration merge` gates the unpublished local merges
+before its checks and refuses, checking and pushing nothing, when any fails.
 
-1. **one commit:** the pinned commit has exactly one parent, and that parent
+1. **one commit:** the lane commit has exactly one parent, and that parent
    is an ancestor of `origin/<integration>` — the shape `wb lane cut`
    produces ([Lane Cut](../lane-cut/README.md)). Otherwise
    `batch-lane-not-single-commit`.
 2. **landable verdict:** the review comment's last line starting `VERDICT:`
-   carries `blockers=0`, `majors=0` and `land=yes`. Tokens are `key=value`
-   pairs separated by spaces or commas, spaces around `=` are allowed, keys
-   and values compare case-insensitively, and other keys (`minors=N`) are
-   ignored. A missing `VERDICT:` line, or any other value, refuses
-   `batch-source-not-landable`.
+   is well formed and carries `blockers=0`, `majors=0` and `land=yes`. Well
+   formed: `key=value` tokens separated by spaces or commas, with no space
+   around `=`; keys only `blockers`, `majors`, `minors` and `land`, each at
+   most once, lower case; counts are non-negative integers; `land` is
+   exactly `yes` or `no`; `blockers`, `majors` and `land` are present. Any
+   other line refuses `batch-source-not-landable`.
 
-The gates do not apply to a pin already merged, so a rerun over lanes merged
-before the gates existed stays idempotent; nor are they re-applied when
-promotion re-proves a recorded merge (REQ batch-merge-provenance).
+For a lane `lane/<task>/<n>`, the author whose review is self-review
+(`batch-source-self-review`) is the session of the claim of `<task>`: the
+work branch the lane was cut from.
+
+Merges already on `origin/<integration>` are history and are not judged
+again, so a rerun stays idempotent. Promotion's re-proof of a recorded merge
+(REQ batch-merge-provenance) and the promotion review (REQ promote-landing)
+use the same verdict grammar.
 
 ### REQ: batch-construction
 
@@ -163,8 +173,9 @@ every commit on `git rev-list --first-parent origin/<to>..<integration
 head>`. A merge commit's second parent must be either (a) the `Wb-Lane` SHA
 of its own trailers, whose `Wb-Review` comment, re-read by id from the
 repository named on the command line, is still on that SHA with the recorded
-`Wb-Review-Digest` and a `Reviewed-Head:` equal to it, and declares a
-complete identity different from `Wb-Merged-By`, or (b) an ancestor of
+`Wb-Review-Digest` and a `Reviewed-Head:` equal to it, declares a
+complete identity different from `Wb-Merged-By`, and ends with a landable
+`VERDICT:` line (REQ batch-lane-gates), or (b) an ancestor of
 `origin/<to>` (a target refresh). Any other merge commit is `unrecorded`:
 delta prints its full diff against its first parent (`kind: unrecorded`), and
 promotion and landing refuse `batch-unrecorded-merge` naming the commit.
@@ -193,9 +204,10 @@ and paths.
 
 `wb integration promote` MUST pass REQ batch-merge-provenance, then open, or
 refresh the body of, the one pull request from `<integration>` to `--to`.
-The body lists every recorded lane merge (branch, SHA, the lane commit's
-subject, review and reviewer) on the walk, with `|` in a subject escaped,
-carries the marker `<!-- wb-integration-promote -->`, and names the `wb pr
+The body lists every recorded lane merge (branch, SHA, review and reviewer)
+on the walk in a table, then each lane commit's subject in a separate list,
+HTML-escaped so no subject can change the table or a machine-read marker
+such as the legacy provenance inventory; it carries the marker `<!-- wb-integration-promote -->`, and names the `wb pr
 batch delta` and `wb pr land` commands to run next. A rerun with nothing new
 changes nothing.
 
@@ -207,7 +219,8 @@ the marker, and then, before merging or enqueueing:
 1. refuse `batch-behind-target`, naming `wb integration merge <repo>
    <integration> --to <target>`, when the head does not contain the target;
 2. require `--approved-by <comment-url>` naming a comment on that pull
-   request whose `Reviewed-Head:` is its current head (`batch-delta-unreviewed`
+   request whose `Reviewed-Head:` is its current head and whose last
+   `VERDICT:` line is landable (REQ batch-lane-gates) (`batch-delta-unreviewed`
    naming `wb pr batch delta`); the review's declared identity must have no
    `unknown` part and a session different from the operator's and from every
    `Wb-Merged-By` session on the walk (`batch-delta-self-review`);
@@ -312,7 +325,9 @@ comment declares session S
 
 **Given** recorded lane merges whose lane commits have subjects
 **When** `wb integration promote` renders the body
-**Then** each lane's row shows its subject next to its SHA and reviewer.
+**Then** the lane table is unchanged and a separate list names each lane
+with its HTML-escaped subject, so a subject quoting the legacy inventory
+marker leaves the inventory parse unchanged.
 
 ### AC: clean-merge-checked-and-pushed
 

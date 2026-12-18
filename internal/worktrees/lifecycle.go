@@ -4440,7 +4440,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 				}
 			}
 		}
-		i.inspectLaneCuts(repository)
+		i.inspectLaneCuts()
 		if !i.result.IntegratedAtOrigin && i.policy.residueEvidence {
 			// Last, and only when every cheaper proof has said no: ask whether
 			// an ancestor landed and this checkout is carrying residue on top

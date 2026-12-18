@@ -25,20 +25,21 @@ const laneCutLong = `Cut lane/<task>/<n> from this worktree's work branch.
 The work branch is pushed as often as you like and is never reviewed, merged
 or rewritten. A cut makes one commit whose parent is origin/<integration> and
 whose tree is "git merge-tree --write-tree origin/<integration> <work-head>":
-the work branch merged onto the integration branch (once an earlier lane of
-the task is merged, that cut's work head is the merge base, so a review fix
-cuts cleanly). Its subject is the work
-branch's first commit subject and its body names the work head. WB records
-{lane, lane_sha, work_head} in the task's Work Log, pushes the lane without
-force, and deletes each earlier lane of the task that is not merged into the
-integration branch, under an exact lease on its recorded SHA. Review the lane
-SHA, then merge it with "wb integration merge".
+the work branch merged onto the integration branch. After an earlier cut,
+that cut's lane must be merged into origin/<integration> or origin/main, and
+its work head is the merge base, so a review fix or a revert cuts cleanly.
+The subject is the work branch's first commit subject and the body names the
+work head. WB pushes the lane without force under the task's lock, then
+records {lane, lane_sha, work_head} in the task's Work Log. A cut never
+deletes a lane: n is one more than the highest lane on origin or in the Work
+Log. Review the lane SHA, then merge it with "wb integration merge".
 
-It refuses a dirty tree, a head not pushed to origin, a conflict with the
-integration branch (the files are listed) and an empty delta, creating no ref.
+It refuses a dirty tree, a head not pushed to origin, an earlier cut whose
+lane is not merged, a conflict with the integration branch (the files are
+listed), an empty delta and a task another WB operation holds, creating no
+ref.
 
-Exit codes: 0 cut, 1 a finding (nothing cut, or an earlier lane not deleted),
-2 usage.`
+Exit codes: 0 cut, 1 a finding (nothing cut), 2 usage.`
 
 func newLaneCutCommand(inv *invocation, cut func(context.Context, orchestrate.LaneCutOptions) (orchestrate.LaneCutResult, error)) *cobra.Command {
 	var integration, worktree, format string
