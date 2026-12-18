@@ -326,7 +326,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"brief check": true, "brief checks": true, "brief show": true, "brief stats": true, "brief label": true,
 		"agent dispatch": true, "agent run": true, "agent status": true, "agent await": true, "agent list": true, "agent logs": true, "agent stop": true,
 		"session send": true, "session recall": true, "session receive-message": true,
-		"task offload": true, "task park": true, "task pickup": true,
+		"task offload": true, "task park": true, "task pickup": true, "task check": true,
 		"branch list": true, "branch count": true, "branch quarantine": true,
 		"worktree log init": true, "worktree log steer": true, "worktree log show": true,
 		"worktree log checkpoint": true, "worktree log refresh": true, "worktree log integrate": true,

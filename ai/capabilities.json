@@ -14752,6 +14752,93 @@
       "notes": "Validation is intentionally a separate non-mutating leaf so agents can repair their complete staging batch before WB touches the durable repository."
     },
     {
+      "id": "wb.task.check",
+      "feature_refs": [
+        "spec/features/task-check/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb task check",
+              "flags": [
+                "--arbiter-timeout",
+                "--arbitrate",
+                "--config",
+                "--consensus",
+                "--format",
+                "--head",
+                "--json",
+                "--min-responses",
+                "--profile",
+                "--report",
+                "--task",
+                "--timeout"
+              ],
+              "modes": [
+                "Builds the context deterministically from the worktree: the archived brief verified against its sha256, the original prompt verified against the claim, the base and head commits, the canonical diff and the exit code of the latest wb run of each command at the head",
+                "Mechanical checks first (an archived brief with non-empty sections, no configured API key value in any argument or input, clean tree, head commit sharing history with the base, a non-empty diff from their merge-base, changed paths inside the brief's Scope, the brief's Checks passed through wb run at the head, a record that fits the store); any finding exits 1 and no model is asked",
+                "Asks the brief-check voters and arbiter one question per acceptance criterion plus whether each new test exercises its criterion; --report adds one separate request on whether the report's claims match the diff",
+                "A diff over a voter's max_input_bytes (default 32768) is sent as the diffstat, the hunks that fit and a note per omitted hunk, and the record marks it truncated; under half the changed lines visible is the finding diff-too-large",
+                "Records kind task in the brief-check store with every input and request-body sha256 and the inputs changed since the previous check of the task; exit 0 READY, 1 FIX, findings or error, 2 usage"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb task check --help",
+              "contains": [
+                "--task",
+                "--head",
+                "--report",
+                "max_input_bytes",
+                "Exit codes: 0 READY, 1 FIX, a mechanical finding"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/references/brief-check.md",
+              "marker": "## Task check",
+              "examples": [
+                "wb task check",
+                "wb task check --report report.md",
+                "wb task check --task fix-login --head 1a2b3c4 --format json"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/taskcheck/context_test.go",
+              "name": "TestRequestBodiesAreByteIdenticalAndAChangedReportChangesOnlyItsBody",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdbrief/task_test.go",
+              "name": "TestMechanicalFindingsExitOneWithoutAskingAModel",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Hooks that run wb task check automatically await a founder decision."
+    },
+    {
       "id": "wb.task.offload",
       "feature_refs": [
         "spec/features/task-offload/README.md"

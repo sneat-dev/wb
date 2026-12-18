@@ -55,3 +55,66 @@ required.
 ```sh
 wb worktree create fix-login acme/app --model unknown --original-prompt-file request.txt --brief-file task.md
 ```
+
+## Task check
+
+As the last step of a task, check the finished work against its brief.
+`wb task check` builds the context itself from the worktree: the brief
+archived by `wb worktree create --brief-file` (required), the original
+prompt, the base and head commits, the canonical diff and the exit code of
+the latest `wb run` of each command at the head. It first checks that no
+configured API key appears in any input, a clean tree, the head commit, the
+brief's `## Scope` paths and its `## Checks` commands (each must have passed
+through `wb run --` at the head); any finding exits 1 without asking a
+model. Then the same voters and arbiter
+answer one question per acceptance criterion. A report, if given, is asked
+about in its own request, never beside the criteria.
+
+The brief is the file given to `wb worktree create --brief-file`. Task
+check reads three sections from it:
+
+```markdown
+## Acceptance criteria
+1. The 403 is gone.
+   *Verify:* a test logs in with a fresh token.
+2. The log names the rejected scope.
+
+## Scope
+- `internal/login/` (a directory: everything below it)
+- `cmd/*.go` (a glob on the whole path)
+
+## Checks
+- `go test ./internal/login/...`
+- Lint the module: `golangci-lint run` (only the first code span counts)
+```
+
+Each top-level item (or `###` sub-heading) of Acceptance criteria is one
+question, with every line up to the next item. The brief is parsed as
+CommonMark (goldmark), so it means what any Markdown renderer shows. In
+Scope, each list item's first code span is a path pattern. In Checks, each list item's first code span, and each line of
+a fenced block (`#` lines skipped), is one command, split on spaces and
+tabs, with a leading `wb run --` dropped; quotes, `\`, `$`, `;`, `|`,
+redirection, globs, `~`, `&&`,
+and a leading `NAME=value` are
+refused, except a leading `cd DIR &&`; so is any white space but spaces and
+tabs anywhere in the brief, a repeated section heading, and a section
+heading inside a list item or quote; each must have passed through `wb run --` at
+the head, run from the worktree root. Write `cd DIR && cmd` for a command
+that must run from a subdirectory; a run from any other directory does not
+count. A Scope or Checks heading that names nothing is a finding.
+
+```sh
+wb run -- go test ./internal/app/...
+wb task check
+wb task check --report report.md
+wb task check --task fix-login --head 1a2b3c4 --format json
+```
+
+Exit codes match `wb brief check`. Each check is stored as kind `task` with
+the sha256 of every input and request body and the inputs changed since the
+previous check of the task; `wb brief show task-<id>` prints it and `wb
+brief stats` reports task checks in their own section. Set
+`max_input_bytes` on a decision profile to the diff size it judges well
+(default 32768); a larger diff reaches it as the diffstat, the hunks that fit
+and a one-line note per omitted hunk, and one that would show less than half
+its changed lines is the finding `diff-too-large`.

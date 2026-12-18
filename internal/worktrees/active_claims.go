@@ -2,9 +2,11 @@ package worktrees
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,23 +39,14 @@ type ActiveClaimSummary struct {
 // $HOME/.wb before the projects-root layout existed) still names a live task,
 // and a caller deciding whether a repository is safe to touch must see it.
 func ListActiveClaimSummaries(projectsRoot, filter string) ([]ActiveClaimSummary, error) {
-	resolution, err := wbhome.Resolve(projectsRoot)
+	result := make([]ActiveClaimSummary, 0)
+	err := forEachReadHome(projectsRoot, func(home string) error {
+		claims, err := listActiveClaimSummariesInHome(home, filter)
+		result = append(result, claims...)
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	seen := make(map[string]bool, len(resolution.Read))
-	result := make([]ActiveClaimSummary, 0)
-	for _, layout := range resolution.Read {
-		home := filepath.Clean(layout.Home)
-		if home == "" || seen[home] {
-			continue
-		}
-		seen[home] = true
-		claims, err := listActiveClaimSummariesInHome(home, filter)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, claims...)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Repository != result[j].Repository {
@@ -65,6 +58,64 @@ func ListActiveClaimSummaries(projectsRoot, filter string) ([]ActiveClaimSummary
 		return result[i].Branch < result[j].Branch
 	})
 	return result, nil
+}
+
+// forEachReadHome calls visit once for every distinct home wbhome.Resolve
+// reports for projectsRoot, stopping at the first error.
+func forEachReadHome(projectsRoot string, visit func(home string) error) error {
+	resolution, err := wbhome.Resolve(projectsRoot)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(resolution.Read))
+	for _, layout := range resolution.Read {
+		home := filepath.Clean(layout.Home)
+		if home == "" || seen[home] {
+			continue
+		}
+		seen[home] = true
+		if err := visit(home); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ActiveTaskWorktrees returns the current checkout of every active Work Log
+// claim of task, sorted, following each claim's settled relocation receipts:
+// how `wb task check --task` finds the worktree to check. A claim whose
+// relocation chain cannot be verified is an error, never its old path.
+func ActiveTaskWorktrees(projectsRoot, task string) ([]string, error) {
+	eachHome := func(visit func(home string) error) error { return forEachReadHome(projectsRoot, visit) }
+	return activeTaskWorktrees(eachHome, resolveClaimRelocation, task)
+}
+
+// activeTaskWorktrees is ActiveTaskWorktrees over the homes eachHome visits,
+// resolving relocations with resolve.
+func activeTaskWorktrees(eachHome func(visit func(home string) error) error, resolve func(string, workLogClaim) (settledRelocation, error), task string) ([]string, error) {
+	var worktrees []string
+	var resolveErr error
+	err := eachHome(func(home string) error {
+		walkErr := walkActiveWorkLogClaims(home, func(_ *os.File, _ string, claim workLogClaim) {
+			if claim.Task != task || resolveErr != nil {
+				return
+			}
+			resolved, err := resolve(home, claim)
+			if err != nil {
+				resolveErr = fmt.Errorf("claim %s of task %s: relocation chain: %w", claim.ClaimID, task, err)
+				return
+			}
+			if !slices.Contains(worktrees, resolved.worktree) {
+				worktrees = append(worktrees, resolved.worktree)
+			}
+		})
+		return errors.Join(walkErr, resolveErr)
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(worktrees)
+	return worktrees, nil
 }
 
 // listActiveClaimSummariesInHome is ListActiveClaimSummaries for exactly one

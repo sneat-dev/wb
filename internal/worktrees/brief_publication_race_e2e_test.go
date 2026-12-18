@@ -1,3 +1,5 @@
+//go:build e2e
+
 package worktrees
 
 import (
@@ -8,8 +10,9 @@ import (
 
 // A run's first brief also binds at publication: a claim published in the
 // same run with different brief bytes (one that raced past the
-// PrepareOptions check) is refused by the immutable archive.
-func TestPublicationRefusesADifferentBriefInARunThatArchivedOne(t *testing.T) {
+// PrepareOptions check) is refused by the immutable archive. It runs real
+// Git, so it lives in the e2e tier.
+func TestE2EPublicationRefusesADifferentBriefInARunThatArchivedOne(t *testing.T) {
 	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

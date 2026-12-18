@@ -475,7 +475,9 @@ log, and the bootstrap command it prints, keep the exact prompt.
 The log always shows the digest the claim recorded
 (`creation_brief_sha256`). JSON `creation_brief` is set only after the
 archive's bytes are checked against it; an archive that no longer matches, or
-is missing, leaves it unset and adds a note. `wb brief checks <sha256>`
+is missing, leaves it unset and adds a note. Only `wb task check` reads the
+brief's text through the view, checked the same way
+(task-check#req:context); no log output carries it. `wb brief checks <sha256>`
 lists the checks of that brief; the sha256 is the key
 `briefcheck.Store.ChecksForBrief` uses (brief-check#req:brief-lookup). No
 brief check is required, and a worktree created without a brief has none. A
