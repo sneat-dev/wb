@@ -22,17 +22,18 @@ RUN set -eux; \
     ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt; \
     rm -f /tmp/go.tar.gz /tmp/go.sha256
 # step: install the pinned pnpm
-RUN npm install -g pnpm@12.29.0
+RUN set -eux; \
+    curl -fsSL -o /tmp/pnpm.tgz https://registry.npmjs.org/pnpm/-/pnpm-12.29.0.tgz; \
+    echo "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6  /tmp/pnpm.tgz" | sha256sum -c -; \
+    npm install -g /tmp/pnpm.tgz; \
+    rm -rf /tmp/pnpm.tgz /root/.npm
 # step: copy the keyless profile manifest and lockfile
 COPY profile/package.json profile/pnpm-workspace.yaml profile/pnpm-lock.yaml /opt/agent/
 # step: install the dsh tool tree from the lockfile
-RUN set -eux; cd /opt/agent; pnpm install --frozen-lockfile
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-# step: install Playwright Chromium
 RUN set -eux; \
     cd /opt/agent; \
-    ./node_modules/.bin/playwright install --with-deps chromium; \
-    rm -rf /var/lib/apt/lists/* /tmp/* /root/.cache /root/.npm
+    pnpm install --frozen-lockfile --config.package-import-method=copy; \
+    rm -rf "$(pnpm store path)" /root/.cache /root/.local/share/pnpm /tmp/*
 # step: copy the profile template
 COPY profile/package.json profile/pnpm-workspace.yaml profile/cordis.yml profile/cordis.patch.yml /opt/wb-dsh-profile/
 # step: link the profile to the tool tree
@@ -45,5 +46,5 @@ RUN set -eux; \
     mkdir -p /opt/wb-image; \
     sh /tmp/manifest.sh sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c 20261027T000000Z > /opt/wb-image/manifest.json; \
     rm -f /tmp/manifest.sh /tmp/recipe-digest; \
-    chown -R root:root /opt /ms-playwright; \
-    chmod -R go-w,a+rX /opt /ms-playwright
+    chown -R root:root /opt; \
+    chmod -R go-w,a+rX /opt

@@ -28,7 +28,7 @@ const ContractRevision = "1"
 
 // RecipeDigest is the SHA-256 (hex) of every recipe file; Digest recomputes it
 // and a test fails when a recipe file changes without this constant changing.
-const RecipeDigest = "76d324a5b507501f05180dbd7123118d9c609d193b45b40bb65b7139840baefd"
+const RecipeDigest = "e082785c0fd8ab77732937da4cf0df400ebb74a68e0d9f960d74fea26a314bd9"
 
 // The pins an image built from this recipe records in its manifest. The
 // Dockerfile carries the same values; a test keeps the two together.
@@ -37,14 +37,17 @@ const (
 	DebianSnapshot  = "20261027T000000Z"
 	NodeVersion     = "24.22.1"
 	PnpmVersion     = "12.29.0"
-	DshVersion      = "0.1.1-rc.2"
-	GitVersion      = "2.39.5"
-	GoVersion       = "1.27.3"
+	// PnpmSHA256 is the checksum of the registry tarball of PnpmVersion; the
+	// recipe refuses any other bytes.
+	PnpmSHA256 = "4548a52aa9ffc6cfe0e6c4f9cb3cd21a551743f2e9462bab8eb53de67a89c8d6"
+	DshVersion = "0.1.1-rc.2"
+	GitVersion = "2.39.5"
+	GoVersion  = "1.27.3"
 )
 
 // DeclaredEnvNames is the complete set of environment variable names an image
 // built from this recipe declares in its configuration.
-var DeclaredEnvNames = []string{"PATH", "NODE_VERSION", "YARN_VERSION", "PLAYWRIGHT_BROWSERS_PATH", "SOURCE_DATE_EPOCH"}
+var DeclaredEnvNames = []string{"PATH", "NODE_VERSION", "YARN_VERSION", "SOURCE_DATE_EPOCH"}
 
 // File is one recipe file.
 type File struct {

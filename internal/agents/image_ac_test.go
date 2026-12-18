@@ -220,7 +220,7 @@ func TestAC_recipe_is_pinned_keyless_and_reproducible(t *testing.T) {
 	if strings.Count(dockerfile, "\nFROM ")+strings.Count("\n"+dockerfile, "\nFROM ") < 1 || !strings.Contains(dockerfile, "FROM node:"+agentimage.NodeVersion+"-bookworm-slim@"+agentimage.BaseImageDigest+"\n") {
 		t.Fatal("the base image is not pinned by its index digest")
 	}
-	for _, pin := range []string{"--frozen-lockfile", "pnpm@" + agentimage.PnpmVersion, "go" + agentimage.GoVersion, agentimage.DebianSnapshot, "git=1:" + agentimage.GitVersion, "SOURCE_DATE_EPOCH="} {
+	for _, pin := range []string{"--frozen-lockfile", "pnpm-" + agentimage.PnpmVersion + ".tgz", agentimage.PnpmSHA256 + "  /tmp/pnpm.tgz\" | sha256sum -c", "go" + agentimage.GoVersion, agentimage.DebianSnapshot, "git=1:" + agentimage.GitVersion, "SOURCE_DATE_EPOCH="} {
 		if !strings.Contains(dockerfile, pin) {
 			t.Fatalf("the Dockerfile does not carry the pin %q", pin)
 		}
