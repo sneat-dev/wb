@@ -11,6 +11,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
+	"github.com/sneat-dev/wb/internal/worktreeproof"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -29,10 +30,6 @@ const (
 	LaneCutInvalid  = "lane-cut-invalid"
 	LaneCutBusy     = "lane-cut-busy"
 )
-
-// laneCutPromotionTrunk is the branch integration branches promote into
-// (rule D: promotions merge with merge commits).
-const laneCutPromotionTrunk = "main"
 
 // laneTaskPattern is one branch-name path segment.
 var laneTaskPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
@@ -134,7 +131,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 	if !laneTaskPattern.MatchString(worktree.Task) || !validBranchName("lane/"+worktree.Task+"/1") || !validBranchName(worktree.Branch) {
 		return result.finding(LaneCutInvalid, fmt.Sprintf("task %q or branch %q cannot name a lane branch lane/<task>/<n>", worktree.Task, worktree.Branch)), nil
 	}
-	// One cut, or a cut and a cleanup, at a time: numbering, publication and
+	// One cut of a task at a time: numbering, publication and
 	// the record happen under the task's operation lock.
 	release, err := options.lock(options.ProjectsRoot, worktree.Task)
 	if errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
@@ -205,7 +202,7 @@ func CutLane(ctx context.Context, options LaneCutOptions) (LaneCutResult, error)
 		return result, err
 	}
 	// Push first: only a published cut is recorded, so a failed push leaves
-	// no record that later cuts or cleanup would trust.
+	// no record that later cuts would trust.
 	if _, err := git.out(ctx, "push", "--quiet", "origin", result.LaneSHA+":refs/heads/"+result.Lane); err != nil {
 		return result, err
 	}
@@ -234,30 +231,32 @@ func workHeadPushed(ctx context.Context, git batchGit, branch, head string) (str
 	return fmt.Sprintf("HEAD %s is not on origin/%s; push it first (wb git push)", shortMergeRevision(head), branch), nil
 }
 
-// mergedCutBase applies REQ lane-cut's merge-base rule: the newest recorded
-// cut whose lane is history of the integration branch or of the promotion
-// trunk, and whose work head HEAD descends from, gives its work head as the
-// merge base. The squashed lane and the work branch share no history, so
-// without it a fix to a line that lane changed would conflict and a revert on
-// the work branch would be lost. Cuts never merged are skipped: their content
-// never entered the integration branch. The real merge base ("") wins when
-// there is no merged cut, or when the work branch has itself merged history
-// that contains the lane.
+// mergedCutBase applies REQ lane-cut's merge-base rule. The newest recorded
+// cut whose lane is history of the integration branch or of origin's default
+// branch (rule D promotes into it with merge commits), and whose work head
+// HEAD descends from, is the merged cut. The squashed lane and the work branch
+// share no history, so without its work head as the base a fix to a line that
+// lane changed would conflict and a revert on the work branch would be lost.
+// Cuts never merged are skipped: their content never entered the integration
+// branch. That work head is used only when it descends from the real merge
+// base of the integration branch and HEAD; otherwise the work branch merged
+// integration history the cut does not hold, and the real merge base ("")
+// wins, as it does when no cut merged.
 func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, integration string) (string, error) {
-	trunk := ""
+	trunk, fetched := "", false
 	for index := len(cuts) - 1; index >= 0; index-- {
 		cut := cuts[index]
 		landed, err := laneIn(ctx, git, cut.LaneSHA, integration)
 		if err != nil {
 			return "", err
 		}
-		if !landed {
-			if trunk == "" {
-				trunk = "refs/remotes/origin/" + laneCutPromotionTrunk
-				if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+laneCutPromotionTrunk+":"+trunk); err != nil {
-					return "", err
-				}
+		if !landed && !fetched {
+			if trunk, err = fetchDefaultBranch(ctx, git); err != nil {
+				return "", err
 			}
+			fetched = true
+		}
+		if !landed && trunk != "" {
 			if landed, err = laneIn(ctx, git, cut.LaneSHA, trunk); err != nil {
 				return "", err
 			}
@@ -276,12 +275,38 @@ func mergedCutBase(ctx context.Context, git batchGit, cuts []worktrees.LaneCut, 
 		if err != nil {
 			return "", err
 		}
-		if merged, err := laneIn(ctx, git, cut.LaneSHA, shared); err != nil || merged {
+		if holds, err := laneIn(ctx, git, shared, cut.WorkHead); err != nil || !holds {
 			return "", err
 		}
 		return cut.WorkHead, nil
 	}
 	return "", nil
+}
+
+// originDefaultBranch resolves origin's default branch as cleanup does. An
+// origin that names no usable default branch has none ("").
+func originDefaultBranch(ctx context.Context, git batchGit) (string, error) {
+	symref, err := git.out(ctx, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	branch, err := worktreeproof.ParseRemoteDefaultBranch(symref, validBranchName)
+	if err != nil {
+		return "", nil
+	}
+	return branch, nil
+}
+
+// fetchDefaultBranch fetches origin's default branch and returns its
+// remote-tracking ref, "" when origin names none: nothing is merged into it.
+func fetchDefaultBranch(ctx context.Context, git batchGit) (string, error) {
+	branch, err := originDefaultBranch(ctx, git)
+	if err != nil || branch == "" {
+		return "", err
+	}
+	ref := "refs/remotes/origin/" + branch
+	_, err = git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":"+ref)
+	return ref, err
 }
 
 // laneIn reports whether sha is history of ref. A commit this clone does not
@@ -348,7 +373,7 @@ func remoteLaneNumbers(ctx context.Context, git batchGit, task string) ([]int, e
 }
 
 // nextLaneNumber is 1 + the highest lane number on origin or recorded in the
-// Work Log, so a lane a cleanup already deleted from origin is never reused.
+// Work Log, so a lane already deleted from origin is never reused.
 func nextLaneNumber(task string, lanes []int, cuts []worktrees.LaneCut) int {
 	highest := 0
 	for _, number := range lanes {

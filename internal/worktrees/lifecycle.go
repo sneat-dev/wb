@@ -365,13 +365,6 @@ type ListResult struct {
 	// not be replaced by a receipt. It is a refusal of this candidate, never a
 	// malformed worktree: the task stays visible to every lifecycle verb.
 	TargetRejection string `json:"target_rejection,omitempty"`
-	// LaneBranches are the task's recorded lane/<task>/<n> branches still on
-	// origin at their recorded SHAs; cleanup deletes them with a landed
-	// checkout (spec/features/lane-cut, REQ lane-cleanup).
-	LaneBranches []LaneCut `json:"lane_branches,omitempty"`
-	// LaneCutRejection says why a recorded lane cut that landed does not
-	// prove the work branch landed: the work head adds commits after it.
-	LaneCutRejection string `json:"lane_cut_rejection,omitempty"`
 	// SupersededAtOrigin records an explicitly reviewed split-branch
 	// terminalization. It deliberately does not set IntegratedAtOrigin: the
 	// original head did not land as a whole.
@@ -621,10 +614,6 @@ type CleanupOptions struct {
 	// It is deliberately unavailable to fleet cleanup.
 	ResumeInterrupted bool
 	DeleteRemote      bool
-	// DeleteLanes retires the task's recorded lane branches from origin even
-	// when its own origin branch is not deleted (already gone, or diverged):
-	// fleet cleanup with --scope all sets it (spec/features/lane-cut).
-	DeleteLanes bool
 	// RequireRemoteRetirement asserts that this transaction must not finish a
 	// named task while its source branch is still present on origin, because
 	// the branch would survive as invisible backlog. It is an *evidence*
@@ -737,10 +726,7 @@ type CleanupResult struct {
 	Eligible      bool `json:"eligible"`
 	Applied       bool `json:"applied"`
 	RemoteDeleted bool `json:"remote_deleted"`
-	// LanesDeleted are the task's lane/<task>/<n> branches cleanup deleted
-	// from origin under their recorded leases (spec/features/lane-cut).
-	LanesDeleted []string `json:"lanes_deleted,omitempty"`
-	WorktreeGone bool     `json:"worktree_gone"`
+	WorktreeGone  bool `json:"worktree_gone"`
 	// WorktreeResidueRemoved records that Git unregistered the worktree, failed
 	// to finish deleting it, and WB removed what was left. It is audit
 	// evidence, not a warning: the task completes either way, and the operator
@@ -4444,7 +4430,6 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 				}
 			}
 		}
-		i.inspectLaneCuts()
 		if !i.result.IntegratedAtOrigin && i.policy.residueEvidence {
 			// Last, and only when every cheaper proof has said no: ask whether
 			// an ancestor landed and this checkout is carrying residue on top
@@ -4800,7 +4785,7 @@ func targetRefusalDetail(entry ListResult) string {
 			reason += " is " + entry.RecordedBaseState
 		}
 	}
-	for _, rejection := range []string{entry.TargetRejection, entry.AbsorbedByRejection, entry.LaneCutRejection} {
+	for _, rejection := range []string{entry.TargetRejection, entry.AbsorbedByRejection} {
 		if rejection != "" {
 			reason += ": " + rejection
 		}

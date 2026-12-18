@@ -86,7 +86,7 @@ func TestHistoryLineFollowsOriginHeadAndConflictResolutions(t *testing.T) {
 	gateGit(t, repo.work, "commit", "--quiet", "-m", "Merge plain-branch", "-m", trailers)
 	resolution := gateGit(t, repo.work, "rev-parse", "HEAD")
 	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:integration/d")
-	gateGit(t, repo.work, "remote", "set-head", "origin", "integration/d")
+	gateGit(t, repo.origin, "symbolic-ref", "HEAD", "refs/heads/integration/d")
 	result := repo.trace("a.txt:3", "")
 	if result.Ref != "integration/d" || result.Merge != resolution || result.Lane != "plain-branch" || result.Task != "plain-branch" {
 		t.Fatalf("result = %+v", result)
@@ -164,5 +164,13 @@ func TestHistoryLineSurfacesGitFailures(t *testing.T) {
 		if err == nil {
 			t.Errorf("a failing %q was swallowed", prefix)
 		}
+	}
+	if _, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "a.txt:2", Worktree: repo.work, run: failOn("ls-remote --symref", 0)}); err == nil {
+		t.Error("a failing default-branch lookup was swallowed")
+	}
+	// An origin whose HEAD is detached names no default branch.
+	gateGit(t, repo.origin, "update-ref", "--no-deref", "HEAD", before)
+	if result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "a.txt:2", Worktree: repo.work}); err != nil || result.Finding != HistoryLineInvalid || !strings.Contains(result.Reason, "--ref") {
+		t.Fatalf("result = %+v err = %v", result, err)
 	}
 }

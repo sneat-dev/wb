@@ -16,10 +16,10 @@ Each task has a **work branch** and **lane branches**. The work branch is the
 worktree's own branch: it is pushed as often as wanted and is never reviewed,
 merged or rewritten. `wb lane cut` makes `lane/<task>/<n>`, one commit against
 the integration branch whose tree is the work branch merged onto it. Reviews
-pin the lane SHA, `wb integration merge` merges lanes, and once the promotion
-pull request reaches main through merge commits, `wb clean --scope all`
-retires the work branch, its worktree and every lane of the task. `wb history line` traces a line on main back to
-its lane and review.
+pin the lane SHA, `wb integration merge` merges lanes, and the promotion
+pull request reaches main through merge commits. The work branch and its
+lanes stay until explicitly retired. `wb history line` traces a line on main
+back to its lane and review.
 
 ## Problem
 
@@ -59,16 +59,18 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    step uses, and compute the lane tree as the first line of `git merge-tree
    --write-tree <integration-commit> <work-head>`, run with the integration
    verbs' fixed merge options. The merge base comes from the newest recorded
-   cut whose lane is an ancestor of the integration commit or of a freshly
-   fetched `origin/main` and whose work head the work head descends from:
-   that work head is passed as `--merge-base`, unless the real merge base of
-   the integration commit and the work head already contains the lane (the
-   work branch merged history holding it). Recorded cuts never merged are
+   cut whose lane is an ancestor of the integration commit or of origin's
+   default branch (resolved with `git ls-remote --symref origin HEAD`, then
+   fetched; an origin that names none has nothing merged into it) and whose
+   work head the work head descends from: that work head is passed as
+   `--merge-base` only when it descends from `git merge-base <integration>
+   HEAD`; otherwise (the work branch merged integration history the cut does
+   not hold) git's own merge base applies. Recorded cuts never merged are
    skipped; with no merged cut, git's own merge base applies, as for a first
    cut. Any merge-tree conflict refuses, even one that names no file;
 4. list `refs/heads/lane/<task>/*` on origin with `git ls-remote` and pick
    n = 1 + the highest number found there or recorded in the Work Log (1
-   when none), so a lane a cleanup already deleted is never reused;
+   when none), so a lane already deleted is never reused;
 5. write one commit with `git commit-tree <tree> -p <integration-commit>`.
    Its subject is the subject of the work branch's first commit (the oldest
    first-parent commit after the worktree's recorded base SHA, else after the
@@ -82,7 +84,8 @@ it's time to merge we create a PR branch and drop the worktree branch", and
    object with `lane`, `lane_sha`, `work_head`, `tree`, `merge_base`,
    `integration` and `task`.
 
-A cut never deletes a lane (REQ lane-cleanup retires them).
+A cut never deletes a lane, and the branch sweep of `wb clean` skips every
+`lane/*` ref in every scope.
 
 **Decision (2026-12-17, this build): a merged cut is the merge base of the
 next.** A lane is a single squashed commit, so after it merges the
@@ -100,7 +103,7 @@ merged. The fix loop never stalls on a rejected lane.
 
 **Decision (2026-12-18, fix round): push, then record, under the task
 lock.** Recording first let a failed or racing push leave a record that
-later cuts and cleanup trusted (two concurrent cuts wedged the task). With
+later cuts trusted (two concurrent cuts wedged the task). With
 the lock, two cuts never interleave; with the push first, a record always
 names a published lane. A record that fails after the push is reported as an
 error naming the published lane.
@@ -118,43 +121,12 @@ error naming the published lane.
 | `lane-cut-busy` | another WB operation holds the task's lock |
 | `lane-cut-invalid` | the checkout is not a WB worktree with a task and branch, the task is not one path segment, or `--integration` is not a branch name WB accepts |
 
-### REQ: lane-cleanup
-
-During `wb clean` (and every cleanup that shares its inspection), a WB
-worktree whose Work Log records lane cuts, and that nothing else (ancestry, a
-merged pull request, an explicit `--absorbed-by`) proved or refused, MUST be
-judged landed through lane evidence only when all of these hold for its last
-recorded cut:
-
-1. the checkout's head and its `origin/<branch>` head both equal exactly the
-   cut's `work_head`;
-2. the lane SHA is an ancestor of origin's default branch (fetched when the
-   work branch's base is another branch, such as the integration branch);
-3. the lane is the second parent of a merge on that history whose diff
-   against its first parent (`git diff --binary --full-index`) equals the
-   lane's own diff (`git diff <lane>^ <lane>`), so no conflict resolution
-   changed it.
-
-No content-containment judgement is made, and a squashed promotion is not
-supported. Such a checkout is `landed-clean`. Otherwise the row is kept and
-its reason says why (the work branch is not exactly the cut's work head; the
-lane has not reached the default branch through a merge commit; the merge
-does not carry the lane's own diff). Lane evidence that cannot be read
-proves nothing: the row is kept with `lane cut evidence unreadable: <error>`
-and the sweep continues. Lane evidence never overrides or replaces an
-explicit `--absorbed-by` result.
-
-When a retiring task's cleanup deletes remote branches (`wb clean --scope
-all`), it deletes every recorded `lane/<task>/*` still on origin at its
-recorded SHA, landed or not, under that exact lease, before the checkout
-(and with it the Work Log holding the records) is removed. No other path
-deletes a lane: the branch sweep skips every `lane/*` ref in every scope.
-
 ### REQ: history-line
 
 `wb history line <path>:<line> [--ref <branch>] [--worktree <path>]
 [--format text|json]` MUST blame that line at `origin/<ref>` (default the
-repository's default branch as `origin/HEAD` names it, else `main`), then find
+repository's default branch as `git ls-remote --symref origin HEAD` names
+it; an origin that names none refuses `history-line-invalid`), then find
 the merge commit on the target's history whose `Wb-Lane` trailer names the
 blamed commit or a commit containing it (or the blamed commit itself, when it
 is such a merge: a conflict resolution), and print the lane branch, the task
@@ -233,17 +205,6 @@ later work-branch commit changing a line that lane added
 conflict, and the new lane changes only that line; a file the work branch
 reverts after the merged cut stays reverted in the new lane.
 
-### AC: clean-retires-work-branch-and-lanes
-
-**Requirements:** lane-cut#req:lane-cleanup
-
-**Given** a task whose last cut, exactly its work head, reached main through
-merge commits, and another that reverted a change after its last cut landed
-**When** `wb clean --repo <r> --scope all --apply` runs
-**Then** the first task's worktree, work branch (local and origin) and every
-`lane/<task>/*` are gone, and the second task, its work branch and its lane
-are kept, its row saying the work branch is not exactly the cut's work head.
-
 ### AC: history-line-names-lane-and-review
 
 **Requirements:** lane-cut#req:history-line
@@ -266,8 +227,14 @@ a promotion merge
   unsupported: a lane that reached main only through a squash is not a
   merged cut, and a revert made on the work branch after that cut is not
   carried into the next lane.
-- Cleanup deletes lanes without the open-PR head/base check the work branch
-  gets (Astra M8): lanes never get pull requests in this flow.
+- Work branches and lanes stay until explicitly retired (#1126); wb clean
+  never judges lane-cut work landed.
+- `wb worktree retire --saved` without remote deletion removes the Work Log
+  but leaves the task's lanes on origin, and the branch sweep skips `lane/*`:
+  retiring them is #1126's.
+- Only a lane cut on the merging machine passes `wb integration merge`'s
+  recorded-cut gate when it was not merged from a verified pin in the same
+  run: the Work Log it reads is local.
 - Self-review of a cut lane compares the reviewer only with the task's
   current claim session, not every session that authored the work branch.
 

@@ -49,10 +49,9 @@ func ResolveLaneCutWorktree(ctx context.Context, projectsRoot, path string) (Lan
 	return LaneCutWorktree{Root: root, Task: task, Branch: manifest.Branch, BaseSHA: manifest.BaseSHA}, nil
 }
 
-// LockLaneCutTask takes the task's operation lock, the one cleanup and every
-// other task operation take, and returns its release. A cut holds it from
-// numbering through publication and recording, so two cuts, or a cut and a
-// cleanup, never interleave.
+// LockLaneCutTask takes the task's operation lock and returns its release. A
+// cut holds it from numbering through publication and recording, so two cuts
+// of one task never interleave.
 func LockLaneCutTask(projectsRoot, task string) (func(), error) {
 	home, err := wbhome.Root(projectsRoot)
 	if err != nil {
@@ -88,6 +87,35 @@ func RecordLaneCut(ctx context.Context, projectsRoot, worktree string, cut LaneC
 		Extra: map[string]any{"lane": cut.Lane, "lane_sha": cut.LaneSHA, "work_head": cut.WorkHead, "integration": cut.Integration},
 	})
 	return err
+}
+
+// RecordedLaneCut reports whether the task a lane lane/<task>/<n> names has an
+// active claim on repository on this machine whose Work Log records a cut of
+// exactly that lane at sha. Any other branch names no task.
+func RecordedLaneCut(projectsRoot, repository, lane, sha string) (bool, error) {
+	parts := strings.Split(lane, "/")
+	if len(parts) != 3 || parts[0] != "lane" {
+		return false, nil
+	}
+	claims, err := ListActiveClaimSummaries(projectsRoot, "")
+	if err != nil {
+		return false, err
+	}
+	for _, claim := range claims {
+		if !strings.EqualFold(claim.Repository, repository) || claim.Task != parts[1] {
+			continue
+		}
+		cuts, err := LaneCuts(claim.Worktree)
+		if err != nil {
+			return false, err
+		}
+		for _, cut := range cuts {
+			if cut.Lane == lane && cut.LaneSHA == sha {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // LaneCuts returns every cut the worktree's Work Log records, oldest first.

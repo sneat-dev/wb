@@ -21,6 +21,7 @@ type ActiveClaimSummary struct {
 	TaskSummary string
 	Repository  string
 	Branch      string
+	Worktree    string
 	Owner       string
 	WBSessionID string
 	RecordedAt  time.Time
@@ -76,7 +77,7 @@ func listActiveClaimSummariesInHome(home, filter string) ([]ActiveClaimSummary, 
 		}
 		result = append(result, ActiveClaimSummary{
 			Task: claim.Task, TaskSummary: claim.TaskSummary, Repository: claim.Repository,
-			Branch: claim.Branch, Owner: claim.AgentID, WBSessionID: claim.WBSessionID,
+			Branch: claim.Branch, Worktree: claim.Worktree, Owner: claim.AgentID, WBSessionID: claim.WBSessionID,
 			RecordedAt: claim.RecordedAt,
 		})
 	})

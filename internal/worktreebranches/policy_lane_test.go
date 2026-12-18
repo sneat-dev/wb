@@ -13,7 +13,7 @@ func TestPlanBranchCleanupNeverSweepsALaneBranch(t *testing.T) {
 		{Repository: "acme/app", Branch: "feature/done", Scope: BranchScopeRemote, Disposition: BranchContained},
 	}, PolicyOptions{})
 	for _, result := range results[:2] {
-		if result.Eligible || !strings.Contains(result.SkipReason, "retired only with its task") {
+		if result.Eligible || !strings.Contains(result.SkipReason, "retired only explicitly with its task") {
 			t.Fatalf("lane %s plan = %#v", result.Branch, result)
 		}
 	}

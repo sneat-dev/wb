@@ -1,0 +1,116 @@
+package worktrees
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/testenv"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
+)
+
+func laneCutGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	result, err := runner.New().RunOpts(context.Background(), "", runner.RunOptions{CaptureCombined: true, Env: testenv.GitAutoMaintenanceOffEnv(os.Environ())}, "git",
+		append([]string{"-C", dir, "-c", "user.name=WB Test", "-c", "user.email=wb@example.test", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)...)
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, result.CombinedOutput)
+	}
+	return strings.TrimSpace(result.CombinedOutput)
+}
+
+func TestLaneCutsReadOnlyWellFormedRecords(t *testing.T) {
+	t.Parallel()
+	sha := strings.Repeat("a", 40)
+	cuts := laneCutsIn([]LocalWorkLogEvent{
+		{Type: LocalEventCheckpoint},
+		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/1", "lane_sha": sha, "work_head": sha, "integration": "integration/d"}},
+		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "", "lane_sha": sha}},
+		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/2", "lane_sha": "short"}},
+		{Type: LocalEventLaneCut, Extra: map[string]any{"lane": "lane/t/3", "lane_sha": 7.0}},
+	})
+	if len(cuts) != 1 || cuts[0] != (LaneCut{Lane: "lane/t/1", LaneSHA: sha, WorkHead: sha, Integration: "integration/d"}) {
+		t.Fatalf("cuts = %+v", cuts)
+	}
+	empty := t.TempDir()
+	laneCutGit(t, empty, "init", "--quiet")
+	if got, err := LaneCuts(empty); err != nil || len(got) != 0 {
+		t.Fatalf("an empty checkout has cuts %+v (%v)", got, err)
+	}
+	broken := t.TempDir()
+	laneCutGit(t, broken, "init", "--quiet")
+	if err := os.MkdirAll(filepath.Join(broken, ".wb", "local", "worklog"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, ".wb", "local", "worklog", "events.jsonl"), []byte("not json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LaneCuts(broken); err == nil {
+		t.Fatal("a malformed journal read as no cuts")
+	}
+}
+
+func TestLaneCutWorktreeResolutionAndRecordingRefuseWhatIsNotATask(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	projects := t.TempDir()
+	plain := t.TempDir()
+	if _, err := ResolveLaneCutWorktree(ctx, projects, plain); err == nil {
+		t.Fatal("a directory that is not a repository resolved")
+	}
+	repository := t.TempDir()
+	laneCutGit(t, repository, "init", "--quiet")
+	if _, err := ResolveLaneCutWorktree(ctx, projects, repository); err == nil {
+		t.Fatal("a repository with no WB manifest resolved")
+	}
+	if err := WriteManifest(repository, Manifest{Version: 1, EffortID: "task", EffortKind: EffortKindFeature, Provenance: ProvenanceCreated,
+		Repository: "acme/app", Worktree: repository, Branch: "task"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveLaneCutWorktree(ctx, projects, repository); err == nil || !strings.Contains(err.Error(), "no active WB task") {
+		t.Fatalf("a manifest without a Work Log claim resolved: %v", err)
+	}
+	if err := RecordLaneCut(ctx, projects, plain, LaneCut{Lane: "lane/t/1", LaneSHA: strings.Repeat("a", 40)}); err == nil {
+		t.Fatal("a cut was recorded without a Work Log claim")
+	}
+}
+
+func TestLockLaneCutTaskAdmitsOneHolderAtATime(t *testing.T) {
+	t.Parallel()
+	projects := t.TempDir()
+	release, err := LockLaneCutTask(projects, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(projects, "task"); !errors.Is(err, worktreeclaims.ErrOperationLockHeld) {
+		t.Fatalf("a second holder was admitted: %v", err)
+	}
+	release()
+	again, err := LockLaneCutTask(projects, "task")
+	if err != nil {
+		t.Fatalf("the released lock was not free: %v", err)
+	}
+	again()
+	// A home that is a file, and a projects root that is a symlink loop.
+	blocked := t.TempDir()
+	if err := os.WriteFile(filepath.Join(blocked, ".wb"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(blocked, "task"); err == nil {
+		t.Fatal("a home that is a file was locked")
+	}
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockLaneCutTask(loop, "task"); err == nil {
+		t.Fatal("an unresolvable projects root was locked")
+	}
+	if _, err := RecordedLaneCut(loop, "acme/app", "lane/task/1", strings.Repeat("a", 40)); err == nil {
+		t.Fatal("an unresolvable projects root read as no cut")
+	}
+}

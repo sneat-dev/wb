@@ -389,18 +389,20 @@ wb lane cut --integration <integration>
   holds, creating no ref (exit 1).
 - The cut is pushed, then recorded in the task's Work Log. A cut never
   deletes a lane, and never rewrite one. The next cut uses the work head of
-  the newest cut merged into the integration branch or main as its merge
-  base, so a review fix or a revert cuts cleanly; cuts never merged (a
-  `land=no` review) are skipped.
+  the newest cut merged into the integration branch or origin's default
+  branch as its merge base, so a review fix or a revert cuts cleanly; cuts
+  never merged (a `land=no` review) are skipped.
 - Review pins the lane SHA. A pin that is not one commit on the integration
   branch refuses `batch-lane-not-single-commit`, and a review whose last
   `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses
-  `batch-source-not-landable`.
-- Promote with a merge commit (a squashed promotion is not supported). Once
-  the last cut, exactly the work head, reached main unchanged, `wb clean --repo
-  <owner/repository> --scope all --apply` retires the work branch, its
-  worktree and every `lane/<task>/*`; a work branch with commits after its
-  last cut is kept, and the branch sweep never deletes a lane.
+  `batch-source-not-landable`. Before pushing, a local lane merge WB did not
+  make from a pin in the same run must name a cut this machine's Work Log
+  records (`batch-lane-unrecorded`), and a conflict-free one must carry
+  exactly the plain merge of its parents (`batch-merge-tree-mismatch`).
+- Promote with a merge commit (a squashed promotion is not supported). `wb
+  clean` never judges lane-cut work landed: the work branch and every
+  `lane/<task>/*` stay until explicitly retired (#1126), and the branch sweep
+  never deletes a lane.
 - `wb history line <path>:<line>` names the lane, task and review that last
   changed a line on main.
 

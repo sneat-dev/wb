@@ -2,9 +2,9 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,13 +64,12 @@ type laneGateRepo struct {
 
 func gateGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	command := exec.Command("git", append([]string{"-c", "user.name=WB Test", "-c", "user.email=wb@example.test", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)...)
-	command.Dir = dir
-	output, err := command.CombinedOutput()
+	result, err := runner.New().RunOpts(context.Background(), dir, runner.RunOptions{CaptureCombined: true}, "git",
+		append([]string{"-c", "user.name=WB Test", "-c", "user.email=wb@example.test", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"}, args...)...)
 	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, result.CombinedOutput)
 	}
-	return strings.TrimSpace(string(output))
+	return strings.TrimSpace(result.CombinedOutput)
 }
 
 func newLaneGateRepo(t *testing.T) *laneGateRepo {
@@ -202,15 +201,17 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 			}
 			return "author"
 		},
+		laneCut:  func(_, _, lane, _ string) (bool, error) { return lane != "lane/unrecorded/1", nil },
 		operator: func() ReviewerIdentity { return operator }}
-	merge := func(branch, file, verdict string) {
+	merge := func(branch, file, verdict string, strategy ...string) string {
 		gateGit(t, repo.work, "switch", "--quiet", "--detach", repo.base)
 		pin := repo.lane(gh, branch, repo.commit(file, file+"\n", branch), verdict)
 		sha := gateGit(t, repo.work, "rev-parse", "HEAD")
 		_, review, _ := strings.Cut(pin, "=")
 		lane := LaneMerge{Branch: branch, SHA: sha, Review: review, ReviewDigest: "d", Reviewer: "opus@codex@reviewer"}
 		gateGit(t, repo.work, "switch", "--quiet", "integration")
-		gateGit(t, repo.work, "merge", "--quiet", "--no-ff", "-m", "Merge "+branch, "-m", laneTrailers(lane, operator), sha)
+		gateGit(t, repo.work, append(append([]string{"merge", "--quiet", "--no-ff"}, strategy...), "-m", "Merge "+branch, "-m", laneTrailers(lane, operator), sha)...)
+		return sha
 	}
 	gateGit(t, repo.work, "switch", "--quiet", "-c", "integration", repo.base)
 	// A merge already on origin is history and is not judged again.
@@ -218,12 +219,42 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:refs/heads/public-demo")
 	gateGit(t, repo.work, "fetch", "--quiet", "origin")
 	merge("lane/good/1", "b.txt", "VERDICT: blockers=0 majors=0 land=yes")
-	if unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main"); err != nil || unrecorded != "" || len(issues) != 0 {
+	if unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main", nil); err != nil || unrecorded != "" || len(issues) != 0 {
 		t.Fatalf("a landable local merge was refused: %+v %v", issues, err)
 	}
+	// Ports and git failures of the gate surface.
+	for _, failing := range []IntegrationOptions{
+		func() IntegrationOptions {
+			o := options
+			o.laneCut = func(string, string, string, string) (bool, error) { return false, errors.New("journal unreadable") }
+			return o
+		}(),
+		func() IntegrationOptions { o := options; o.run = failOn("merge-tree --write-tree", 0); return o }(),
+		func() IntegrationOptions { o := options; o.run = failOn("^{tree}", 0); return o }(),
+	} {
+		if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main", nil); err == nil {
+			t.Fatal("a failing lane-merge gate step was swallowed")
+		}
+	}
+	// A lane no Work Log records is refused unless WB merged it this run
+	// from a verified pin.
+	unrecordedSHA := merge("lane/unrecorded/1", "u.txt", "VERDICT: blockers=0 majors=0 land=yes")
+	if _, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main", nil); err != nil || len(issues) != 1 || issues[0].Code != BatchRefusalLaneUnrecorded {
+		t.Fatalf("an unrecorded lane passed: %+v %v", issues, err)
+	}
+	if _, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main", map[string]bool{"lane/unrecorded/1@" + unrecordedSHA: true}); err != nil || len(issues) != 0 {
+		t.Fatalf("a lane merged this run from a verified pin was refused: %+v %v", issues, err)
+	}
+	gateGit(t, repo.work, "reset", "--quiet", "--hard", "HEAD^")
+	// Astra B5: a conflict-free lane merged with -s ours carries none of it.
+	merge("lane/ours/1", "o.txt", "VERDICT: blockers=0 majors=0 land=yes", "-s", "ours")
+	if _, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main", nil); err != nil || len(issues) != 1 || issues[0].Code != BatchRefusalMergeTreeMismatch {
+		t.Fatalf("a merge dropping the lane passed: %+v %v", issues, err)
+	}
+	gateGit(t, repo.work, "reset", "--quiet", "--hard", "HEAD^")
 	merge("lane/refused/1", "c.txt", "VERDICT: blockers=0 majors=0 land=no")
 	merge("lane/self/1", "d.txt", "VERDICT: blockers=0 majors=0 land=yes")
-	unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main")
+	unrecorded, issues, err := options.localMerges(ctx, options.checkoutGit(), "refs/remotes/origin/main", nil)
 	if err != nil || unrecorded != "" || len(issues) != 2 || issues[0].Code != BatchRefusalSourceSelfReview || issues[1].Code != BatchRefusalSourceNotLandable {
 		t.Fatalf("issues = %+v err = %v", issues, err)
 	}
@@ -232,11 +263,11 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 	}
 	failing := options
 	failing.run = failOn("log --first-parent --merges", 0)
-	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main"); err == nil {
+	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main", nil); err == nil {
 		t.Fatal("a failed log was swallowed")
 	}
 	failing.run = failOn("rev-list --parents", 0)
-	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main"); err == nil {
+	if _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main", nil); err == nil {
 		t.Fatal("a failed shape read was swallowed")
 	}
 }

@@ -107,6 +107,20 @@ before its checks and refuses, checking and pushing nothing, when any fails.
    exactly `yes` or `no`; `blockers`, `majors` and `land` are present. Any
    other line refuses `batch-source-not-landable`.
 
+A recorded local merge is also held to two merge gates:
+
+3. **recorded cut:** unless this run merged it from a verified pin (same
+   branch and SHA), its `Wb-Lane` branch must be `lane/<task>/<n>` and the
+   Work Log of `<task>`'s active claim on this machine must record a cut of
+   exactly that lane at that SHA; a journal that cannot be read is an error.
+   Otherwise `batch-lane-unrecorded`, so a trailer cannot name a branch no
+   claim owns to escape the self-review check.
+4. **merge tree:** when `git merge-tree --write-tree <first parent> <second
+   parent>` (fixed merge options) is conflict-free, the merge's tree MUST
+   equal its result; otherwise `batch-merge-tree-mismatch`. A conflicted
+   merge carries the operator's resolution (REQ batch-conflict-stop-rerun)
+   and is not compared: the promotion review reads it.
+
 For a lane `lane/<task>/<n>`, the author whose review is self-review
 (`batch-source-self-review`) is the session of the claim of `<task>`: the
 work branch the lane was cut from.
@@ -317,6 +331,17 @@ comment declares session S
 **When** `wb integration merge` runs
 **Then** it refuses `batch-lane-not-single-commit` for the first two and
 `batch-source-not-landable` for the others, and merges nothing.
+
+### AC: local-merge-gates-refuse-unrecorded-and-altered-merges
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** local recorded merges of a lane no Work Log records, and of a
+conflict-free lane merged with `-s ours`
+**When** `wb integration merge` gates the unpublished local merges
+**Then** it refuses `batch-lane-unrecorded` for the first (unless this run
+merged it from a verified pin) and `batch-merge-tree-mismatch` for the
+second, checking and pushing nothing.
 
 ### AC: promotion-body-lists-lane-subjects
 

@@ -19,8 +19,8 @@ func newHistoryCmd() *cobra.Command {
 
 const historyLineLong = `Name the lane, task and review that last changed one line.
 
-WB blames <path>:<line> at origin/<ref> (default: the branch origin/HEAD names,
-else main), then finds the lane merge commit whose Wb-Lane trailer names the
+WB blames <path>:<line> at origin/<ref> (default: origin's default branch, as
+"git ls-remote --symref origin HEAD" names it), then finds the lane merge commit whose Wb-Lane trailer names the
 blamed commit or a commit containing it, and prints the lane branch, its task,
 the lane commit, the merge commit, the review URL and the reviewer. The path
 is relative to the repository root; run it from any checkout of the
@@ -64,7 +64,7 @@ func newHistoryLineCommand(trace func(context.Context, orchestrate.HistoryLineOp
 			return nil
 		},
 	}
-	command.Flags().StringVar(&ref, "ref", "", "target branch to blame on origin (default: origin/HEAD's branch, else main)")
+	command.Flags().StringVar(&ref, "ref", "", "target branch to blame on origin (default: origin's default branch)")
 	command.Flags().StringVar(&worktree, "worktree", "", "checkout of the repository (default: the current directory)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&jsonOut, "json", false, "shortcut for --format=json")

@@ -60,6 +60,13 @@ const (
 	// BatchRefusalSourceNotLandable: the review's last VERDICT: line does not
 	// say blockers=0 majors=0 land=yes.
 	BatchRefusalSourceNotLandable = "batch-source-not-landable"
+	// BatchRefusalMergeTreeMismatch: a conflict-free lane merge whose tree is
+	// not the plain merge of its two parents (REQ batch-lane-gates).
+	BatchRefusalMergeTreeMismatch = "batch-merge-tree-mismatch"
+	// BatchRefusalLaneUnrecorded: a local lane merge WB did not make from a
+	// verified pin this run names a lane that no task's Work Log here
+	// records at that SHA (REQ batch-lane-gates).
+	BatchRefusalLaneUnrecorded = "batch-lane-unrecorded"
 )
 
 // Lane merge states.
@@ -251,8 +258,11 @@ type IntegrationOptions struct {
 	run         runner.Runner
 	checkout    func(worktree string) (repository string, err error)
 	laneSession func(projectsRoot, repository, branch string) string
-	operator    func() ReviewerIdentity
-	verify      func(ctx context.Context, repository, dir string, checks []quality.Check, timeout time.Duration) quality.VerificationReport
+	// laneCut reports whether a task's Work Log on this machine records a
+	// cut of exactly lane at sha.
+	laneCut  func(projectsRoot, repository, lane, sha string) (bool, error)
+	operator func() ReviewerIdentity
+	verify   func(ctx context.Context, repository, dir string, checks []quality.Check, timeout time.Duration) quality.VerificationReport
 }
 
 func (options IntegrationOptions) checkoutGit() batchGit {
@@ -285,6 +295,13 @@ func (options IntegrationOptions) resolveLaneSession() func(string, string, stri
 		return options.laneSession
 	}
 	return claimSessionForBranch
+}
+
+func (options IntegrationOptions) resolveLaneCut() func(string, string, string, string) (bool, error) {
+	if options.laneCut != nil {
+		return options.laneCut
+	}
+	return worktrees.RecordedLaneCut
 }
 
 func (options IntegrationOptions) resolveOperator() ReviewerIdentity {
@@ -696,8 +713,11 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 // second parent in Wb-Lane trailers nor brings in target history, and the
 // lane-gate issues (REQ batch-lane-gates) of the recorded lane merges, so a
 // merge made by hand, or one a rerun recognised as already merged, is gated
-// before it is pushed. Merges already published are not judged again.
-func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit, target string) (string, []BatchIssue, error) {
+// before it is pushed. A recorded merge WB did not make this run from a
+// verified pin (merged, keyed branch@sha) must name a recorded lane cut, and
+// a conflict-free one must carry exactly the plain merge of its parents.
+// Merges already published are not judged again.
+func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit, target string, merged map[string]bool) (string, []BatchIssue, error) {
 	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
 	if err != nil {
 		return "", nil, err
@@ -705,8 +725,13 @@ func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit,
 	github, operator := options.resolveGitHub(), options.resolveOperator()
 	var issues []BatchIssue
 	for _, entry := range strings.Split(raw, "\x1e") {
+		fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		parents := strings.Fields(fields[1])
 		if merge, record, ok := laneMergeEntry(entry); ok {
-			code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, record.CommentID, record.Review)
+			code, reason, err := options.localLaneMergeGate(ctx, git, github, operator, merge, parents[0], record, merged)
 			if err != nil {
 				return "", nil, err
 			}
@@ -715,11 +740,7 @@ func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit,
 			}
 			continue
 		}
-		fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		if parents := strings.Fields(fields[1]); len(parents) == 2 {
+		if len(parents) == 2 {
 			refresh, err := git.test(ctx, "merge-base", "--is-ancestor", parents[1], target)
 			if err != nil {
 				return "", nil, err
@@ -731,6 +752,50 @@ func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit,
 		return fields[0], issues, nil
 	}
 	return "", issues, nil
+}
+
+// localLaneMergeGate judges one recorded local lane merge: the lane is a
+// recorded cut unless WB merged it this run from a verified pin, it passes the
+// lane gates, and when its parents merge without a conflict its tree is
+// exactly that merge. A conflicted merge carries the operator's resolution,
+// which the promotion review reads (REQ batch-conflict-stop-rerun).
+func (options IntegrationOptions) localLaneMergeGate(ctx context.Context, git batchGit, github commitCommentReader, operator ReviewerIdentity, merge, first string, record laneRecord, merged map[string]bool) (string, string, error) {
+	if !merged[record.Branch+"@"+record.SHA] {
+		recorded, err := options.resolveLaneCut()(options.ProjectsRoot, options.Repository, record.Branch, record.SHA)
+		if err != nil {
+			return "", "", err
+		}
+		if !recorded {
+			return BatchRefusalLaneUnrecorded, fmt.Sprintf("no task's Work Log here records a cut of %s at %s; merge lanes with wb integration merge --pin", record.Branch, shortMergeRevision(record.SHA)), nil
+		}
+	}
+	code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, record.CommentID, record.Review)
+	if err != nil || code != "" {
+		return code, reason, err
+	}
+	want, conflicts, err := laneTree(ctx, git, first, record.SHA, "")
+	if err != nil || conflicts != nil {
+		return "", "", err
+	}
+	got, err := git.out(ctx, "rev-parse", merge+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	if got != want {
+		return BatchRefusalMergeTreeMismatch, fmt.Sprintf("its tree %s is not the conflict-free merge %s of its parents", shortMergeRevision(got), shortMergeRevision(want)), nil
+	}
+	return "", "", nil
+}
+
+// mergedThisRun keys the lanes this run merged from verified pins.
+func mergedThisRun(lanes []LaneMerge) map[string]bool {
+	merged := map[string]bool{}
+	for _, lane := range lanes {
+		if lane.State == LaneStateMerged {
+			merged[lane.Branch+"@"+lane.SHA] = true
+		}
+	}
+	return merged
 }
 
 // laneRecord is what a lane merge commit's trailers claim.
@@ -927,7 +992,7 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 	}
 	// Whatever is pushed must be what WB merged: every local merge carries
 	// trailers naming its own second parent.
-	unrecorded, issues, err := options.localMerges(ctx, git, target)
+	unrecorded, issues, err := options.localMerges(ctx, git, target, mergedThisRun(result.Lanes))
 	switch {
 	case err != nil:
 		return result, err

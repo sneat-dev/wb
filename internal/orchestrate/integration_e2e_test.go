@@ -118,6 +118,7 @@ func (fixture *integrationFixture) options(pins ...string) IntegrationOptions {
 		GitHub: fixture.gh, run: runner.New(),
 		checkout:    func(string) (string, error) { return "acme/app", nil },
 		laneSession: func(string, string, string) string { return "lane-session" },
+		laneCut:     func(string, string, string, string) (bool, error) { return true, nil },
 		operator: func() ReviewerIdentity {
 			return ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"}
 		},
@@ -433,6 +434,12 @@ func TestE2EBatchConflictStopsAndARerunContinues(t *testing.T) {
 	if strings.Join(states, ",") != "already-merged,already-merged,merged" {
 		t.Fatalf("states = %v", states)
 	}
+	// The resolved merge is not held to the conflict-free merge tree: the
+	// pinless merge pushes all three.
+	pushed := mustIntegration(t, LandSuccess)(MergeIntegration(ctx, fixture.options()))
+	if !pushed.Pushed || igit(t, fixture.origin, "rev-parse", "public-demo") != resumed.Head {
+		t.Fatalf("pushed = %+v", pushed)
+	}
 }
 
 func TestE2EIntegrationMergeFailedCheckPushesNothing(t *testing.T) {
@@ -607,6 +614,41 @@ func TestE2EIntegrationEveryGitOrGitHubFailureIsReportedNotSwallowed(t *testing.
 				}
 			}
 		}
+	}
+}
+
+// TestE2EIntegrationMergeRefusesUnrecordedAndAlteredLocalMerges is Astra B5
+// and B6: a hand-made recorded merge naming a lane no Work Log records, and
+// one that dropped a conflict-free lane with -s ours, are refused before any
+// check runs or anything is pushed.
+func TestE2EIntegrationMergeRefusesUnrecordedAndAlteredLocalMerges(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		strategy []string
+		recorded bool
+		want     string
+	}{
+		{name: "unrecorded", recorded: false, want: BatchRefusalLaneUnrecorded},
+		{name: "ours", strategy: []string{"-s", "ours"}, recorded: true, want: BatchRefusalMergeTreeMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newIntegrationFixture(t)
+			pin, sha := fixture.lane(fixture.base, "b.go", "package a\n", "reviewer")
+			_, review, _ := strings.Cut(pin, "=")
+			comment := fixture.gh.comments[101]
+			lane := LaneMerge{Branch: "alias", SHA: sha, Review: review, ReviewDigest: ReviewDigest(comment.Body), Reviewer: "opus@codex@reviewer"}
+			trailers := laneTrailers(lane, ReviewerIdentity{Model: "opus", Harness: "claude-code", Session: "operator"})
+			igit(t, fixture.work, "fetch", "--quiet", "origin")
+			igit(t, fixture.work, append(append([]string{"merge", "--quiet", "--no-ff"}, tc.strategy...), "-m", "Merge alias", "-m", trailers, sha)...)
+			options := fixture.options()
+			options.laneCut = func(string, string, string, string) (bool, error) { return tc.recorded, nil }
+			refused := mustIntegration(t, LandRefused)(MergeIntegration(context.Background(), options))
+			if refused.RefusalCode != tc.want || fixture.verified != 0 || refused.Pushed || igit(t, fixture.origin, "rev-parse", "public-demo") != fixture.base {
+				t.Fatalf("refused = %+v", refused)
+			}
+		})
 	}
 }
 

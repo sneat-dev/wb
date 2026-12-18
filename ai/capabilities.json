@@ -9399,7 +9399,8 @@
               "modes": [
                 "Merges reviewed lane pins as wb pr batch add does, then runs the repository's local-check recipe",
                 "Pushes to origin/<integration> without force only when every local check passed; a moved branch is refused, never overwritten",
-                "Needs no ruleset or CI on the integration branch; a rerun with nothing new runs no check"
+                "Needs no ruleset or CI on the integration branch; a rerun with nothing new runs no check",
+                "Refuses a local lane merge naming no recorded cut (batch-lane-unrecorded) or a conflict-free one whose tree is not the plain merge of its parents (batch-merge-tree-mismatch)"
               ]
             }
           ],
@@ -9665,7 +9666,7 @@
           "limitation": null
         }
       },
-      "notes": "The work branch is never rewritten; wb clean --scope all retires it and every lane/<task>/* once its last cut, exactly its work head, reaches main through merge commits. Squashed promotions are not supported."
+      "notes": "The work branch is never rewritten; it and every lane/<task>/* stay until explicitly retired (#1126), and wb clean never judges lane-cut work landed. Squashed promotions are not supported."
     },
     {
       "id": "wb.lane.release",

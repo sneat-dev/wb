@@ -24,7 +24,7 @@ const (
 type HistoryLineOptions struct {
 	// Location is <path>:<line>, the path relative to the repository root.
 	Location string
-	// Ref is the target branch; "" means origin/HEAD's branch, else main.
+	// Ref is the target branch; "" means origin's default branch.
 	Ref string
 	// Worktree is any checkout of the repository.
 	Worktree string
@@ -91,9 +91,11 @@ func HistoryLine(ctx context.Context, options HistoryLineOptions) (HistoryLineRe
 	}
 	result.Path, result.Line = options.Location[:at], line
 	if result.Ref == "" {
-		result.Ref = "main"
-		if head, err := git.out(ctx, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil && strings.HasPrefix(head, "origin/") {
-			result.Ref = strings.TrimPrefix(head, "origin/")
+		if result.Ref, err = originDefaultBranch(ctx, git); err != nil {
+			return result, err
+		}
+		if result.Ref == "" {
+			return result.finding(HistoryLineInvalid, "origin names no default branch; pass --ref"), nil
 		}
 	}
 	if !validBranchName(result.Ref) {
