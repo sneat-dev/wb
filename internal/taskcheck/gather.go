@@ -2,7 +2,6 @@ package taskcheck
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,10 +23,12 @@ type Deps struct {
 	Git           func(ctx context.Context, dir string, args ...string) (string, error)
 	LoadWorkLog   func(context.Context, worktrees.LoadWorkLogOptions) (worktrees.WorkLogView, error)
 	TaskWorktrees func(projectsRoot, task string) ([]string, error)
-	// ReadEvents returns the worktree's `wb run` events and how many lines
-	// it skipped as malformed.
-	ReadEvents func(root string) ([]runlog.Event, int, error)
+	ReadEvents    func(root string) ([]runlog.Event, error)
 }
+
+// telemetryLinePattern finds the line runlog.Read names when a line of the
+// event log is malformed or uses a newer schema.
+var telemetryLinePattern = regexp.MustCompile(`run event line (\d+)`)
 
 // DefaultDeps are the production effects.
 func DefaultDeps() Deps {
@@ -37,36 +38,8 @@ func DefaultDeps() Deps {
 		},
 		LoadWorkLog:   worktrees.LoadWorkLogView,
 		TaskWorktrees: worktrees.ActiveTaskWorktrees,
-		ReadEvents:    func(root string) ([]runlog.Event, int, error) { return ReadTelemetry(runlog.EventsPath(root)) },
+		ReadEvents:    func(root string) ([]runlog.Event, error) { return runlog.Read(runlog.EventsPath(root)) },
 	}
-}
-
-// ReadTelemetry reads a `wb run` event log, skipping and counting each line
-// that is not an event this WB can read (malformed JSON or a newer schema):
-// one bad line must not hide every other result. A missing log has no
-// events.
-func ReadTelemetry(path string) ([]runlog.Event, int, error) {
-	contents, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	var events []runlog.Event
-	skipped := 0
-	for _, line := range strings.Split(string(contents), "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		var event runlog.Event
-		if json.Unmarshal([]byte(line), &event) != nil || event.SchemaVersion > runlog.EventSchemaVersion {
-			skipped++
-			continue
-		}
-		events = append(events, event)
-	}
-	return events, skipped, nil
 }
 
 // runGit runs git with every environment variable that changes a diff or
@@ -154,9 +127,7 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 		if len(parsed.Criteria) == 0 {
 			gathered.Findings = append(gathered.Findings, "no-criteria: the brief has no Acceptance criteria section with items")
 		}
-		for _, name := range parsed.Empty {
-			gathered.Findings = append(gathered.Findings, "brief-section-empty: the brief's "+name+" section names nothing; list each entry as a list item's first `code span`")
-		}
+		gathered.Findings = append(gathered.Findings, parsed.Findings...)
 	}
 	status, err := deps.Git(ctx, view.Worktree, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
@@ -205,11 +176,17 @@ func Gather(ctx context.Context, deps Deps, request Request) (Gathered, error) {
 			gathered.Findings = append(gathered.Findings, "out-of-scope: "+file)
 		}
 	}
-	events, skipped, err := deps.ReadEvents(view.Worktree)
+	events, err := deps.ReadEvents(view.Worktree)
+	// One unreadable line could be the latest run of a check: no result is
+	// trusted rather than an older one standing in for it.
+	if match := telemetryLinePattern.FindStringSubmatch(fmt.Sprint(err)); match != nil {
+		gathered.Findings = append(gathered.Findings, "telemetry-unreadable: line "+match[1]+" of the wb run telemetry is malformed or uses a newer schema; no run result is read")
+		gathered.Inputs = inputs
+		return gathered, nil
+	}
 	if err != nil {
 		return Gathered{}, fmt.Errorf("read wb run telemetry: %w", err)
 	}
-	inputs.SkippedTelemetry = skipped
 	inputs.Telemetry = telemetry(inputs.Head, events, parsed.Checks)
 	gathered.Findings = append(gathered.Findings, checkFindings(inputs.Telemetry, parsed.Checks)...)
 	gathered.Inputs = inputs

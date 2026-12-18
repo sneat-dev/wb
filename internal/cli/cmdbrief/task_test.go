@@ -178,6 +178,35 @@ func TestTaskCheckRefusesAKeyInItsArgumentsBeforeReadingAnything(t *testing.T) {
 	}
 }
 
+// The default store is resolved from the projects root only after the scan,
+// so a key in --projects-root never reaches the store's error message.
+func TestTaskCheckScansTheProjectsRootBeforeResolvingTheStore(t *testing.T) {
+	t.Parallel()
+	run := func(h *taskHarness, root string) error {
+		runtime := testRuntime()
+		runtime.Flags = func() shared.Flags { return shared.Flags{ProjectsRoot: root} }
+		command := NewTaskCheck(runtime, h.deps, *h.command())
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		command.SilenceUsage, command.SilenceErrors = true, true
+		command.SetArgs(nil)
+		return command.ExecuteContext(context.Background())
+	}
+	h := newTaskHarness(t)
+	h.deps.LoadConfig = noStoreConfig(h.harness)
+	h.deps.StoreDir = func(root string) (string, error) { return "", errors.New("cannot create " + root) }
+	if err := run(h, "/home/set"); exitCode(err) != shared.ExitFindings || strings.Contains(err.Error(), "/home/set") || !strings.Contains(err.Error(), "appears in the arguments") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := run(h, "/home/me"); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "resolve the brief store: cannot create /home/me") {
+		t.Fatalf("err = %v", err)
+	}
+	h.deps.StoreDir = func(string) (string, error) { return h.store, nil }
+	if err := run(h, "/home/me"); err != nil || len(h.records().Tasks) != 1 {
+		t.Fatalf("err = %v, records %d", err, len(h.records().Tasks))
+	}
+}
+
 func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing.T) {
 	t.Parallel()
 	h := newTaskHarness(t)
@@ -187,23 +216,6 @@ func TestTaskCheckRefusesARecordTooLargeForTheStoreBeforeAskingAModel(t *testing
 	h.gathered.Inputs.Brief = briefcheck.NewText("worktree-brief", strings.Repeat("x", 52<<20))
 	if _, _, err := h.runTask(""); exitCode(err) != shared.ExitFindings || !strings.Contains(err.Error(), "line limit; no model was asked") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestTaskCheckWarnsOfSkippedTelemetryLinesInEveryOutputMode(t *testing.T) {
-	t.Parallel()
-	for _, args := range [][]string{nil, {"--json"}} {
-		h := newTaskHarness(t)
-		h.gathered.Inputs.SkippedTelemetry = 3
-		h.gathered.Findings = []string{"check-missing: `go test ./...` has no finished wb run at the head"}
-		_, stderr, err := h.runTask("", args...)
-		if exitCode(err) != shared.ExitFindings || !strings.Contains(stderr, "warning: 3 malformed line(s) in the wb run telemetry were skipped") {
-			t.Fatalf("%q: err = %v stderr = %q", args, err, stderr)
-		}
-	}
-	h := newTaskHarness(t)
-	if _, stderr, err := h.runTask(""); err != nil || strings.Contains(stderr, "malformed") {
-		t.Fatalf("err = %v stderr = %q", err, stderr)
 	}
 }
 

@@ -97,10 +97,10 @@ The context is built only from what WB recorded and Git holds:
   finished run and its exit code, labelled with the brief's command text when
   the brief names it (task-check#req:brief-parse), else with its kind and
   argument digest. An event whose argument digest is not 64 lowercase hex
-  characters is ignored, and a line of the event log that is not valid JSON
-  or uses a newer schema is skipped and counted (`(N malformed telemetry
-  line(s) skipped)` in the context, and a warning on standard error in text
-  and JSON mode) rather than failing the check. No
+  characters is ignored. A line of the event log that is not valid JSON or
+  uses a newer schema is the finding `telemetry-unreadable` naming its line
+  number, and no run result is read: the unreadable line could be the
+  latest run of a check, which an older pass must not stand in for. No
   command output is read. Times and operation IDs are never part of the
   context.
 
@@ -117,11 +117,11 @@ later appended is the previous one.
 
 The brief is Markdown, read as CommonMark reads it: a fence closes only on a
 fence of its own character (`` ` `` or `~`) at least as long, with nothing
-after it; headings inside fences are ignored; ATX (`## Scope`) and setext
-(a text line underlined with `===` or `---`) headings both count, but an
-underline after a paragraph that belongs to a list item, or that is indented
-deeper than the underline, is a thematic break, as in CommonMark; for each
-section only the first matching heading counts.
+after it; headings inside fences are ignored; only ATX headings (`## Scope`)
+count, and a line naming a section (Acceptance criteria, Scope or Checks)
+underlined with `===` or `---` outside a fence is the finding
+`setext-section-heading` naming its line number; for each section only the
+first matching heading counts.
 
 - **Acceptance criteria.** The section whose heading starts with `Acceptance
   criteria` (any level, any case), up to the next heading of the same or a
@@ -139,11 +139,14 @@ section only the first matching heading counts.
   names nothing is the finding `brief-section-empty`.
 - **Checks.** The section headed exactly `Checks`. The first inline code span
   of each list item (its continuation lines included) is a command, and so
-  is each non-blank line of a fenced block; any other code span is prose. A
-  command is split into words as a POSIX shell does (quotes and backslashes,
-  no expansion), a leading `wb run` or `wb run --` is dropped, and the rest
-  is the argument vector `wb run --` would receive. A Checks section that
-  yields no command is the finding `brief-section-empty`. A command
+  is each non-blank line of a fenced block that does not start with `#`; any
+  other code span is prose. A command is split on white space, a leading `wb
+  run` or `wb run --` is dropped, and the rest is the argument vector `wb run
+  --` would receive. A command containing `'`, `"`, `\`, `$`, `;` or `|`, an
+  `&&` other than a leading `cd DIR &&`, or a leading `NAME=value` is the
+  finding `check-unsupported`, naming its line number and never its text. A
+  Checks section that yields no command is the finding
+  `brief-section-empty`. A command
   matches telemetry whose argument digest (the sha256 of the JSON argument
   vector) is equal and whose recorded `cwd` is the worktree root (`.`); a
   check written `cd DIR && cmd` (a leading `wb run --` of `cmd` dropped too)
@@ -178,11 +181,13 @@ inputs. Before anything reads or echoes an argument, every flag value given
 (the `--report` path, `--head`, `--task`, `--config` and the rest), the
 current directory and the projects root are scanned the same way, right
 after the configuration loads (it names the keys, so its path is the one
-argument read first) and before any flag is validated or echoed; a key
-there exits 1 with nothing read, sent or recorded.
+argument read first) and before the store is resolved or any flag is
+validated or echoed; a key there exits 1 with nothing read, sent or
+recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,
-`no-criteria`, `brief-section-empty`, `dirty-tree`, `head-missing`,
+`no-criteria`, `brief-section-empty`, `setext-section-heading`,
+`check-unsupported`, `telemetry-unreadable`, `dirty-tree`, `head-missing`,
 `base-missing`, `base-unrelated`, `empty-diff`, `diff-too-large`,
 `out-of-scope: <path>`, `check-missing` naming the command, `check-failed` naming the command
 and its exit code). Any finding exits 1, is
@@ -355,6 +360,15 @@ them, and stats prints them in their own section.
 - Task check guards an honest agent's mistakes, not a hostile agent. The
   `wb run` telemetry lives inside the worktree the agent controls, so an
   agent can forge a passing run by writing the event log; nothing signs it.
+- The diff runs from the fork point with the immutable claim base, so after
+  a sync or rebase onto newer main the upstream changes enter the diff; this
+  fails safe, as a FIX with upstream paths out of scope, never a false READY.
+- A hunk that fits is shown whole and one that does not is only noted, so a
+  voter may judge a change from half of its hunks.
+- Fixture-heavy work (large test data beside small code) can be
+  `diff-too-large` though the code itself would fit.
+- Only the first code span of a Checks list item is a check; a second span
+  in the same item is ignored.
 - A check's result depends on the environment it ran in (environment
   variables, tool versions, caches, network); the same argument vector at the
   same head may pass for the agent and fail elsewhere. Task check records

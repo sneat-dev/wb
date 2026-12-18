@@ -42,19 +42,14 @@ type Inputs struct {
 	Criteria       []string
 	Diff           Diff
 	Telemetry      []Run
-	// SkippedTelemetry counts the malformed `wb run` event lines skipped.
-	SkippedTelemetry int
 }
 
 // TelemetryText renders the command results: one block per command.
 func (inputs Inputs) TelemetryText() string {
-	var text strings.Builder
 	if len(inputs.Telemetry) == 0 {
-		text.WriteString("(no wb run result recorded at the head)\n")
+		return "(no wb run result recorded at the head)\n"
 	}
-	if inputs.SkippedTelemetry > 0 {
-		fmt.Fprintf(&text, "(%d malformed telemetry line(s) skipped)\n", inputs.SkippedTelemetry)
-	}
+	var text strings.Builder
 	for _, run := range inputs.Telemetry {
 		label := run.Command
 		if label == "" {

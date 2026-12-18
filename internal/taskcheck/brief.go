@@ -6,8 +6,10 @@
 package taskcheck
 
 import (
+	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -22,14 +24,16 @@ type Brief struct {
 	// Checks are the commands the brief names, as `wb run --` argument
 	// vectors.
 	Checks [][]string
-	// Empty names each Scope or Checks section that is present but names
-	// nothing: a finding, never "no scope" or "no checks".
-	Empty []string
+	// Findings are the brief's own mechanical findings: a Scope or Checks
+	// section that names nothing, a check in shell syntax task check does
+	// not read, and a section heading written in setext form.
+	Findings []string
 }
 
 var (
 	headingPattern    = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
 	setextPattern     = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
+	assignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	fencePattern      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	listItemPattern   = regexp.MustCompile(`^([ \t]*)(?:\d+[.)]|[-*+])[ \t]+`)
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
@@ -37,6 +41,7 @@ var (
 
 // line is one line of the brief outside a fenced code block, or inside one.
 type line struct {
+	number  int // 1-based line number in the brief
 	text    string
 	fenced  bool
 	fence   bool // the fence line that opens or closes a block
@@ -44,15 +49,15 @@ type line struct {
 	heading string
 }
 
-// scan splits a brief into lines, marking fenced code and headings as
+// scan splits a brief into lines, marking fenced code and ATX headings as
 // CommonMark does: a fence closes only on a fence of its own character at
-// least as long, with nothing after it; ATX and setext headings count, and
-// neither inside a fence.
+// least as long, with nothing after it, and no heading counts inside a
+// fence. Setext headings are not read (see ParseBrief).
 func scan(text string) []line {
 	var lines []line
 	fence := ""
-	for _, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		current := line{text: raw, fenced: fence != ""}
+	for index, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		current := line{number: index + 1, text: raw, fenced: fence != ""}
 		marker := fencePattern.FindStringSubmatch(raw)
 		switch {
 		case fence == "" && marker != nil:
@@ -64,13 +69,6 @@ func scan(text string) []line {
 		default:
 			if match := headingPattern.FindStringSubmatch(raw); match != nil {
 				current.level, current.heading = len(match[1]), strings.TrimSpace(match[2])
-			} else if match := setextPattern.FindStringSubmatch(raw); match != nil && setextText(lines, raw) {
-				previous := &lines[len(lines)-1]
-				previous.level, previous.heading = 2, strings.TrimSpace(previous.text)
-				if match[1][0] == '=' {
-					previous.level = 1
-				}
-				current.text = ""
 			}
 		}
 		lines = append(lines, current)
@@ -78,23 +76,10 @@ func scan(text string) []line {
 	return lines
 }
 
-// setextText reports whether the lines before underline end in a paragraph
-// a setext underline can make a heading: a paragraph of its own, not code,
-// not part of a list item (where CommonMark reads the underline as a
-// thematic break) and indented no deeper than the underline.
-func setextText(lines []line, underline string) bool {
-	run := 0
-	for index := len(lines) - 1; index >= 0 && strings.TrimSpace(lines[index].text) != ""; index-- {
-		previous := lines[index]
-		if previous.fenced || previous.level > 0 || listItemPattern.MatchString(previous.text) || indentation(previous.text) > indentation(underline) {
-			return false
-		}
-		run++
-	}
-	return run > 0
-}
-
-func indentation(text string) int { return len(text) - len(strings.TrimLeft(text, " \t")) }
+// The sections a task check reads, by lower-cased heading.
+func isCriteria(heading string) bool { return strings.HasPrefix(heading, "acceptance criteria") }
+func isScope(heading string) bool    { return heading == "scope" }
+func isChecks(heading string) bool   { return heading == "checks" }
 
 // section returns the body of the first section whose heading matches, up to
 // the next heading of the same or a higher level, and the heading's level.
@@ -120,47 +105,78 @@ func section(lines []line, matches func(heading string) bool) ([]line, int, bool
 func ParseBrief(text string) Brief {
 	lines := scan(text)
 	var brief Brief
-	if body, _, ok := section(lines, func(heading string) bool { return strings.HasPrefix(heading, "acceptance criteria") }); ok {
+	// Only ATX headings count: a section name underlined as a setext
+	// heading is refused rather than guessed at.
+	for index := 1; index < len(lines); index++ {
+		name := strings.ToLower(strings.TrimSpace(lines[index-1].text))
+		if !lines[index].fenced && !lines[index-1].fenced && setextPattern.MatchString(lines[index].text) && (isCriteria(name) || isScope(name) || isChecks(name)) {
+			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-section-heading: line %d underlines a section name; write it as an ATX heading such as ## Checks", lines[index-1].number))
+		}
+	}
+	if body, _, ok := section(lines, isCriteria); ok {
 		brief.Criteria = criteria(body)
 	}
-	if body, _, ok := section(lines, func(heading string) bool { return heading == "scope" }); ok {
+	if body, _, ok := section(lines, isScope); ok {
 		for _, span := range codeSpans(body) {
 			brief.Scope = append(brief.Scope, strings.TrimPrefix(span, "./"))
 		}
 		if len(brief.Scope) == 0 {
-			brief.Empty = append(brief.Empty, "Scope")
+			brief.Findings = append(brief.Findings, emptySection("Scope"))
 		}
 	}
-	if body, _, ok := section(lines, func(heading string) bool { return heading == "checks" }); ok {
+	if body, _, ok := section(lines, isChecks); ok {
+		named := len(brief.Findings)
 		for _, command := range checkCommands(body) {
-			if argv := CommandArgv(command); len(argv) > 0 {
+			if unsupported(command.text) {
+				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)", command.number))
+			} else if argv := CommandArgv(command.text); len(argv) > 0 {
 				brief.Checks = append(brief.Checks, argv)
 			}
 		}
-		if len(brief.Checks) == 0 {
-			brief.Empty = append(brief.Empty, "Checks")
+		if len(brief.Checks) == 0 && len(brief.Findings) == named {
+			brief.Findings = append(brief.Findings, emptySection("Checks"))
 		}
 	}
 	return brief
 }
 
+func emptySection(name string) string {
+	return "brief-section-empty: the brief's " + name + " section names nothing; list each entry as a list item's first `code span`"
+}
+
+// unsupported reports whether a check uses shell syntax its whitespace split
+// would misread: quoting, escapes, expansion, sequencing, pipes, an && other
+// than a leading `cd DIR &&`, or a leading environment assignment.
+func unsupported(command string) bool {
+	if strings.ContainsAny(command, `'"\$;|`) {
+		return true
+	}
+	argv := CommandArgv(command)
+	if len(argv) >= 4 && argv[0] == "cd" && argv[2] == "&&" {
+		argv = argv[3:]
+	}
+	return slices.Contains(argv, "&&") || len(argv) > 0 && assignmentPattern.MatchString(argv[0])
+}
+
 // checkCommands reads a Checks section: the first inline code span of each
 // list item (its continuation lines included), and each non-blank line of a
-// fenced block. Any other code span is prose.
-func checkCommands(body []line) []string {
-	var commands []string
+// fenced block that is not a `#` comment. Any other code span is prose.
+// Each keeps its line number.
+func checkCommands(body []line) []line {
+	var commands []line
 	open := false // inside a list item that has not yet named its command
 	for _, current := range body {
+		text := strings.TrimSpace(current.text)
 		switch {
 		case current.fence:
 		case current.fenced:
-			if text := strings.TrimSpace(current.text); text != "" {
-				commands = append(commands, text)
+			if text != "" && !strings.HasPrefix(text, "#") {
+				commands = append(commands, line{number: current.number, text: text})
 			}
 		default:
 			open = open || listItemPattern.MatchString(current.text)
 			if match := inlineCodePattern.FindStringSubmatch(current.text); open && match != nil {
-				commands, open = append(commands, match[1]), false
+				commands, open = append(commands, line{number: current.number, text: match[1]}), false
 			}
 		}
 	}
@@ -168,11 +184,10 @@ func checkCommands(body []line) []string {
 }
 
 // CommandArgv is the argument vector `wb run --` receives for a command the
-// brief names: split into words as a POSIX shell does (quotes and
-// backslashes, no expansion), a leading `wb run` or `wb run --` dropped,
-// also after a leading `cd DIR &&`.
+// brief names: split on white space, a leading `wb run` or `wb run --`
+// dropped, also after a leading `cd DIR &&`.
 func CommandArgv(command string) []string {
-	words := shellWords(command)
+	words := strings.Fields(command)
 	if len(words) >= 4 && words[0] == "cd" && words[2] == "&&" {
 		return append(words[:3:3], withoutWBRun(words[3:])...)
 	}
@@ -186,49 +201,6 @@ func withoutWBRun(words []string) []string {
 		if len(words) > 0 && words[0] == "--" {
 			words = words[1:]
 		}
-	}
-	return words
-}
-
-// shellWords splits text into words as a POSIX shell does, without
-// expansion: blanks separate words, '...' is literal, "..." keeps a
-// backslash only before $ ` " \ or a newline, and a backslash outside quotes
-// escapes the next character. An unclosed quote runs to the end.
-func shellWords(text string) []string {
-	var words []string
-	var word strings.Builder
-	inWord, quote := false, byte(0)
-	for index := 0; index < len(text); index++ {
-		char := text[index]
-		switch {
-		case quote == '\'':
-			if char == '\'' {
-				quote = 0
-			} else {
-				word.WriteByte(char)
-			}
-		case quote == '"' && char == '"':
-			quote = 0
-		case char == '\\' && index+1 < len(text) && (quote == 0 || strings.IndexByte("$`\"\\\n", text[index+1]) >= 0):
-			index++
-			word.WriteByte(text[index])
-			inWord = true
-		case quote == '"':
-			word.WriteByte(char)
-		case char == '\'' || char == '"':
-			quote, inWord = char, true
-		case char == ' ' || char == '\t' || char == '\n':
-			if inWord {
-				words, inWord = append(words, word.String()), false
-				word.Reset()
-			}
-		default:
-			word.WriteByte(char)
-			inWord = true
-		}
-	}
-	if inWord {
-		words = append(words, word.String())
 	}
 	return words
 }

@@ -86,8 +86,8 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 		return runtime.ExitError(shared.ExitUsage, fmt.Sprintf(format, values...))
 	}
 	// The configuration names the keys, so it loads first; its path is the
-	// one argument read before the scan.
-	state, err := openSession(runtime, deps, options.configPath)
+	// one argument read before the scan, and the store is resolved after it.
+	state, err := loadSession(runtime, deps, options.configPath)
 	if err != nil {
 		return err
 	}
@@ -103,6 +103,9 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	// would reach a usage error, a finding or the record.
 	if taskcheck.HoldsSecret(argumentText(cmd, request.Dir, request.ProjectsRoot), secrets) {
 		return runtime.ExitError(shared.ExitFindings, "task check: a configured API key value appears in the arguments or the current directory; nothing was sent or kept")
+	}
+	if err := state.openStore(runtime, deps); err != nil {
+		return err
 	}
 	if err := validateDecisionOptions(cmd, options.checkOptions); err != nil {
 		return usage("%v", err)
@@ -125,11 +128,6 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	}
 	if err != nil {
 		return runtime.ExitError(shared.ExitFindings, "task check: "+err.Error())
-	}
-	if skipped := gathered.Inputs.SkippedTelemetry; skipped > 0 {
-		// A skipped line can be the run a check needs: say so beside any
-		// check-missing finding.
-		_ = shared.WriteLine(cmd.ErrOrStderr(), fmt.Sprintf("wb task check: warning: %d malformed line(s) in the wb run telemetry were skipped", skipped))
 	}
 	records, err := state.store.Read()
 	if err != nil {

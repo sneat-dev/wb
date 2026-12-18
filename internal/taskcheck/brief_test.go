@@ -1,7 +1,9 @@
 package taskcheck
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -16,7 +18,7 @@ const listBrief = "# Fix login\n\n" +
 	"## Scope\n\n- `./internal/login/` and `cmd/*.go`\n- `docs/**`\n\n```\n`not/a/scope`\n```\n" +
 	"## Checks\n\n- `wb run -- go test ./internal/login/`\n- `gofmt -l .`\n" +
 	"- Also run, with `prose` after it:\n  `go vet ./...` and `not a check`\n" +
-	"~~~\ngo build ./...\n\n~~~\n- `  `\n\n" +
+	"~~~\n# build everything\ngo build ./...\n\n~~~\n- `  `\n\n" +
 	"## Out of scope\n- anything else\n"
 
 func TestParseBriefReadsTopLevelCriteriaScopeAndChecks(t *testing.T) {
@@ -70,17 +72,15 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
-func TestParseBriefReadsSetextHeadings(t *testing.T) {
+// Only ATX headings count; a section name underlined as a setext heading is
+// a finding, whatever precedes it, and never a section that is read.
+func TestParseBriefRefusesASetextSectionHeading(t *testing.T) {
 	t.Parallel()
-	brief := ParseBrief("Fix login\n=========\n\nAcceptance criteria\n-------------------\n\n1. one\n\nScope\n---\n\n- `a/`\n\n- not a heading\n---\n")
-	if want := []string{"one"}; !reflect.DeepEqual(brief.Criteria, want) {
-		t.Fatalf("criteria = %q", brief.Criteria)
-	}
-	if want := []string{"a/"}; !reflect.DeepEqual(brief.Scope, want) {
-		t.Fatalf("scope = %q", brief.Scope)
-	}
-	if lines := scan("---\ntext\n"); lines[0].level != 0 {
-		t.Fatalf("a rule with nothing above it is a heading: %+v", lines[0])
+	brief := ParseBrief("Fix login\n=========\n\n## Acceptance criteria\n- It works.\n\n## Notes\nChecks\n------\n- `go test ./...`\n" +
+		"```\nScope\n---\n```\n- Run this command:\n  `go vet ./...`\n---\n")
+	want := []string{"setext-section-heading: line 8 underlines a section name; write it as an ATX heading such as ## Checks"}
+	if !reflect.DeepEqual(brief.Findings, want) || brief.Checks != nil || len(brief.Criteria) != 1 {
+		t.Fatalf("findings = %q, checks %q, criteria %q", brief.Findings, brief.Checks, brief.Criteria)
 	}
 }
 
@@ -92,39 +92,52 @@ func TestParseBriefKeepsAnUnindentedVerifyParagraphInItsItem(t *testing.T) {
 	}
 }
 
-func TestParseBriefReadsAListItemsCommandPastAThematicBreak(t *testing.T) {
-	t.Parallel()
-	brief := ParseBrief("## Checks\n- Run this command:\n  `go test ./...`\n---\n\n" +
-		"- `go build ./...`\n---\n\n" + // the list item itself
-		"- `go vet ./...`\n\n  para\n---\n\n" + // an indented paragraph of the item
-		"- `gofmt -l .`\n")
-	if want := [][]string{{"go", "test", "./..."}, {"go", "build", "./..."}, {"go", "vet", "./..."}, {"gofmt", "-l", "."}}; !reflect.DeepEqual(brief.Checks, want) {
-		t.Fatalf("checks = %q", brief.Checks)
-	}
-}
-
 func TestParseBriefNamesAScopeOrChecksSectionThatNamesNothing(t *testing.T) {
 	t.Parallel()
 	brief := ParseBrief("## Scope\nThe login package.\n## Checks\nRun the tests, then `go vet ./...`.\n- `wb run --`\n")
-	if want := []string{"Scope", "Checks"}; !reflect.DeepEqual(brief.Empty, want) || brief.Checks != nil {
-		t.Fatalf("empty = %q, checks %q", brief.Empty, brief.Checks)
+	want := []string{emptySection("Scope"), emptySection("Checks")}
+	if !reflect.DeepEqual(brief.Findings, want) || brief.Checks != nil || want[1] != "brief-section-empty: the brief's Checks section names nothing; list each entry as a list item's first `code span`" {
+		t.Fatalf("findings = %q, checks %q", brief.Findings, brief.Checks)
 	}
-	if empty := ParseBrief("# No sections\n").Empty; empty != nil {
-		t.Fatalf("empty = %q without the sections", empty)
+	if findings := ParseBrief("# No sections\n").Findings; findings != nil {
+		t.Fatalf("findings = %q without the sections", findings)
+	}
+}
+
+// A check split on white space must mean what the shell would run, so shell
+// syntax that split would misread is named by line, never echoed.
+func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
+	t.Parallel()
+	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`}
+	body := "## Checks\n"
+	for _, command := range refused {
+		body += "- `" + command + "`\n"
+	}
+	brief := ParseBrief(body + "- `cd sub && wb run -- go test ./...`\n- `go test -run=A ./...`\n")
+	if want := [][]string{{"cd", "sub", "&&", "go", "test", "./..."}, {"go", "test", "-run=A", "./..."}}; !reflect.DeepEqual(brief.Checks, want) {
+		t.Fatalf("checks = %q", brief.Checks)
+	}
+	if len(brief.Findings) != len(refused) {
+		t.Fatalf("findings = %q", brief.Findings)
+	}
+	for index, finding := range brief.Findings {
+		if want := fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax", index+2); !strings.HasPrefix(finding, want) || strings.Contains(finding, refused[index]) {
+			t.Fatalf("finding %d = %q", index, finding)
+		}
+	}
+	if findings := ParseBrief("## Checks\n- `go vet; go test`\n").Findings; len(findings) != 1 || strings.HasPrefix(findings[0], "brief-section-empty") {
+		t.Fatalf("an unsupported check alone = %q", findings)
 	}
 }
 
 func TestCommandArgvDropsOnlyALeadingWBRun(t *testing.T) {
 	t.Parallel()
 	for command, want := range map[string][]string{
-		"wb run -- go vet ./...":                  {"go", "vet", "./..."},
-		"wb run go vet":                           {"go", "vet"},
-		"cd sub && wb run -- go vet":              {"cd", "sub", "&&", "go", "vet"},
-		`go test -run 'TestA|TestB' ./x`:          {"go", "test", "-run", "TestA|TestB", "./x"},
-		`echo "a \"b\" \$c \d" e\ f '' "unclosed`: {"echo", `a "b" $c \d`, "e f", "", "unclosed"},
-		"trailing\\":                              {"trailing\\"},
-		"go test  ./x":                            {"go", "test", "./x"},
-		"wb run --":                               {},
+		"wb run -- go vet ./...":     {"go", "vet", "./..."},
+		"wb run go vet":              {"go", "vet"},
+		"cd sub && wb run -- go vet": {"cd", "sub", "&&", "go", "vet"},
+		"go test  ./x":               {"go", "test", "./x"},
+		"wb run --":                  {},
 	} {
 		if got := CommandArgv(command); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%q: argv = %q", command, got)

@@ -34,7 +34,6 @@ type fakeWorld struct {
 	missing   map[string]bool
 	failing   map[string]error
 	events    []runlog.Event
-	skipped   int
 	eventsErr error
 	// forkPoint is what merge-base answers; empty means the base itself.
 	forkPoint string
@@ -126,7 +125,7 @@ func (world *fakeWorld) deps() Deps {
 		TaskWorktrees: func(root, task string) ([]string, error) {
 			return world.worktrees, world.listErr
 		},
-		ReadEvents: func(root string) ([]runlog.Event, int, error) { return world.events, world.skipped, world.eventsErr },
+		ReadEvents: func(root string) ([]runlog.Event, error) { return world.events, world.eventsErr },
 	}
 }
 
@@ -249,6 +248,8 @@ func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 	noCriteria.view.Brief.Body = "Fix it.\n"
 	emptyChecks := newWorld()
 	emptyChecks.view.Brief.Body = "## Acceptance criteria\n- It works.\n## Checks\nRun the tests.\n"
+	shellCheck := newWorld()
+	shellCheck.view.Brief.Body = "## Acceptance criteria\n- It works.\n## Checks\n- `go vet; go test`\n"
 	for name, test := range map[string]struct {
 		world *fakeWorld
 		want  string
@@ -257,6 +258,7 @@ func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 		"tampered brief archive": {tampered, "no-brief: the archived brief " + digestOf(gatherBrief) + " is missing or does not match its digest"},
 		"brief without criteria": {noCriteria, "no-criteria: the brief has no Acceptance criteria section with items"},
 		"checks naming nothing":  {emptyChecks, "brief-section-empty: the brief's Checks section names nothing; list each entry as a list item's first `code span`"},
+		"shell check":            {shellCheck, "check-unsupported: the check on line 4 uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -386,8 +388,8 @@ func TestDefaultDepsRunTheRealGit(t *testing.T) {
 	if out, err := deps.Git(context.Background(), dir, "rev-parse", "--is-inside-work-tree"); err != nil || out != "true\n" {
 		t.Fatalf("out %q, err %v", out, err)
 	}
-	if events, skipped, err := deps.ReadEvents(dir); err != nil || len(events) != 0 || skipped != 0 {
-		t.Fatalf("events %v, skipped %d, err %v", events, skipped, err)
+	if events, err := deps.ReadEvents(dir); err != nil || len(events) != 0 {
+		t.Fatalf("events %v, err %v", events, err)
 	}
 }
 
@@ -425,23 +427,36 @@ func TestGatherMatchesACheckOnlyToARunFromTheDirectoryItNames(t *testing.T) {
 	}
 }
 
-// One malformed line must not hide every other result: it is skipped,
-// counted and shown to the voters.
-func TestReadTelemetrySkipsAndCountsLinesItCannotRead(t *testing.T) {
+// An unreadable line could be the latest run of a check: an older pass must
+// not stand in for it, so no result is read and the line is named.
+func TestGatherReadsNoTelemetryWhenALineIsUnreadable(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "events.jsonl")
-	contents := `{"operation_id":"op-1","state":"succeeded"}` + "\nnot json\n\n" +
-		fmt.Sprintf(`{"schema_version":%d,"operation_id":"op-new"}`, runlog.EventSchemaVersion+1) + "\n" + `{"operation_id":"op-2"}` + "\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	events, skipped, err := ReadTelemetry(path)
-	if err != nil || skipped != 2 || len(events) != 2 || events[0].OperationID != "op-1" || events[1].OperationID != "op-2" {
-		t.Fatalf("events %+v, skipped %d, err %v", events, skipped, err)
-	}
-	if _, _, err := ReadTelemetry(dir); err == nil {
-		t.Fatal("a directory read as a log")
+	path := runlog.EventsPath(dir)
+	pass := runlog.Event{SchemaVersion: runlog.EventSchemaVersion, State: "succeeded", Kind: "go", ArgsSHA256: runlog.ArgsDigest([]string{"go", "test", "./..."}), HeadSHA: headSHA, Cwd: ".", ExitCode: exit(0)}
+	for _, later := range []string{`{"state":`, fmt.Sprintf(`{"schema_version":%d,"state":"failed"}`, runlog.EventSchemaVersion+1)} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := runlog.Append(path, pass); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = file.WriteString(later + "\n")
+		_ = file.Close()
+		world := newWorld()
+		world.events, world.eventsErr = DefaultDeps().ReadEvents(dir)
+		gathered, err := gather(t, world, Request{})
+		want := []string{"telemetry-unreadable: line 2 of the wb run telemetry is malformed or uses a newer schema; no run result is read"}
+		if err != nil || !reflect.DeepEqual(gathered.Findings, want) || gathered.Inputs.Telemetry != nil {
+			t.Fatalf("%s: findings = %q, telemetry %+v, err %v", later, gathered.Findings, gathered.Inputs.Telemetry, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
