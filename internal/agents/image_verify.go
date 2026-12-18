@@ -146,7 +146,9 @@ type imageEngineFacts struct {
 }
 
 // readImageEngine reads the engine identity and its native platform. A platform
-// other than linux/arm64 or linux/amd64 is an error naming the fixed rule.
+// other than linux/arm64 or linux/amd64 is an error naming the fixed rule; the
+// validated engine ID is still returned with it, so verify can revoke an
+// earlier receipt on that engine.
 func readImageEngine(ctx context.Context, engine *imageEngine) (imageEngineFacts, error) {
 	raw, err := engine.commands.command(ctx, []string{"info", "--format", imageInfoFormat})
 	if err != nil {
@@ -158,7 +160,7 @@ func readImageEngine(ctx context.Context, engine *imageEngine) (imageEngineFacts
 	}
 	architecture := map[string]string{"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}[fields[2]]
 	if fields[1] != "linux" || architecture == "" {
-		return imageEngineFacts{}, errors.New("engine.platform-unsupported")
+		return imageEngineFacts{ID: fields[0]}, errors.New("engine.platform-unsupported")
 	}
 	return imageEngineFacts{ID: fields[0], Architecture: architecture}, nil
 }
@@ -260,7 +262,7 @@ func (service *ImageService) verifyOn(ctx context.Context, engine *imageEngine, 
 	facts, err := readImageEngine(ctx, engine)
 	if err != nil {
 		findings.add("%s", err.Error())
-		return service.invalid(result, findings, "", requestedImageID(ref), false)
+		return service.invalid(result, findings, facts.ID, requestedImageID(ref), false)
 	}
 	raw, err := engine.commands.command(ctx, []string{"image", "inspect", ref})
 	if err != nil && containerNoSuchImage(err, ref) {

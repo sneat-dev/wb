@@ -172,6 +172,10 @@ func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
 		"image inspect is not JSON": func(e *fakeEngine) { e.images[goodID("a")].rawInspect = []byte("nope") },
 		"the save stream fails":     func(e *fakeEngine) { e.saveErr = errors.New("docker exited 1") },
 		"the probe fails":           func(e *fakeEngine) { e.execExit = 72 },
+		// The engine keeps its validated ID while reporting a platform WB does
+		// not support; when it reports its normal platform again, the earlier
+		// pass must already be gone.
+		"the engine platform is unsupported": func(e *fakeEngine) { e.archName = "riscv64" },
 	}
 	for name, fail := range failures {
 		t.Run(name, func(t *testing.T) {
