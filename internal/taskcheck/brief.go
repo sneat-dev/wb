@@ -325,10 +325,10 @@ func unsupportedRune(r rune) bool {
 
 // withoutFrontMatter drops a leading front-matter block as SpecScore spec
 // files carry: a `---` first line, then only plain `key: value` lines, then
-// a `---` line. Its closing `---` is not a setext underline and its
+// a `---` or `...` line. Its closing `---` is not a setext underline and its
 // lines are not brief sections. Every skipped line is a plain key line, so
 // none of them opened a fence or a heading in scan. Any other content
-// between two leading `---` lines (a blank line, a heading, a list, a fence,
+// between a leading `---` and its closing line (a blank line, a heading, a list, a fence,
 // a YAML block value) reports plain false: such a block could hide a Scope
 // or Checks section, so the brief is refused rather than read. A first
 // `---` that is never closed is ordinary Markdown.
@@ -339,7 +339,7 @@ func withoutFrontMatter(lines []line) ([]line, bool) {
 	plain := true
 	for index := 1; index < len(lines); index++ {
 		switch text := lines[index].text; {
-		case text == "---":
+		case text == "---" || text == "...":
 			if plain {
 				return lines[index+1:], true
 			}

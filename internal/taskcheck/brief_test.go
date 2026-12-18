@@ -82,6 +82,9 @@ func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	if len(brief.Findings) != 0 || !reflect.DeepEqual(brief.Scope, []string{"internal/foo/"}) {
 		t.Fatalf("front matter: findings %q, scope %q", brief.Findings, brief.Scope)
 	}
+	if dots := ParseBrief("---\ntitle: Add Sub\n...\n## Scope\n- `internal/foo/`\n"); len(dots.Findings) != 0 || !reflect.DeepEqual(dots.Scope, []string{"internal/foo/"}) {
+		t.Fatalf("front matter closed by ...: findings %q, scope %q", dots.Findings, dots.Scope)
+	}
 	if crlf := ParseBrief("---\r\nstatus: Draft\r\n---\r\n## Scope\r\n- `a/`\r\n"); len(crlf.Findings) != 0 {
 		t.Fatalf("CRLF front matter = %q", crlf.Findings)
 	}
@@ -95,9 +98,10 @@ func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	// Scope or Checks section (a fence opened inside a YAML block value
 	// swallows the rest), so the brief is refused.
 	for name, text := range map[string]string{
-		"dividers around sections": "---\n\n## Scope\n- `docs/`\n\n## Checks\n- `go test ./...`\n\n---\n\n## Acceptance criteria\n- Add Sub\n",
-		"headings inside":          "---\n## Scope\n- `docs/`\n---\n## Checks\n- `go test ./...`\n",
-		"a YAML block value":       "---\ndescription: |\n  Example\n  ~~~sh\n---\n## Checks\n- `go test ./...`\n",
+		"dividers around sections":    "---\n\n## Scope\n- `docs/`\n\n## Checks\n- `go test ./...`\n\n---\n\n## Acceptance criteria\n- Add Sub\n",
+		"headings inside":             "---\n## Scope\n- `docs/`\n---\n## Checks\n- `go test ./...`\n",
+		"a YAML block value":          "---\ndescription: |\n  Example\n  ~~~sh\n---\n## Checks\n- `go test ./...`\n",
+		"a block value closed by ...": "---\ndescription: |\n  ## Scope\n  - `internal/`\n...\n## Scope\n- `docs/`\n## Acceptance criteria\n- Add Sub\n",
 	} {
 		if brief := ParseBrief(text); !slices.Contains(brief.Findings, "front-matter-unsupported: the brief opens with a --- block holding more than plain key: value lines") {
 			t.Fatalf("%s: findings %q", name, brief.Findings)
