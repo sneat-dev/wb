@@ -1,11 +1,16 @@
 package taskcheck
 
 import (
+	"bytes"
+	"encoding/xml"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/renderer/html"
 )
 
 const listBrief = "# Fix login\n\n" +
@@ -32,7 +37,8 @@ func TestParseBriefReadsTopLevelCriteriaScopeAndChecks(t *testing.T) {
 	if !reflect.DeepEqual(brief.Criteria, wantCriteria) {
 		t.Fatalf("criteria = %q", brief.Criteria)
 	}
-	if want := []string{"internal/login/", "cmd/*.go", "docs/**"}; !reflect.DeepEqual(brief.Scope, want) {
+	// One entry per list item: its first code span; the second is prose.
+	if want := []string{"internal/login/", "docs/**"}; !reflect.DeepEqual(brief.Scope, want) {
 		t.Fatalf("scope = %q", brief.Scope)
 	}
 	if want := [][]string{{"go", "test", "./internal/login/"}, {"gofmt", "-l", "."}, {"prose"}, {"go", "build", "./..."}}; !reflect.DeepEqual(brief.Checks, want) {
@@ -73,9 +79,8 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
-// SpecScore spec files open with plain key: value front matter: its closing
-// --- is not a setext underline and its lines are no section; an unclosed
-// first --- is ordinary Markdown.
+// SpecScore spec files open with plain key: value front matter: its lines
+// are no section; an unclosed first --- is ordinary Markdown.
 func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	t.Parallel()
 	brief := ParseBrief("---\ntitle: Add Sub\nstatus: Draft\n---\n## Scope\n- `internal/foo/`\n")
@@ -88,8 +93,8 @@ func TestParseBriefSkipsLeadingFrontMatter(t *testing.T) {
 	if crlf := ParseBrief("---\r\nstatus: Draft\r\n---\r\n## Scope\r\n- `a/`\r\n"); len(crlf.Findings) != 0 {
 		t.Fatalf("CRLF front matter = %q", crlf.Findings)
 	}
-	if late := ParseBrief("Title\n\n---\nkey: value\n---\n"); len(late.Findings) != 1 || !strings.HasPrefix(late.Findings[0], "setext-heading: line 4") {
-		t.Fatalf("--- after line 1 is not front matter: %q", late.Findings)
+	if late := ParseBrief("Title\n\n---\nkey: value\n---\n## Scope\n- `a/`\n"); len(late.Findings) != 0 || !reflect.DeepEqual(late.Scope, []string{"a/"}) {
+		t.Fatalf("--- after line 1 is ordinary Markdown: %q, scope %q", late.Findings, late.Scope)
 	}
 	if open := ParseBrief("---\nkey: value\n"); len(open.Findings) != 0 {
 		t.Fatalf("an unclosed first --- = %q", open.Findings)
@@ -133,38 +138,34 @@ func TestParseBriefRefusesARepeatedSectionHeading(t *testing.T) {
 	}
 }
 
+// A section heading inside a list item or quote opens no top-level
+// section, so it is refused rather than leaving its entries unread.
+func TestParseBriefRefusesASectionHeadingInsideAListItemOrQuote(t *testing.T) {
+	t.Parallel()
+	brief := ParseBrief("## Acceptance criteria\n- It works.\n\n- ## Scope\n  - `docs/`\n\n> ## Checks\n> - `go test ./...`\n")
+	want := []string{
+		"nested-section: the Scope heading on line 4 is inside a list item or quote; task check reads only top-level sections",
+		"nested-section: the Checks heading on line 7 is inside a list item or quote; task check reads only top-level sections",
+	}
+	if !reflect.DeepEqual(brief.Findings, want) || brief.Scope != nil || brief.Checks != nil {
+		t.Fatalf("findings = %q, scope %q, checks %q", brief.Findings, brief.Scope, brief.Checks)
+	}
+}
+
 // A line that looks blank to Go but not to Markdown (here a lone no-break
-// space between a heading and its underline) is refused for the whole brief,
-// so the setext heading it would hide is never read as Scope.
+// space between a heading and its underline) is refused for the whole brief.
 func TestParseBriefRefusesUnicodeWhiteSpaceAnywhere(t *testing.T) {
 	t.Parallel()
 	brief := ParseBrief("## Scope\n- `internal/login/`\n\nOut of scope\n\u00a0\n------------\n- `internal/admin/`\nend\x1b\r\n")
 	want := []string{
 		"brief-unsupported-whitespace: line 5 holds white space other than spaces and tabs, or a control character",
 		"brief-unsupported-whitespace: line 8 holds white space other than spaces and tabs, or a control character",
-		"setext-heading: line 5 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
 	}
 	if !reflect.DeepEqual(brief.Findings, want) {
 		t.Fatalf("findings = %q", brief.Findings)
 	}
 	if clean := ParseBrief("## Scope\r\n- `a/`\r\n"); len(clean.Findings) != 0 {
 		t.Fatalf("CRLF line ends are findings: %q", clean.Findings)
-	}
-}
-
-// Only ATX headings count, so any setext heading would hide a section
-// boundary (here, Scope would swallow internal/admin/): each is a finding,
-// and a thematic break directly under text is refused too.
-func TestParseBriefRefusesEverySetextHeading(t *testing.T) {
-	t.Parallel()
-	brief := ParseBrief("## Scope\n- `internal/login/`\n\nOut of scope\n------------\n- `internal/admin/`\n\n" +
-		"Title\n   ===\n\n---\n```\ntext\n---\n```\nindented\n    ---\n")
-	want := []string{
-		"setext-heading: line 4 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
-		"setext-heading: line 8 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
-	}
-	if !reflect.DeepEqual(brief.Findings, want) {
-		t.Fatalf("findings = %q", brief.Findings)
 	}
 }
 
@@ -249,6 +250,173 @@ func TestInScopeMatchesDirectoriesAndGlobs(t *testing.T) {
 	} {
 		if got := InScope(patterns, file); got != want {
 			t.Fatalf("%s: in scope = %t", file, got)
+		}
+	}
+}
+
+// sectionCases are every brief-parser regression so far, Astra's three
+// CommonMark divergences included. Each names the Scope and Checks entries a
+// reader of the rendered Markdown sees; no case puts an indented code block
+// in Checks, which renders like a fenced one but is no check.
+var sectionCases = []struct {
+	name   string
+	brief  string
+	scope  []string
+	checks [][]string
+}{
+	{"fence inside a list item", "## Acceptance criteria\n- Add Sub\n\n## Examples\n- ```md\n  ## Scope\n  - `internal/`\n  ```\n\n## Scope\n- `docs/`\n", []string{"docs/"}, nil},
+	{"fence inside a list item, real Scope first", "## Scope\n- `docs/`\n\n## Examples\n- ```md\n  ## Scope\n  - `internal/`\n  ```\n", []string{"docs/"}, nil},
+	{"triple backticks as inline code", "## Acceptance criteria\n- Add Sub\n\n```example```\n\n## Scope\n- `docs/`\n", []string{"docs/"}, nil},
+	{"a bare ## heading ends the section", "## Scope\n- `docs/`\n\n##\n- `internal/`\n", []string{"docs/"}, nil},
+	{"setext Out of scope ends Scope", "## Scope\n- `internal/login/`\n\nOut of scope\n------------\n- `internal/admin/`\n", []string{"internal/login/"}, nil},
+	{"setext Checks after another heading", "## Acceptance criteria\n- It works.\n\n## Notes\nChecks\n------\n- `go test ./...`\n", nil, [][]string{{"go", "test", "./..."}}},
+	{"thematic break after a list item", "## Checks\n- Run this command:\n  `go test ./...`\n\n---\n\n- `go vet ./...`\n", nil, [][]string{{"go", "test", "./..."}, {"go", "vet", "./..."}}},
+	{"long fences of their own character", "````md\n```\n## Scope\n- `example/`\n````\n~~~\n```\n## Checks\n- `go vet`\n~~~\n## Scope\n- `real/`\n## Checks\n~~~sh\n# comment\ngo test ./...\n~~~\n", []string{"real/"}, [][]string{{"go", "test", "./..."}}},
+	{"first span per item, nested items too", "## Checks\n- Also run `go vet ./...` and `not a check`\n  - `gofmt -l .`\n", nil, [][]string{{"go", "vet", "./..."}, {"gofmt", "-l", "."}}},
+	{"an item whose only span is in its nested item", "## Checks\n- Run these:\n  - `gofmt -l .`\n", nil, [][]string{{"gofmt", "-l", "."}}},
+	{"a code span split over lines", "## Checks\n- `go\n  test`\n", nil, [][]string{{"go", "test"}}},
+	{"prose spans outside list items", "## Scope\nSee `elsewhere/`.\n- `a/`\n", []string{"a/"}, nil},
+}
+
+func TestParseBriefReadsSectionsAsCommonMarkDoes(t *testing.T) {
+	t.Parallel()
+	for _, test := range sectionCases {
+		brief := ParseBrief(test.brief)
+		if !reflect.DeepEqual(brief.Scope, test.scope) || !reflect.DeepEqual(brief.Checks, test.checks) {
+			t.Fatalf("%s: scope %q, checks %q, findings %q", test.name, brief.Scope, brief.Checks, brief.Findings)
+		}
+		if test.name != "long fences of their own character" && len(brief.Findings) != 0 {
+			t.Fatalf("%s: findings %q", test.name, brief.Findings)
+		}
+	}
+}
+
+// htmlNode is an element of goldmark's rendered HTML, or its text.
+type htmlNode struct {
+	name     string
+	text     string
+	children []*htmlNode
+}
+
+func renderTree(t *testing.T, source string) *htmlNode {
+	t.Helper()
+	var out bytes.Buffer
+	if err := goldmark.New(goldmark.WithRendererOptions(html.WithXHTML())).Convert([]byte(source), &out); err != nil {
+		t.Fatal(err)
+	}
+	decoder := xml.NewDecoder(strings.NewReader("<root>" + out.String() + "</root>"))
+	decoder.Strict, decoder.Entity = false, xml.HTMLEntity
+	stack := []*htmlNode{{name: "doc"}}
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return stack[0].children[0]
+		}
+		top := stack[len(stack)-1]
+		switch token := token.(type) {
+		case xml.StartElement:
+			node := &htmlNode{name: token.Name.Local}
+			top.children = append(top.children, node)
+			stack = append(stack, node)
+		case xml.EndElement:
+			stack = stack[:len(stack)-1]
+		case xml.CharData:
+			top.children = append(top.children, &htmlNode{text: string(token)})
+		}
+	}
+}
+
+func (node *htmlNode) textContent() string {
+	text := node.text
+	for _, child := range node.children {
+		text += child.textContent()
+	}
+	return text
+}
+
+// renderedEntries are a section's entries as the rendered HTML shows them:
+// per <li>, its first <code> outside nested lists and code blocks, and, for
+// Checks, each non-comment line of each <pre>.
+func renderedEntries(root *htmlNode, name string, fenced bool) []string {
+	var entries []string
+	var firstCode func(node *htmlNode) *htmlNode
+	firstCode = func(node *htmlNode) *htmlNode {
+		for _, child := range node.children {
+			switch child.name {
+			case "code":
+				return child
+			case "ul", "ol", "pre":
+				continue
+			}
+			if code := firstCode(child); code != nil {
+				return code
+			}
+		}
+		return nil
+	}
+	var walk func(node *htmlNode)
+	walk = func(node *htmlNode) {
+		switch node.name {
+		case "pre":
+			for _, line := range strings.Split(node.textContent(), "\n") {
+				if line = strings.Trim(line, " \t"); fenced && line != "" && !strings.HasPrefix(line, "#") {
+					entries = append(entries, line)
+				}
+			}
+			return
+		case "li":
+			if code := firstCode(node); code != nil {
+				entries = append(entries, code.textContent())
+			}
+		}
+		for _, child := range node.children {
+			walk(child)
+		}
+	}
+	level := 0
+	for _, node := range root.children {
+		if len(node.name) == 2 && node.name[0] == 'h' && node.name[1] >= '1' && node.name[1] <= '6' {
+			current := int(node.name[1] - '0')
+			if level > 0 && current <= level {
+				break
+			}
+			if level == 0 && strings.ToLower(strings.TrimSpace(node.textContent())) == name {
+				level = current
+			}
+			continue
+		}
+		if level > 0 {
+			walk(node)
+		}
+	}
+	return entries
+}
+
+// The sections ParseBrief reads are the ones goldmark's HTML renderer puts
+// under the same headings: this is what "parsed as CommonMark" means.
+func TestBriefSectionsMatchTheRenderedHTML(t *testing.T) {
+	t.Parallel()
+	for _, test := range append(sectionCases, struct {
+		name   string
+		brief  string
+		scope  []string
+		checks [][]string
+	}{name: "list brief", brief: listBrief}) {
+		doc := parseDocument([]byte(test.brief))
+		root := renderTree(t, test.brief)
+		for _, named := range []struct {
+			name   string
+			fenced bool
+		}{{"scope", false}, {"checks", true}} {
+			var ours []string
+			if blocks, _, ok := doc.section(func(heading string) bool { return heading == named.name }); ok {
+				for _, entry := range doc.entries(blocks, named.fenced) {
+					ours = append(ours, entry.text)
+				}
+			}
+			if rendered := renderedEntries(root, named.name, named.fenced); !reflect.DeepEqual(ours, rendered) {
+				t.Fatalf("%s %s: ours %q, rendered %q", test.name, named.name, ours, rendered)
+			}
 		}
 	}
 }

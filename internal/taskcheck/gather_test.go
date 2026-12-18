@@ -22,7 +22,7 @@ const (
 	headSHA = "2222222222222222222222222222222222222222"
 )
 
-const gatherBrief = "## Acceptance criteria\n- It works.\n\n## Scope\n`b/`\n`a/go.sum`\n`a/zz.bin`\n\n## Checks\n- `go test ./...`\n- `go vet ./...`\n"
+const gatherBrief = "## Acceptance criteria\n- It works.\n\n## Scope\n- `b/`\n- `a/go.sum`\n- `a/zz.bin`\n\n## Checks\n- `go test ./...`\n- `go vet ./...`\n"
 
 // fakeWorld answers Gather's effects from fields a test changes.
 type fakeWorld struct {

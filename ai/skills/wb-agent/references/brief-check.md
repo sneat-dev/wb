@@ -89,14 +89,16 @@ check reads three sections from it:
 ```
 
 Each top-level item (or `###` sub-heading) of Acceptance criteria is one
-question, with every line up to the next item. Every code span in Scope is a
-path pattern. In Checks, each list item's first code span, and each line of
+question, with every line up to the next item. The brief is parsed as
+CommonMark (goldmark), so it means what any Markdown renderer shows. In
+Scope, each list item's first code span is a path pattern. In Checks, each list item's first code span, and each line of
 a fenced block (`#` lines skipped), is one command, split on spaces and
 tabs, with a leading `wb run --` dropped; quotes, `\`, `$`, `;`, `|`,
 redirection, globs, `~`, `&&`,
 and a leading `NAME=value` are
-refused, except a leading `cd DIR &&`; every heading must be ATX (`## Out
-of scope`): any underlined (setext) heading is refused, and so is any white space but spaces and tabs anywhere in the brief; each must have passed through `wb run --` at
+refused, except a leading `cd DIR &&`; so is any white space but spaces and
+tabs anywhere in the brief, a repeated section heading, and a section
+heading inside a list item or quote; each must have passed through `wb run --` at
 the head, run from the worktree root. Write `cd DIR && cmd` for a command
 that must run from a subdirectory; a run from any other directory does not
 count. A Scope or Checks heading that names nothing is a finding.

@@ -115,22 +115,21 @@ later appended is the previous one.
 
 ### REQ: brief-parse
 
-The brief is Markdown, read as CommonMark reads it: a fence closes only on a
-fence of its own character (`` ` `` or `~`) at least as long, with nothing
-after it; headings inside fences are ignored; only ATX headings (`## Scope`)
-count, and any setext underline (a line of only `=` or only `-`, at most
-three leading spaces, outside a fence, directly after a non-blank line) is
-the finding `setext-heading` naming the underlined line, whatever its text,
-because it would hide a section boundary; a thematic break directly under
-text is refused the same way, which fails safe; for each section only the
-first matching heading counts, and a second Acceptance criteria, Scope or
-Checks heading is the finding `duplicate-section`, so none is silently
-shadowed. A leading front-matter block as spec files
-carry (a `---` first line, then only plain `key: value` lines, then `---`
-or `...`) is skipped; any other content between a leading `---` and such a
-closing line is the
-finding `front-matter-unsupported`, `duplicate-section`, because such a block could hide a
-section. A brief line holding white space other than
+The brief is parsed as CommonMark by goldmark (`github.com/yuin/goldmark`,
+no extensions); sections, list items, code spans and fenced code blocks are
+read from its syntax tree, so the brief means to task check what it means to
+any CommonMark renderer. Headings are goldmark's heading nodes at any level,
+ATX and setext alike, named by their inline text. A section runs from its
+heading to the next heading of the same or a higher level among the
+document's top-level blocks; only the first matching top-level heading
+counts. A second Acceptance criteria, Scope or Checks heading anywhere is
+the finding `duplicate-section`, and one inside a list item or block quote
+is the finding `nested-section`, so no section is silently shadowed or
+left unread. A leading front-matter block as spec files carry (a `---`
+first line, then only plain `key: value` lines, then `---` or `...`) is
+blanked before goldmark sees the brief, keeping line numbers; any other
+content between a leading `---` and such a closing line is the finding
+`front-matter-unsupported`, because such a block could hide a section. A brief line holding white space other than
 spaces, tabs and line ends, or any other control character, is the finding
 `brief-unsupported-whitespace`, because Markdown, the shell and Go disagree
 on what such a line is.
@@ -138,20 +137,20 @@ on what such a line is.
 - **Acceptance criteria.** The section whose heading starts with `Acceptance
   criteria` (any level, any case), up to the next heading of the same or a
   higher level. When the section has sub-headings, each sub-heading with its
-  body is one criterion (`### AC: slug` in a spec). Otherwise each top-level
-  list item (`1.`, `1)`, `-`, `*` or `+` at the section's smallest list
-  indentation) with every line up to the next top-level item is one
-  criterion, nested bullets, blank lines and unindented `*Verify:*`
+  body is one criterion (`### AC: slug` in a spec). Otherwise each item of
+  the section's top-level lists, with every line up to the next such item,
+  is one criterion, nested bullets, blank lines and unindented `*Verify:*`
   paragraphs included. Criteria are
   numbered `AC1`, `AC2`, ... in order.
-- **Scope.** The section headed exactly `Scope`. Each inline code span in it
-  is a path pattern: one ending in `/` or `/**` matches every path below that
+- **Scope.** The section headed exactly `Scope`. The first code span of each
+  list item (outside its nested lists) is a path pattern; any other code
+  span is prose: one ending in `/` or `/**` matches every path below that
   directory; any other is a `path.Match` glob on the whole repository-relative
   path. A brief with no Scope section declares no scope; a Scope section that
   names nothing is the finding `brief-section-empty`.
-- **Checks.** The section headed exactly `Checks`. The first inline code span
-  of each list item (its continuation lines included) is a command, and so
-  is each non-blank line of a fenced block that does not start with `#`; any
+- **Checks.** The section headed exactly `Checks`. The first code span of
+  each list item (outside its nested lists) is a command, and so is each
+  non-blank line of a fenced code block that does not start with `#`; any
   other code span is prose. A command is split on ASCII spaces and tabs
   only, a leading `wb run` or `wb run --` is dropped, and the rest is the
   argument vector `wb run --` would receive. A command containing `'`, `"`,
@@ -201,8 +200,7 @@ recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,
 `no-criteria`, `brief-section-empty`, `brief-unsupported-whitespace`,
-`front-matter-unsupported`,
-`setext-heading`,
+`front-matter-unsupported`, `duplicate-section`, `nested-section`,
 `check-unsupported`, `telemetry-unreadable`, `dirty-tree`, `head-missing`,
 `base-missing`, `base-unrelated`, `empty-diff`, `diff-too-large`,
 `out-of-scope: <path>`, `check-missing` naming the command, `check-failed` naming the command
@@ -383,8 +381,9 @@ them, and stats prints them in their own section.
   voter may judge a change from half of its hunks.
 - Fixture-heavy work (large test data beside small code) can be
   `diff-too-large` though the code itself would fit.
-- Only the first code span of a Checks list item is a check; a second span
-  in the same item is ignored.
+- Only the first code span of a Scope or Checks list item is read; a second
+  span in the same item is ignored (in Scope this narrows the scope, which
+  fails safe).
 - A check's result depends on the environment it ran in (environment
   variables, tool versions, caches, network); the same argument vector at the
   same head may pass for the agent and fail elsewhere. Task check records
