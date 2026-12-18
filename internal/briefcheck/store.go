@@ -138,26 +138,43 @@ func (store Store) Append(record any) error {
 	return nil
 }
 
-// The room a task check's size estimate keeps for what its record will keep
-// of each answer: per voter and question, the answer, its vote line and the
-// model snapshot (at most 200 bytes); per arbiter, its answer file (at most
-// maxAnswerBytes) kept twice, on the arbiter result and on each question,
-// and up to six times larger once JSON escapes it.
+// JSON escapes a byte into at most six (\u0026), so every text the answers
+// to come can add is reserved six times over.
+const jsonEscape = 6
+
+// The fixed room a task check's size estimate keeps besides the texts it
+// sizes from their real lengths: per voter and request, its digests, counts,
+// attempts and error (detail bounded by the provider); per vote, its
+// question key, answer and probability; per question, its consensus fields;
+// per arbiter, its answer file (at most maxAnswerBytes) kept twice, on the
+// arbiter result and on its questions.
 const (
-	voterAnswerReserve   = 1 << 10
-	arbiterAnswerReserve = 2 * 6 * maxAnswerBytes
+	voterRequestReserve  = 8 << 10
+	voteReserve          = 256
+	questionReserve      = 1 << 10
+	arbiterAnswerReserve = 2 * jsonEscape * maxAnswerBytes
 )
 
 // FitsTask refuses, before any model is asked, a task check whose record
 // would pass the store's line limit: the record as the inputs build it, plus
-// the room the answers to come can take. questions holds each request's
-// question count.
-func (store Store) FitsTask(record TaskRecord, voters int, questions []int) error {
+// the room the answers to come can take, sized from the plan's profile
+// names, models and the bounded snapshot each reply may report. questions
+// holds each request's question count.
+func (store Store) FitsTask(record TaskRecord, plan Plan, questions []int) error {
 	// A record of strings, digests and counts: encoding cannot fail.
 	line, _ := json.Marshal(record)
 	size := len(line)
 	for _, count := range questions {
-		size += voters*(count+1)*voterAnswerReserve + arbiterAnswerReserve
+		for _, voter := range plan.Voters {
+			// The name is kept on the request digest, the voter result and
+			// each vote; the model and the snapshot on the result and each vote.
+			name, model := len(voter.Name), len(voter.Profile.Model)+len(voter.Profile.Provider)+maxSnapshotBytes
+			size += voterRequestReserve + jsonEscape*(2*name+model) + count*(voteReserve+jsonEscape*(name+model))
+		}
+		size += count * questionReserve
+		if plan.Arbiter != nil {
+			size += voterRequestReserve + jsonEscape*(len(plan.Arbiter.Name)+len(plan.Arbiter.Profile.Model)+len(plan.Arbiter.Profile.Provider)) + arbiterAnswerReserve
+		}
 	}
 	if limit := store.recordLimit(); size > limit {
 		return fmt.Errorf("the task check's record would be about %d bytes, over the store's %d-byte line limit", size, limit)

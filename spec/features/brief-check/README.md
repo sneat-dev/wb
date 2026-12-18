@@ -52,7 +52,9 @@ profile, or `--profile a,b`) is asked at once, each under its own timeout:
 Profiles naming the same provider and model are one voter: the model is asked
 once and WB notes which aliases it collapsed. Two profiles naming different
 aliases of one model (`jev-latest` and `jev-1.14.0`) are a configuration
-mistake that WB does not detect. The typesafe provider sends the
+mistake that WB does not detect. A profile name or model longer than 128
+bytes is refused when the configuration loads, because both are repeated on
+every vote a record keeps. The typesafe provider sends the
 brief as `state.brief` with an `Authorization: Bearer` key and the noul
 criteria natively. The gemini-decisions provider sends `brief:\n<brief>` as
 text input with an `x-goog-api-key` key; it does not accept criteria on noul

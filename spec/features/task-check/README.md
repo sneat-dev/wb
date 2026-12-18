@@ -172,9 +172,13 @@ recorded as status `fix` with its findings, and no model is asked. A missing
 voter key or a store that cannot take the record also exits 1 before any
 model is asked, as in brief-check#req:parallel-voters, and so does a record
 that would pass the store's line limit (64 MiB): its size is estimated from
-the inputs plus room for what the record keeps of each answer to come
-(1 KiB per voter and question; 12 MiB per arbiter, whose answer file of at
-most 1 MiB is kept twice and may grow sixfold when JSON escapes it).
+the inputs plus room for what the record keeps of each answer to come, sized
+from the real profile names, providers and models and the 200-byte bounded
+snapshot, each counted six times over for JSON escaping, once per place the
+record repeats it (per voter and request, and again per vote), plus fixed
+room per voter request (8 KiB), vote (256 bytes) and question (1 KiB), and
+12 MiB per arbiter, whose answer file of at most 1 MiB is kept twice and may
+grow sixfold when JSON escapes it.
 
 ### REQ: questions
 

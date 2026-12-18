@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -318,21 +319,77 @@ func TestWorkArbiterPromptJudgesTheWorkThroughTheCodexArbiter(t *testing.T) {
 	}
 }
 
-func TestFitsTaskRefusesARecordThatWouldPassTheStoreLimit(t *testing.T) {
+// worstCaseOutcome is the largest outcome plan can record for keys: every
+// voter answers with the longest snapshot after two attempts, every
+// question is disputed and arbitrated, and the arbiter's answer file is
+// full, all of it text JSON escapes six times over.
+func worstCaseOutcome(plan Plan, keys []string) (*Outcome, []TaskRequest) {
+	escaped := func(n int) string { return strings.Repeat("&", n) }
+	p, yes, big := 0.5, true, 1<<40
+	tokens := Usage{InputTokens: &big, CachedInputTokens: &big, OutputTokens: &big}
+	outcome := &Outcome{Status: StatusFix, Verdict: VerdictFix, Rule: RuleUnanimous, MinResponses: len(plan.Voters), Responses: len(plan.Voters), Arbitrate: ArbitrateAlways}
+	var requests []TaskRequest
+	for _, voter := range plan.Voters {
+		requests = append(requests, TaskRequest{Profile: voter.Name, Kind: "criteria", DocumentSHA256: escaped(64), RequestSHA256: escaped(64), Truncated: true})
+		result := VoterResult{Profile: voter.Name, Provider: voter.Profile.Provider, Model: voter.Profile.Model, Snapshot: escaped(maxSnapshotBytes + 3),
+			OK: true, LatencyMS: 1 << 40, HTTPStatus: 529, Retries: 1, RequestSHA256: escaped(64), ErrorDetail: escaped(203),
+			Attempts: []Attempt{{HTTPStatus: 529, Usage: tokens}, {HTTPStatus: 200, Usage: tokens}}, Answers: map[string]Answer{}}
+		for _, key := range keys {
+			result.Answers[key] = Answer{Type: TypeNoul, P: &p}
+		}
+		outcome.Voters = append(outcome.Voters, result)
+	}
+	why := escaped(maxAnswerBytes / len(keys))
+	arbiter := &ArbiterResult{Profile: plan.Arbiter.Name, Provider: plan.Arbiter.Profile.Provider, Model: plan.Arbiter.Profile.Model, OK: true, LatencyMS: 1 << 40,
+		Attempts: []Attempt{{Usage: tokens}}, PromptSHA256: escaped(64), Questions: keys, Answers: map[string]ArbiterAnswer{}}
+	for _, key := range keys {
+		question := QuestionOutcome{Key: key, Type: TypeNoul, Version: "1", VoterConsensus: ConsensusDisputed, Consensus: ConsensusNo, ResolvedBy: ResolvedByArbiter, ArbiterYes: &yes, ArbiterWhy: why}
+		for _, voter := range outcome.Voters {
+			question.Votes = append(question.Votes, QuestionVote{Profile: voter.Profile, Model: voter.Model, Snapshot: voter.Snapshot, P: p})
+		}
+		outcome.Questions = append(outcome.Questions, question)
+		arbiter.Answers[key] = ArbiterAnswer{Yes: true, Why: why}
+		outcome.AgreedNo, outcome.Disputed = append(outcome.AgreedNo, key), append(outcome.Disputed, key)
+	}
+	outcome.Arbiter = arbiter
+	return outcome, requests
+}
+
+func TestFitsTaskReservesRoomForTheLargestRecordItsPlanCanMake(t *testing.T) {
 	t.Parallel()
-	record := sampleTask("task-1", "ship-it", time.Now())
-	line, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
+	longest := strings.Repeat("&", wbconfig.MaxProfileText)
+	voter := func(suffix string) Voter {
+		return Voter{Name: longest[:len(longest)-1] + suffix, Profile: wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderTypesafe, Model: longest}}
 	}
-	// Two voters on a criteria request of three questions and a report
-	// request of one, each with its arbiter.
-	room := 2*4*voterAnswerReserve + 2*2*voterAnswerReserve + 2*arbiterAnswerReserve
-	store := Store{Dir: t.TempDir(), maxRecord: len(line) + room}
-	if err := store.FitsTask(record, 2, []int{3, 1}); err != nil {
-		t.Fatalf("a record that fits: %v", err)
+	plan := Plan{Voters: []Voter{voter("1"), voter("2"), voter("3")}, Arbiter: &ArbiterSpec{Name: longest, Profile: wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderCodex, Model: longest}}}
+	for _, count := range []int{1, 7, 400} {
+		record := sampleTask("task-1", "ship-it", time.Now())
+		var keys []string
+		for index := range count {
+			keys = append(keys, fmt.Sprintf("AC%d", index+1))
+		}
+		before, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		criteria, requests := worstCaseOutcome(plan, keys)
+		report, reportRequests := worstCaseOutcome(plan, []string{"report"})
+		record.Criteria, record.ReportCheck, record.Requests = criteria, report, append(requests, reportRequests...)
+		after, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := Store{Dir: t.TempDir(), maxRecord: len(after)}
+		if err := store.FitsTask(sampleTask("task-1", "ship-it", time.Now()), plan, []int{count, 1}); err == nil || !strings.Contains(err.Error(), "line limit") {
+			t.Fatalf("%d questions: a record of %d bytes (%d before the answers) fits a store of exactly that size: %v", count, len(after), len(before), err)
+		}
 	}
-	if err := store.FitsTask(record, 3, []int{3, 1}); err == nil || !strings.Contains(err.Error(), "line limit") {
-		t.Fatalf("a record over the limit: %v", err)
+}
+
+func TestFitsTaskTakesARecordWithRoomForItsAnswers(t *testing.T) {
+	t.Parallel()
+	plan := Plan{Voters: []Voter{{Name: "jev", Profile: wbconfig.DecisionProfile{Provider: wbconfig.DecisionProviderTypesafe, Model: "jev-latest"}}}}
+	if err := (Store{Dir: t.TempDir()}).FitsTask(sampleTask("task-1", "ship-it", time.Now()), plan, []int{3, 1}); err != nil {
+		t.Fatalf("a small record: %v", err)
 	}
 }

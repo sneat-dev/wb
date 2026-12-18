@@ -149,7 +149,7 @@ func runTaskCheck(cmd *cobra.Command, runtime shared.Runtime, deps Dependencies,
 	if record.Report != nil {
 		questions = append(questions, 1)
 	}
-	if err := state.store.FitsTask(record, len(plan.Voters), questions); err != nil {
+	if err := state.store.FitsTask(record, plan, questions); err != nil {
 		return runtime.ExitError(shared.ExitFindings, "task check: "+err.Error()+"; no model was asked")
 	}
 	taskPlan, requests := taskcheck.Plan(gathered.Inputs, plan)

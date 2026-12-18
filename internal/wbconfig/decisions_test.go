@@ -81,6 +81,15 @@ func TestLoadDecisionsNamesTheFileInEveryError(t *testing.T) {
 	}
 }
 
+func TestDecisionConfigTakesAProfileNameAndModelOfTheMostBytes(t *testing.T) {
+	t.Parallel()
+	name, model := strings.Repeat("n", MaxProfileText), strings.Repeat("m", MaxProfileText)
+	profiles, _, err := parseDecisions([]byte("decisions: {profiles: {"+name+": {provider: codex, model: "+model+"}}}"), "/home/me")
+	if err != nil || profiles.Profiles[name].Model != model {
+		t.Fatalf("profiles = %v, err = %v", profiles, err)
+	}
+}
+
 func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct{ yaml, want string }{
@@ -97,6 +106,8 @@ func TestDecisionConfigRejectsInvalidValues(t *testing.T) {
 		"timeout syntax":      {"decisions: {profiles: {x: {provider: codex, model: m, timeout: soon}}}", "timeout must be a positive"},
 		"timeout negative":    {"decisions: {profiles: {x: {provider: codex, model: m, timeout: -1s}}}", "timeout must be a positive"},
 		"max input zero":      {"decisions: {profiles: {x: {provider: codex, model: m, max_input_bytes: 0}}}", "max_input_bytes must be at least 1, got 0"},
+		"long name":           {"decisions: {profiles: {" + strings.Repeat("n", 129) + ": {provider: codex, model: m}}}", "is 129 bytes; at most 128"},
+		"long model":          {"decisions: {profiles: {x: {provider: codex, model: " + strings.Repeat("m", 129) + "}}}", "model is 129 bytes; at most 128"},
 		"relative standard":   {"briefs: {standard: questions.json}", `briefs.standard "questions.json" must be an absolute path`},
 		"relative store":      {"briefs: {check: {store: store}}", `briefs.check.store "store" must be an absolute path`},
 		"unknown voter":       {"briefs: {check: {profiles: [ghost]}}", `briefs.check.profiles: "ghost" is not a configured decision profile; configured profiles: (none)`},

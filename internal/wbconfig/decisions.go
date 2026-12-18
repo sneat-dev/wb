@@ -323,6 +323,10 @@ func decodeStrict(node *yaml.Node, target any) error {
 	return nil
 }
 
+// MaxProfileText is the most bytes a decision profile's name or model may
+// hold.
+const MaxProfileText = 128
+
 var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // decisionProfile validates one profile against its provider's needs: an HTTP
@@ -356,6 +360,14 @@ func decisionProfile(name string, section decisionProfileSection) (DecisionProfi
 	}
 	if profile.Model == "" {
 		return DecisionProfile{}, fmt.Errorf("%s.model is required", field)
+	}
+	// Both are repeated on every vote a check records: bounded, so a record's
+	// size can be estimated before any model is asked.
+	if len(name) > MaxProfileText {
+		return DecisionProfile{}, fmt.Errorf("decisions.profiles: profile name %.40q... is %d bytes; at most %d", name, len(name), MaxProfileText)
+	}
+	if len(profile.Model) > MaxProfileText {
+		return DecisionProfile{}, fmt.Errorf("%s.model is %d bytes; at most %d", field, len(profile.Model), MaxProfileText)
 	}
 	if timeout := strings.TrimSpace(section.Timeout); timeout != "" {
 		parsed, err := time.ParseDuration(timeout)
