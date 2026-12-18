@@ -163,7 +163,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `version`, `self-update`, `install`, `upgrade` | rejected | rejected | rejected | yes |
 | `skills sync`, `skills hook print`, `skills hook install` | rejected | rejected | rejected | yes |
 | hidden `skills hook run` | rejected | rejected | rejected | yes |
-| `commands` | rejected | rejected | rejected | yes |
+| `commands` (leaf flags `--search`, `--format`, and `--full`, which needs `--format json` and excludes `--search`) | rejected | rejected | rejected | yes |
 
 `branch list --with-prs` opts into GitHub PR history for selected remote branch rows, including in-use branches; protected, unreadable, and retired rows are excluded. Its default list path does not query PRs; `clean` checks open PRs for eligible remote deletion candidates.
 

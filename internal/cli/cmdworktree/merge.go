@@ -154,7 +154,7 @@ wb worktree merge acknowledge-landed-failed /path/to/merge-receipt --apply --act
 wb worktree merge acknowledge-stranded-landing /path/to/merge-receipt --apply --actor operator --reason "audited stranded landing"
 
 # Free a stale lane on a named person's attestation that a merged PR delivered the candidate (not a proof)
-wb worktree merge acknowledge-attested-landing /path/to/merge-receipt --apply --actor alex --reason "PR merged; dropped files landed separately"
+wb worktree merge acknowledge-attested-landing /path/to/merge-receipt --apply --actor dev --reason "PR merged; dropped files landed separately"
 
 # Free a stale lane after proving every gone source's content already reached the target
 wb worktree merge acknowledge-absorbed-conflict /path/to/merge-receipt --apply --actor operator --reason "audited absorbed conflict"

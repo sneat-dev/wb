@@ -64,7 +64,7 @@ jobs:
       - name: Test the Go contracts over non-Go files
         run: >-
           go test ./cmd/wb -count=1
-          -run '^(TestModuleArchiveIncludesCmdWBEmbedInputs|TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne|TestWBMergeSkillIsOnePortableContract|TestWBChangeCompletionContractIsSharedAcrossHarnesses|TestPublicInstallDocumentationMatchesReleaseContract|TestAgentSkillsCoverPublicCommands)$'
+          -run '^(TestModuleArchiveIncludesCmdWBEmbedInputs|TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne|TestWBMergeSkillIsOnePortableContract|TestWBChangeCompletionContractIsSharedAcrossHarnesses|TestPublicInstallDocumentationMatchesReleaseContract|TestAgentSkillsCoverPublicCommands|TestReadmeLinksTheWorkbenchSiteAndTheCommandReference|TestFeatureSpecManifestIsFresh)$'
 
   windows-scope:
     name: Decide native Windows coverage
@@ -297,6 +297,13 @@ jobs:
       - name: Quality guards
         if: ${{ success() || failure() }}
         run: go test ./internal/quality/... -count=1
+      # Stale translations never fail CI; they are annotated on the file.
+      - name: Annotate stale command-page translations
+        if: ${{ success() || failure() }}
+        run: |
+          go run ./cmd/wb commands --format json --full --non-interactive \
+            | jq -r '.commands[].content // {} | to_entries[] | select(.value.stale) | "::warning file=\(.value.file)::stale translation (translated from \(.value.source_digest)); update it from the English page"' \
+            || true
       - name: Require zero uncovered statements in the selected coverage scope
         if: ${{ success() || failure() }}
         run: |
