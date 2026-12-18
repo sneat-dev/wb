@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -271,6 +272,15 @@ func TestApplyRelatedCommandGroupsSkipsUnresolvedMembersSoValidationNamesThem(t 
 	problems := strings.Join(cmdcatalog.ValidateRelations(root), "\n")
 	if !strings.Contains(problems, `related command "wb no-such-command" does not exist`) {
 		t.Fatalf("unresolved member not reported:\n%s", problems)
+	}
+}
+
+func TestTheHelpProbeDiscardsItsErrors(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	discardFangError(&out, fang.Styles{}, errors.New("probe failed"))
+	if out.Len() != 0 {
+		t.Fatalf("the probe's error handler wrote %q", out.String())
 	}
 }
 
