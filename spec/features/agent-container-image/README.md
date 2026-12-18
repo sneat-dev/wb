@@ -189,7 +189,8 @@ cup1ai's as 1000:1000. `/tmp` MUST be mode `1777`, because WB creates the
 worker's home, `DSH_HOME`, temporary, configuration and cache directories under
 `/tmp` at run time. The image MUST NOT need any other writable path. *Today:*
 the worker runs with the caller's UID:GID. *#1122 adds:* verify's probe runs as
-a UID:GID with no passwd entry.
+a UID:GID with no passwd entry, and verify refuses an image whose merged `/tmp`
+is not a directory of mode `1777` (`contract.tmp`), checked from the layer tars.
 
 #### REQ: contract-paths
 - `/opt/wb-dsh-profile` MUST hold the composed **headless** `dsh` profile
@@ -205,7 +206,11 @@ a UID:GID with no passwd entry.
 
 *Today:* WB's prepare step fails closed when either directory is missing.
 *#1122 adds:* verify checks ownership and modes statically, from the layer tar
-headers.
+headers. A later layer that replaces a directory with a link or a file hides
+that directory's children, so the merged inventory drops them. A hard link under
+either tree is refused (`contract.paths-hardlink`): its tar header does not
+carry the target's mode, and the recipe installs with copy import, so a real
+build has none.
 
 #### REQ: contract-path
 The worker `PATH` is fixed by WB:
@@ -279,9 +284,10 @@ Every input MUST be pinned:
   one pin;
 - Debian packages by exact version from `snapshot.debian.org` at a fixed
   timestamp;
-- pnpm by exact version;
+- pnpm by exact version and the SHA-256 of its registry tarball;
 - the `dsh` tool tree by the committed lockfile, installed with
-  `--frozen-lockfile`;
+  `--frozen-lockfile` and copy import (no hard links), with the package store
+  removed afterwards;
 - every other toolchain the image carries, by exact version and checksum;
 - `SOURCE_DATE_EPOCH` fixed by the recipe.
 
@@ -343,8 +349,19 @@ therefore run the Docker client with:
 - `DOCKER_CONFIG` set to a fresh, private, otherwise empty directory owned by
   WB. Its only content is a link to the `docker-buildx` plugin that WB resolved
   from the user's and the system plugin directories, so BuildKit still works;
+- `HOME` set to an empty private directory and `PATH` to a private directory
+  holding only a link to the resolved `docker` client. With no
+  `docker-credential-*` helper on `PATH` and no configuration, the client can
+  neither auto-detect nor run a credential helper (`osxkeychain`, `desktop`,
+  `pass`, `secretservice` or any other);
 - the engine endpoint (`DOCKER_HOST`, and TLS material if the endpoint uses it)
-  resolved once from the user's selected context, so the same engine is used;
+  resolved once by asking the user's own client, `docker context inspect` run
+  with the user's environment, so Docker's own precedence decides which engine
+  is used and WB never reimplements it. (Docker 29.8.2 reports the `default`
+  context with the `DOCKER_HOST` endpoint when both `DOCKER_HOST` and
+  `DOCKER_CONTEXT` are set.) For the `default` context WB carries
+  `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH` from the user's environment; for a
+  named context it pins that context's stored TLS material;
 - no `--ssh`, no `--secret`, no `--build-arg`, and the default builder of that
   engine only (no remote or `docker-container` builder).
 
@@ -371,6 +388,13 @@ WB refuses what it can observe:
   Contained execution creates the container with `--no-healthcheck`, as the
   verify probe does, so no healthcheck defined by the image ever runs, whether
   as root or as any other user.
+- **Pre-start check:** between `create` and the start of PID1, both the verify
+  probe and contained execution re-read the engine ID and refuse when it is not
+  the one admission (or verify) read (`engine.changed`), and inspect the created
+  container: its `Image` MUST equal the admitted image ID
+  (`container.image-mismatch`), its `Config.Healthcheck.Test` MUST be `["NONE"]`
+  (`container.healthcheck-enabled`) and its `Config.Env` MUST hold only
+  recipe-declared names. A refusal attaches nothing, so no image code runs.
 
 ### Build and verify commands
 
@@ -380,8 +404,13 @@ output flags and one more, `--apply`, and no others. Without `--apply` it only
 prints the `agents.execution.image` line. With `--apply`, and only after
 verification passes and the receipt is written, it rewrites that one key in the
 user's `wb.yaml`, after copying the file to a timestamped backup beside it; any
-failure leaves `wb.yaml` untouched. It builds the recipe for the Docker
-Engine's native platform:
+failure leaves `wb.yaml` untouched. `--apply` needs an existing
+`agents.execution.image` key. While it applies, it holds a lock on `wb.yaml`
+itself; the backup is `wb.yaml.bak-<UTC time>-<random>` and the replacement a
+uniquely named temporary file, so two concurrent applies never share or
+overwrite one. If `wb.yaml` changed after it was read, the apply is refused and
+nothing is replaced. It builds the recipe for the Docker Engine's native
+platform:
 
 1. It refuses, with a finding, an engine whose platform is not linux/arm64 or
    linux/amd64, or an engine without BuildKit. Debian's `docker.io` needs the
@@ -404,8 +433,11 @@ JSON output is an object with `image_id`, `platform`, `recipe_digest`,
 identifiers). The manifest's contents are image-controlled and are not
 printed.
 
-If verification fails, the command removes the built image by its ID, reports
-whether that removal succeeded, and prints the findings and no usable ID.
+If verification does not return `current`, for any reason including a
+receipt-state failure or a cancelled command, the command removes the built
+image by its ID with its own bounded deadline, confirms the engine no longer
+has it, reports whether that removal succeeded, and prints the findings and no
+usable ID.
 
 Build progress shows only the recipe's own step names, taken from the embedded
 `Dockerfile`, and each step's status. BuildKit's raw output, which includes
@@ -439,7 +471,16 @@ order:
    built from an older recipe that has no receipt fails the pin checks and is
    `invalid`, not `stale`. An `invalid` result deletes any passing receipt for
    that image on this engine before verify reports, so a failed re-verification
-   always revokes an earlier pass.
+   always revokes an earlier pass. When the engine or the image ID is unknown,
+   no receipt can be found to revoke, and the result also carries
+   `receipt.revoke-impossible`; a revocation that fails adds
+   `receipt.revoke-failed`.
+
+A failure inside verify itself is `invalid` with a fixed finding, never a
+usage error: `engine.unavailable`, `engine.image-inspect`, `engine.changed`,
+`receipt.root`, `receipt.lock`, `receipt.read`, `receipt.key` and
+`receipt.write`. Verify runs of one engine are serialised by a lock on that
+engine's receipt directory, held from the receipt read to the receipt write.
 
 Exit codes: `0` for `current`; `1` for `stale`, `missing` or `invalid`; `2` for
 usage.
@@ -463,8 +504,11 @@ The checks, in order:
    `git --version`, and compares each with the pins.
 
 Probe output is never printed; a failed probe is reported by its fixed step
-identifier only. The probe container is removed on every path, including cancellation,
-and verify confirms it is absent before it returns.
+identifier only. The probe container is created under a reserved name carrying
+a random nonce label. It is removed on every path, including cancellation and a
+`create` whose outcome was lost (then it is found by name, removed only when
+its label matches, and proven absent), and verify confirms it is absent before
+it returns (`probe.cleanup` otherwise).
 
 The probe does not repeat contained preflight's model and provider proof; that
 still runs on every contained run.
@@ -555,7 +599,22 @@ A receipt records:
   per-host key, over the canonical sorted list of every configured credential
   name and its value. The key lives at
   `~/.config/wb/linux-execution/image-receipts/fingerprint.key`, mode `0600`,
-  created on first use. A plain hash of a secret is never stored.
+  created on first use. A plain hash of a secret is never stored. The key is
+  published with a hard link, which never replaces an existing file, so
+  concurrent first uses all end with the one stored key; an existing key that
+  is unreadable or not 32 bytes is refused, never regenerated, and admission
+  never creates one.
+
+The credential set is the providers `LoadConfigFile` merges: the built-in
+registry overlaid with `wb.yaml`. A provider whose credential source `wb.yaml`
+names, or that a profile references, MUST resolve, or the scan fails closed. A
+built-in nobody configured is included when its source resolves and skipped
+when it does not.
+
+Receipt state is refused, never repaired, when the receipt root, the engine
+directory, a receipt or the key is a symlink, of the wrong type, accessible to
+group or others, or owned by another user. Receipts are written through a
+uniquely named temporary file and an atomic rename.
 
 The architecture is stored only after it equals the engine's, as one of the
 fixed values `arm64` or `amd64`. The receipt holds no credential value and no
@@ -577,6 +636,8 @@ admission MUST
 find a receipt for **this engine's ID** and **the resolved image ID**, and
 check that:
 
+- it is complete (every field set) and records exactly this engine ID, this
+  image ID and `Os` `linux`, whatever file name it was found under;
 - its result is `pass`;
 - its recipe digest and contract revision equal this binary's;
 - its architecture equals the engine's architecture, and also the image's real
@@ -887,9 +948,10 @@ the founder's standing pre-approval of recommended, reversible options
 (recorded in this session on 2026-12-17). The founder may overturn any of them.
 
 1. **Toolchains beyond the contract minimum:** Node.js, pnpm, Git and a pinned
-   Go toolchain, plus Playwright's Chromium only (no Firefox or WebKit). This
-   keeps today's capability and cuts about 1 GB. *Example:* a contained
-   `go test ./...` and an Angular e2e check both work.
+   Go toolchain. No requirement needs a browser, so Playwright and its
+   Chromium are not in the image (see Implementation Decision 8). *Example:* a
+   contained `go test ./...` works; an Angular e2e check runs outside the
+   container.
 2. **Source of the `@deepseek-ai` packages:** the public npm registry, with no
    token. If the build shows a token is required, the build stops and the
    question goes back to the founder: a token is a new secret, and the
@@ -932,6 +994,13 @@ Each is reversible and covered by a test.
    handling. A layer link that cannot be made in the private Docker
    configuration only leaves `buildx` unavailable, which build reports as
    `engine.buildkit-missing`.
+8. **No Playwright.** The first recipe downloaded Playwright's Chromium during
+   the build: an unpinned network fetch that no REQ requires and the largest
+   layer. It was removed in the #1122 review round rather than pinned. Adding a
+   browser back is a recipe change that needs a requirement first.
+9. **Locks use existing paths.** Verify locks the engine's receipt directory
+   and `--apply` locks `wb.yaml` itself (`flock`), so no new lock file or path
+   is added to the approved layout.
 
 ---
 *This document follows the https://specscore.md/feature-specification*
