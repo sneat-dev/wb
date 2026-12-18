@@ -72,15 +72,19 @@ func TestParseBriefClosesAFenceOnlyOnALongEnoughFenceOfItsOwnCharacter(t *testin
 	}
 }
 
-// Only ATX headings count; a section name underlined as a setext heading is
-// a finding, whatever precedes it, and never a section that is read.
-func TestParseBriefRefusesASetextSectionHeading(t *testing.T) {
+// Only ATX headings count, so any setext heading would hide a section
+// boundary (here, Scope would swallow internal/admin/): each is a finding,
+// and a thematic break directly under text is refused too.
+func TestParseBriefRefusesEverySetextHeading(t *testing.T) {
 	t.Parallel()
-	brief := ParseBrief("Fix login\n=========\n\n## Acceptance criteria\n- It works.\n\n## Notes\nChecks\n------\n- `go test ./...`\n" +
-		"```\nScope\n---\n```\n- Run this command:\n  `go vet ./...`\n---\n")
-	want := []string{"setext-section-heading: line 8 underlines a section name; write it as an ATX heading such as ## Checks"}
-	if !reflect.DeepEqual(brief.Findings, want) || brief.Checks != nil || len(brief.Criteria) != 1 {
-		t.Fatalf("findings = %q, checks %q, criteria %q", brief.Findings, brief.Checks, brief.Criteria)
+	brief := ParseBrief("## Scope\n- `internal/login/`\n\nOut of scope\n------------\n- `internal/admin/`\n\n" +
+		"Title\n   ===\n\n---\n```\ntext\n---\n```\nindented\n    ---\n")
+	want := []string{
+		"setext-heading: line 4 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
+		"setext-heading: line 8 is underlined as a setext heading; write headings in ATX form such as ## Out of scope",
+	}
+	if !reflect.DeepEqual(brief.Findings, want) {
+		t.Fatalf("findings = %q", brief.Findings)
 	}
 }
 
@@ -108,7 +112,7 @@ func TestParseBriefNamesAScopeOrChecksSectionThatNamesNothing(t *testing.T) {
 // syntax that split would misread is named by line, never echoed.
 func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 	t.Parallel()
-	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`}
+	refused := []string{`go test -run 'A|B'`, `echo "x"`, `a\ b`, `go test $PKG`, `go vet; go test`, `go test | tee`, `go vet && go test`, `cd a && go vet && go test`, `GOFLAGS=-v go test`, `cd a && CGO=0 go test`, "python scripts/check\u00a0all.py", "go test\v./..."}
 	body := "## Checks\n"
 	for _, command := range refused {
 		body += "- `" + command + "`\n"
@@ -124,6 +128,9 @@ func TestParseBriefRefusesAShellCheckItCannotSplitByLine(t *testing.T) {
 		if want := fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax", index+2); !strings.HasPrefix(finding, want) || strings.Contains(finding, refused[index]) {
 			t.Fatalf("finding %d = %q", index, finding)
 		}
+	}
+	if fenced := ParseBrief("## Checks\n```\n\tgo test\u00a0\n```\n"); len(fenced.Findings) != 1 || !strings.HasPrefix(fenced.Findings[0], "check-unsupported: the check on line 3") {
+		t.Fatalf("a fenced check ending in a non-breaking space = %q, checks %q", fenced.Findings, fenced.Checks)
 	}
 	if findings := ParseBrief("## Checks\n- `go vet; go test`\n").Findings; len(findings) != 1 || strings.HasPrefix(findings[0], "brief-section-empty") {
 		t.Fatalf("an unsupported check alone = %q", findings)

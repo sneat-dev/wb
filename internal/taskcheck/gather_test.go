@@ -258,7 +258,7 @@ func TestGatherNeedsTheArchivedBriefAndNeverFallsBackToThePrompt(t *testing.T) {
 		"tampered brief archive": {tampered, "no-brief: the archived brief " + digestOf(gatherBrief) + " is missing or does not match its digest"},
 		"brief without criteria": {noCriteria, "no-criteria: the brief has no Acceptance criteria section with items"},
 		"checks naming nothing":  {emptyChecks, "brief-section-empty: the brief's Checks section names nothing; list each entry as a list item's first `code span`"},
-		"shell check":            {shellCheck, "check-unsupported: the check on line 4 uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)"},
+		"shell check":            {shellCheck, "check-unsupported: the check on line 4 uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, a leading NAME=value, or white space other than spaces and tabs)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

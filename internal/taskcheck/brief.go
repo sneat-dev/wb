@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Brief is what a task check reads from a brief.
@@ -26,13 +27,15 @@ type Brief struct {
 	Checks [][]string
 	// Findings are the brief's own mechanical findings: a Scope or Checks
 	// section that names nothing, a check in shell syntax task check does
-	// not read, and a section heading written in setext form.
+	// not read, and a setext heading.
 	Findings []string
 }
 
 var (
-	headingPattern    = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
-	setextPattern     = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
+	headingPattern = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$`)
+	setextPattern  = regexp.MustCompile(`^ {0,3}(=+|-+)[ \t]*$`)
+	// blanks are the only characters a check is split on.
+	blanks            = " \t"
 	assignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	fencePattern      = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	listItemPattern   = regexp.MustCompile(`^([ \t]*)(?:\d+[.)]|[-*+])[ \t]+`)
@@ -105,12 +108,12 @@ func section(lines []line, matches func(heading string) bool) ([]line, int, bool
 func ParseBrief(text string) Brief {
 	lines := scan(text)
 	var brief Brief
-	// Only ATX headings count: a section name underlined as a setext
-	// heading is refused rather than guessed at.
+	// Only ATX headings count, so any setext heading would hide a section
+	// boundary: it is refused rather than guessed at. A thematic break
+	// directly under text is refused too, which fails safe.
 	for index := 1; index < len(lines); index++ {
-		name := strings.ToLower(strings.TrimSpace(lines[index-1].text))
-		if !lines[index].fenced && setextPattern.MatchString(lines[index].text) && (isCriteria(name) || isScope(name) || isChecks(name)) {
-			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-section-heading: line %d underlines a section name; write it as an ATX heading such as ## Checks", lines[index-1].number))
+		if !lines[index].fenced && setextPattern.MatchString(lines[index].text) && strings.TrimSpace(lines[index-1].text) != "" {
+			brief.Findings = append(brief.Findings, fmt.Sprintf("setext-heading: line %d is underlined as a setext heading; write headings in ATX form such as ## Out of scope", lines[index-1].number))
 		}
 	}
 	if body, _, ok := section(lines, isCriteria); ok {
@@ -128,7 +131,7 @@ func ParseBrief(text string) Brief {
 		named := len(brief.Findings)
 		for _, command := range checkCommands(body) {
 			if unsupported(command.text) {
-				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, or a leading NAME=value)", command.number))
+				brief.Findings = append(brief.Findings, fmt.Sprintf("check-unsupported: the check on line %d uses shell syntax task check does not read (quotes, \\, $, ;, |, && after anything but a leading cd DIR, a leading NAME=value, or white space other than spaces and tabs)", command.number))
 			} else if argv := CommandArgv(command.text); len(argv) > 0 {
 				brief.Checks = append(brief.Checks, argv)
 			}
@@ -144,11 +147,14 @@ func emptySection(name string) string {
 	return "brief-section-empty: the brief's " + name + " section names nothing; list each entry as a list item's first `code span`"
 }
 
-// unsupported reports whether a check uses shell syntax its whitespace split
-// would misread: quoting, escapes, expansion, sequencing, pipes, an && other
-// than a leading `cd DIR &&`, or a leading environment assignment.
+// unsupported reports whether a check uses syntax its split on spaces and
+// tabs would misread: quoting, escapes, expansion, sequencing, pipes, an &&
+// other than a leading `cd DIR &&`, a leading environment assignment, or
+// any other white space or control character.
 func unsupported(command string) bool {
-	if strings.ContainsAny(command, `'"\$;|`) {
+	if strings.ContainsAny(command, `'"\$;|`) || strings.ContainsFunc(command, func(r rune) bool {
+		return r != ' ' && r != '\t' && (unicode.IsSpace(r) || unicode.IsControl(r))
+	}) {
 		return true
 	}
 	argv := CommandArgv(command)
@@ -166,7 +172,7 @@ func checkCommands(body []line) []line {
 	var commands []line
 	open := false // inside a list item that has not yet named its command
 	for _, current := range body {
-		text := strings.TrimSpace(current.text)
+		text := strings.Trim(current.text, blanks)
 		switch {
 		case current.fence:
 		case current.fenced:
@@ -184,10 +190,10 @@ func checkCommands(body []line) []line {
 }
 
 // CommandArgv is the argument vector `wb run --` receives for a command the
-// brief names: split on white space, a leading `wb run` or `wb run --`
-// dropped, also after a leading `cd DIR &&`.
+// brief names: split on ASCII spaces and tabs, a leading `wb run` or `wb
+// run --` dropped, also after a leading `cd DIR &&`.
 func CommandArgv(command string) []string {
-	words := strings.Fields(command)
+	words := strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(blanks, r) })
 	if len(words) >= 4 && words[0] == "cd" && words[2] == "&&" {
 		return append(words[:3:3], withoutWBRun(words[3:])...)
 	}

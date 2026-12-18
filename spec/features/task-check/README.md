@@ -118,9 +118,11 @@ later appended is the previous one.
 The brief is Markdown, read as CommonMark reads it: a fence closes only on a
 fence of its own character (`` ` `` or `~`) at least as long, with nothing
 after it; headings inside fences are ignored; only ATX headings (`## Scope`)
-count, and a line naming a section (Acceptance criteria, Scope or Checks)
-underlined with `===` or `---` outside a fence is the finding
-`setext-section-heading` naming its line number; for each section only the
+count, and any setext underline (a line of only `=` or only `-`, at most
+three leading spaces, outside a fence, directly after a non-blank line) is
+the finding `setext-heading` naming the underlined line, whatever its text,
+because it would hide a section boundary; a thematic break directly under
+text is refused the same way, which fails safe; for each section only the
 first matching heading counts.
 
 - **Acceptance criteria.** The section whose heading starts with `Acceptance
@@ -140,11 +142,13 @@ first matching heading counts.
 - **Checks.** The section headed exactly `Checks`. The first inline code span
   of each list item (its continuation lines included) is a command, and so
   is each non-blank line of a fenced block that does not start with `#`; any
-  other code span is prose. A command is split on white space, a leading `wb
-  run` or `wb run --` is dropped, and the rest is the argument vector `wb run
-  --` would receive. A command containing `'`, `"`, `\`, `$`, `;` or `|`, an
-  `&&` other than a leading `cd DIR &&`, or a leading `NAME=value` is the
-  finding `check-unsupported`, naming its line number and never its text. A
+  other code span is prose. A command is split on ASCII spaces and tabs
+  only, a leading `wb run` or `wb run --` is dropped, and the rest is the
+  argument vector `wb run --` would receive. A command containing `'`, `"`,
+  `\`, `$`, `;` or `|`, any other white space (a non-breaking space, for
+  example) or control character, an `&&` other than a leading `cd DIR &&`,
+  or a leading `NAME=value` is the finding `check-unsupported`, naming its
+  line number and never its text. A
   Checks section that yields no command is the finding
   `brief-section-empty`. A command
   matches telemetry whose argument digest (the sha256 of the JSON argument
@@ -186,7 +190,7 @@ validated or echoed; a key there exits 1 with nothing read, sent or
 recorded.
 
 Every failure is a finding that starts with its name (`no-brief`,
-`no-criteria`, `brief-section-empty`, `setext-section-heading`,
+`no-criteria`, `brief-section-empty`, `setext-heading`,
 `check-unsupported`, `telemetry-unreadable`, `dirty-tree`, `head-missing`,
 `base-missing`, `base-unrelated`, `empty-diff`, `diff-too-large`,
 `out-of-scope: <path>`, `check-missing` naming the command, `check-failed` naming the command
