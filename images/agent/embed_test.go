@@ -9,12 +9,14 @@ import (
 // changes without RecipeDigest changing: the constant is what a built image
 // records and what admission compares, so it must move with the recipe.
 func TestRecipeDigestConstantMatchesTheEmbeddedFiles(t *testing.T) {
+	t.Parallel()
 	if got := Digest(); got != RecipeDigest {
 		t.Fatalf("the recipe changed: set RecipeDigest = %q in images/agent/embed.go", got)
 	}
 }
 
 func TestDigestCoversPathsAndContent(t *testing.T) {
+	t.Parallel()
 	files := Files()
 	if len(files) < 6 {
 		t.Fatalf("recipe files = %d", len(files))
@@ -42,6 +44,7 @@ func TestDigestCoversPathsAndContent(t *testing.T) {
 }
 
 func TestDockerfileCarriesThePinsTheBinaryExpects(t *testing.T) {
+	t.Parallel()
 	var dockerfile strings.Builder
 	for _, file := range Files() {
 		dockerfile.Write(file.Content)

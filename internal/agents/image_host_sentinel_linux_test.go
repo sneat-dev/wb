@@ -48,6 +48,8 @@ func sentinelHost(t *testing.T) (string, string) {
 
 // A dsh on the host PATH is never run by build, verify or contained
 // admission: dsh runs only inside the admitted image.
+//
+//nolint:paralleltest // sentinelHost sets PATH and HOME with t.Setenv
 func TestImageCommandsNeverRunTheHostsDsh(t *testing.T) {
 	marker, calls := sentinelHost(t)
 	service := NewImageService()

@@ -65,6 +65,7 @@ func (scenario *acRuntime) service(engine *fakeEngine, loader func() (credential
 }
 
 func TestAC_unverified_image_is_refused_at_admission(t *testing.T) {
+	t.Parallel()
 	labeled := newGoodImage(goodID("a"), "arm64").derive(goodID("b"), fileEntry("home/u/n", acEnvCredential))
 	labeled.labels = map[string]string{
 		"dev.wb.agents.image.contract": agentimage.ContractRevision, "dev.wb.agents.image.recipe": agentimage.RecipeDigest,
@@ -73,6 +74,7 @@ func TestAC_unverified_image_is_refused_at_admission(t *testing.T) {
 	handBuilt := &fakeImg{id: "sha256:84aa8f9b78bbebd9a16c9e9ec7ac59aeff2dbdd96e3f414c7867290a338fc3cf", os: "linux", arch: "arm64", labels: map[string]string{"io.wb.linux-execution.contract": "1"}}
 	for name, image := range map[string]*fakeImg{"recipe labels but no receipt": labeled, "the hand-built image": handBuilt} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			scenario := newACRuntime(t, image, func() (credentialSnapshot, error) { return testImageCredentials, nil })
 			message := scenario.refused()
 			if !strings.Contains(message, "wb agent image verify") {
@@ -83,6 +85,7 @@ func TestAC_unverified_image_is_refused_at_admission(t *testing.T) {
 }
 
 func TestAC_credential_change_revokes_a_receipt(t *testing.T) {
+	t.Parallel()
 	const sharedValue = "shared-test-value-0123456789"
 	image := newGoodImage(goodID("a"), "arm64").derive(goodID("b"), fileEntry("home/u/notes", sharedValue))
 	engine := newFakeEngine()
@@ -133,6 +136,7 @@ func TestAC_credential_change_revokes_a_receipt(t *testing.T) {
 }
 
 func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
+	t.Parallel()
 	loader := func() (credentialSnapshot, error) { return testImageCredentials, nil }
 	engine := newFakeEngine()
 
@@ -170,6 +174,7 @@ func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
 		{"an image from a previous recipe's pins", oldPins, oldPins.id, ImageStatusInvalid, "wb agent image verify"},
 	}
 	for _, testCase := range cases {
+		//nolint:paralleltest // the cases share one container slot state directory
 		t.Run(testCase.name, func(t *testing.T) {
 			result, err := service.Verify(context.Background(), testCase.id)
 			if err != nil || result.Status != testCase.status {
@@ -190,6 +195,7 @@ func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
 		})
 	}
 
+	//nolint:paralleltest // shares the cases' container slot state directory
 	t.Run("a receipt whose architecture is not the image's real one", func(t *testing.T) {
 		real := newGoodImage(goodID("e"), "amd64")
 		if err := store.write(testReceipt(real.id, "arm64", agentimage.RecipeDigest, testImageCredentials.fingerprint(key))); err != nil {
@@ -204,6 +210,7 @@ func TestAC_stale_missing_and_mismatched_images_are_refused(t *testing.T) {
 }
 
 func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
+	t.Parallel()
 	const proxySecret = "test-proxy-secret-9f8e7d"
 	userConfig := t.TempDir()
 	proxy := fmt.Sprintf(`{"proxies":{"default":{"httpProxy":"http://user:%s@proxy.invalid:3128"}},"credHelpers":{"registry.invalid":"wbtest"}}`, proxySecret)
@@ -313,10 +320,12 @@ func TestAC_isolated_client_blocks_docker_injection(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // a case sets the process environment with t.Setenv
 func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
 	image := newGoodImage(goodID("a"), "arm64")
 	loader := func() (credentialSnapshot, error) { return testImageCredentials, nil }
 
+	//nolint:paralleltest // a case sets the process environment with t.Setenv
 	t.Run("an image inspect failure other than no such image", func(t *testing.T) {
 		scenario := newACRuntime(t, image, loader)
 		scenario.fake.imageErr = errors.New("docker transport failed")
@@ -324,11 +333,13 @@ func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
 			t.Fatalf("refusal = %s", message)
 		}
 	})
+	//nolint:paralleltest // a case sets the process environment with t.Setenv
 	t.Run("an image inspect document that is not one valid image", func(t *testing.T) {
 		scenario := newACRuntime(t, image, loader)
 		scenario.fake.imageInspect = []byte(`[{"Id":"latest"}]`)
 		scenario.refused()
 	})
+	//nolint:paralleltest // a case sets the process environment with t.Setenv
 	t.Run("an engine architecture that cannot be read", func(t *testing.T) {
 		scenario := newACRuntime(t, image, loader)
 		infos := 0
@@ -344,6 +355,7 @@ func TestContainerAdmissionRefusesWhatItCannotCheck(t *testing.T) {
 			t.Fatalf("refusal = %s", message)
 		}
 	})
+	//nolint:paralleltest // a case sets the process environment with t.Setenv
 	t.Run("the user's own wb.yaml supplies the credentials when none are injected", func(t *testing.T) {
 		config := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", config)

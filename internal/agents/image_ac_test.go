@@ -78,6 +78,7 @@ func assertNoLeak(t *testing.T, what, text string, controlled ...string) {
 	}
 }
 
+//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
 func TestAC_credential_in_image_is_refused(t *testing.T) {
 	digestShaped := "sha256:" + strings.Repeat("c", 64)
 	versionShaped := "v24.22.1"
@@ -125,6 +126,7 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 		{"digest and version shaped strings", shaped, 1, "path.config-secrets"},
 	}
 	for _, testCase := range cases {
+		//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
 		t.Run(testCase.name, func(t *testing.T) {
 			engine := newFakeEngine()
 			engine.add(testCase.image)
@@ -155,6 +157,7 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 		})
 	}
 
+	//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
 	t.Run("a digest-shaped architecture is never echoed", func(t *testing.T) {
 		engine := newFakeEngine()
 		image := engine.add(newGoodImage(goodID("a"), digestShaped))
@@ -170,6 +173,7 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
 	t.Run("a removed credential file and a truncated save stream are invalid", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.add(base)
@@ -196,6 +200,7 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // acCredentialHost sets the provider credential with t.Setenv
 	t.Run("a build that fails verification prints no ID and removes the image", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = base.derive(goodID("0"), fileEntry("home/u/n", acEnvCredential))
@@ -230,6 +235,7 @@ func flattenCalls(calls [][]string) []string {
 }
 
 func TestAC_recipe_is_pinned_keyless_and_reproducible(t *testing.T) {
+	t.Parallel()
 	dockerfile := agentimage.Dockerfile()
 	// Pinned: the one FROM is the multi-platform index digest; the lockfile is
 	// used frozen; every pin the binary expects is in the Dockerfile.
@@ -353,6 +359,7 @@ func TestAC_recipe_is_pinned_keyless_and_reproducible(t *testing.T) {
 }
 
 func TestAC_image_meets_the_runtime_contract(t *testing.T) {
+	t.Parallel()
 	good := func(id string) *fakeImg { return newGoodImage(id, "arm64") }
 	mutate := func(id string, change func(entries []tarEntry) []tarEntry) *fakeImg {
 		img := good(id)
@@ -398,6 +405,7 @@ func TestAC_image_meets_the_runtime_contract(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			engine.add(testCase.image)
 			if testCase.setup != nil {
@@ -417,6 +425,7 @@ func TestAC_image_meets_the_runtime_contract(t *testing.T) {
 	}
 
 	t.Run("the recipe-built image is current and the probe is unprivileged", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(good(goodID("a")))
 		service, _ := newTestService(t, engine, testImageCredentials)
@@ -445,6 +454,7 @@ func TestAC_image_meets_the_runtime_contract(t *testing.T) {
 	})
 
 	t.Run("cancelling verify ends and removes the probe container", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(good(goodID("a")))
 		engine.execHang = true

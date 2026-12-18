@@ -59,6 +59,7 @@ func e2eName(prefix string) string {
 // whose HEALTHCHECK writes a marker leaves none in the probe, while the same
 // image run plainly does (the positive control).
 func TestE2EImageProbeDisablesTheImageHealthcheck(t *testing.T) {
+	t.Parallel()
 	dockerPath, host := realDockerEngine(t)
 	tag := e2eName("wb-e2e-healthcheck-")
 	recipe := "FROM " + e2eBaseImage + "\nHEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD touch /tmp/healthcheck-ran\n"
@@ -101,6 +102,8 @@ func TestE2EImageProbeDisablesTheImageHealthcheck(t *testing.T) {
 // The isolated client never runs a credential helper from the user's PATH or
 // configuration, for a build that pulls and for verify; the same helpers fire
 // for the user's own client (the positive control).
+//
+//nolint:paralleltest // sets PATH and DOCKER_CONFIG for the production client with t.Setenv
 func TestE2EImageClientNeverRunsTheUsersCredentialHelpers(t *testing.T) {
 	dockerPath, host := realDockerEngine(t)
 	directory := t.TempDir()

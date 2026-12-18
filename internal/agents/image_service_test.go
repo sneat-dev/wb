@@ -27,6 +27,7 @@ func hasFinding(result ImageVerifyResult, want string) bool {
 }
 
 func TestImageVerifyReportsEngineAndInspectFailures(t *testing.T) {
+	t.Parallel()
 	id := goodID("a")
 	cases := []struct {
 		name   string
@@ -46,6 +47,7 @@ func TestImageVerifyReportsEngineAndInspectFailures(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			engine.add(newGoodImage(id, "arm64"))
 			testCase.setup(engine)
@@ -59,6 +61,7 @@ func TestImageVerifyReportsEngineAndInspectFailures(t *testing.T) {
 }
 
 func TestImageVerifyRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.add(newGoodImage(goodID("a"), "arm64"))
 	service, _ := newTestService(t, engine, testImageCredentials)
@@ -92,6 +95,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		}
 	}
 	t.Run("no receipt directory", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, _ := newTestService(t, engine, testImageCredentials)
@@ -99,6 +103,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		expect(t, service, goodID("a"), "receipt.root", "receipt.revoke-failed")
 	})
 	t.Run("a fingerprint key that cannot be read", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -106,6 +111,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		expect(t, service, goodID("a"), "receipt.key")
 	})
 	t.Run("a receipt that cannot be written", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -113,6 +119,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		expect(t, service, goodID("a"), "receipt.read")
 	})
 	t.Run("a receipt directory that cannot be published into", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -124,6 +131,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		expect(t, service, goodID("a"), "receipt.write")
 	})
 	t.Run("a lock that cannot be taken", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -132,6 +140,7 @@ func TestImageVerifyReportsReceiptStateFailuresAsInvalid(t *testing.T) {
 		expect(t, service, goodID("a"), "receipt.lock", "receipt.revoke-failed")
 	})
 	t.Run("a cancelled verify waiting for the lock still revokes", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -166,6 +175,7 @@ func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
 	}
 	for name, fail := range failures {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			image := engine.add(newGoodImage(goodID("a"), "arm64"))
 			service, root := newTestService(t, engine, testImageCredentials)
@@ -189,6 +199,7 @@ func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
 		})
 	}
 	t.Run("an unknown engine cannot revoke and says so", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		engine.infoFail = true
@@ -198,6 +209,7 @@ func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
 		}
 	})
 	t.Run("an unresolved name reference cannot revoke and says so", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.fail = map[string]error{"image inspect": errors.New("boom")}
 		service, _ := newTestService(t, engine, testImageCredentials)
@@ -206,6 +218,7 @@ func TestImageVerifyInvalidAlwaysRevokesTheEarlierPass(t *testing.T) {
 		}
 	})
 	t.Run("a revocation that fails is reported", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		bad := engine.add(newGoodImage(goodID("b"), "arm64").derive(goodID("c"), fileEntry("home/u/n", "sk-test-credential-value-123456")))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -244,6 +257,7 @@ func TestImageVerifyConcurrentRunsLeaveOneUsableReceipt(t *testing.T) {
 }
 
 func TestImageVerifyStaticFindings(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		image func() *fakeImg
@@ -295,6 +309,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			image := engine.add(testCase.image())
 			service, _ := newTestService(t, engine, testImageCredentials)
@@ -305,6 +320,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		})
 	}
 	t.Run("a failed save stream", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.saveErr = errors.New("docker exited 1")
 		engine.add(newGoodImage(goodID("a"), "arm64"))
@@ -314,6 +330,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		}
 	})
 	t.Run("unresolvable credentials fail closed", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, _ := newTestService(t, engine, nil)
@@ -323,6 +340,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 		}
 	})
 	t.Run("a receipt from another recipe is stale", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.add(newGoodImage(goodID("a"), "arm64"))
 		service, root := newTestService(t, engine, testImageCredentials)
@@ -335,6 +353,7 @@ func TestImageVerifyStaticFindings(t *testing.T) {
 }
 
 func TestImageProbeFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(*fakeEngine)
@@ -358,6 +377,7 @@ func TestImageProbeFailures(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			image := engine.add(newGoodImage(goodID("a"), "arm64"))
 			testCase.setup(engine)
@@ -378,6 +398,7 @@ func TestImageProbeFailures(t *testing.T) {
 		})
 	}
 	t.Run("pre-start refusals start nothing", func(t *testing.T) {
+		t.Parallel()
 		for _, setup := range []func(*fakeEngine){
 			func(e *fakeEngine) { e.engineAfterCreate = "OTHER:ENGINE:0002" },
 			func(e *fakeEngine) { e.containerImage = goodID("f") },
@@ -402,6 +423,7 @@ func TestImageProbeFailures(t *testing.T) {
 		}
 	})
 	t.Run("a lost create outcome is cleaned up by the reserved name", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		image := engine.add(newGoodImage(goodID("a"), "arm64"))
 		engine.createOut = "garbled"
@@ -416,6 +438,7 @@ func TestImageProbeFailures(t *testing.T) {
 		}
 	})
 	t.Run("a container under the reserved name with another nonce is left alone", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		image := engine.add(newGoodImage(goodID("a"), "arm64"))
 		engine.createOut, engine.nameLabel = "garbled", "someone-else"
@@ -426,6 +449,7 @@ func TestImageProbeFailures(t *testing.T) {
 		}
 	})
 	t.Run("a create that made nothing is proven absent by name", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		image := engine.add(newGoodImage(goodID("a"), "arm64"))
 		engine.fail = map[string]error{"create": errors.New("boom")}
@@ -437,6 +461,7 @@ func TestImageProbeFailures(t *testing.T) {
 		}
 	})
 	t.Run("a container that never reports running is bounded by the caller", func(t *testing.T) {
+		t.Parallel()
 		engine := newFakeEngine()
 		engine.neverStart, engine.status = true, "created"
 		image := engine.add(newGoodImage(goodID("a"), "arm64"))
@@ -450,6 +475,7 @@ func TestImageProbeFailures(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // cases replace the recipe package seams and TMPDIR
 func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -478,6 +504,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 		}, "build.context"},
 	}
 	for _, testCase := range cases {
+		//nolint:paralleltest // cases replace the recipe package seams and TMPDIR
 		t.Run(testCase.name, func(t *testing.T) {
 			engine := newFakeEngine()
 			engine.buildImage = newGoodImage(goodID("a"), "arm64")
@@ -489,6 +516,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			}
 		})
 	}
+	//nolint:paralleltest // cases replace the recipe package seams and TMPDIR
 	t.Run("a verification state failure removes the built image", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
@@ -502,6 +530,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			t.Fatalf("the rejected image remains: %+v, images %v", result, engine.images)
 		}
 	})
+	//nolint:paralleltest // cases replace the recipe package seams and TMPDIR
 	t.Run("a cancelled build still removes what it built", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
@@ -513,6 +542,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			t.Fatalf("build = %+v, %v; images %v", result, err, engine.images)
 		}
 	})
+	//nolint:paralleltest // cases replace the recipe package seams and TMPDIR
 	t.Run("a removal that leaves the image is reported", func(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
@@ -527,6 +557,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 }
 
 func TestImageBuildApplyRewritesOnlyTheImageLine(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.buildImage = newGoodImage(goodID("a"), "arm64")
 	engine.progress = `{"vertexes":[{"digest":"d1","name":"[1/12] FROM node","started":"t"}]}` + "\n" +
@@ -715,6 +746,7 @@ func TestRewriteExecutionImageSerializesConcurrentApplies(t *testing.T) {
 }
 
 func TestBuildProgressNeverEchoesInstallOutput(t *testing.T) {
+	t.Parallel()
 	var out strings.Builder
 	progress := newBuildProgress(&out, []string{"one", "two"})
 	_, _ = progress.Write([]byte("not json\n" + `{"vertexes":[{"digest":"x","name":"[stage 1/2] RUN apt SECRET-TEXT","started":"t"}]}` + "\n" + `{"vertexes":[{"digest":"y","name":"[3/2] over"},{"digest":"z","name":"[0/2] zero"},{"digest":"w","name":"no step"},{"digest":"v","name":"[1/2] not started"}]}` + "\n"))

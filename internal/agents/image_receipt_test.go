@@ -15,6 +15,7 @@ import (
 	agentimage "github.com/sneat-dev/wb/images/agent"
 )
 
+//nolint:paralleltest // sets credential variables with t.Setenv
 func TestLoadCredentialSnapshotReadsEveryConfiguredCredential(t *testing.T) {
 	t.Setenv("DEEPSEEK_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -56,6 +57,8 @@ func TestLoadCredentialSnapshotReadsEveryConfiguredCredential(t *testing.T) {
 // exported built-in credential counts even when wb.yaml only overrides its
 // base URL, an unused built-in whose variable is unset is skipped, and a
 // built-in that a profile references fails closed when it cannot resolve.
+//
+//nolint:paralleltest // sets the built-in providers' variables with t.Setenv
 func TestLoadCredentialSnapshotCoversTheEffectiveBuiltinProviders(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "wb.yaml")
@@ -180,6 +183,7 @@ func TestImageReceiptStoreRefusesStateThatIsNotPrivate(t *testing.T) {
 	}
 	for name, damage := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			store := fresh(t)
 			damage(t, store)
 			_, found, readErr := store.read(testEngineID, receipt.ImageID)
@@ -205,6 +209,7 @@ func TestImageReceiptStoreRefusesStateThatIsNotPrivate(t *testing.T) {
 		})
 	}
 	t.Run("another owner", func(t *testing.T) {
+		t.Parallel()
 		store := fresh(t)
 		store.owned = func(os.FileInfo) bool { return false }
 		if _, _, err := store.read(testEngineID, receipt.ImageID); err == nil || !strings.Contains(err.Error(), "not owned") {
@@ -215,6 +220,7 @@ func TestImageReceiptStoreRefusesStateThatIsNotPrivate(t *testing.T) {
 		}
 	})
 	t.Run("a receipt root that is a file", func(t *testing.T) {
+		t.Parallel()
 		store := imageReceiptStore{root: filepath.Join(t.TempDir(), "file")}
 		_ = os.WriteFile(store.root, []byte("x"), 0o600)
 		if _, err := store.key(true); err == nil {

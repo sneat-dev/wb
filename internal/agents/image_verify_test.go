@@ -11,6 +11,7 @@ var testImageCredentials = credentialSnapshot{
 }
 
 func TestImageVerifyPassesARecipeBuiltImageAndWritesAReceipt(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.add(newGoodImage(goodID("a"), "arm64"))
 	service, _ := newTestService(t, engine, testImageCredentials)

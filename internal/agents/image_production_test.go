@@ -20,6 +20,7 @@ func fakeDockerOnPath(t *testing.T) string {
 	return directory
 }
 
+//nolint:paralleltest // sets HOME and XDG_CONFIG_HOME with t.Setenv
 func TestProductionImageDepsReadTheUsersConfiguration(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -72,6 +73,7 @@ func TestProductionImageDepsReadTheUsersConfiguration(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // sets PATH, HOME and DOCKER_HOST with t.Setenv
 func TestOpenProductionImageEngineIsolatesTheClient(t *testing.T) {
 	t.Setenv("PATH", fakeDockerOnPath(t)+":/usr/bin:/bin")
 	t.Setenv("HOME", t.TempDir())

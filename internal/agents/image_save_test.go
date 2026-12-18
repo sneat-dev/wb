@@ -19,6 +19,7 @@ func scanArchive(t *testing.T, blobs ...tarEntry) (*saveScan, error) {
 }
 
 func TestScanSaveStreamRefusesUnreadableArchives(t *testing.T) {
+	t.Parallel()
 	garbage := bytes.Repeat([]byte("garbage!"), 100)
 	if _, err := scanSaveStream(bytes.NewReader(garbage), saveTestCredentials); err == nil {
 		t.Fatal("a corrupt outer archive was accepted")
@@ -60,6 +61,7 @@ func TestScanSaveStreamRefusesUnreadableArchives(t *testing.T) {
 }
 
 func TestScanLayerRecordsContentRulesWithoutEchoingPaths(t *testing.T) {
+	t.Parallel()
 	secret := saveTestCredentials[0].Value
 	oversize := strings.Repeat("x", maxManifestBytes+10)
 	layer := buildTar([]tarEntry{
@@ -110,6 +112,7 @@ func sortedKeys(set findingSet) []string {
 }
 
 func TestForbiddenPathRules(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]string{
 		"root/.dsh/.credentials.yaml":  "path.dsh-credentials",
 		"home/u/.git-credentials":      "path.git-credentials",
@@ -136,6 +139,7 @@ func TestForbiddenPathRules(t *testing.T) {
 }
 
 func TestInventoryMergeAndContractChecks(t *testing.T) {
+	t.Parallel()
 	file := func(path string, mode int64) inventoryEntry { return inventoryEntry{Path: path, Kind: 'f', Mode: mode} }
 	first := &layerScan{Entries: []inventoryEntry{file("opt/agent/a", 0o644), file("opt/agent/sub/b", 0o644), file("opt/wb-dsh-profile/c", 0o644)}}
 	second := &layerScan{Entries: []inventoryEntry{{Path: "opt/agent/a", Kind: 'w'}, {Path: "opt/agent/sub", Kind: 'o'}, file("opt/agent/sub/new", 0o644)}}
@@ -188,6 +192,7 @@ func TestInventoryMergeAndContractChecks(t *testing.T) {
 }
 
 func TestVerifyRefusesInconsistentSaveDocuments(t *testing.T) {
+	t.Parallel()
 	id := goodID("a")
 	secret := saveTestCredentials[0].Value
 	cases := []struct {
@@ -208,6 +213,7 @@ func TestVerifyRefusesInconsistentSaveDocuments(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 			engine := newFakeEngine()
 			image := engine.add(newGoodImage(id, "arm64"))
 			testCase.setup(image)
@@ -225,6 +231,7 @@ func TestVerifyRefusesInconsistentSaveDocuments(t *testing.T) {
 }
 
 func TestVerifyReadsTheEngineAndPlatformStrictly(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.add(newGoodImage(goodID("a"), "arm64"))
 	engine.infoOut = "one two\n"
@@ -235,6 +242,7 @@ func TestVerifyReadsTheEngineAndPlatformStrictly(t *testing.T) {
 }
 
 func TestProbeReapsAnAttachClientThatIgnoresItsClosedStdin(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.attachHang = true
 	engine.add(newGoodImage(goodID("a"), "arm64"))
@@ -246,6 +254,7 @@ func TestProbeReapsAnAttachClientThatIgnoresItsClosedStdin(t *testing.T) {
 }
 
 func TestProbeRefusesAnEngineInjectedVariableBeforeAnyCommand(t *testing.T) {
+	t.Parallel()
 	engine := newFakeEngine()
 	engine.injectEnv = []string{"HTTP_PROXY=http://user:pw@proxy.invalid:3128"}
 	engine.add(newGoodImage(goodID("a"), "arm64"))
@@ -259,6 +268,7 @@ func TestProbeRefusesAnEngineInjectedVariableBeforeAnyCommand(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // replaces the imagePipe package seam
 func TestProbeStartFailsWhenThePipeCannotBeMade(t *testing.T) {
 	previous := imagePipe
 	imagePipe = func() (r, w *os.File, err error) { return nil, nil, errors.New("no descriptors") }

@@ -142,6 +142,7 @@ func TestIsolatedDockerTransportPinsANamedContextAndItsTLSMaterial(t *testing.T)
 	}
 }
 
+//nolint:paralleltest // a case sets TMPDIR with t.Setenv
 func TestIsolatedDockerTransportRefusesWhatItCannotPin(t *testing.T) {
 	noHome := func() (string, error) { return "", errors.New("no home") }
 	noEnv := func(string) (string, bool) { return "", false }
@@ -184,6 +185,7 @@ func TestIsolatedDockerTransportRefusesWhatItCannotPin(t *testing.T) {
 }
 
 func TestRemoveDockerConfigDirOnlyRemovesItsOwnDirectories(t *testing.T) {
+	t.Parallel()
 	foreign := t.TempDir()
 	removeDockerConfigDir(foreign)
 	removeDockerConfigDir("")
@@ -198,6 +200,7 @@ func TestRemoveDockerConfigDirOnlyRemovesItsOwnDirectories(t *testing.T) {
 }
 
 func TestStreamBoundedDockerCommandAndBytesStream(t *testing.T) {
+	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	err := streamBoundedDockerCommand(context.Background(), "/bin/sh", []string{"PATH=/usr/bin:/bin"}, []string{"-c", "cat; echo to-stderr >&2"}, strings.NewReader("in"), &stdout, &stderr)
 	if err != nil || stdout.String() != "in" || !strings.Contains(stderr.String(), "to-stderr") {
