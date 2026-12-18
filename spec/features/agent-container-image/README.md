@@ -1004,10 +1004,17 @@ verifier a run uses. A `dsh` sentinel first on the host `PATH` records nothing
 throughout, and its positive control fires. The test stops before the model
 call: that call needs a live `DEEPSEEK_API_KEY` and is a paid request, which
 automated verification does not make; it is covered by the
-`amd64-build-runs-a-real-task` criterion, run by the operator. Image cleanup in
-the fixture removes only image IDs that did not exist before the build, by ID
-and without `--force`, and only the tags the test created, so a cached build
-that returns an image the user already has leaves it in place.
+`amd64-build-runs-a-real-task` criterion, run by the operator. The fixture
+never tags, untags or removes an image it did not create: the healthcheck
+child is committed from a container of the built image's ID under a unique
+tag, so the built image itself is never tagged; cleanup removes only image IDs
+that did not exist before the build, by ID and without `--force`. A cached
+build that returns an image the engine already held leaves it in place (a
+subtest exercises that case and the test asserts the image survives), and a
+final check fails the test if any image the engine held before is gone. All
+directories passed to the contained launch are canonical, so the test also
+passes when the temporary directory resolves through a link (`/tmp` and
+`/var` on macOS).
 
 ## Non-goals
 

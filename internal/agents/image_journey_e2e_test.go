@@ -52,6 +52,24 @@ func e2eImageIDs(t *testing.T, dockerPath, host string) map[string]bool {
 	return ids
 }
 
+// e2eKeepOrRemoveBuiltImage arranges cleanup for an image a build returned.
+// An ID that is new to the engine is removed by ID, without --force. An ID
+// the engine held before the build belongs to the user: it is never tagged,
+// untagged or removed, and the cleanup asserts it still exists.
+func e2eKeepOrRemoveBuiltImage(t *testing.T, dockerPath, host string, existing map[string]bool, imageID string) {
+	t.Helper()
+	if !existing[imageID] {
+		t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", imageID) })
+		return
+	}
+	t.Logf("the build returned the pre-existing image %s; it is left in place", imageID)
+	t.Cleanup(func() {
+		if out, err := e2eDocker(t, dockerPath, host, "", "image", "inspect", "--format", "{{.Id}}", imageID); err != nil || out != imageID {
+			t.Errorf("the pre-existing image %s was lost: %q, %v", imageID, out, err)
+		}
+	})
+}
+
 // A successful journey (a real build of the recipe, verify, contained
 // admission that starts the container, and the contained run's dsh version
 // and configuration probes) never runs a dsh found on the host PATH, and the container the runtime really creates runs no image
@@ -99,32 +117,60 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	service := NewImageService()
 
 	// The build is untagged, and a cached build can return an image the user
-	// already has (the same recipe built earlier on this engine). Only an ID
-	// that did not exist before is removed, by ID and without --force, so
-	// nothing the user had is lost; a pre-existing image is left as it was.
+	// already has (the same recipe built earlier on this engine). The journey
+	// never tags, untags or removes an image it did not create: only an ID
+	// that did not exist before is removed, by ID and without --force, and a
+	// pre-existing image must still exist when the test ends.
 	existing := e2eImageIDs(t, dockerPath, host)
+	// Registered first, so it runs last: no image the engine held before the
+	// journey may be gone after its cleanup.
+	t.Cleanup(func() {
+		after := e2eImageIDs(t, dockerPath, host)
+		for id := range existing {
+			if !after[id] {
+				t.Errorf("the journey lost the pre-existing image %s", id)
+			}
+		}
+	})
 	built, err := service.Build(ctx, false, nil)
 	if err != nil || built.ImageID == "" {
 		t.Fatalf("build = %+v, %v", built, err)
 	}
-	if !existing[built.ImageID] {
-		t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", built.ImageID) })
+	e2eKeepOrRemoveBuiltImage(t, dockerPath, host, existing, built.ImageID)
+
+	// The cached case: a build that returns an image the engine already held
+	// (reproducibility is defined by the /opt inventory, so a real rebuild
+	// usually yields a new ID and cannot be relied on to hit it). Seen from a
+	// later build, the image just built is such an image; the subtest's
+	// cleanup must leave it in place.
+	held := e2eImageIDs(t, dockerPath, host)
+	t.Run("a cached build keeps the pre-existing image", func(t *testing.T) {
+		e2eKeepOrRemoveBuiltImage(t, dockerPath, host, held, built.ImageID)
+	})
+	if out, err := e2eDocker(t, dockerPath, host, "", "image", "inspect", "--format", "{{.Id}}", built.ImageID); err != nil || out != built.ImageID {
+		t.Fatalf("the cached case removed the pre-existing image: %q, %v", out, err)
 	}
 
 	// The admitted image differs from the built one only by a HEALTHCHECK that
-	// writes a marker, which the probe and the runtime must both disable.
-	// BuildKit resolves FROM by reference, never by a bare image ID.
-	base := e2eName("wb-e2e-journey-base-")
-	if out, err := e2eDocker(t, dockerPath, host, "", "tag", built.ImageID, base); err != nil {
-		t.Fatalf("tag the built image: %v\n%s", err, out)
+	// writes a marker, which the probe and the runtime must both disable. It
+	// is committed from a container created from the built image's ID, so the
+	// built image itself is never tagged; only the new child carries the
+	// unique tag.
+	source := e2eName("wb-e2e-journey-source-")
+	if out, err := e2eDocker(t, dockerPath, host, "", "container", "create", "--name", source, built.ImageID); err != nil {
+		t.Fatalf("create a container from the built image: %v\n%s", err, out)
 	}
-	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", base) })
-	recipe := "FROM " + base + "\nHEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD touch /tmp/healthcheck-ran\n"
+	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "rm", "--force", source) })
 	tag := e2eName("wb-e2e-journey-")
-	if out, err := e2eDocker(t, dockerPath, host, recipe, "buildx", "build", "--load", "--tag", tag, "-"); err != nil {
-		t.Fatalf("build the healthcheck child: %v\n%s", err, out)
+	if out, err := e2eDocker(t, dockerPath, host, "", "commit",
+		"--change", "HEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD touch /tmp/healthcheck-ran",
+		source, tag); err != nil {
+		t.Fatalf("commit the healthcheck child: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _, _ = e2eDocker(t, dockerPath, host, "", "image", "rm", tag) })
+	if out, err := e2eDocker(t, dockerPath, host, "", "rm", source); err != nil {
+		t.Fatalf("remove the source container: %v\n%s", err, out)
+	}
 	imageID, err := e2eDocker(t, dockerPath, host, "", "image", "inspect", "--format", "{{.Id}}", tag)
 	if err != nil {
 		t.Fatal(err)
@@ -146,15 +192,9 @@ func TestE2EVerifiedImageJourneyNeverRunsTheHostsDshNorTheImageHealthcheck(t *te
 	// runtime mounts the scoped input that holds the dsh model patch.
 	policy := executionTestPolicy()
 	policy.Image = imageID
-	workspaceRoot, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	worktree, gitCommon := filepath.Join(workspaceRoot, "worktree"), filepath.Join(workspaceRoot, "git-common")
-	if err := errors.Join(os.Mkdir(worktree, 0o755), os.Mkdir(gitCommon, 0o755)); err != nil {
-		t.Fatal(err)
-	}
-	fields := containedDshTestFields(worktree, gitCommon, t.TempDir())
+	// All three directories are canonical, so the launch accepts them when
+	// the temporary directory resolves through a link (/var on macOS).
+	fields := containedDshTestFields(containedDshTestDirs(t))
 	launch, err := PrepareContainedDshLaunch(fields)
 	if err != nil {
 		t.Fatalf("prepare the contained launch: %v", err)
