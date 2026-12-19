@@ -106,21 +106,28 @@ before its checks and refuses, checking and pushing nothing, when any fails.
    own `Wb-Lane-Cut:` trailer names, so an alias of a cut is judged as the
    cut, and the cut's task is its author for the self-review rule. Identity
    is read from the commit's trailer block only, parsed by WB from the raw
-   message (read as UTF-8, one NUL-terminated record per commit, a record
-   whose first line is not commit IDs an error) so no repository
-   configuration (comment character, trailer separators or key aliases,
-   grep pattern type, log output encoding) changes it. The block is the last
+   message, byte for byte (read as UTF-8 with signatures not shown, one
+   NUL-terminated record per commit, output untrimmed; output cut before a
+   record ends, or a record whose first line is not exactly a commit ID and
+   its parents, an error), through the one reader every commit message and
+   trailer read uses, so no repository configuration (comment character,
+   trailer separators or key aliases, grep pattern type, log output
+   encoding, `log.showSignature`) changes it. Everything from the first
+   scissors line (`<c> ------------------------ >8 ------------------------`
+   under any comment character `<c>`, never a line that is itself a
+   trailer) on is not message. The block is the last
    paragraph after the title, once trailing blank lines, lines starting
    with `#`, and a merge's conflicts hint are dropped (git's old
    `Conflicts:` block with or without paths; `<c> Conflicts:` under any
    other comment character `<c>` only with at least one `<c>\t<path>` line
-   under it), when all its lines are trailers, or at least a quarter are
+   naming a path under it, and never when that heading is itself a trailer,
+   such as `Wb-Lane-Cut: Conflicts:`), when all its lines are trailers, or at least a quarter are
    with one `Signed-off-by: ` or `(cherry picked from commit ` line. A
    trailer is a token of letters, digits and `-`, optional spaces or tabs,
    `:`, then its value; a line starting with a space, tab or CR continues
    the trailer above; blanks are space, tab, CR and LF only (never `\v`,
-   `\f` or a non-ASCII space). Keys match exactly, in case too, unlike git,
-   and a scissors line is not honoured. Identity is never read from the
+   `\f` or a non-ASCII space). Keys match exactly, in case too, unlike git.
+   Identity is never read from the
    subject or body, which a cut copies from the work branch;
    a commit with more than one `Wb-Lane-Cut:` trailer (an empty one counts),
    or a lane branch whose trailer names another lane, is an error and

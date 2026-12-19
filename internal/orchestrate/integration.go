@@ -860,13 +860,17 @@ func trailerValues(message, key string) []string {
 	return values
 }
 
-// messageEnd is where a message's text ends for its trailers: before trailing
-// blank lines, lines starting with '#', and the conflicts hint git merge
-// appends ("<c> Conflicts:" over "<c>\t<path>" lines, or the older
-// "Conflicts:" over tab-indented paths), whatever comment character <c> the
-// committer's repository used.
+// messageEnd is where a message's text ends for its trailers: before a
+// scissors line and everything after it, then before trailing blank lines,
+// lines starting with '#', and the conflicts hint git merge appends
+// ("<c> Conflicts:" over "<c>\t<path>" lines, or the older "Conflicts:" over
+// tab-indented paths), whatever comment character <c> the committer's
+// repository used.
 func messageEnd(lines []string) int {
 	end := len(lines)
+	if scissors := slices.IndexFunc(lines, scissorsLine); scissors >= 0 {
+		end = scissors
+	}
 	for end > 0 {
 		if line := lines[end-1]; blankLine(line) || strings.HasPrefix(line, "#") {
 			end--
@@ -881,24 +885,41 @@ func messageEnd(lines []string) int {
 	return end
 }
 
+// scissorsPattern is git's scissors line, "<c> " then the cut line, under
+// any comment character <c>.
+var scissorsPattern = regexp.MustCompile(`^\S+ -{24} >8 -{24}$`)
+
+// scissorsLine reports whether line is a scissors line: git ends a message
+// before the first one (wt_status_locate_end). A line that is itself a
+// trailer ("Wb-Lane-Cut: ------------------------ >8 ...") is git's trailer
+// under its default comment character, never a scissors line.
+func scissorsLine(line string) bool {
+	return scissorsPattern.MatchString(line) && trailerSeparator(line) < 1
+}
+
 // conflictsHintHeader is the first line of git merge's conflicts hint.
 var conflictsHintHeader = regexp.MustCompile(`^(?:(\S+) )?Conflicts:$`)
 
 // conflictsHint returns where a conflicts hint ending lines starts, or -1.
 // Git itself drops the old "Conflicts:" block, paths or none; a heading with
-// a comment character drops only with a "<c>\t<path>" line under it, so a
-// body line such as "Known Conflicts:" is never taken for one.
+// a comment character drops only with a "<c>\t<path>" line under it naming
+// a path, so a body line such as "Known Conflicts:" is never taken for one.
+// A heading that is itself a trailer ("Wb-Lane-Cut: Conflicts:") is git's
+// trailer under its default comment character, never a hint, so it cannot
+// hide the trailer block it ends.
 func conflictsHint(lines []string) int {
 	for index := len(lines) - 1; index >= 0 && !blankLine(lines[index]); index-- {
 		match := conflictsHintHeader.FindStringSubmatch(lines[index])
-		if match == nil {
+		if match == nil || match[1] != "" && trailerSeparator(lines[index]) >= 1 {
 			continue
 		}
 		paths := 0
 		for _, path := range lines[index+1:] {
 			switch {
 			case strings.HasPrefix(path, match[1]+"\t"):
-				paths++
+				if !blankLine(path[len(match[1])+1:]) {
+					paths++
+				}
 			case match[1] == "" || path != match[1]:
 				return -1
 			}
@@ -1251,9 +1272,14 @@ var (
 )
 
 // parseLaneTrailers reads a lane merge commit's trailers; ok is false unless
-// every one is present and well formed.
+// every one is present and well formed. Nothing after a scissors line is
+// message.
 func parseLaneTrailers(message string) (laneRecord, bool) {
 	values := map[string]string{}
+	lines := strings.Split(message, "\n")
+	if scissors := slices.IndexFunc(lines, scissorsLine); scissors >= 0 {
+		message = strings.Join(lines[:scissors], "\n")
+	}
 	for _, match := range trailerLinePattern.FindAllStringSubmatch(message, -1) {
 		values[match[1]] = strings.TrimSpace(match[2])
 	}
