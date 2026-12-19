@@ -470,12 +470,22 @@ If verification does not return `current`, for any reason including a
 receipt-state failure or a cancelled command, the command removes the built
 image by its ID with its own bounded deadline, confirms the engine no longer
 has it, reports whether that removal succeeded, and prints the findings and no
-usable ID. It removes only an image the build created: before building it lists
-the engine's image IDs, and a rejected image whose ID was in that list (the
-build is reproducible, so it can return an image that already existed and is in
-use) is kept, with `rejected_image_removed` false and the finding
-`build.kept-preexisting`. When the list could not be read, the image is treated
-as pre-existing and kept.
+usable ID. It removes only an image the build created. Builds on one engine are
+serialized by a build lock (`<engine ID>.build.lock` beside the engine's receipt
+directory, separate from the receipt directory's own lock) held from before the
+image list until the rejected image is removed or `--apply` has written; when
+it cannot be taken the build builds and removes nothing and reports
+`build.lock-unavailable`. Under the lock it lists every image ID on the engine
+(`docker image ls -a -q --no-trunc`; `-a` is required because Docker CLI 29
+hides untagged images, which WB images are). A rejected image whose ID was in
+that list (the build is reproducible, so it can return an image that already
+existed and is in use) is kept, with `rejected_image_removed` false and the
+finding `build.kept-preexisting`; so is any rejected image when the list could
+not be read. It also never removes the ID that `agents.execution.image` names
+in `wb.yaml` (read at removal time), nor anything when `wb.yaml` cannot be
+read: it reports `build.kept-configured`. Verification that fails still revokes
+the kept image's receipt, so admission refuses it until `wb agent image verify`
+passes again.
 
 Build progress shows only the recipe's own step names, taken from the embedded
 `Dockerfile`, and each step's status. BuildKit's raw output, which includes
@@ -915,7 +925,8 @@ wb agent status <run-id> --json
 - verifying with the credential file removed, or with a truncated `docker image save` stream, reports `invalid`;
 - a build whose result fails verification prints no usable ID and removes the rejected image, when the build created it;
 - a build with an unresolvable credential reports the credential finding, builds nothing and removes nothing;
-- a rejected image that existed before the build, or whose pre-build image list could not be read, is kept and reported as `build.kept-preexisting`.
+- a rejected image that existed before the build (tagged or untagged), or whose pre-build image list could not be read, is kept and reported as `build.kept-preexisting`; the image `agents.execution.image` names, or any image when `wb.yaml` cannot be read, is kept and reported as `build.kept-configured`;
+- a build that cannot take the engine's build lock builds and removes nothing and reports `build.lock-unavailable`; a second build waits for the first.
 
 ### AC: credential-change-revokes-a-receipt
 

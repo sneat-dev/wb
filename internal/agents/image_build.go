@@ -76,6 +76,16 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = []string{credentialFinding(credentialErr)}
 		return result, nil
 	}
+	// One build at a time per engine, from before the image list until the
+	// rejected image is removed or --apply has written: two builds of the
+	// reproducible recipe can return the same ID, and one must never delete
+	// what the other verified and configured.
+	unlock, lockErr := service.lockBuild(ctx, facts.ID)
+	if lockErr != nil {
+		result.Findings = []string{"build.lock-unavailable"}
+		return result, nil
+	}
+	defer unlock()
 	preexisting, listErr := listImageIDs(ctx, engine)
 	result.Platform = "linux/" + facts.Architecture
 	imageID, err := service.buildRecipe(ctx, engine, result, progress)
@@ -89,10 +99,10 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
 		// An image the build did not create may be in use; when the earlier
 		// list failed, it cannot be told apart, so it is kept too.
-		if listErr != nil || preexisting[imageID] {
+		if keep := service.keepFinding(listErr, preexisting, imageID); keep != "" {
 			kept := false
 			result.RejectedImageRemoved = &kept
-			result.Findings = append(result.Findings, "build.kept-preexisting")
+			result.Findings = append(result.Findings, keep)
 			return result, nil
 		}
 		removed := removeRejectedImage(engine, facts.ID, imageID)
@@ -124,9 +134,58 @@ func credentialFinding(err error) string {
 	return "credential.config"
 }
 
-// listImageIDs lists the full IDs of the images the engine holds.
+// keepFinding is the finding that keeps a rejected image, or "" when the build
+// may remove it: build.kept-preexisting when the image was on the engine before
+// the build or that list could not be read, build.kept-configured when it is
+// the agents.execution.image in wb.yaml or wb.yaml cannot be read.
+func (service *ImageService) keepFinding(listErr error, preexisting map[string]bool, imageID string) string {
+	if listErr != nil || preexisting[imageID] {
+		return "build.kept-preexisting"
+	}
+	config, err := LoadConfigFile(service.deps.configPath())
+	if err != nil || (config.Execution != nil && config.Execution.Image == imageID) {
+		return "build.kept-configured"
+	}
+	return ""
+}
+
+// imageBuildLockSuffix names the per-engine build lock beside the engine's
+// receipt directory. It is not the receipt directory's own lock, which verify
+// takes inside a build.
+const imageBuildLockSuffix = ".build.lock"
+
+// lockBuild takes the exclusive build lock of one engine, waiting while another
+// build holds it. The returned function releases it.
+func (service *ImageService) lockBuild(ctx context.Context, engineID string) (func(), error) {
+	store, err := service.store()
+	if err == nil {
+		err = store.privateDir(store.root)
+	}
+	path := filepath.Join(store.root, engineID+imageBuildLockSuffix)
+	var file *os.File
+	if err == nil {
+		file, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	}
+	if err == nil {
+		err = store.checkPrivate(path, false)
+	}
+	if err == nil {
+		err = waitForLock(ctx, file, store.lock)
+	}
+	if err != nil {
+		if file != nil {
+			_ = file.Close()
+		}
+		return nil, err
+	}
+	return func() { _ = unlockFile(file); _ = file.Close() }, nil
+}
+
+// listImageIDs lists the full IDs of every image the engine holds. The -a flag
+// is required: Docker CLI 29 hides untagged images, which every WB image is,
+// from the plain listing.
 func listImageIDs(ctx context.Context, engine *imageEngine) (map[string]bool, error) {
-	raw, err := engine.commands.command(ctx, []string{"image", "ls", "-q", "--no-trunc"})
+	raw, err := engine.commands.command(ctx, []string{"image", "ls", "-a", "-q", "--no-trunc"})
 	if err != nil {
 		return nil, err
 	}

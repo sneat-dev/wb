@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -96,6 +97,7 @@ type fakeImg struct {
 	rawConfig   []byte // overrides the generated configuration document
 	rawInspect  []byte // overrides the generated inspect document
 	rawManifest []byte // overrides the save archive's manifest.json
+	untagged    bool   // listed only by `image ls -a`, as on Docker CLI 29
 }
 
 func goodManifestJSON(arch string) string {
@@ -358,9 +360,12 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 		}
 		return img.inspectDocument(), nil
 	case args[0] == "image" && args[1] == "ls":
+		all := slices.Contains(args[2:], "-a")
 		ids := make([]string, 0, len(engine.images))
-		for id := range engine.images {
-			ids = append(ids, id)
+		for id, img := range engine.images {
+			if all || !img.untagged {
+				ids = append(ids, id)
+			}
 		}
 		sort.Strings(ids)
 		return []byte(strings.Join(ids, "\n") + "\n"), nil

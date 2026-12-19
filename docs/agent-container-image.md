@@ -123,9 +123,15 @@ contract: 1
 applied: agents.execution.image updated (backup <wb.yaml>.bak-20261218T140102Z-3668107782)
 ```
 
-A build whose verification fails prints no ID and removes the image it built,
-but never one that existed before the build (`build.kept-preexisting`, removed
-`false`). A build whose provider credential cannot be resolved stops before
+A build whose verification fails prints no ID and removes the image it built.
+It never removes one that existed before the build, or whose pre-build image
+listing could not be read (`build.kept-preexisting`, removed `false`), nor the
+image `agents.execution.image` names in `wb.yaml` or any image when `wb.yaml`
+cannot be read (`build.kept-configured`). A kept image's receipt is still
+revoked by the failed verification, so admission refuses it until
+`wb agent image verify` passes again. Builds on one engine run one at a time;
+a build that cannot take that lock builds and removes nothing
+(`build.lock-unavailable`). A build whose provider credential cannot be resolved stops before
 building and prints only the credential finding:
 
 ```text

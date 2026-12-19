@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -539,7 +540,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 		engine := newFakeEngine()
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
 		service, _ := newTestService(t, engine, testImageCredentials)
-		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
+		failVerificationState(service, nil)
 		result, err := service.Build(context.Background(), false, nil)
 		if err != nil || result.ImageID != "" || !strings.Contains(strings.Join(result.Findings, ","), "receipt.root") {
 			t.Fatalf("build = %+v, %v", result, err)
@@ -555,7 +556,7 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 		service, _ := newTestService(t, engine, testImageCredentials)
 		ctx, cancel := context.WithCancel(context.Background())
 		// The cancellation falls after the build, while verification reads state.
-		service.deps.receiptRoot = func() (string, error) { cancel(); return "", context.Canceled }
+		failVerificationState(service, cancel)
 		result, err := service.Build(ctx, false, nil)
 		if err != nil || result.RejectedImageRemoved == nil || !*result.RejectedImageRemoved || len(engine.images) != 0 {
 			t.Fatalf("build = %+v, %v; images %v", result, err, engine.images)
@@ -575,11 +576,25 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 	})
 }
 
+// failVerificationState fails the receipt root that verification reads, after
+// the build's own lock has used it once. onFail runs on each failure.
+func failVerificationState(service *ImageService, onFail func()) {
+	root := service.deps.receiptRoot
+	var calls atomic.Int32
+	service.deps.receiptRoot = func() (string, error) {
+		if calls.Add(1) == 1 {
+			return root()
+		}
+		if onFail != nil {
+			onFail()
+		}
+		return "", errors.New("no state")
+	}
+}
+
 func TestImageBuildNeverDeletesAnImageItDidNotCreate(t *testing.T) {
 	t.Parallel()
-	failVerification := func(service *ImageService) {
-		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
-	}
+	failVerification := func(service *ImageService) { failVerificationState(service, nil) }
 	imageRemovals := func(engine *fakeEngine) int { return countImageVerb(engine, "rm") }
 	for name, credentialErr := range map[string]error{
 		"an unset credential":         &unresolvedCredentialError{Provider: "deepseek-official"},
@@ -635,6 +650,72 @@ func TestImageBuildNeverDeletesAnImageItDidNotCreate(t *testing.T) {
 		}
 		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
 			t.Fatalf("an image was removed although the earlier list failed: images %v", engine.images)
+		}
+	})
+	t.Run("a pre-existing untagged image is found only by the all-images listing", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		engine.buildImage.untagged = true
+		engine.add(engine.buildImage)
+		service, _ := newTestService(t, engine, testImageCredentials)
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.kept-preexisting") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
+			t.Fatalf("the untagged pre-existing image was removed: images %v", engine.images)
+		}
+	})
+	t.Run("the image wb.yaml configures is kept although the earlier list lacked it", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		service, _ := newTestService(t, engine, testImageCredentials)
+		// Another build created, verified and configured the ID after the list.
+		engine.fail = nil
+		listed := false
+		service.deps.openEngine = func(context.Context) (*imageEngine, error) {
+			opened := engine.newEngine()
+			run := opened.commands.command
+			opened.commands.command = func(ctx context.Context, args []string) ([]byte, error) {
+				out, err := run(ctx, args)
+				if args[0] == "image" && args[1] == "ls" && !listed {
+					listed = true
+					configured := executionYAML(ExecutionModeLinuxContainer, goodID("a"), 8589934592, 8589934592, 2, 128, 1)
+					_ = os.WriteFile(service.deps.configPath(), []byte(configured), 0o600)
+				}
+				return out, err
+			}
+			return opened, nil
+		}
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.kept-configured") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
+			t.Fatalf("the configured image was removed: images %v", engine.images)
+		}
+	})
+	t.Run("an unreadable wb.yaml keeps the rejected image", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		service, _ := newTestService(t, engine, testImageCredentials)
+		service.deps.loadCredentials = func() (credentialSnapshot, error) {
+			// The precondition passes; the file is broken only afterwards.
+			_ = os.WriteFile(service.deps.configPath(), []byte("agents: [unterminated"), 0o600)
+			return testImageCredentials, nil
+		}
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.kept-configured") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
+			t.Fatalf("an image was removed with an unreadable wb.yaml: images %v", engine.images)
 		}
 	})
 	t.Run("a newly created rejected image is still removed beside other images", func(t *testing.T) {
@@ -1048,7 +1129,7 @@ func TestCleanupOnAReplacedEngineIsReportedNotAssumed(t *testing.T) {
 		router := &engineRouter{first: original, second: replacement, switchAfter: func(args []string) bool { return args[0] == "image" && args[1] == "rm" }}
 		service, _ := newTestService(t, original, testImageCredentials)
 		service.deps.openEngine = func(context.Context) (*imageEngine, error) { return router.engine(), nil }
-		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
+		failVerificationState(service, nil)
 		result, err := service.Build(context.Background(), false, io.Discard)
 		if err != nil || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.remove-failed") {
 			t.Fatalf("build = %+v, %v; want the absence seen on another engine reported as a failed removal", result, err)

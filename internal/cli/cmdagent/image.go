@@ -45,7 +45,9 @@ and no registry is used.
 To use the image, set agents.execution.image in ~/.config/wb/wb.yaml to the
 printed ID. A build stops before building when the provider credential cannot
 be resolved, and a rejected image is removed only if this build created it;
-one that already existed is kept (build.kept-preexisting). Once that key exists, a later rebuild can pass --apply, which
+one that already existed, or that wb.yaml names, is kept (build.kept-preexisting,
+build.kept-configured). Builds on one engine run one at a time
+(build.lock-unavailable when the lock cannot be taken). Once that key exists, a later rebuild can pass --apply, which
 rewrites only that key after copying wb.yaml to a timestamped backup beside
 it; --apply refuses a wb.yaml without agents.execution.image. Check the image
 later with:
