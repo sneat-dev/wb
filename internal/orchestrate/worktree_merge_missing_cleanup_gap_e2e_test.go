@@ -173,7 +173,7 @@ func TestE2EMissingCleanupNativeCollisionCanonicalAndAcknowledgedTargetRefusals(
 						return
 					}
 					result, e = defaultRunner.RunOpts(ctx, f.canonical, runner.RunOptions{CaptureCombined: true}, "git", "ls-remote", "--heads", "origin", "refs/heads/"+r.Target)
-					fields := strings.Fields(result.CombinedOutput)
+					fields := strings.Fields(observedOutput(result))
 					if e != nil || result.ExitCode != 0 || len(fields) != 2 || fields[0] != acknowledgedTarget {
 						t.Errorf("restored native target differs: %+v %v", result, e)
 					}

@@ -152,7 +152,7 @@ func TestPRFinalizationDeleteAndInventoryFailuresPreemptMutation(t *testing.T) {
 		cause := errors.New("origin unavailable")
 		fake := runnertest.New(t)
 		fake.Expect(func(call runnertest.Call) bool {
-			return call.Op == "RunOpts" && call.Dir == root && reflect.DeepEqual(call.Argv(), []string{"git", "remote", "get-url", "--push", "origin"}) && reflect.DeepEqual(call.Opts.Env, console.Env()) && call.Opts.CaptureCombined
+			return call.Op == "RunOpts" && call.Dir == root && reflect.DeepEqual(call.Argv(), []string{"git", "remote", "get-url", "--push", "origin"}) && reflect.DeepEqual(call.Opts.Env, console.Env()) && !call.Opts.CaptureCombined
 		}, runner.Result{}, cause)
 		ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{Execute: func(context.Context, string, ...string) githubobserver.CommandResponse {
 			t.Fatal("origin failure must preempt hosted verification")

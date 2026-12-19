@@ -279,7 +279,7 @@ func gitPathExistsAtHEAD(repoRoot, path string) (bool, error) {
 // present, any git exit is absent, and a failure to run git is an error. No
 // output is read, so none can be lost.
 func gitPathExistsAtHEADWith(run runner.Runner, repoRoot, path string) (bool, error) {
-	_, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", repoRoot, "cat-file", "-e", "HEAD:"+filepath.ToSlash(path))
+	_, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStdout: true, DiscardStderr: true}, "git", "-C", repoRoot, "cat-file", "-e", "HEAD:"+filepath.ToSlash(path))
 	if err == nil {
 		return true, nil
 	}
@@ -298,12 +298,12 @@ func gitPathUnchangedFromHEAD(repoRoot, path string) (bool, error) {
 // gitPathUnchangedFromHEADWith reads only git's exit status through run:
 // zero is unchanged, one is changed, and anything else is an error.
 func gitPathUnchangedFromHEADWith(run runner.Runner, repoRoot, path string) (bool, error) {
-	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStderr: true}, "git", "-C", repoRoot, "diff", "--quiet", "HEAD", "--", path)
+	result, err := run.RunOpts(context.Background(), "", runner.RunOptions{DiscardStdout: true, DiscardStderr: true}, "git", "-C", repoRoot, "diff", "--quiet", "HEAD", "--", path)
 	if err == nil {
 		return true, nil
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && result.ExitCode == 1 {
+	if errors.As(err, &exitErr) && result.ExitCode == 1 && !runner.Indeterminate(err) {
 		return false, nil
 	}
 	return false, err

@@ -265,8 +265,8 @@ func TestE2EPrepareLegacyPublishedAdvanceMergeFailureKeepsResolvedHeadAndIntent(
 	conflictingSource := strings.TrimSpace(runEngineGit(t, fixture.source, "rev-parse", "HEAD"))
 
 	failed, err := prepareLegacyPublishedAdvance(t, fixture)
-	if err == nil || !strings.Contains(err.Error(), "merge conflict while integrating") {
-		t.Fatalf("conflicting legacy prepare=%+v error=%v", failed, err)
+	if err == nil || !strings.Contains(err.Error(), "merge conflict while integrating") || !strings.Contains(err.Error(), "conflicting paths: local-repair.txt") {
+		t.Fatalf("conflicting legacy prepare=%+v error=%v, want the conflicting file named", failed, err)
 	}
 	if failed.Status != WorktreeMergeConflict || failed.Candidate.SHA != fixture.resolvedHead ||
 		failed.PublishedCandidateSHA != fixture.published || failed.PullRequest != gh.pr ||

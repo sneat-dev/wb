@@ -3,6 +3,7 @@ package gitcli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -44,34 +45,33 @@ func TestClientCurrentBranchWrapsAFailureAsGitError(t *testing.T) {
 	}
 }
 
-func TestClientCherryPickPreservesCombinedFailureDiagnostics(t *testing.T) {
-	t.Parallel()
-	fake := runnertest.New(t)
-	want := "Auto-merging conflict.txt\nCONFLICT (content): Merge conflict in conflict.txt\nerror: could not apply abc123\n"
-	fake.ExpectArgv([]string{"git", "cherry-pick", "abc123"}, runner.Result{
-		CombinedOutput: want,
-	}, errors.New("exit status 1"))
-
-	err := New(fake).CherryPick(context.Background(), "/repo", "abc123")
-	var gitErr *GitError
-	if !errors.As(err, &gitErr) || !strings.Contains(err.Error(), want[:len(want)-1]) {
-		t.Fatalf("cherry-pick error = %v, want combined conflict output", err)
-	}
-	if calls := fake.Calls(); len(calls) != 1 || calls[0].Op != "RunOpts" || !calls[0].Opts.CaptureCombined {
-		t.Fatalf("runner calls = %+v, want combined capture", calls)
-	}
-}
-
 func TestClientCherryPickPreservesSplitStreamFailureDiagnostics(t *testing.T) {
 	t.Parallel()
 	fake := runnertest.New(t)
+	// The CONFLICT lines git prints on stdout are discarded with stdout;
+	// the conflicting paths are read back from the index instead.
 	fake.ExpectArgv([]string{"git", "cherry-pick", "abc123"}, runner.Result{
-		Stdout: "CONFLICT (content): Merge conflict in conflict.txt\n",
 		Stderr: "error: could not apply abc123\n",
 	}, errors.New("exit status 1"))
+	fake.ExpectArgv([]string{"git", "diff", "--name-only", "-z", "--diff-filter=U"}, runner.Result{Stdout: "conflict.txt\x00"}, nil)
 	err := New(fake).CherryPick(context.Background(), "/repo", "abc123")
-	if err == nil || !strings.Contains(err.Error(), "conflict.txt") || !strings.Contains(err.Error(), "could not apply") {
-		t.Fatalf("cherry-pick error = %v, want both streams", err)
+	if err == nil || !strings.Contains(err.Error(), "conflicting paths: conflict.txt") || !strings.Contains(err.Error(), "could not apply") {
+		t.Fatalf("cherry-pick error = %v, want the stderr diagnostic and the conflicting path", err)
+	}
+	// A cherry-pick that answered nothing reads nothing more, and a failed
+	// index read adds nothing to the cherry-pick's own error.
+	fake.ExpectArgv([]string{"git", "cherry-pick", "abc123"}, runner.Result{}, runner.ErrOutputIncomplete)
+	if err := New(fake).CherryPick(context.Background(), "/repo", "abc123"); !errors.Is(err, runner.ErrOutputIncomplete) || strings.Contains(err.Error(), "conflicting") {
+		t.Fatalf("cut cherry-pick = %v, want its own error alone", err)
+	}
+	pickErr := errors.New("exit status 1")
+	fake.ExpectArgv([]string{"git", "cherry-pick", "--no-commit", "abc123"}, runner.Result{ExitCode: 1}, pickErr)
+	fake.ExpectArgv([]string{"git", "diff", "--name-only", "-z", "--diff-filter=U"}, runner.Result{ExitCode: 128}, errors.New("exit status 128"))
+	if err := New(fake).CherryPickNoCommit(context.Background(), "/repo", "abc123"); !errors.Is(err, pickErr) || strings.Contains(err.Error(), "conflicting") {
+		t.Fatalf("cherry-pick with an unreadable index = %v, want its own error alone", err)
+	}
+	if calls := fake.CallCount(); calls != 5 {
+		t.Fatalf("calls = %d, want 5", calls)
 	}
 }
 
@@ -145,6 +145,18 @@ func TestClientIsAncestorReturnsFalseOnExitStatus1(t *testing.T) {
 	}
 }
 
+// An exit status 1 observed after the context ended -- a wrapper that traps
+// the stop may exit 1 -- is no "no".
+func TestClientIsAncestorNeverReadsAStoppedProbeAsNo(t *testing.T) {
+	t.Parallel()
+	fake := runnertest.New(t)
+	fake.ExpectArgv([]string{"git", "merge-base", "--is-ancestor", "a", "b"}, runner.Result{ExitCode: 1}, fmt.Errorf("%w: %w", errors.New("exit status 1"), context.Canceled))
+	yes, err := New(fake).IsAncestor(context.Background(), "/repo", "a", "b")
+	if yes || !errors.Is(err, context.Canceled) || !errors.Is(err, errIsAncestorAmbiguous) {
+		t.Fatalf("IsAncestor = %v, %v, want an ambiguous error carrying the cancellation", yes, err)
+	}
+}
+
 func TestClientIsAncestorReturnsAGitErrorOnAnAmbiguousExitStatus(t *testing.T) {
 	t.Parallel()
 	fake := runnertest.New(t)
@@ -204,6 +216,65 @@ func TestClientIsAncestorErrorReturnSweptByTestsweep(t *testing.T) {
 		})
 }
 
+// TestClientCapturesItsAnswerApartFromDiagnostics pins sneat-dev/wb#1127's
+// shape: a call that reads output captures stdout apart from stderr, so a
+// descendant (an ssh ControlPersist master, a credential helper, a hook's
+// background job) holding only stderr can never fail it, and a call
+// answered by exit status alone discards stdout entirely.
+func TestClientCapturesItsAnswerApartFromDiagnostics(t *testing.T) {
+	t.Parallel()
+	fake := runnertest.New(t)
+	for range 7 {
+		fake.Expect(func(runnertest.Call) bool { return true }, runner.Result{}, nil)
+	}
+	client := New(fake)
+	ctx := context.Background()
+	if err := client.Fetch(ctx, "/repo", "origin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.PushForceWithLeaseHead(ctx, "/repo", "feature", "oldsha"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CurrentBranch(ctx, "/repo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.IsAncestor(ctx, "/repo", "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CommitObjectExists(ctx, "/repo", "sha1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.MergeBaseIsAncestorStrict(ctx, "/repo", "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Calls()
+	if len(calls) != 7 {
+		t.Fatalf("calls = %d, want 7", len(calls))
+	}
+	// The fetch and the push answer by exit status: git hands a pre-push
+	// hook its own stdout. Only the parsed query -- the branch name -- keeps
+	// stdout.
+	for i, call := range calls {
+		statusOnly := i != 2
+		if opts := call.Opts; call.Op != "RunOpts" || opts.CaptureCombined || opts.DiscardStderr || opts.DiscardStdout != statusOnly {
+			t.Errorf("%v: CaptureCombined=%v DiscardStdout=%v DiscardStderr=%v, want separate streams with stdout discarded=%v",
+				call.Argv(), opts.CaptureCombined, opts.DiscardStdout, opts.DiscardStderr, statusOnly)
+		}
+	}
+}
+
+func TestClientMergeBaseIsAncestorStrictReportsANegativeAnswerAsAGitError(t *testing.T) {
+	t.Parallel()
+	fake := runnertest.New(t)
+	underlying := errors.New("exit status 1")
+	fake.ExpectArgv([]string{"git", "merge-base", "--is-ancestor", "a", "b"}, runner.Result{ExitCode: 1, Stderr: "diagnostic"}, underlying)
+	err := New(fake).MergeBaseIsAncestorStrict(context.Background(), "/repo", "a", "b")
+	var gitErr *GitError
+	if !errors.As(err, &gitErr) || !errors.Is(err, underlying) || !strings.Contains(err.Error(), "diagnostic") {
+		t.Fatalf("err = %v, want a *GitError carrying the stderr diagnostic", err)
+	}
+}
+
 func TestClientFetchSucceeds(t *testing.T) {
 	t.Parallel()
 	fake := runnertest.New(t)
@@ -228,7 +299,7 @@ func TestClientFetchWrapsAFailureAsGitError(t *testing.T) {
 
 // The tests below cover the methods gitcli.go adds for
 // spec/plans/coverage-to-100 task-17 (internal/orchestrate's Git port). Each
-// runVoid-backed method gets one success case and one failure case proving
+// statusVoid-backed method gets one success case and one failure case proving
 // it surfaces a *GitError; c.run's own format tests above already prove the
 // error text itself is byte-identical to what a direct exec.CommandContext
 // call produced.
@@ -285,6 +356,7 @@ func TestClientCherryPick(t *testing.T) {
 	}
 
 	fake.ExpectArgv([]string{"git", "cherry-pick", "sha1"}, runner.Result{Stderr: "conflict"}, errors.New("exit status 1"))
+	fake.ExpectArgv([]string{"git", "diff", "--name-only", "-z", "--diff-filter=U"}, runner.Result{}, nil)
 	err := New(fake).CherryPick(context.Background(), "/repo", "sha1")
 	var gitErr *GitError
 	if !errors.As(err, &gitErr) {
@@ -432,39 +504,66 @@ func TestClientShowTreeFormat(t *testing.T) {
 	}
 }
 
-func TestClientCommitObjectExists(t *testing.T) {
+func TestClientConfigRegexpMatchesRefusesANoMatchAnswerWhoseOutputWasCut(t *testing.T) {
 	t.Parallel()
 	fake := runnertest.New(t)
-	fake.ExpectArgv([]string{"git", "cat-file", "-e", "sha1^{commit}"}, runner.Result{}, nil)
-	exists, err := New(fake).CommitObjectExists(context.Background(), "/repo", "sha1")
-	if err != nil || !exists {
-		t.Fatalf("CommitObjectExists() = (%v, %v), want (true, nil)", exists, err)
+	cut := fmt.Errorf("%w: %w", errors.New("exit status 1"), runner.ErrOutputIncomplete)
+	fake.ExpectArgv([]string{"git", "config", "--get-regexp", "^remote\\."}, runner.Result{ExitCode: 1}, cut)
+	matches, err := New(fake).ConfigRegexpMatches(context.Background(), "/repo", "^remote\\.")
+	if matches || !errors.Is(err, runner.ErrOutputIncomplete) {
+		t.Fatalf("ConfigRegexpMatches() = (%v, %v), want an incomplete-output error: the matches may have been lost", matches, err)
 	}
+}
 
-	// Exit status 1 (object exists but isn't a commit) and exit status 128
-	// ("fatal: Not a valid object name", the shape a sha that is not any
-	// object at all actually produces) are both ordinary, error-free
-	// negative answers -- neither is something the caller should ever see
-	// as err.
-	fake.ExpectArgv([]string{"git", "cat-file", "-e", "sha1^{commit}"}, runner.Result{ExitCode: 1}, errors.New("exit status 1"))
-	exists, err = New(fake).CommitObjectExists(context.Background(), "/repo", "sha1")
-	if err != nil || exists {
-		t.Fatalf("CommitObjectExists() = (%v, %v), want (false, nil) for exit status 1", exists, err)
+func TestClientCommitObjectExists(t *testing.T) {
+	t.Parallel()
+	probe := []string{"git", "rev-parse", "--git-dir"}
+	argv := []string{"git", "cat-file", "-e", "sha1^{commit}"}
+	exit := func(code int) runner.Result { return runner.Result{ExitCode: code} }
+	for _, row := range []struct {
+		name     string
+		probe    error
+		result   runner.Result
+		err      error
+		exists   bool
+		fails    error
+		readable bool
+	}{
+		{name: "a commit", readable: true, exists: true},
+		// After the repository answered, a definitive non-zero exit --
+		// missing, or naming no commit -- is "no".
+		{name: "missing", readable: true, result: exit(128), err: errors.New("exit status 128")},
+		{name: "runtime guard", readable: true, err: runner.ErrRealProcessBlocked, fails: runner.ErrRealProcessBlocked},
+		{name: "stopped", readable: true, result: exit(1), err: fmt.Errorf("%w: %w", errors.New("exit status 1"), context.DeadlineExceeded), fails: context.DeadlineExceeded},
+		{name: "cut answer", readable: true, result: exit(1), err: runner.ErrOutputIncomplete, fails: runner.ErrOutputIncomplete},
+		{name: "signalled", readable: true, result: exit(-1), err: errors.New("signal: terminated"), fails: errors.New("")},
+		// An unreadable repository exits 128 -- the status cat-file -e gives
+		// a missing object -- so it is caught first, and is an error.
+		{name: "not a repository", probe: errors.New("exit status 128"), fails: errors.New("")},
+		{name: "probe cut", probe: runner.ErrOutputIncomplete, fails: runner.ErrOutputIncomplete},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			fake := runnertest.New(t).ExpectArgv(probe, runner.Result{}, row.probe)
+			if row.readable {
+				fake.ExpectArgv(argv, row.result, row.err)
+			}
+			exists, err := New(fake).CommitObjectExists(context.Background(), "/repo", "sha1")
+			if exists != row.exists || (row.fails == nil) != (err == nil) {
+				t.Fatalf("CommitObjectExists() = (%v, %v), want exists=%v failing=%v", exists, err, row.exists, row.fails != nil)
+			}
+			if row.fails != nil && row.fails.Error() != "" && !errors.Is(err, row.fails) {
+				t.Fatalf("CommitObjectExists() error = %v, want %v", err, row.fails)
+			}
+			for _, call := range fake.Calls() {
+				if !call.Opts.DiscardStdout {
+					t.Fatalf("%v read stdout, want an exit-status probe", call.Argv())
+				}
+			}
+		})
 	}
-	fake.ExpectArgv([]string{"git", "cat-file", "-e", "sha1^{commit}"}, runner.Result{ExitCode: 128, Stderr: "fatal: Not a valid object name sha1^{commit}\n"}, errors.New("exit status 128"))
-	exists, err = New(fake).CommitObjectExists(context.Background(), "/repo", "sha1")
-	if err != nil || exists {
-		t.Fatalf("CommitObjectExists() = (%v, %v), want (false, nil) for exit status 128 (not a valid object name)", exists, err)
-	}
-
-	// The one failure that must surface as an error rather than be read as
-	// "the commit doesn't exist" (B5): task-24's runtime guard refusing to
-	// start the process at all, once this method is reached through a
-	// guarded runner.
-	fake.ExpectArgv([]string{"git", "cat-file", "-e", "sha1^{commit}"}, runner.Result{}, runner.ErrRealProcessBlocked)
-	exists, err = New(fake).CommitObjectExists(context.Background(), "/repo", "sha1")
-	if !errors.Is(err, runner.ErrRealProcessBlocked) || exists {
-		t.Fatalf("CommitObjectExists() = (%v, %v), want (false, ErrRealProcessBlocked)", exists, err)
+	if _, err := New(runnertest.New(t)).CommitObjectExists(context.Background(), "/repo", "sha1\nsha2"); err == nil {
+		t.Fatal("CommitObjectExists accepted a name that would ask two questions")
 	}
 }
 
@@ -502,5 +601,29 @@ func TestClientConfigRegexpMatchesErrorsOnAnUnexpectedExitStatus(t *testing.T) {
 	var gitErr *GitError
 	if !errors.As(err, &gitErr) {
 		t.Fatalf("err = %v, want a *GitError", err)
+	}
+}
+
+// A parsed answer is stdout alone: a warning git writes to stderr, such as
+// an ambiguous refname, never becomes part of a SHA, branch or tree.
+func TestClientParsedAnswersNeverIncludeAStderrWarning(t *testing.T) {
+	t.Parallel()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	warning := "warning: refname 'main' is ambiguous.\n"
+	fake := runnertest.New(t)
+	for range 4 {
+		fake.Expect(func(runnertest.Call) bool { return true }, runner.Result{Stdout: sha + "\n", Stderr: warning}, nil)
+	}
+	client := New(fake)
+	ctx := context.Background()
+	for name, read := range map[string]func() (string, error){
+		"RevParse":           func() (string, error) { return client.RevParse(ctx, "/repo", "main") },
+		"CurrentBranch":      func() (string, error) { return client.CurrentBranch(ctx, "/repo") },
+		"MergeTreeWriteTree": func() (string, error) { return client.MergeTreeWriteTree(ctx, "/repo", "a", "b") },
+		"ShowTreeFormat":     func() (string, error) { return client.ShowTreeFormat(ctx, "/repo", "main") },
+	} {
+		if got, err := read(); err != nil || got != sha {
+			t.Errorf("%s = %q, %v, want exactly %s", name, got, err, sha)
+		}
 	}
 }

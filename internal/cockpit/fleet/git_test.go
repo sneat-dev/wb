@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os/exec"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/discover"
 	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/runner/runnertest"
 )
 
 // TestGitEnvironmentIsAnAllowListPlusTheHardeningSettings requires nothing
@@ -259,6 +261,19 @@ func TestACommandThatEndedWithItsContextIsNeverGitsNo(t *testing.T) {
 	})
 	if _, err := runCapped(ctx, late, "git", []string{}, 10, []string{"x"}); !errors.Is(err, errGit) || notFound(err) {
 		t.Errorf("a command that exited 1 as its context ended = %v, want errGit and no \"no\"", err)
+	}
+}
+
+// TestAnExitWhoseOutputWasCutIsNeverGitsNo: exit status 1 with stdout cut by
+// the wait delay is no answer either; only a complete exit 1 is Git's "no".
+func TestAnExitWhoseOutputWasCutIsNeverGitsNo(t *testing.T) {
+	t.Parallel()
+	cut := runnertest.New(t).Expect(func(runnertest.Call) bool { return true },
+		runner.Result{ExitCode: 1}, fmt.Errorf("%w: %w", errors.New("exit status 1"), runner.ErrOutputIncomplete))
+	_, err := runCapped(t.Context(), cut, "git", []string{}, 10, []string{"x"})
+	var exit exitError
+	if !errors.Is(err, errGit) || errors.As(err, &exit) {
+		t.Errorf("a cut exit 1 = %v, want errGit and no exit status", err)
 	}
 }
 

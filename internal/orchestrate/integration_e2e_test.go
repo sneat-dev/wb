@@ -550,6 +550,17 @@ func (failing failingIntegrationRunner) Run(ctx context.Context, dir, name strin
 	return failing.Runner.Run(ctx, dir, name, args...)
 }
 
+// RunOpts counts and fails like Run: the exit-status calls (git.test,
+// git.mutate, git.push) go through RunOpts with stdout discarded, and each
+// of them must be failed in turn too.
+func (failing failingIntegrationRunner) RunOpts(ctx context.Context, dir string, opts runner.RunOptions, name string, args ...string) (runner.Result, error) {
+	*failing.calls++
+	if *failing.calls == failing.failAt {
+		return runner.Result{ExitCode: 128, Stderr: "injected"}, errors.New("injected failure")
+	}
+	return failing.Runner.RunOpts(ctx, dir, opts, name, args...)
+}
+
 // TestE2EIntegrationEveryGitOrGitHubFailureIsReportedNotSwallowed fails each
 // git and GitHub call of a conflict, a rerun and a push in turn, and requires
 // every failure to surface as an error or a refusal, never as success.

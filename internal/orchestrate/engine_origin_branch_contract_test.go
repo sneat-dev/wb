@@ -63,7 +63,7 @@ func TestOriginHeadSymrefOutputAndFailureContracts(t *testing.T) {
 				t.Fatalf("lost command error identity: %v", err)
 			}
 			calls := fake.Calls()
-			if len(calls) != 1 || calls[0].Op != "RunOpts" || calls[0].Dir != "private-canonical" || !calls[0].Opts.CaptureCombined || len(calls[0].Opts.Env) == 0 {
+			if len(calls) != 1 || calls[0].Op != "RunOpts" || calls[0].Dir != "private-canonical" || calls[0].Opts.CaptureCombined || len(calls[0].Opts.Env) == 0 {
 				t.Fatalf("unexpected command capture: %+v", calls)
 			}
 		})
@@ -103,7 +103,13 @@ func TestOriginDefaultBranchResolutionCommandOrder(t *testing.T) {
 			t.Parallel()
 			fake := runnertest.New(t)
 			for _, observation := range row.steps {
-				fake.ExpectArgv(observation.argv, runner.Result{Stdout: observation.output}, observation.err)
+				// A refusal is a definitive failure (a non-zero exit), the only
+				// kind runCommand ever retries.
+				result := runner.Result{Stdout: observation.output}
+				if observation.err != nil {
+					result.ExitCode = 1
+				}
+				fake.ExpectArgv(observation.argv, result, observation.err)
 			}
 			marker := new(int)
 			ctx := context.WithValue(t.Context(), originBranchContextKey{}, marker)
@@ -123,7 +129,7 @@ func TestOriginDefaultBranchResolutionCommandOrder(t *testing.T) {
 				t.Fatalf("calls %d want %d", len(calls), len(row.steps))
 			}
 			for index, c := range calls {
-				if c.Op != "RunOpts" || c.Dir != "private-canonical" || !c.Opts.CaptureCombined || len(c.Opts.Env) == 0 || !reflect.DeepEqual(c.Argv(), row.steps[index].argv) {
+				if c.Op != "RunOpts" || c.Dir != "private-canonical" || c.Opts.CaptureCombined || len(c.Opts.Env) == 0 || !reflect.DeepEqual(c.Argv(), row.steps[index].argv) {
 					t.Fatalf("command %d: %+v want %q", index, c, row.steps[index].argv)
 				}
 			}

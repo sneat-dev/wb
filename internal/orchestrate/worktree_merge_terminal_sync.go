@@ -104,7 +104,7 @@ func syncCanonicalMergeTargetWithRunner(ctx context.Context, run runner.Runner, 
 		return "", err
 	}
 	remoteRef := "refs/remotes/origin/" + target
-	if _, _, err := runCommand(ctx, run, timeout, retry, canonical, "git", "fetch", "--no-tags", "origin", "+refs/heads/"+target+":"+remoteRef); err != nil {
+	if _, err := runCommandStatus(ctx, run, timeout, retry, canonical, "git", "fetch", "--no-tags", "origin", "+refs/heads/"+target+":"+remoteRef); err != nil {
 		return "blocked_fetch", err
 	}
 	if dirty != "" {
@@ -112,7 +112,7 @@ func syncCanonicalMergeTargetWithRunner(ctx context.Context, run runner.Runner, 
 			return "blocked_dirty", fmt.Errorf("remote landed, but canonical target synchronization is blocked: worktree is dirty: %s: %w", dirty, err)
 		}
 	}
-	if _, _, err := runCommand(ctx, run, timeout, retry, canonical, "git", "merge", "--ff-only", remoteRef); err != nil {
+	if _, err := runCommandStatus(ctx, run, timeout, retry, canonical, "git", "merge", "--ff-only", remoteRef); err != nil {
 		return "blocked_diverged", fmt.Errorf("remote landed, but canonical target cannot fast-forward: %w", err)
 	}
 	head, err := mergeRevision(ctx, run, canonical, "HEAD")

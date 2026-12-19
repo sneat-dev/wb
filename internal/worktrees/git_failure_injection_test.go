@@ -290,3 +290,20 @@ func TestLifecycleInspectionStopsAtInvalidGitState(t *testing.T) {
 		})
 	}
 }
+
+// A parsed answer is stdout alone: a warning commit-tree writes to stderr
+// never becomes part of the object id; a failure keeps both streams.
+func TestRunGitWithInputAnswersWithStdoutAlone(t *testing.T) {
+	t.Parallel()
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	fake := runnertest.New(t).
+		ExpectArgv([]string{"git", "-C", "/repo", "commit-tree", "tree"}, runner.Result{Stdout: sha + "\n", Stderr: "warning: commit message did not conform to UTF-8.\n"}, nil).
+		ExpectArgv([]string{"git", "-C", "/repo", "commit-tree", "bad"}, runner.Result{ExitCode: 128, Stderr: "fatal: not a tree\n"}, errors.New("exit status 128"))
+	ctx := withGitRunner(context.Background(), fake)
+	if got, err := runGitWithInput(ctx, "/repo", []byte("message"), "commit-tree", "tree"); err != nil || got != sha {
+		t.Fatalf("runGitWithInput = %q, %v, want exactly %s", got, err, sha)
+	}
+	if got, err := runGitWithInput(ctx, "/repo", []byte("message"), "commit-tree", "bad"); err == nil || got != "fatal: not a tree" {
+		t.Fatalf("runGitWithInput failure = %q, %v, want the diagnostic and the error", got, err)
+	}
+}

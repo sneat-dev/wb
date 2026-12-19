@@ -88,8 +88,8 @@ func TestPRCreatePublicationAdoptionContracts(t *testing.T) {
 			}
 			if mutation != nil {
 				fake.Expect(func(c runnertest.Call) bool {
-					return c.Op == "RunOpts" && c.Dir == dir && c.Opts.CaptureCombined && reflect.DeepEqual(c.Argv(), mutation)
-				}, runner.Result{CombinedOutput: tc.output}, tc.runErr)
+					return c.Op == "RunOpts" && c.Dir == dir && !c.Opts.CaptureCombined && reflect.DeepEqual(c.Argv(), mutation)
+				}, runner.Result{Stdout: tc.output}, tc.runErr)
 			}
 			url, adopted, err := openOrAdoptPullRequest(ctx, dir, "acme/app", "feature", "main", "title", "body", tc.draft, Options{run: fake, Timeout: time.Second}, tc.issues, tc.umbrellaLink, tc.umbrellaRef)
 			if reads != 1 {
@@ -179,8 +179,8 @@ func TestPRCreateBodyContracts(t *testing.T) {
 					refusal = errors.New("log refused")
 				}
 				fake.Expect(func(c runnertest.Call) bool {
-					return c.Op == "RunOpts" && c.Dir == dir && c.Opts.CaptureCombined && reflect.DeepEqual(c.Argv(), []string{"git", "log", "-1", "--format=%b"})
-				}, runner.Result{CombinedOutput: output}, refusal)
+					return c.Op == "RunOpts" && c.Dir == dir && !c.Opts.CaptureCombined && reflect.DeepEqual(c.Argv(), []string{"git", "log", "-1", "--format=%b"})
+				}, runner.Result{Stdout: output}, refusal)
 				if name == "commit" {
 					want = "meaningful"
 				}

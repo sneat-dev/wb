@@ -337,11 +337,11 @@ func processRepository[T any](ctx context.Context, repository Repository, handle
 	}
 	if len(result.ChangedFiles) > 0 {
 		phase("commit")
-		if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "add", "-A"); err != nil {
+		if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "add", "-A"); err != nil {
 			return failResult(result, err)
 		}
 		commitMsg := commitMessageWithUmbrella(options.GitHubDir, worktree, handler.CommitMessage(repository))
-		if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "commit", "-m", commitMsg); err != nil {
+		if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "commit", "-m", commitMsg); err != nil {
 			return failResult(result, err)
 		}
 	}
@@ -362,7 +362,7 @@ func processRepository[T any](ctx context.Context, repository Repository, handle
 		// this run's view of origin unsound, and the only cost of
 		// over-invalidating is one extra fetch (see FetchMemo).
 		options.FetchMemo.MarkTouched(canonical)
-		if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "push", "-u", "origin", options.Branch); err != nil {
+		if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "push", "-u", "origin", options.Branch); err != nil {
 			return failResult(result, err)
 		}
 		result.Pushed = true
@@ -487,7 +487,7 @@ func ensureCanonicalWithMkdirAll(ctx context.Context, repository Repository, can
 			return ResolvedBase{}, err
 		}
 		cloneURL := cloneURLFor(repository)
-		if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, 0, filepath.Dir(canonical), "git", "clone", "--quiet", cloneURL, canonical); err != nil {
+		if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, 0, filepath.Dir(canonical), "git", "clone", "--quiet", cloneURL, canonical); err != nil {
 			return ResolvedBase{}, err
 		}
 	} else if err != nil {
@@ -500,13 +500,17 @@ func ensureCanonicalWithMkdirAll(ctx context.Context, repository Repository, can
 		// leaves FetchMemoDiscovery false so every wave's branch base comes
 		// from a fetch completed moments before (see Options.FetchMemoDiscovery).
 	} else {
-		if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "fetch", "--quiet", "origin"); err != nil {
+		if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "fetch", "--quiet", "origin"); err != nil {
 			return ResolvedBase{}, err
 		}
 		options.FetchMemo.MarkFetched(canonical)
 	}
 	if verifyErr := verifyRemoteRef(ctx, canonical, options, options.Ref); verifyErr == nil {
 		return ResolvedBase{Ref: options.Ref}, nil
+	} else if !errors.Is(verifyErr, errRemoteRefMissing) {
+		// Only a ref that is genuinely absent may send the run to the default
+		// branch; any other failure leaves the requested base unknown.
+		return ResolvedBase{}, fmt.Errorf("%s: verify origin/%s: %w", repository.Slug, options.Ref, verifyErr)
 	} else if defaultBranch, resolveErr := resolveOriginDefaultBranch(ctx, canonical, options); resolveErr != nil || defaultBranch == "" || defaultBranch == options.Ref {
 		return ResolvedBase{}, fmt.Errorf("%s does not contain origin/%s: %w", repository.Slug, options.Ref, verifyErr)
 	} else if verifyErr := verifyRemoteRef(ctx, canonical, options, defaultBranch); verifyErr != nil {
@@ -516,10 +520,32 @@ func ensureCanonicalWithMkdirAll(ctx context.Context, repository Repository, can
 	}
 }
 
+// errRemoteRefMissing is verifyRemoteRef's negative answer: `git rev-parse
+// --verify --quiet` exited 1, so origin/<ref> does not resolve to a commit.
+var errRemoteRefMissing = errors.New("does not resolve to a commit")
+
 // verifyRemoteRef reports whether origin/<ref> resolves to a commit in the
-// canonical clone, without checking anything out.
+// canonical clone, without checking anything out. The answer is the exit
+// status alone, so stdout is discarded: nothing a descendant holds open can
+// turn a present ref into a failure (sneat-dev/wb#1127). Exit status 1,
+// observed while the probe's context was live, is errRemoteRefMissing;
+// anything else is an error that is not an answer.
 func verifyRemoteRef(ctx context.Context, canonical string, options Options, ref string) error {
-	_, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "rev-parse", "--verify", "origin/"+ref+"^{commit}")
+	if options.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, options.Timeout)
+		defer cancel()
+	}
+	code, err := runStatus(ctx, options.resolveRunner(), canonical, "git", "rev-parse", "--verify", "--quiet", "origin/"+ref+"^{commit}")
+	if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
+		// The probe was stopped or timed out: whatever it exited with -- a
+		// wrapper that traps SIGTERM may exit 1 -- is not an answer, and
+		// never sends the run to the default branch.
+		return fmt.Errorf("verify origin/%s: stopped before it answered: %w", ref, errors.Join(err, ctxErr))
+	}
+	if code == 1 {
+		return fmt.Errorf("origin/%s %w: %w", ref, errRemoteRefMissing, err)
+	}
 	return err
 }
 
@@ -622,7 +648,7 @@ func waitAndMerge[T any](ctx context.Context, options Options, result *Result[T]
 	// self-sufficiently sound rather than relying on that ordering.
 	options.FetchMemo.MarkTouched(result.CanonicalDir)
 	mergeArgs := []string{"pr", "merge", result.PR, "--match-head-commit", result.Commit, "--merge"}
-	if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, result.WorktreeDir, "gh", mergeArgs...); err != nil {
+	if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, result.WorktreeDir, "gh", mergeArgs...); err != nil {
 		return err
 	}
 	result.Merged = true

@@ -67,7 +67,7 @@ func (r *createFlowRunner) RunOpts(ctx context.Context, dir string, opts runner.
 		if r.afterPublication != nil {
 			r.afterPublication()
 		}
-		return runner.Result{CombinedOutput: r.url + "\n"}, nil
+		return runner.Result{Stdout: r.url + "\n"}, nil
 	}
 	if name != "git" {
 		r.t.Fatalf("unexpected command %q", argv)

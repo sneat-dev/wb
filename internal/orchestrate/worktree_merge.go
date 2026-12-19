@@ -996,9 +996,10 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		if !targetContainsCandidate {
 			mergeArgs = []string{"merge", "--no-ff", "--no-edit", remoteTarget}
 		}
-		if _, _, mergeErr := runCommand(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
+		if _, mergeErr := runCommandStatus(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
+			mergeErr = withConflictingMergePaths(ctx, run, candidate.WorktreeDir, mergeErr)
 			if !targetContainsCandidate {
-				_, _, _ = runCommand(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
+				_, _ = runCommandStatus(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
 			}
 			return *prior, fmt.Errorf("advance repair candidate to landed target %s: %w", remoteTarget, mergeErr)
 		}
@@ -1044,8 +1045,12 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 			mergeArgs := worktreeMergeIntegrationArgs(options.ProjectsRoot, receipt.Sources,
 				fmt.Sprintf("Merge rebatched candidate %s", shortMergeRevision(rebatch.OriginalCandidate.SHA)),
 				rebatch.OriginalCandidate.SHA)
-			if _, _, mergeErr := runCommand(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
-				_, _, _ = runCommand(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
+			if _, mergeErr := runCommandStatus(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
+				mergeErr = withConflictingMergePaths(ctx, run, candidate.WorktreeDir, mergeErr)
+				_, _ = runCommandStatus(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
+				if unanswered(mergeErr) {
+					return holdUnresolvedWorktreeMergeReceipt(receipt, fmt.Errorf("merge of original rebatch candidate %s left its outcome unknown: %w", rebatch.OriginalCandidate.SHA, mergeErr), save)
+				}
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("merge original rebatch candidate %s: %w", rebatch.OriginalCandidate.SHA, mergeErr), save)
 			}
 			receipt.Candidate.SHA, err = mergeRevision(ctx, run, candidate.WorktreeDir, "HEAD")
@@ -1073,8 +1078,12 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 			mergeArgs := worktreeMergeIntegrationArgs(options.ProjectsRoot, []WorktreeMergeSource{*source},
 				fmt.Sprintf("Merge %s (%s)", source.Branch, shortMergeRevision(source.SHA)),
 				source.SHA)
-			if _, _, mergeErr := runCommand(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
-				_, _, _ = runCommand(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
+			if _, mergeErr := runCommandStatus(ctx, run, options.Timeout, options.Retry, candidate.WorktreeDir, "git", mergeArgs...); mergeErr != nil {
+				mergeErr = withConflictingMergePaths(ctx, run, candidate.WorktreeDir, mergeErr)
+				_, _ = runCommandStatus(ctx, run, options.Timeout, 0, candidate.WorktreeDir, "git", "merge", "--abort")
+				if unanswered(mergeErr) {
+					return holdUnresolvedWorktreeMergeReceipt(receipt, fmt.Errorf("merge of %s at %s left its outcome unknown: %w", source.Branch, source.SHA, mergeErr), save)
+				}
 				conflict := fmt.Errorf("merge conflict while integrating %s at %s: %w", source.Branch, source.SHA, mergeErr)
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, conflict, save)
 			}
@@ -1260,9 +1269,9 @@ func runWorktreeMergePrePushGateWithRunner(ctx context.Context, run runner.Runne
 	if err != nil {
 		return nil, fmt.Errorf("inspect exact remote ref before pre-push gate: %w", err)
 	}
-	previousRemoteSHA := strings.Repeat("0", 40)
-	if fields := strings.Fields(remoteOutput); len(fields) > 0 {
-		previousRemoteSHA = fields[0]
+	previousRemoteSHA, err := lsRemoteRefSHA(remoteOutput, remoteRef)
+	if err != nil {
+		return nil, fmt.Errorf("inspect exact remote ref before pre-push gate: %w", err)
 	}
 	remoteURL, _, err := runCommand(ctx, run, timeout, retry, worktree, "git", "remote", "get-url", "--push", "origin")
 	if err != nil {
@@ -1280,7 +1289,7 @@ func runWorktreeMergePrePushGateWithRunner(ctx context.Context, run runner.Runne
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := runCommand(ctx, run, timeout, retry, worktree, "git", "hook", "run", "--ignore-missing", "--to-stdin", inputPath,
+	if _, err := runCommandStatus(ctx, run, timeout, retry, worktree, "git", "hook", "run", "--ignore-missing", "--to-stdin", inputPath,
 		"pre-push", "--", "origin", strings.TrimSpace(remoteURL)); err != nil {
 		return nil, fmt.Errorf("managed pre-push gate failed before opening the push connection: %w", err)
 	}
@@ -1299,6 +1308,10 @@ func pushWorktreeMergeRef(ctx context.Context, worktree, localSHA, remoteRef str
 // managed hook. The lease refuses a concurrent, differently headed ref;
 // porcelain must also prove a new branch, since Git treats a same-head ref
 // as an up-to-date no-op even when the lease expects an empty ref.
+//
+// Every other push is answered by its exit status alone, so its stdout is
+// discarded: a push that advanced the target is never reported as failed
+// because a descendant held a pipe (sneat-dev/wb#1127).
 func pushWorktreeMergeRefWithExpectedAbsent(ctx context.Context, worktree, localSHA, remoteRef string, setUpstream, expectedAbsent bool, timeout time.Duration, retry int) error {
 	args := []string{"push", "--no-verify"}
 	if expectedAbsent {
@@ -1308,14 +1321,71 @@ func pushWorktreeMergeRefWithExpectedAbsent(ctx context.Context, worktree, local
 		args = append(args, "-u")
 	}
 	args = append(args, "origin", localSHA+":"+remoteRef)
+	if !expectedAbsent {
+		_, err := runCommandStatus(ctx, defaultRunner, timeout, retry, worktree, "git", args...)
+		if !unanswered(err) {
+			return err
+		}
+		// The push may have run. The exact remote ref decides it: at the
+		// pushed commit, the push landed. Anything else -- another tip, or
+		// no complete answer -- leaves the outcome unknown, never a conflict.
+		if output, _, lsErr := runCommand(ctx, defaultRunner, timeout, retry, worktree, "git", "ls-remote", "--heads", "origin", remoteRef); lsErr == nil {
+			if tip, parseErr := lsRemoteRefSHA(output, remoteRef); parseErr == nil && tip == localSHA {
+				return nil
+			}
+		}
+		return err
+	}
 	output, _, err := runCommand(ctx, defaultRunner, timeout, retry, worktree, "git", args...)
+	if unanswered(err) {
+		// The push may have run (runCommand never replays one), but the
+		// porcelain that alone proves creation is missing or cut. ls-remote
+		// cannot stand in for it: a same-head ref already there is an
+		// up-to-date no-op with the same tip.
+		return fmt.Errorf("create-only candidate push to %s is indeterminate: whether it created the ref is unknown: %w", remoteRef, err)
+	}
 	if err != nil {
 		return err
 	}
-	if expectedAbsent && !strings.Contains(output, "[new branch]") {
+	if !porcelainCreated(output, remoteRef) {
 		return fmt.Errorf("create-only candidate push did not create %s: %s", remoteRef, strings.TrimSpace(output))
 	}
 	return nil
+}
+
+// porcelainCreated reports whether `git push --porcelain` stdout records
+// that exact destination ref as newly created: a status line whose flag is
+// '*' and whose destination is remoteRef. A message elsewhere -- stderr is
+// never read here -- cannot stand in for it.
+func porcelainCreated(stdout, remoteRef string) bool {
+	for _, line := range strings.Split(stdout, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 3 || fields[0] != "*" {
+			continue
+		}
+		if _, destination, ok := strings.Cut(fields[1], ":"); ok && destination == remoteRef {
+			return true
+		}
+	}
+	return false
+}
+
+// lsRemoteRefSHA reads the tip `git ls-remote origin <ref>` reported for
+// exactly ref, or the zero object id when complete, empty stdout says origin
+// has no such ref. A line for another ref or a malformed line is an error.
+func lsRemoteRefSHA(stdout, ref string) (string, error) {
+	tip := strings.Repeat("0", 40)
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[1] != ref || !fullSHAPattern.MatchString(fields[0]) {
+			return "", fmt.Errorf("unexpected ls-remote line for %s: %q", ref, line)
+		}
+		tip = fields[0]
+	}
+	return tip, nil
 }
 
 // normalizeCompletedWorktreeMergeReceipt permits an exact resume to remove a
@@ -2719,7 +2789,7 @@ func isMergeAncestor(ctx context.Context, path, ancestor, descendant string) (bo
 }
 
 func validMergeBranch(ctx context.Context, path, branch string) bool {
-	_, _, err := runCommand(ctx, defaultRunner, 0, 0, path, "git", "check-ref-format", "--branch", branch)
+	_, err := runStatus(ctx, defaultRunner, path, "git", "check-ref-format", "--branch", branch)
 	return err == nil
 }
 

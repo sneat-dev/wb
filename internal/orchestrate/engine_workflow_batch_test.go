@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,6 +145,26 @@ func TestEnginePrepareWorktreeResumeBoundaries(t *testing.T) {
 			t.Fatalf("created=%+v err=%v", created, err)
 		}
 	})
+	// Only exit status 1 says the operation branch is absent: a probe that
+	// failed otherwise, or was stopped, leaves it unknown and stops here
+	// rather than creating a worktree over a branch that may exist.
+	for name, outcome := range map[string]struct {
+		result runner.Result
+		err    error
+	}{
+		"failed probe":  {runner.Result{ExitCode: 128, Stderr: "fatal: not a git repository\n"}, errors.New("exit status 128")},
+		"stopped probe": {runner.Result{ExitCode: 1}, fmt.Errorf("%w: %w", errors.New("exit status 1"), context.DeadlineExceeded)},
+	} {
+		t.Run("branch probe "+name, func(t *testing.T) {
+			t.Parallel()
+			fake := runnertest.New(t)
+			fake.ExpectArgv([]string{"git", "show-ref", "--verify", "--quiet", "refs/heads/" + branch}, outcome.result, outcome.err)
+			_, err := prepareWorktree(context.Background(), root, "acme/app", filepath.Join(root, "new-"+strings.ReplaceAll(name, " ", "-")), worktrees.WorktreePlacement{}, "sha", false, branch, "origin/main", Options{run: fake, Timeout: time.Second})
+			if err == nil || !strings.Contains(err.Error(), "check whether operation branch "+branch+" exists") {
+				t.Fatalf("error=%v, want the unanswered probe reported", err)
+			}
+		})
+	}
 	t.Run("disappeared registration", func(t *testing.T) {
 		t.Parallel()
 		_, err := prepareWorktree(context.Background(), root, "acme/app", filepath.Join(root, "gone"), worktrees.WorktreePlacement{}, "sha", true, branch, "origin/main", Options{})

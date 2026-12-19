@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,6 +51,10 @@ func TestRewrittenHeadTreeRefusalBindsOnlyProvenContent(t *testing.T) {
 			merge: &runner.Result{Stdout: "T3\n"}, wantCode: LandRefusalReviewStale},
 		{name: "a merge of the base conflicts", trees: map[string]string{landed: "T1", rewritten: "T2"},
 			merge: &runner.Result{Stdout: "T2\nconflict\n", ExitCode: 1}, mergeErr: errors.New("exit status 1"), wantCode: LandRefusalReviewStale},
+		// A conflicted exit observed only after the call was stopped is no
+		// verdict: the review stays unverified, never stale.
+		{name: "a conflict reported after the merge was stopped", trees: map[string]string{landed: "T1", rewritten: "T2"},
+			merge: &runner.Result{Stdout: "T2\nconflict\n", ExitCode: 1}, mergeErr: fmt.Errorf("%w: %w", errors.New("exit status 1"), context.DeadlineExceeded), wantCode: LandRefusalReviewUnverified},
 		{name: "merge-tree cannot run", trees: map[string]string{landed: "T1", rewritten: "T2"},
 			merge: &runner.Result{ExitCode: 128}, mergeErr: errors.New("exit status 128"), wantCode: LandRefusalReviewUnverified},
 		{name: "rewritten tree unreadable", readErr: map[string]error{rewritten: errors.New("bad object")}, wantCode: LandRefusalReviewUnverified},
