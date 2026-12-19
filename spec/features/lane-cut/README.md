@@ -163,9 +163,12 @@ location that is not `<path>:<line>`, a line the file does not have at that
 ref, or a ref WB does not accept exits `1` with `history-line-invalid`. The
 path is relative to the repository root (the checkout's `git rev-parse
 --show-toplevel`, only its final newline removed) from whichever directory
-of the checkout it runs. A failed blame is `history-line-invalid` only once
-the location is shown absent at that ref (no file at the path, or fewer
-lines); every other failed blame, cut short, stopped or refused for another
+of the checkout it runs, and literal: never pathspec magic (`:README.md`
+names no `README.md`, while `./README.md` is the file git names
+`README.md`). A failed blame is `history-line-invalid` only once
+the location is shown absent at that ref (no file at exactly that path --
+a directory is none, even with one file in it -- or fewer lines); every
+other failed blame, cut short, stopped or refused for another
 reason such as a broken `blame.ignoreRevsFile`, is an error.
 
 ### REQ: landing-unchanged

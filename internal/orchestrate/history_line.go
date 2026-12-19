@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 
@@ -114,7 +115,7 @@ func HistoryLine(ctx context.Context, options HistoryLineOptions) (HistoryLineRe
 	if _, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+result.Ref+":"+ref); err != nil {
 		return result, err
 	}
-	blame, err := git.exec(ctx, "blame", "--porcelain", "-l", "-L", fmt.Sprintf("%d,%d", line, line), ref, "--", result.Path)
+	blame, err := git.exec(ctx, "--literal-pathspecs", "blame", "--porcelain", "-l", "-L", fmt.Sprintf("%d,%d", line, line), ref, "--", result.Path)
 	if err != nil {
 		// The location is invalid only once it is shown absent; a blame cut
 		// short, never started, or failing for any other reason (a broken
@@ -142,18 +143,21 @@ func HistoryLine(ctx context.Context, options HistoryLineOptions) (HistoryLineRe
 	return result, nil
 }
 
-// locationAbsent says why path has no line number line at ref -- no file at
-// that path, or a file with fewer lines -- or "" when the line is there.
-func locationAbsent(ctx context.Context, git batchGit, ref, path string, line int) (string, error) {
-	listed, err := git.exec(ctx, "ls-tree", "-z", "--full-tree", ref, "--", path)
+// locationAbsent says why file has no line number line at ref -- no file at
+// exactly that path, or a file with fewer lines -- or "" when the line is
+// there. The path is literal, never pathspec magic (":README.md" names no
+// README.md), and the one entry listed must be that path itself, as git
+// names it ("./a.txt" is a.txt), not a directory's only child.
+func locationAbsent(ctx context.Context, git batchGit, ref, file string, line int) (string, error) {
+	listed, err := git.exec(ctx, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", ref, "--", file)
 	if err != nil {
-		return "", fmt.Errorf("git ls-tree %s -- %s: %w: %s", ref, path, err, strings.TrimSpace(listed.Stderr))
+		return "", fmt.Errorf("git ls-tree %s -- %s: %w: %s", ref, file, err, strings.TrimSpace(listed.Stderr))
 	}
 	entries := strings.Split(strings.TrimSuffix(listed.Stdout, "\x00"), "\x00")
-	meta, _, _ := strings.Cut(entries[0], "\t")
+	meta, name, _ := strings.Cut(entries[0], "\t")
 	fields := strings.Fields(meta)
-	if len(entries) != 1 || len(fields) != 3 || fields[1] != "blob" {
-		return fmt.Sprintf("%s is no file", path), nil
+	if len(entries) != 1 || name != path.Clean(file) || len(fields) != 3 || fields[1] != "blob" {
+		return fmt.Sprintf("%s is no file", file), nil
 	}
 	blob, err := git.exec(ctx, "cat-file", "blob", fields[2])
 	if err != nil {
@@ -164,7 +168,7 @@ func locationAbsent(ctx context.Context, git batchGit, ref, path string, line in
 		lines++
 	}
 	if line > lines {
-		return fmt.Sprintf("%s has %d lines, not %d,", path, lines, line), nil
+		return fmt.Sprintf("%s has %d lines, not %d,", file, lines, line), nil
 	}
 	return "", nil
 }
@@ -208,18 +212,6 @@ func laneMergeFor(ctx context.Context, git batchGit, commit, ref string) (string
 		}
 	}
 	return "", laneRecord{}, nil
-}
-
-// laneMergeEntry reads one "%H%x00%P%x00%B" log entry: ok when it is a merge
-// whose Wb-Lane trailer names its own second parent.
-func laneMergeEntry(entry string) (string, laneRecord, bool) {
-	fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
-	if len(fields) != 3 {
-		return "", laneRecord{}, false
-	}
-	parents := strings.Fields(fields[1])
-	record, ok := laneMergeOf(logEntry{sha: fields[0], parents: parents, message: fields[2]})
-	return fields[0], record, ok
 }
 
 // laneMergeOf reads entry's Wb-Lane trailers: ok when it is a merge whose

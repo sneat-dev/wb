@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +200,7 @@ esac
 			t.Fatal("refused receipt appended evidence")
 		}
 	})
+	preparedMergeRead := strings.Join(append(slices.Clone(commitLogCommand), "-1", receipt.Candidate.SHA, "--"), " ")
 	for _, fault := range []string{"source read", "branch read", "branch drift", "missing ancestor", "parent read", "parent mismatch", "origin read", "second origin read", "foreign origin", "PR read", "missing PR"} {
 		//nolint:paralleltest // the parent calls t.Setenv, which forbids t.Parallel beneath it
 		t.Run(fault, func(t *testing.T) {
@@ -216,9 +218,9 @@ esac
 			case "missing ancestor":
 				port.replies = map[string]string{"rev-list --first-parent " + head: head}
 			case "parent read":
-				port.failArgs = "show -s --format=%P%x00%B " + receipt.Candidate.SHA
+				port.failArgs = preparedMergeRead
 			case "parent mismatch":
-				port.replies = map[string]string{"show -s --format=%P%x00%B " + receipt.Candidate.SHA: head + "\x00unrelated"}
+				port.replies = map[string]string{preparedMergeRead: receipt.Candidate.SHA + " " + head + "\nunrelated\nunrelated\x00"}
 			case "origin read":
 				port.failArgs = "remote get-url origin"
 			case "second origin read":

@@ -130,6 +130,29 @@ func TestHistoryLineFindings(t *testing.T) {
 	}
 }
 
+// Astra M40: the location is a literal path and must be exactly what git
+// lists. ":a.txt" is no file (pathspec magic would read it as a.txt), and a
+// directory is no file even when its only child is one: each is
+// history-line-invalid, never an operational error.
+func TestHistoryLineCallsANonLiteralOrDirectoryLocationInvalid(t *testing.T) {
+	t.Parallel()
+	repo := newHistoryRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo.work, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo.commit("dir/only.txt", "one\ntwo\nthree\n", "a directory with one file")
+	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:main")
+	for _, location := range []string{":a.txt:1", ":(top)a.txt:1", "a.t*:1", "dir/:1", "dir:1", "dir/only.txt/:1"} {
+		result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: location, Ref: "main", Worktree: repo.work})
+		if err != nil || result.Finding != HistoryLineInvalid {
+			t.Errorf("%s: result = %+v err = %v", location, result, err)
+		}
+	}
+	if result := repo.trace("dir/only.txt:2", "main"); result.Finding != HistoryLineNoLane {
+		t.Fatalf("the file itself: %+v", result)
+	}
+}
+
 func (repo *laneGateRepo) write(file, contents string) {
 	repo.t.Helper()
 	if err := os.WriteFile(filepath.Join(repo.work, file), []byte(contents), 0o644); err != nil {
@@ -275,6 +298,14 @@ func TestHistoryLineReportsAFailingBlameOfAnExistingLineAsAnError(t *testing.T) 
 	if result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "c.txt:1", Ref: "main", Worktree: repo.work}); err == nil || result.Finding != "" {
 		t.Fatalf("c.txt:1, a line that is there: result = %+v err = %v", result, err)
 	}
+	// Git names "./a.txt" a.txt: a line there is still an error, and one
+	// past its end is a missing line, not a missing file.
+	if result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "./a.txt:1", Ref: "main", Worktree: repo.work}); err == nil || result.Finding != "" {
+		t.Errorf("./a.txt:1, a line that is there: result = %+v err = %v", result, err)
+	}
+	if result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "./a.txt:9", Ref: "main", Worktree: repo.work}); err != nil || result.Finding != HistoryLineInvalid || !strings.Contains(result.Reason, " lines, not 9,") {
+		t.Errorf("./a.txt:9, past its end: result = %+v err = %v", result, err)
+	}
 	// Proving absence reads the tree and the blob; either read failing is an
 	// error too.
 	for _, step := range []string{"ls-tree", "cat-file blob"} {
@@ -298,15 +329,5 @@ func TestHistoryLineTracesFromACheckoutWhosePathEndsInASpace(t *testing.T) {
 	result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: "a.txt:2", Ref: "main", Worktree: spaced})
 	if err != nil || result.Lane != "lane/shout/1" {
 		t.Fatalf("result = %+v err = %v", result, err)
-	}
-}
-
-// A log entry that is not "%H%x00%P%x00%B" names no lane merge.
-func TestLaneMergeEntryReadsNoMergeFromAMalformedEntry(t *testing.T) {
-	t.Parallel()
-	for _, entry := range []string{"", "only-a-sha", strings.Repeat("a", 40) + "\x00parents only"} {
-		if merge, record, ok := laneMergeEntry(entry); ok || merge != "" || record.Branch != "" {
-			t.Errorf("%q: merge %q record %+v ok %v", entry, merge, record, ok)
-		}
 	}
 }

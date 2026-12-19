@@ -11,6 +11,7 @@ import (
 	"github.com/sneat-dev/wb/internal/runner"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -296,14 +297,15 @@ func (r legacyProofFaultRunner) injected(args []string) (bool, runner.Result, er
 		if args[0] == "rev-list" && r.fault == "list error" {
 			return true, runner.Result{ExitCode: 2}, errors.New("cannot list chain")
 		}
-		if args[0] == "show" {
+		if len(args) > len(commitLogCommand) && slices.Equal(args[:len(commitLogCommand)], commitLogCommand) && args[len(commitLogCommand)] == "-1" {
+			commit := strings.Repeat("e", 40)
 			switch r.fault {
 			case "parent read error":
 				return true, runner.Result{ExitCode: 2}, errors.New("cannot read parents")
 			case "hidden fix":
-				return true, runner.Result{Stdout: r.parents + "\x00fix"}, nil
+				return true, runner.Result{Stdout: commit + " " + r.parents + "\nfix\nfix\x00"}, nil
 			case "recorded lane":
-				return true, runner.Result{Stdout: r.parents + " " + strings.Repeat("f", 40) + "\x00Wb-Lane: lane@" + strings.Repeat("f", 40)}, nil
+				return true, runner.Result{Stdout: commit + " " + r.parents + " " + strings.Repeat("f", 40) + "\nmerge\nmerge\n\nWb-Lane: lane@" + strings.Repeat("f", 40) + "\n\x00"}, nil
 			}
 		}
 	}
