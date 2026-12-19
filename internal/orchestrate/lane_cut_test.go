@@ -807,6 +807,8 @@ func TestCutLaneRefusesARepositoryWhoseObjectsAreNotSHA1(t *testing.T) {
 	origin, work := filepath.Join(root, "origin.git"), filepath.Join(root, "work")
 	gateGit(t, root, "init", "--quiet", "--bare", "--object-format=sha256", origin)
 	gateGit(t, root, "init", "--quiet", "--object-format=sha256", "-b", "wb-task", work)
+	gateGit(t, work, "config", "user.name", "WB Test")
+	gateGit(t, work, "config", "user.email", "wb@example.test")
 	gateGit(t, work, "remote", "add", "origin", origin)
 	for index, file := range []string{"a.txt", "b.txt"} {
 		if err := os.WriteFile(filepath.Join(work, file), []byte(file+"\n"), 0o644); err != nil {
