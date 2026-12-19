@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -1684,7 +1684,7 @@ Enforced rules.
 - fleet-quality
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
 
 ## Human progress and agent completion delivery
 
@@ -1701,3 +1701,6 @@ stream separation alone does not grant a synchronous harness asynchronous tools.
 Existing recovery-required receipts remain actionable terminal notifications.
 Future interactive decision events must explicitly define their continuation
 contract; they must not be inferred from arbitrary command output.
+
+---
+*This document follows the https://specscore.org/feature-specification*

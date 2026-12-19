@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -258,3 +258,6 @@ explicitly deferred past the MVP.
    their needs different enough (runtime redaction of an unknown-shape
    value vs. static matching of known key shapes) to warrant separate
    implementations?
+
+---
+*This document follows the https://specscore.org/idea-specification*

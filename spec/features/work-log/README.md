@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
@@ -668,4 +668,4 @@ carrying no invented final commit or claim that vanished content was inspected.
    mutations, a Session endpoint, or a dedicated work-log resource?
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

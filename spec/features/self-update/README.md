@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -288,4 +288,4 @@ fields, while any human-readable preview goes to stderr.
   for all consumers.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

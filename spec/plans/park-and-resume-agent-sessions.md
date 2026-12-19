@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Executing
 ---
 # Plan: Park and Resume Agent Sessions
@@ -104,4 +104,4 @@ Log reference. Implemented together with projects-root-layout task 13.
 None at this time.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

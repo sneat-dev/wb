@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/ideas-index-specification
+format: https://specscore.org/ideas-index-specification
 ---
 
 # Ideas
@@ -37,4 +37,4 @@ Pre-spec one-pagers that can later promote into one or more WB features.
 None at this time.
 
 ---
-*This document follows the https://specscore.md/ideas-index-specification*
+*This document follows the https://specscore.org/ideas-index-specification*

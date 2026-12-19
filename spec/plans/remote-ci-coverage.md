@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Approved
 ---
 # Plan: Remote CI Coverage Reporting and Collection for `wb`
@@ -219,4 +219,4 @@ Uploaded under artifact name `wb-coverage-summary`:
 - fleet-quality#ac:deadcode-same-verdict-on-every-host — verified by TestDeadcodeReportsOnlyFunctionsDeadOnEveryPlatform
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -496,3 +496,6 @@ mode, an unreadable or invalid standard, an unknown profile, an unreachable
 ## Open Questions
 
 None.
+
+---
+*This document follows the https://specscore.org/feature-specification*

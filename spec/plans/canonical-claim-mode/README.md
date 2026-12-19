@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 # Plan: Canonical Claim Mode
@@ -170,4 +170,4 @@ the companion plan.
 None at this time. Confirmed or decided by the founder: verb shape and lease values; the stale "create never touches canonical" wording is rewritten in task-7. Plan split: one plan per source Feature is what `specscore spec lint` (P-002) accepts; the companion plan [canonical-claim-landing](../canonical-claim-landing/README.md) depends on tasks 1 and 4 here, and its journey test on task 5.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

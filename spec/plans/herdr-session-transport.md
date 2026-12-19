@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 # Plan: Herdr Session Transport implementation plan
@@ -397,4 +397,4 @@ not only on the reported outcome.
   revisits the out-of-scope ruling.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

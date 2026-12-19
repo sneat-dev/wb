@@ -558,7 +558,7 @@ func seedSpecsCoreBaseline(t *testing.T, fixture engineFixture) {
 func TestAcknowledgeAbsorbedConflictDerivedPathExcusesGeneratedIndex(t *testing.T) {
 	fixture := newEngineFixture(t)
 	seedSpecsCoreBaseline(t, fixture)
-	lessonsFormat := "https://specscore.md/lessons-index-specification"
+	lessonsFormat := "https://specscore.org/lessons-index-specification"
 	source := createMergeSourceOnBase(t, fixture, "task-derived", "feature/derived", "main", "spec/lessons/README.md", specIndexReadme("Lessons", lessonsFormat, "Index v1."))
 	receipt, err := PrepareWorktreeMerge(context.Background(), WorktreeMergePrepareOptions{
 		ProjectsRoot: fixture.githubDir, Sources: []string{source.WorktreeDir}, Target: "main", Model: "test-model", AgentRuntime: "test",
@@ -647,7 +647,7 @@ func TestAcknowledgeAbsorbedConflictDerivedPathRefusals(t *testing.T) {
 	t.Run("path absent on target refuses", func(t *testing.T) {
 		fixture := newEngineFixture(t)
 		seedSpecsCoreBaseline(t, fixture)
-		plansFormat := "https://specscore.md/plans-index-specification"
+		plansFormat := "https://specscore.org/plans-index-specification"
 		source := createMergeSourceOnBase(t, fixture, "task-derived-absent", "feature/derived-absent", "main", "spec/plans/README.md", specIndexReadme("Plans", plansFormat, "Index v1."))
 		receipt, err := PrepareWorktreeMerge(context.Background(), WorktreeMergePrepareOptions{
 			ProjectsRoot: fixture.githubDir, Sources: []string{source.WorktreeDir}, Target: "main", Model: "test-model", AgentRuntime: "test",

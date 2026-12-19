@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Approved
 ---
 
@@ -259,3 +259,6 @@ first-match-wins group list is silent by construction.
    `graph`). Adding `policy` puts import boundaries under the same noun, and
    `deps policy drift` sits beside an unrelated `deps drift`. Accepted
    deliberately; revisit if the overload confuses users.
+
+---
+*This document follows the https://specscore.org/idea-specification*

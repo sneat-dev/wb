@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: In Review
 ---
 
@@ -255,4 +255,4 @@ bound.
   that deletes branches on a schedule would need a wider one.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

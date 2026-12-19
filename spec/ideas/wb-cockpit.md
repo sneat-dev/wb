@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specified
 ---
 # Idea: WB Cockpit — the operational control plane for an AI-assisted development fleet
@@ -247,4 +247,4 @@ last slice, not the first.
   much of its run record survives the move to herdr?
 
 ---
-*This document follows the https://specscore.md/idea-specification*
+*This document follows the https://specscore.org/idea-specification*

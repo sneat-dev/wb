@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -82,4 +82,4 @@ Record only: collect graph-attested candidate recommendations next to actual cha
 - How should generated sources and runtime-discovered dependencies be represented in confidence scores?
 
 ---
-*This document follows the https://specscore.md/idea-specification*
+*This document follows the https://specscore.org/idea-specification*

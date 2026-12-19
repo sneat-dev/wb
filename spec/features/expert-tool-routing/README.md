@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -296,4 +296,4 @@ counts and contains no transcript text.
 - Is 10:1 the right adoption threshold? Should `--changed` run in CI later?
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

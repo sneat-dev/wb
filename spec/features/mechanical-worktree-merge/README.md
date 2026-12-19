@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Stable
 ---
 
@@ -443,7 +443,7 @@ that same lock, so substituting another valid receipt or lane refuses closed.
 None at this time.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*
 
 ### Interrupted prepare deadlines
 
@@ -453,3 +453,6 @@ are persisted before retrying validation; unspecified limits retain their stored
 values. The prepare deadline ends when recovery validation completes and does
 not consume the subsequent CI wait budget. Exact-candidate validation remains
 required; timeout is a failure, never a successful receipt.
+
+---
+*This document follows the https://specscore.org/feature-specification*

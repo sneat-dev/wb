@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Blocked
 ---
 # Plan: Projects Root Layout: implementation and migration
@@ -281,4 +281,4 @@ migrating.
   reintroduce a second location knob in a limited form.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

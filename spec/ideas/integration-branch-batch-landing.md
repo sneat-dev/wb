@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specifying
 ---
 
@@ -128,3 +128,6 @@ to match; the registry Feature was withdrawn.
 
 None at this time. An empty integration delta still needs the promotion
 review (decided 2026-10-23).
+
+---
+*This document follows the https://specscore.org/idea-specification*

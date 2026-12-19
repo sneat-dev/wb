@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -518,3 +518,6 @@ intended shape immediately.
    or is "grows forever, git handles it" acceptable for an MVP given the
    store is text-only and per-handoff documents are small? (Not doing
    pruning in this Idea's MVP either way — see Not Doing.)
+
+---
+*This document follows the https://specscore.org/idea-specification*
