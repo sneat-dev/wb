@@ -21,7 +21,7 @@ import (
 // pins none WB can read offline. It tracks the fleet's reusable Go workflow
 // (strongo/cicd .github/workflows/workflow.yml), which pins it explicitly
 // because an unpinned "latest" once turned every Go repository red at once.
-const DefaultGolangciLintVersion = "v2.15.0"
+const DefaultGolangciLintVersion = "v2.16.0"
 
 // golangciPin is the linter version a repository's CI runs and where it was
 // read from, so a finding can be traced to the same pin CI uses.
