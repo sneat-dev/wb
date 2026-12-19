@@ -1,5 +1,5 @@
 {
-  "$schema": "https://specscore.org/new/cli-capability-delivery.schema.json",
+  "$schema": "https://specscore.md/new/cli-capability-delivery.schema.json",
   "schema_version": 1,
   "binary": "wb",
   "capabilities": [

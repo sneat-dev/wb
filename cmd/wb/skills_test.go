@@ -578,7 +578,7 @@ func TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne(t *testing.T) {
 		t.Fatalf("decode capability manifest: %v", err)
 	}
 	compiler := jsonschema.NewCompiler()
-	const schemaURL = "https://specscore.org/new/cli-capability-delivery.schema.json"
+	const schemaURL = "https://specscore.md/new/cli-capability-delivery.schema.json"
 	if err := compiler.AddResource(schemaURL, schemaDocument); err != nil {
 		t.Fatal(err)
 	}
