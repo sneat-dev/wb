@@ -198,8 +198,8 @@ func prepareValidationFailedWorktreeMergeSeal(ctx context.Context, options Workt
 	if len(missing) > 0 {
 		args := []string{"merge", "--strategy=ours", "--no-edit", "--message", "chore(wb): seal validation-failure ancestry"}
 		args = append(args, missing...)
-		if _, _, err := runCommand(ctx, run, options.Timeout, options.Retry, replacement.Worktree, "git", args...); err != nil {
-			_, _, _ = runCommand(ctx, run, options.Timeout, 0, replacement.Worktree, "git", "merge", "--abort")
+		if _, err := runCommandStatus(ctx, run, options.Timeout, options.Retry, replacement.Worktree, "git", args...); err != nil {
+			_, _ = runCommandStatus(ctx, run, options.Timeout, 0, replacement.Worktree, "git", "merge", "--abort")
 			return WorktreeMergeValidationFailureSeal{}, fmt.Errorf("create no-content ancestry seal: %w", err)
 		}
 	}

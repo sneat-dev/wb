@@ -413,7 +413,7 @@ func isMergeAncestorWithRunner(ctx context.Context, run runner.Runner, path, anc
 
 func fetchExactMergeTargetWithRunner(ctx context.Context, run runner.Runner, worktree, target string) (string, error) {
 	refspec := "+refs/heads/" + target + ":refs/remotes/origin/" + target
-	if _, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", refspec); err != nil {
+	if _, err := runCommandStatus(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", refspec); err != nil {
 		return "", fmt.Errorf("fetch exact remote target %s: %w", target, err)
 	}
 	return mergeRevision(ctx, run, worktree, "refs/remotes/origin/"+target)

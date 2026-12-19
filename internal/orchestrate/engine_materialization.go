@@ -78,10 +78,19 @@ func prepareWorktree(ctx context.Context, canonical, repository, worktree string
 	if registeredResume {
 		return nil, fmt.Errorf("registered resume worktree disappeared: %s", worktree)
 	}
-	if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		if !options.Resume {
-			return nil, fmt.Errorf("operation branch already exists: %s (use --resume)", branch)
-		}
+	// Exit 1 is the only answer that the branch is absent; a probe that
+	// failed otherwise, or did not answer, leaves it unknown.
+	branchCtx, cancel := ctx, context.CancelFunc(func() {})
+	if options.Timeout > 0 {
+		branchCtx, cancel = context.WithTimeout(ctx, options.Timeout)
+	}
+	code, err := runStatus(branchCtx, options.resolveRunner(), canonical, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cancel()
+	switch {
+	case err == nil && !options.Resume:
+		return nil, fmt.Errorf("operation branch already exists: %s (use --resume)", branch)
+	case err != nil && code != 1:
+		return nil, fmt.Errorf("check whether operation branch %s exists: %w", branch, err)
 	}
 	return worktrees.CreateWorktreeAtPlacement(ctx, options.GitHubDir, canonical, placement, options.Operation, repository, branch, strings.TrimPrefix(base, "origin/"), baseSHA)
 }
@@ -98,7 +107,7 @@ func prepareWorktree(ctx context.Context, canonical, repository, worktree string
 // prompt from an earlier run is left untouched (a manifest is immutable by
 // design; see worktrees.WriteManifest).
 func recordWorktreeManifest(ctx context.Context, home, canonical, worktree string, repository Repository, resolvedBase ResolvedBase, creationBaseSHA string, branchCreated bool, options Options) error {
-	_, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "rev-parse", "origin/"+resolvedBase.Ref)
+	_, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "rev-parse", "origin/"+resolvedBase.Ref)
 	if err != nil {
 		return err
 	}

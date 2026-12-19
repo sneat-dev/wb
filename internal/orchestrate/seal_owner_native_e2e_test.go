@@ -303,7 +303,7 @@ func TestE2ESealOwnerPhysicalTemporalRefusalsPreserveRecords(t *testing.T) {
 					return
 				}
 				if name == "final false ancestry" && consumed == 1 && len(args) == 3 && args[0] == "merge-base" && args[1] == r.Sources[0].SHA && dir == replacementDir {
-					if strings.TrimSpace(result.CombinedOutput) == args[1] {
+					if strings.TrimSpace(observedOutput(result)) == args[1] {
 						t.Fatal("delegated query was not native false")
 					}
 					restore()
@@ -533,7 +533,7 @@ func TestE2ESealOwnerRefusesAuthenticatedReplacementClaimDrift(t *testing.T) {
 		// A fully identified private historical claim can have a different real base
 		// while still satisfying the native replacement validator's nonempty-base policy.
 		differentBase := strings.TrimSpace(runEngineGit(t, dir, "rev-parse", r.TargetSHA+"^"))
-		if contains, err := isMergeAncestor(t.Context(), dir, differentBase, strings.TrimSpace(result.CombinedOutput)); err != nil || !contains {
+		if contains, err := isMergeAncestor(t.Context(), dir, differentBase, strings.TrimSpace(observedOutput(result))); err != nil || !contains {
 			t.Fatalf("alternate base must be a real native target ancestor %t %v", contains, err)
 		}
 		if differentBase == claim.BaseSHA {

@@ -169,7 +169,7 @@ func TestE2ETerminalSyncOwnerNativeRecoveryPreservesTerminalAndReceiptAuthority(
 			return
 		}
 		result, e = defaultRunner.RunOpts(ctx, f.canonical, runner.RunOptions{CaptureCombined: true}, "git", "for-each-ref", "--format=%(refname)", "refs/heads/"+source.Branch)
-		if e != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != "" {
+		if e != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != "" {
 			t.Errorf("verify restored native branch absence: %+v %v", result, e)
 		}
 	}

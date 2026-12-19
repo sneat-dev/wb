@@ -24,14 +24,14 @@ func absorptionEvidenceCommits(r WorktreeMergeReceipt, proof *RetiredPrepareTree
 	return slices.Compact(commits)
 }
 func requireRetiredPrepareAncestor(ctx context.Context, run runner.Runner, objects, ancestor, descendant string) error {
-	_, _, err := runCommand(ctx, run, 0, 0, objects, "git", "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, descendant)
+	_, err := runCommandStatus(ctx, run, 0, 0, objects, "git", "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, descendant)
 	return err
 }
 
 // The disposable bare clone omits canonical grafts. All object reads also ignore replacement refs.
 // merge-tree may materialize tree or conflict objects; they remain in the disposable clone.
 func verifyRetiredPrepareMergeTree(ctx context.Context, run runner.Runner, canonical, objects string, raw []byte, r WorktreeMergeReceipt, expected string) error {
-	if _, _, err := runCommand(ctx, run, 0, 0, canonical, "git", "clone", "--bare", "--shared", "--", canonical, objects); err != nil {
+	if _, err := runCommandStatus(ctx, run, 0, 0, canonical, "git", "clone", "--bare", "--shared", "--", canonical, objects); err != nil {
 		return err
 	}
 	hash, err := run.RunWithInput(ctx, objects, raw, "git", "--no-replace-objects", "hash-object", "-w", "-t", "commit", "--stdin")

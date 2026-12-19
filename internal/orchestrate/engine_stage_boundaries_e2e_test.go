@@ -143,7 +143,7 @@ func TestE2EEngineRepositoryPhysicalPreparationFailures(t *testing.T) {
 				return nil
 			}}
 			observed := &engineStageObservedRunner{Runner: defaultRunner, after: func(dir, name string, args []string) error {
-				if mode == "canonical disappeared" && name == "git" && reflect.DeepEqual(args, []string{"rev-parse", "--verify", "origin/main^{commit}"}) {
+				if mode == "canonical disappeared" && name == "git" && reflect.DeepEqual(args, []string{"rev-parse", "--verify", "--quiet", "origin/main^{commit}"}) {
 					if err := os.Rename(fixture.canonical, moved); err != nil {
 						return err
 					}

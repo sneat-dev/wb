@@ -21,6 +21,10 @@ func realCapture(dir string, env []string, name string, args ...string) (string,
 	return captureWith(runner.New(), dir, env, name, args...)
 }
 
+func realStatus(dir string, name string, args ...string) error {
+	return statusWith(runner.New(), dir, name, args...)
+}
+
 // lintRepo is a repository with a pushed main on a local bare origin.
 func lintRepo(t *testing.T) string {
 	t.Helper()
@@ -52,6 +56,7 @@ func TestE2EPushedFilesSeeMergesRenamesForcePushesAndStreamCommits(t *testing.T)
 	h := newLintHarness(t, repo)
 	runner := lintRunner{options: withLintDefaults(h.options("pre-push", "go"))}
 	runner.options.Tools.Capture = realCapture
+	runner.options.Tools.Status = realStatus
 	files := func(update RefUpdate) []string {
 		t.Helper()
 		got, all := runner.pushedFiles([]RefUpdate{update})

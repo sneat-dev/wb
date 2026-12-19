@@ -485,7 +485,7 @@ func quarantineMetadataCommit(ctx context.Context, path, parent, message string)
 }
 
 func atomicLocalBranchRetirement(ctx context.Context, path, source, destination, expected, replacement string) error {
-	output, err := runGitWithInput(ctx, path, []byte("start\ncreate refs/heads/"+destination+" "+replacement+"\ndelete refs/heads/"+source+" "+expected+"\nprepare\ncommit\n"), "update-ref", "--stdin")
+	output, err := runGitStatus(ctx, path, []byte("start\ncreate refs/heads/"+destination+" "+replacement+"\ndelete refs/heads/"+source+" "+expected+"\nprepare\ncommit\n"), "update-ref", "--stdin")
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, output)
 	}
@@ -493,7 +493,7 @@ func atomicLocalBranchRetirement(ctx context.Context, path, source, destination,
 }
 
 func atomicLocalRetiredAnnotation(ctx context.Context, path, ref, expected, replacement string) error {
-	output, err := runGitWithInput(ctx, path, nil, "update-ref", "refs/heads/"+ref, replacement, expected)
+	output, err := runGitStatus(ctx, path, nil, "update-ref", "refs/heads/"+ref, replacement, expected)
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, output)
 	}
@@ -501,13 +501,30 @@ func atomicLocalRetiredAnnotation(ctx context.Context, path, ref, expected, repl
 }
 
 func runGitWithInput(ctx context.Context, path string, input []byte, args ...string) (string, error) {
+	return runGitOpts(ctx, path, runner.RunOptions{Stdin: input}, args...)
+}
+
+// runGitStatus runs a ref mutation whose outcome is its exit status alone.
+// Stdout is discarded, so nothing a descendant holds open can report a
+// completed transaction as failed; stderr is kept for a failure's
+// diagnostic.
+func runGitStatus(ctx context.Context, path string, input []byte, args ...string) (string, error) {
+	return runGitOpts(ctx, path, runner.RunOptions{Stdin: input, DiscardStdout: true}, args...)
+}
+
+func runGitOpts(ctx context.Context, path string, opts runner.RunOptions, args ...string) (string, error) {
 	commandRunner, ok := ctx.Value(gitRunnerContextKey{}).(runner.Runner)
 	if !ok {
 		commandRunner = runner.New()
 	}
-	result, err := commandRunner.RunWithInput(ctx, path, input, "git", append([]string{"-C", path}, args...)...)
+	result, err := commandRunner.RunOpts(ctx, path, opts, "git", append([]string{"-C", path}, args...)...)
+	if err == nil {
+		// Stdout alone is the answer (commit-tree's object id): a warning on
+		// stderr never becomes part of it (sneat-dev/wb#1127).
+		return strings.TrimSpace(result.Stdout), nil
+	}
 	output := strings.TrimSpace(result.Stdout + result.Stderr)
-	if err != nil && output == "" {
+	if output == "" {
 		output = err.Error()
 	}
 	return output, err

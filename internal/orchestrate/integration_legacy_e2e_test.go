@@ -282,29 +282,46 @@ type legacyProofFaultRunner struct {
 	parents string
 }
 
-func (r legacyProofFaultRunner) Run(ctx context.Context, dir, name string, args ...string) (runner.Result, error) {
+// injected reports the fault this runner supplies for args, if any. The
+// proof reads arrive through Run (stdout readers) and RunOpts (exit-status
+// probes, which discard stdout), so both consult it.
+func (r legacyProofFaultRunner) injected(args []string) (bool, runner.Result, error) {
 	if len(args) > 0 {
 		if args[0] == "merge-base" && r.fault == "ancestry error" {
-			return runner.Result{ExitCode: 2}, errors.New("object store unavailable")
+			return true, runner.Result{ExitCode: 2}, errors.New("object store unavailable")
 		}
 		if args[0] == "merge-base" && r.fault == "unpublished" {
-			return runner.Result{ExitCode: 1}, errors.New("not ancestor")
+			return true, runner.Result{ExitCode: 1}, errors.New("not ancestor")
 		}
 		if args[0] == "rev-list" && r.fault == "list error" {
-			return runner.Result{ExitCode: 2}, errors.New("cannot list chain")
+			return true, runner.Result{ExitCode: 2}, errors.New("cannot list chain")
 		}
 		if args[0] == "show" {
 			switch r.fault {
 			case "parent read error":
-				return runner.Result{ExitCode: 2}, errors.New("cannot read parents")
+				return true, runner.Result{ExitCode: 2}, errors.New("cannot read parents")
 			case "hidden fix":
-				return runner.Result{Stdout: r.parents + "\x00fix"}, nil
+				return true, runner.Result{Stdout: r.parents + "\x00fix"}, nil
 			case "recorded lane":
-				return runner.Result{Stdout: r.parents + " " + strings.Repeat("f", 40) + "\x00Wb-Lane: lane@" + strings.Repeat("f", 40)}, nil
+				return true, runner.Result{Stdout: r.parents + " " + strings.Repeat("f", 40) + "\x00Wb-Lane: lane@" + strings.Repeat("f", 40)}, nil
 			}
 		}
 	}
+	return false, runner.Result{}, nil
+}
+
+func (r legacyProofFaultRunner) Run(ctx context.Context, dir, name string, args ...string) (runner.Result, error) {
+	if ok, result, err := r.injected(args); ok {
+		return result, err
+	}
 	return r.Runner.Run(ctx, dir, name, args...)
+}
+
+func (r legacyProofFaultRunner) RunOpts(ctx context.Context, dir string, opts runner.RunOptions, name string, args ...string) (runner.Result, error) {
+	if ok, result, err := r.injected(args); ok {
+		return result, err
+	}
+	return r.Runner.RunOpts(ctx, dir, opts, name, args...)
 }
 
 func TestE2ELegacyAdoptionFailsClosedAtEveryGraphProofBoundary(t *testing.T) {

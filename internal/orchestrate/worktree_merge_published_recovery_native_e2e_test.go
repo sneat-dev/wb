@@ -30,8 +30,8 @@ type publishedRecoveryTreeRefusal struct {
 
 func (r *publishedRecoveryTreeRefusal) RunOpts(ctx context.Context, dir string, opts runner.RunOptions, name string, args ...string) (runner.Result, error) {
 	index := len(r.calls)
-	if index >= len(r.want) || dir != r.path || name != "git" || !reflect.DeepEqual(args, r.want[index]) || !reflect.DeepEqual(opts, runner.RunOptions{Env: console.Env(), CaptureCombined: true}) {
-		r.t.Fatalf("tree observation %d: cwd=%q argv=%q opts=%+v", index, dir, args, opts)
+	if index >= len(r.want) || dir != r.path || name != "git" || !reflect.DeepEqual(args, r.want[index]) || !reflect.DeepEqual(opts, runner.RunOptions{Env: console.Env()}) {
+		r.t.Fatalf("tree observation %d: cwd=%q argv=%q combined=%t discardStdout=%t", index, dir, args, opts.CaptureCombined, opts.DiscardStdout)
 	}
 	if _, bounded := ctx.Deadline(); bounded {
 		r.t.Fatal("zero-timeout ancestry/tree observation acquired a new deadline")
