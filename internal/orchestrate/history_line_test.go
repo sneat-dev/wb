@@ -300,13 +300,3 @@ func TestHistoryLineTracesFromACheckoutWhosePathEndsInASpace(t *testing.T) {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
 }
-
-// A log entry that is not "%H%x00%P%x00%B" names no lane merge.
-func TestLaneMergeEntryReadsNoMergeFromAMalformedEntry(t *testing.T) {
-	t.Parallel()
-	for _, entry := range []string{"", "only-a-sha", strings.Repeat("a", 40) + "\x00parents only"} {
-		if merge, record, ok := laneMergeEntry(entry); ok || merge != "" || record.Branch != "" {
-			t.Errorf("%q: merge %q record %+v ok %v", entry, merge, record, ok)
-		}
-	}
-}

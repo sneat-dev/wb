@@ -210,18 +210,6 @@ func laneMergeFor(ctx context.Context, git batchGit, commit, ref string) (string
 	return "", laneRecord{}, nil
 }
 
-// laneMergeEntry reads one "%H%x00%P%x00%B" log entry: ok when it is a merge
-// whose Wb-Lane trailer names its own second parent.
-func laneMergeEntry(entry string) (string, laneRecord, bool) {
-	fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
-	if len(fields) != 3 {
-		return "", laneRecord{}, false
-	}
-	parents := strings.Fields(fields[1])
-	record, ok := laneMergeOf(logEntry{sha: fields[0], parents: parents, message: fields[2]})
-	return fields[0], record, ok
-}
-
 // laneMergeOf reads entry's Wb-Lane trailers: ok when it is a merge whose
 // trailer names its own second parent.
 func laneMergeOf(entry logEntry) (laneRecord, bool) {

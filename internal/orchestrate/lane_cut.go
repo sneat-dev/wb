@@ -441,5 +441,6 @@ func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration,
 	if first == "" {
 		first = head
 	}
-	return git.out(ctx, "log", "-1", "--format=%s", first, "--")
+	commit, err := commitMessage(ctx, git, first)
+	return commit.subject, err
 }
