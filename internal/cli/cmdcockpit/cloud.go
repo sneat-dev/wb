@@ -40,7 +40,7 @@ machine sends without connecting again:
 
   wb cockpit connect
   wb cockpit connect --detail full
-  wb cockpit task-key export | ssh vm1 wb cockpit connect --task-key-stdin`,
+  wb cockpit task-key export | ssh build-host wb cockpit connect --task-key-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			result, err := deps.Cloud.Connect(command.Context(), cockpitcloud.ConnectRequest{
@@ -175,7 +175,7 @@ func newTaskKey(deps Dependencies) *cobra.Command {
 it, and refuses when stdout is a terminal. Machines that share a task key let
 Cockpit recognise the same task on both without learning its name:
 
-  wb cockpit task-key export | ssh vm1 wb cockpit connect --task-key-stdin`,
+  wb cockpit task-key export | ssh build-host wb cockpit connect --task-key-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(command *cobra.Command, _ []string) error {
 			return deps.Cloud.ExportTaskKey(command.OutOrStdout(), deps.IsTerminal(command.OutOrStdout()))

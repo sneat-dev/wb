@@ -8,6 +8,9 @@ Part of [Sneat Dev](https://sneat.dev/workbench/). The CLI
 and executable stay intentionally short: `wb`.
 
 The canonical public Workbench site is [sneat.dev/workbench](https://sneat.dev/workbench/).
+Every command has its own reference page under
+[sneat.dev/workbench/commands](https://sneat.dev/workbench/commands/), and
+`wb <command> --help` ends with that page's URL.
 For the product story, decision guide, and measured evidence, see
 [Why/when to use WB CLI? How it saves you time and money.](docs/why-use-wb.md)
 

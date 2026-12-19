@@ -77,9 +77,9 @@ func PrepareHelp(root *cobra.Command, args []string, persistentFlagSupport map[s
 	if target == nil || target == root {
 		return
 	}
-	id := commandID(target)
-	for flag, support := range persistentFlagSupport {
-		if support[id] || support["*"] || descendantSupportsPersistentFlag(target, support, commandID) {
+	policy := FlagPolicy{PersistentSupport: persistentFlagSupport, CommandID: commandID}
+	for flag := range persistentFlagSupport {
+		if policy.AcceptsInherited(target, flag) {
 			continue
 		}
 		if inherited := root.PersistentFlags().Lookup(flag); inherited != nil {

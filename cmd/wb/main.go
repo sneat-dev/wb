@@ -10,10 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"charm.land/fang/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sneat-dev/wb/internal/agents"
+	"github.com/sneat-dev/wb/internal/cli/cmdcatalog"
 	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/hooks"
 	"github.com/sneat-dev/wb/internal/sessionlaunch"
@@ -202,6 +205,9 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		},
 	}
 	root.PersistentFlags().StringVar(&inv.projectsRoot, "projects-root", defaultProjectsRoot(), "root dir containing {host}/{org}/{repo} clones")
+	// The reference documents the declared default, not this machine's
+	// resolution of it (a home directory, or WB_PROJECTS_ROOT).
+	cmdcatalog.DeclareDefault(root.PersistentFlags().Lookup("projects-root"), "~/projects")
 	root.PersistentFlags().StringVar(&inv.filterFlag, "filter", "", "only repos whose org/name contains this substring, or matches this glob (e.g. 'datatug/*')")
 	root.PersistentFlags().StringArrayVar(&inv.extraOrgs, "org", nil, "additional GitHub owner to query (repeatable)")
 	root.PersistentFlags().BoolVar(&inv.nonInteractive, "non-interactive", false, "never use a terminal UI or wait for input, even on a terminal")
@@ -259,6 +265,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		groupedRootCommand(newVersionCmd(), rootGroupLearn),
 		groupedRootCommand(newCommandsCmd(), rootGroupLearn),
 	)
+	applyRelatedCommandGroups(root, relatedCommandGroups)
 
 	return root
 }
@@ -643,15 +650,81 @@ func terminalPresentationDisabled(args []string) bool {
 	return false
 }
 
+// executeWithFang runs root with Fang's help rendering, wrapped so every
+// public command's help ends with its workflows, related commands and docs
+// page. fang.Execute installs its renderer on the root itself, which would
+// replace any wrapper set beforehand, so the renderer is captured once from a
+// throwaway command and the root is executed directly with the same settings
+// WB passed to Fang (no version, no manpage, errors left to the caller).
 func executeWithFang(root *cobra.Command) error {
-	return fang.Execute(
-		context.Background(),
-		root,
-		fang.WithoutVersion(),
-		fang.WithoutManpage(),
-		fang.WithErrorHandler(func(io.Writer, fang.Styles, error) {}),
-	)
+	installHelpRenderer(root)
+	return root.ExecuteContext(context.Background())
 }
+
+// installHelpRenderer gives root Fang's silenced error handling and a help
+// renderer that appends the WORKFLOWS, SEE ALSO and DOCS sections. Nothing
+// about help is resolved here: Fang is captured, and the terminal consulted,
+// only when help actually renders, so an ordinary command never touches the
+// terminal.
+func installHelpRenderer(root *cobra.Command) {
+	root.SilenceUsage = true
+	root.SilenceErrors = true
+	root.SetHelpFunc(renderHelp)
+}
+
+// helpRender serialises help rendering, and guards fangScheme: Fang's colour
+// scheme function records the scheme each render resolves there.
+var (
+	helpRender sync.Mutex
+	fangScheme *fang.ColorScheme
+)
+
+// renderHelp renders Fang's help for command, then the sections. The sections
+// take their colour profile from the signal Fang's writer uses and their
+// colours from the scheme Fang just resolved, so Fang's own light/dark query
+// (made only when stdout is a terminal) is the only one, and plain help
+// resolves no colours at all.
+func renderHelp(command *cobra.Command, args []string) {
+	helpRender.Lock()
+	defer helpRender.Unlock()
+	fangScheme = nil
+	theme := cmdcatalog.HelpTheme{
+		Profile: fangHelpProfile,
+		// Fang resolves a scheme on every render, before the sections.
+		Styles: func() cmdcatalog.HelpStyles { return fangHelpStyles(*fangScheme) },
+	}
+	cmdcatalog.WithDocsFooter(fangHelpRenderer(), commandWorkflows, theme)(command, args)
+}
+
+// recordFangScheme is the colour scheme function given to Fang: Fang's
+// default scheme, recorded for the sections. Fang passes it its own
+// light/dark answer.
+func recordFangScheme(lightDark lipgloss.LightDarkFunc) fang.ColorScheme {
+	scheme := fang.DefaultColorScheme(lightDark)
+	fangScheme = &scheme
+	return scheme
+}
+
+// fangHelpRenderer is Fang's help renderer, captured the first time help
+// renders. fang.Execute installs its renderer on the root itself, which would
+// replace a wrapper, so it is taken from a throwaway command executed with
+// the settings WB used (no version, no manpage, errors left to the caller).
+// It renders whichever command it is given and holds nothing of the probe.
+var fangHelpRenderer = sync.OnceValue(func() func(*cobra.Command, []string) {
+	probe := &cobra.Command{Use: "wb", Run: func(*cobra.Command, []string) {}}
+	probe.SetArgs([]string{})
+	probe.SetOut(io.Discard)
+	probe.SetErr(io.Discard)
+	_ = fang.Execute(context.Background(), probe, fang.WithoutVersion(), fang.WithoutManpage(), fang.WithoutCompletions(),
+		fang.WithColorSchemeFunc(recordFangScheme),
+		fang.WithErrorHandler(discardFangError))
+	return probe.HelpFunc()
+})
+
+// discardFangError is the throwaway probe's error handler. The probe runs
+// only to capture Fang's help renderer, so it has nothing to report; WB's own
+// fang.Execute keeps reporting real command errors, once.
+func discardFangError(io.Writer, fang.Styles, error) {}
 
 // exitCodeFor maps the outcome of cobra's Execute onto a documented exit code.
 // A command that ran and found problems reports its own code; anything rejected

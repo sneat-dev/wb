@@ -127,6 +127,54 @@ asset_head=$(git rev-parse HEAD)
 assert_scope pull_request "$asset_base" "$asset_head" refs/pull/1/merge $'required=false\ncontract_required=false'
 
 
+# Wildcard embeds match the changed file, not names in the working directory.
+git checkout -q -B wildcard-base "$base"
+mkdir -p docs/pages spec/features
+printf 'package pages\n//go:embed *\n' > docs/pages/embed.go
+printf 'package features\n//go:embed */README.md\n' > spec/features/embed.go
+git add .
+git commit -qm wildcard-base
+wildcard_base=$(git rev-parse HEAD)
+for path in docs/pages/run/index.en.md docs/pages/index.uk.md docs/pages/deep/er/index.en.md spec/features/some-feature/README.md; do
+  git checkout -q -B wildcard-case "$wildcard_base"
+  mkdir -p "$(dirname "$path")"
+  touch "$path"
+  git add .
+  git commit -qm wildcard-case
+  wildcard_head=$(git rev-parse HEAD)
+  assert_scope pull_request "$wildcard_base" "$wildcard_head" refs/pull/1/merge $'required=true\ncontract_required=false'
+done
+# A Go embed * never crosses /: a README one level deeper than */README.md
+# is not embedded, so it is only a spec contract input.
+git checkout -q -B wildcard-case "$wildcard_base"
+mkdir -p spec/features/parent/child
+touch spec/features/parent/child/README.md
+git add .
+git commit -qm nested-readme
+wildcard_head=$(git rev-parse HEAD)
+assert_scope pull_request "$wildcard_base" "$wildcard_head" refs/pull/1/merge $'required=false\ncontract_required=true'
+
+
+# The real layout: spec/features embeds only its generated manifest. Feature
+# prose selects the focused contract checks alone; the manifest selects Go.
+git checkout -q -B manifest-base "$base"
+mkdir -p spec/features/some-feature
+printf 'package featurespecs\n//go:embed manifest.json\n' > spec/features/embed.go
+printf '{}\n' > spec/features/manifest.json
+touch spec/features/some-feature/README.md
+git add .
+git commit -qm manifest-base
+manifest_base=$(git rev-parse HEAD)
+git checkout -q -B manifest-case "$manifest_base"
+echo prose >> spec/features/some-feature/README.md
+git commit -qam feature-prose
+assert_scope pull_request "$manifest_base" "$(git rev-parse HEAD)" refs/pull/1/merge $'required=false\ncontract_required=true'
+git checkout -q -B manifest-case "$manifest_base"
+printf '{"features":[]}\n' > spec/features/manifest.json
+git commit -qam manifest-change
+assert_scope pull_request "$manifest_base" "$(git rev-parse HEAD)" refs/pull/1/merge $'required=true\ncontract_required=false'
+
+
 # Root-package assets are owned too; root prose needs an embed match.
 git checkout -q -B root-asset-base "$base"
 printf 'package main\n//go:embed README.md\n' > main.go

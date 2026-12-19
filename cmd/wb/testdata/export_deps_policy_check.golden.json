@@ -1,0 +1,62 @@
+{
+  "path": "wb deps policy check",
+  "name": "check",
+  "parent": "wb deps policy",
+  "aliases": [],
+  "group": "Commands",
+  "summary": "Gate one repository against its policy",
+  "long": "Check the module at or above the given directory (default \".\").\n\nExits 0 when clean, 1 when an enforcing rule is violated, and 2 when the\ninvocation or the policy itself is unusable. Findings from rules the policy\nruns in report mode are printed and counted, and do not affect the exit code.",
+  "usage": "wb deps policy check [directory] [flags]",
+  "flags": [
+    {
+      "name": "format",
+      "shorthand": "",
+      "type": "string",
+      "default": "text",
+      "usage": "output format: text, json or github",
+      "inherited": false
+    },
+    {
+      "name": "non-interactive",
+      "shorthand": "",
+      "type": "bool",
+      "default": "false",
+      "usage": "never use a terminal UI or wait for input, even on a terminal",
+      "inherited": true
+    },
+    {
+      "name": "policy",
+      "shorthand": "",
+      "type": "string",
+      "default": "",
+      "usage": "policy source, overriding the repository's own declaration",
+      "inherited": false
+    },
+    {
+      "name": "strict",
+      "shorthand": "",
+      "type": "bool",
+      "default": "false",
+      "usage": "treat report-mode findings as failures for this run",
+      "inherited": false
+    },
+    {
+      "name": "type",
+      "shorthand": "",
+      "type": "string",
+      "default": "",
+      "usage": "repository type, overriding detection",
+      "inherited": false
+    }
+  ],
+  "examples": [],
+  "example_block": "",
+  "runnable": true,
+  "has_subcommands": false,
+  "subcommands": [],
+  "related": [],
+  "workflows": [],
+  "discovery_terms": [],
+  "docs_url": "https://sneat.dev/workbench/commands/deps/policy/check/",
+  "content": null
+}

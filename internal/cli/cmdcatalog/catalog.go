@@ -2,7 +2,9 @@ package cmdcatalog
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 
@@ -27,11 +29,45 @@ type Entry struct {
 	Group          string   `json:"group,omitempty"`
 	Runnable       bool     `json:"runnable"`
 	HasSubcommands bool     `json:"has_subcommands"`
+	Related        []string `json:"related,omitempty"`
+	Workflows      []string `json:"workflows,omitempty"`
+	DocsURL        string   `json:"docs_url"`
 	score          int
 }
 
-func NewCommands() *cobra.Command {
+// Options wires the catalog to the parts of WB it does not own: the
+// persistent-flag policy, the embedded command pages and the environment the
+// export normalises away.
+type Options struct {
+	Policy FlagPolicy
+	// Workflows is the workflow registry.
+	Workflows []Workflow
+	// Content holds the command pages, rooted at ContentRoot. Nil means none.
+	Content fs.FS
+	// Features returns the feature specifications the export lists, read
+	// only for --full (see ParseFeatureManifest). Nil means none.
+	Features func() ([]FeatureSpec, error)
+	// Environment returns the home directory flag defaults are normalised
+	// against. Nil reads the current process.
+	Environment func() Environment
+	// Version returns the wb build the export names as wb_version. Nil names
+	// none.
+	Version func() string
+}
+
+// NewCommands returns `wb commands` with no flag policy and no pages.
+func NewCommands() *cobra.Command { return NewCommandsWith(Options{}) }
+
+// NewCommandsWith returns `wb commands` wired to options.
+func NewCommandsWith(options Options) *cobra.Command {
+	if options.Environment == nil {
+		options.Environment = CurrentEnvironment
+	}
+	if options.Version == nil {
+		options.Version = func() string { return "" }
+	}
 	var search, format string
+	var full bool
 	command := &cobra.Command{
 		Use:   "commands",
 		Short: "Search WB commands by intent or emit the machine-readable catalog",
@@ -40,18 +76,63 @@ func NewCommands() *cobra.Command {
 The JSON catalog is designed for cold AI agents and adapters. It includes exact
 paths, aliases, examples, discovery terms, grouping, and whether a command is
 runnable even when it also owns subcommands. Search requires every query word
-to match and ranks the most specific intent first.`,
+to match and ranks the most specific intent first. Every entry carries its
+docs_url, the command's reference page.
+
+--full emits the complete command reference instead: every public command,
+the root included, with usage, long description, accepted flags (type,
+default, inherited), examples, subcommands, related commands, docs_url and
+the hand-written page content per language from docs/commands. It is sorted,
+versioned by schema_version and byte-identical on every machine.`,
 		Example: `# Find how to finish and land agent work
 wb commands --search "finish work" --format json
 
 # Inventory all public commands as stable machine-readable data
-wb commands --format json`,
-		Args: cobra.NoArgs,
+wb commands --format json
+
+# Export the full command reference for the documentation site
+wb commands --format json --full`,
+		// The flag combination is checked here, before the command starts, so
+		// a wrong one is a usage error like any other bad invocation.
+		Args: func(command *cobra.Command, args []string) error {
+			if err := cobra.NoArgs(command, args); err != nil {
+				return err
+			}
+			if full && (format != "json" || command.Flags().Changed("search")) {
+				return errFullExportShape
+			}
+			return nil
+		},
 		RunE: func(command *cobra.Command, _ []string) error {
 			if err := shared.RequireOutputFormat(format, "text", "json"); err != nil {
 				return err
 			}
+			if full {
+				features := []FeatureSpec{}
+				if options.Features != nil {
+					var err error
+					if features, err = options.Features(); err != nil {
+						return err
+					}
+				}
+				reference := BuildExport(command.Root(), ExportInputs{
+					Policy:      options.Policy,
+					Content:     LoadContent(options.Content),
+					Workflows:   options.Workflows,
+					Features:    features,
+					Environment: options.Environment(),
+					Version:     options.Version(),
+				})
+				encoder := json.NewEncoder(command.OutOrStdout())
+				encoder.SetIndent("", "  ")
+				return encoder.Encode(reference)
+			}
 			catalog := buildCommandCatalog(command.Root(), search)
+			for i := range catalog.Commands {
+				if ids := workflowIDs(options.Workflows, catalog.Commands[i].Path); len(ids) > 0 {
+					catalog.Commands[i].Workflows = ids
+				}
+			}
 			if format == "json" {
 				encoder := json.NewEncoder(command.OutOrStdout())
 				encoder.SetIndent("", "  ")
@@ -67,9 +148,12 @@ wb commands --format json`,
 	}
 	command.Flags().StringVar(&search, "search", "", "intent or keywords; every word must match")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
+	command.Flags().BoolVar(&full, "full", false, "with --format json: emit the full command reference (flags, content, related commands) instead of the catalog")
 	SetDiscoveryTerms(command, "find discover search list command help capability agent json")
 	return command
 }
+
+var errFullExportShape = errors.New("--full needs --format json and does not combine with --search")
 
 func SetDiscoveryTerms(command *cobra.Command, terms string) {
 	if command.Annotations == nil {
@@ -81,8 +165,10 @@ func SetDiscoveryTerms(command *cobra.Command, terms string) {
 func buildCommandCatalog(root *cobra.Command, query string) Catalog {
 	terms := strings.Fields(strings.ToLower(query))
 	entries := make([]Entry, 0)
+	related := relatedIndex(root)
 	VisitPublic(root, func(command *cobra.Command) {
 		entry := commandCatalogEntry(command)
+		entry.Related = related[entry.Path]
 		discovery := strings.ToLower(strings.Join(entry.DiscoveryTerms, " "))
 		haystack := strings.ToLower(strings.Join([]string{
 			entry.Path,
@@ -120,7 +206,9 @@ func buildCommandCatalog(root *cobra.Command, query string) Catalog {
 
 func commandCatalogEntry(command *cobra.Command) Entry {
 	terms := strings.Fields(command.Annotations[DiscoveryTermsAnnotation])
+	url, _ := DocsURL(command)
 	return Entry{
+		DocsURL:        url,
 		Path:           command.CommandPath(),
 		Summary:        command.Short,
 		Aliases:        append([]string(nil), command.Aliases...),

@@ -3426,11 +3426,14 @@
               "path": "wb commands",
               "flags": [
                 "--format",
+                "--full",
                 "--search"
               ],
               "modes": [
                 "Lists every public command as compact text or a versioned JSON catalog with exact paths, aliases, examples, discovery terms, grouping, and runnable-parent metadata.",
-                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches."
+                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches.",
+                "Every catalog entry carries docs_url, the command's https://sneat.dev/workbench/commands/<word>/.../ reference page, plus its related commands and workflow ids.",
+                "--full with --format json exports the versioned, machine-independent command reference (flags, examples, subcommands, related commands, workflows, feature specs and the docs/commands page content per language) the documentation site is generated from."
               ]
             }
           ],
@@ -3444,7 +3447,8 @@
               "contains": [
                 "cold AI agents",
                 "--search",
-                "--format"
+                "--format",
+                "--full"
               ]
             }
           ],
@@ -3458,7 +3462,8 @@
               "marker": "## Discover commands without guessing",
               "examples": [
                 "wb commands --search=finish --format json",
-                "wb commands --format json"
+                "wb commands --format json",
+                "wb commands --format json --full"
               ]
             }
           ],
@@ -3490,6 +3495,21 @@
             {
               "path": "cmd/wb/help_discovery_test.go",
               "name": "TestAgentNonInteractiveModeStripsFangStylingEvenWhenColorIsForced",
+              "kind": "integration"
+            },
+            {
+              "path": "cmd/wb/command_docs_test.go",
+              "name": "TestEveryPublicCommandHelpEndsWithItsDocsSectionAndNothingElseDoes",
+              "kind": "integration"
+            },
+            {
+              "path": "cmd/wb/command_docs_test.go",
+              "name": "TestFullExportCoversEveryCatalogEntryAndIsByteStable",
+              "kind": "integration"
+            },
+            {
+              "path": "cmd/wb/command_docs_test.go",
+              "name": "TestCommandPagesMatchTheCommandTree",
               "kind": "integration"
             }
           ],
