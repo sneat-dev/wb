@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 # Plan: Cockpit Connect (open-source client)
@@ -255,4 +255,4 @@ A daemon without `cockpit.cloud:` makes zero requests to the fake.
   review as any field added there.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

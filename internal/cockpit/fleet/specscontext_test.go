@@ -23,7 +23,7 @@ func TestDiscoverSpecsContext_ProjectEffortsAndDecisions(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	specscoreYAML := `# SpecsCore Repo Config Schema: https://specscore.md/repo-config
+	specscoreYAML := `# SpecsCore Repo Config Schema: https://specscore.org/repo-config
 project:
   id: sneat-dev
   name: Sneat Dev

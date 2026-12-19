@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Cockpit Views
@@ -323,4 +323,4 @@ Verification (allmust pass before the task is complete), in `cockpit/web`: `pnpm
   `session_move` target must work non-interactively; `auth_failed` covers it.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

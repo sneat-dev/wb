@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Deprecated
 ---
 
@@ -38,4 +38,4 @@ None. Superseded by
 [Trusted Repository Update Hooks](../trusted-repository-update-hooks/README.md).
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

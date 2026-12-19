@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -389,4 +389,4 @@ uncounted. On the dev VM they totalled 1.3 KB across 30 files, and prune
 removes only directories, so counting them would add a finding nothing acts on.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

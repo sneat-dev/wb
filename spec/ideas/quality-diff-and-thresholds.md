@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Approved
 ---
 
@@ -186,3 +186,6 @@ historical trend storage, and CI annotations are follow-up slices.
    both locations with explicit precedence?
 4. What normalized coverage measure, if any, can safely combine Go statements
    with future TypeScript branches and Python lines?
+
+---
+*This document follows the https://specscore.org/idea-specification*

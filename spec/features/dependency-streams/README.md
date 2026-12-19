@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -2740,4 +2740,4 @@ The stream verbs MUST ship a `wb-streams` skill through `wb skills sync`, in the
 same release artifact, so the agent-facing surface updates with the code.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

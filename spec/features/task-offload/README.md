@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
@@ -112,4 +112,4 @@ Then the skill drives `wb agent dispatch` and `wb agent await` and returns a sin
   in real work; see Agent Dispatch's Open Questions.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

@@ -34,7 +34,7 @@ jobs:
   install:
     steps:
       - name: install specscore
-        run: curl -fsSL https://specscore.md/install/get-cli | sh
+        run: curl -fsSL https://specscore.org/install/get-cli | sh
 `,
 		},
 		{
@@ -108,7 +108,7 @@ jobs:
       - name: install specscore
         env:
           SPECSCORE_VERSION: v0.38.4
-        run: curl -fsSL https://specscore.md/install/get-cli | sh
+        run: curl -fsSL https://specscore.org/install/get-cli | sh
 `,
 		},
 		{

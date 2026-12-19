@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Generic Fleet Metrics & Web Dashboard for `wb`
@@ -255,4 +255,4 @@ The web interface is served directly by the Go server at `/metrics` (with `/cove
 - fleet-quality#ac:deadcode-same-verdict-on-every-host — verified by TestDeadcodeReportsOnlyFunctionsDeadOnEveryPlatform
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

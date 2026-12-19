@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -1097,4 +1097,4 @@ behavior is pre-existing and outside this Feature's guard entirely.
   decides the mid-typing-human risk is acceptable there too.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

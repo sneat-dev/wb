@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -150,4 +150,4 @@ wrong and the caching half should not be built.
 - Should `wb lane brief` refuse to print a briefing whose cached facts are invalid, or print them marked stale and re-derive in the background?
 
 ---
-*This document follows the https://specscore.md/idea-specification*
+*This document follows the https://specscore.org/idea-specification*

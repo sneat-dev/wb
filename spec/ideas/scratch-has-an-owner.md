@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 # Idea: Non-git space has an owner
@@ -299,3 +299,6 @@ remove the cause and make the remaining leak visible. Parts 2 and 4 follow once
 
 - Should `WB_SCRATCH` live under `/tmp/wb/<task>` or inside the worktree's own `.wb/local/`? The first survives a worktree being removed mid-task; the second dies with it automatically. The runlog already stores per-worktree state under `.wb/local/run/`, and that store is destroyed with the worktree — which was already the cause of one wrong conclusion in this fleet, when a count read from it was mistaken for a fleet-wide total.
 - Does the scratch path belong in the public `--format json` envelope of `wb worktree create`, or only in the manifest? Exporting it commits to it as a contract.
+
+---
+*This document follows the https://specscore.org/idea-specification*

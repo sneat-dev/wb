@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -472,4 +472,4 @@ A daemon without a `cockpit.cloud:` section makes zero Cockpit Cloud requests. A
   adopts the key without a manual pipe?
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

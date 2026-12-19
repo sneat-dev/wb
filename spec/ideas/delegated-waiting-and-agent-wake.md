@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -558,3 +558,6 @@ authority.
 - The landing lane no-ops for a process with no resolvable session, and treats
   same-session re-acquisition as a refresh.
 - `--approved-by` accepts any non-empty string and is not bound to a head SHA.
+
+---
+*This document follows the https://specscore.org/idea-specification*

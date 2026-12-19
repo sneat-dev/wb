@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Cockpit shell
@@ -259,4 +259,4 @@ old to issue a key is refused.
 - The Go package layout under `internal/cockpit` is settled in Task 1.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

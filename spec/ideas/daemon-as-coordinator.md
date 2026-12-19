@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specifying
 ---
 
@@ -492,3 +492,6 @@ templates.
 - ~~Should delivery be per-session or per-effort?~~ Decided 2026-09-18:
   register against the task at `wb pr create`, resolve the session and pane at
   delivery.
+
+---
+*This document follows the https://specscore.org/idea-specification*

@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Mechanical Worktree Merge implementation plan
@@ -150,7 +150,7 @@ None at this time.
 Implemented and verified in the coordinated WB feature worktree; the initial plan statuses were not advanced task-by-task during implementation.
 
 Evidence: internal/orchestrate/worktree_merge.go, internal/orchestrate/worktree_merge_test.go, cmd/wb/worktree_merge.go, internal/worktrees/worklog.go
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
 
 ## Legacy promotion compatibility (issue #919)
 
@@ -165,3 +165,6 @@ final review, CLI capability/help and adversarial local-Git/adapter tests.
 No production receipt editing, source-history rewrite or bypass is permitted.
 Independent exact implementation review and normal owning changed-statement and
 selected-profile coverage gates precede publication.
+
+---
+*This document follows the https://specscore.org/plan-specification*

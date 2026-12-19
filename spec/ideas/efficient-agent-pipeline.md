@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -368,3 +368,6 @@ exists to stop trusting.
   the gate says so?
 - Is a phase list on `wb agent dispatch` the right home, or should phases be a
   project-level pipeline declared in `wb.yaml` that any dispatch inherits?
+
+---
+*This document follows the https://specscore.org/idea-specification*
