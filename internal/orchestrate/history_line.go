@@ -114,7 +114,7 @@ func HistoryLine(ctx context.Context, options HistoryLineOptions) (HistoryLineRe
 	if _, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+result.Ref+":"+ref); err != nil {
 		return result, err
 	}
-	blame, err := git.exec(ctx, "blame", "--porcelain", "-l", "-L", fmt.Sprintf("%d,%d", line, line), ref, "--", result.Path)
+	blame, err := git.exec(ctx, "--literal-pathspecs", "blame", "--porcelain", "-l", "-L", fmt.Sprintf("%d,%d", line, line), ref, "--", result.Path)
 	if err != nil {
 		// The location is invalid only once it is shown absent; a blame cut
 		// short, never started, or failing for any other reason (a broken
@@ -143,16 +143,19 @@ func HistoryLine(ctx context.Context, options HistoryLineOptions) (HistoryLineRe
 }
 
 // locationAbsent says why path has no line number line at ref -- no file at
-// that path, or a file with fewer lines -- or "" when the line is there.
+// exactly that path, or a file with fewer lines -- or "" when the line is
+// there. The path is literal, never pathspec magic (":README.md" names no
+// README.md), and the one entry listed must be that path itself, not a
+// directory's only child.
 func locationAbsent(ctx context.Context, git batchGit, ref, path string, line int) (string, error) {
-	listed, err := git.exec(ctx, "ls-tree", "-z", "--full-tree", ref, "--", path)
+	listed, err := git.exec(ctx, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", ref, "--", path)
 	if err != nil {
 		return "", fmt.Errorf("git ls-tree %s -- %s: %w: %s", ref, path, err, strings.TrimSpace(listed.Stderr))
 	}
 	entries := strings.Split(strings.TrimSuffix(listed.Stdout, "\x00"), "\x00")
-	meta, _, _ := strings.Cut(entries[0], "\t")
+	meta, name, _ := strings.Cut(entries[0], "\t")
 	fields := strings.Fields(meta)
-	if len(entries) != 1 || len(fields) != 3 || fields[1] != "blob" {
+	if len(entries) != 1 || name != path || len(fields) != 3 || fields[1] != "blob" {
 		return fmt.Sprintf("%s is no file", path), nil
 	}
 	blob, err := git.exec(ctx, "cat-file", "blob", fields[2])

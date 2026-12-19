@@ -130,6 +130,29 @@ func TestHistoryLineFindings(t *testing.T) {
 	}
 }
 
+// Astra M40: the location is a literal path and must be exactly what git
+// lists. ":a.txt" is no file (pathspec magic would read it as a.txt), and a
+// directory is no file even when its only child is one: each is
+// history-line-invalid, never an operational error.
+func TestHistoryLineCallsANonLiteralOrDirectoryLocationInvalid(t *testing.T) {
+	t.Parallel()
+	repo := newHistoryRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo.work, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repo.commit("dir/only.txt", "one\ntwo\nthree\n", "a directory with one file")
+	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:main")
+	for _, location := range []string{":a.txt:1", ":(top)a.txt:1", "a.t*:1", "dir/:1", "dir:1", "dir/only.txt/:1"} {
+		result, err := HistoryLine(context.Background(), HistoryLineOptions{Location: location, Ref: "main", Worktree: repo.work})
+		if err != nil || result.Finding != HistoryLineInvalid {
+			t.Errorf("%s: result = %+v err = %v", location, result, err)
+		}
+	}
+	if result := repo.trace("dir/only.txt:2", "main"); result.Finding != HistoryLineNoLane {
+		t.Fatalf("the file itself: %+v", result)
+	}
+}
+
 func (repo *laneGateRepo) write(file, contents string) {
 	repo.t.Helper()
 	if err := os.WriteFile(filepath.Join(repo.work, file), []byte(contents), 0o644); err != nil {
