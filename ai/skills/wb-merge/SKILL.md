@@ -218,11 +218,27 @@ commit, restore-from-`HEAD`, or (untracked only) manual-removal remedy instead.
 **There is no flag that both bypasses this guard and pushes.** Do not hand-roll
 `git push` around it.
 
+## Integration lanes (`wb lane cut`)
+
+Cut an integration lane (`wb lane cut`) when a finished work branch should go
+into an integration branch as one reviewed squash commit. It is unrelated to
+the landing lane (`wb lane release`) in the next section. From the worktree,
+with the work branch pushed:
+
+```sh
+wb lane cut --integration <integration>
+```
+
+The cut makes `lane/<task>/<n>`; the review pins that SHA and `wb integration
+merge` merges it. Landing to main deletes no lane, work branch or checkout
+automatically; lanes stay until an explicit retire. Refusals, the sync rule after a merged lane, and `wb history line`:
+[cut a lane](references/pr-land.md#cut-a-lane-from-the-work-branch).
+
 ## Only one landing owner per (repository, target)
 
 `wb pr land`, `wb worktree merge`, `merge prepare`, `merge land`, `merge
-resume`, and `merge revert` all acquire a durable landing-lane record for the
-(repository, target branch) before doing any work that would otherwise have to
+resume`, and `merge revert` all acquire a durable landing lane (`wb lane
+release`) record for the (repository, target branch) before doing any work that would otherwise have to
 be re-prepared or stranded. A different **live** WB session already driving
 that lane is **refused**, naming that session's WB session ID, pid,
 runtime/model, how long it has held the lane, and the receipt it is driving.

@@ -78,6 +78,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 
 | Command surface | `--projects-root` | `--filter` | `--org` | `--non-interactive` |
 |---|---:|---:|---:|---:|
+| `lane cut` | yes | rejected | rejected | yes |
 | `lane release` | yes | rejected | rejected | yes |
 | `sync` | yes | yes | yes; both root and command-local spellings restrict owners | yes |
 | `sync-report validate` | rejected | rejected | rejected | yes |
@@ -144,6 +145,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `pr batch delta` | rejected | rejected | rejected | yes |
 | `integration promote` | rejected | rejected | rejected | yes |
 | `integration adopt-legacy` | rejected | rejected | rejected | yes |
+| `history line` | rejected | rejected | rejected | yes |
 | `worktree marker`, `worktree rescue` | yes | yes | rejected | yes |
 | `worktree abort` | yes | yes | rejected | yes |
 | `create` (root alias), `worktree create`, `guard`, `log`, `info` | yes | rejected | rejected | yes |

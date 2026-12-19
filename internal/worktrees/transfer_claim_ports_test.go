@@ -3,12 +3,25 @@ package worktrees
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
+
+// transferClaimTestHome returns a real, symlink-free temporary projects root.
+// A literal such as "/home" is a symlink on macOS and is refused as a secure
+// worktree directory; t.TempDir() itself sits under the symlinked /var there.
+func transferClaimTestHome(t *testing.T) string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
 
 func transferClaimTestPorts(t *testing.T, order *[]string) transferClaimPorts {
 	t.Helper()
@@ -61,8 +74,9 @@ func transferClaimTestPorts(t *testing.T, order *[]string) transferClaimPorts {
 func TestClaimTransferPublishesTerminalBeforeSuccessorAuthority(t *testing.T) {
 	t.Parallel()
 	var order []string
+	home := transferClaimTestHome(t)
 	ports := transferClaimTestPorts(t, &order)
-	if err := ports.transferWorkLogClaim("/home", "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{Model: "unknown"}); err != nil {
+	if err := ports.transferWorkLogClaim(home, "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{Model: "unknown"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"terminal", "successor claim", "successor outbox", "projection"}
@@ -126,19 +140,21 @@ func TestClaimTransferStopsAtEachFailedAuthorityStage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var order []string
+			home := transferClaimTestHome(t)
 			ports := transferClaimTestPorts(t, &order)
 			tc.change(&ports)
-			if err := ports.transferWorkLogClaim("/home", "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{Model: "unknown"}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := ports.transferWorkLogClaim(home, "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{Model: "unknown"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("%s error = %v, want %q", tc.name, err, tc.want)
 			}
 		})
 	}
 	var order []string
+	home := transferClaimTestHome(t)
 	ports := transferClaimTestPorts(t, &order)
-	if err := ports.transferWorkLogClaim("/home", "/checkout", "commit", "handoff", "", ClaimExecutionIdentity{Model: "unknown"}); err == nil {
+	if err := ports.transferWorkLogClaim(home, "/checkout", "commit", "handoff", "", ClaimExecutionIdentity{Model: "unknown"}); err == nil {
 		t.Fatal("empty successor accepted")
 	}
-	if err := ports.transferWorkLogClaim("/home", "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{}); err == nil {
+	if err := ports.transferWorkLogClaim(home, "/checkout", "commit", "handoff", "next", ClaimExecutionIdentity{}); err == nil {
 		t.Fatal("empty successor model accepted")
 	}
 }

@@ -104,7 +104,7 @@ When the target's active rules include a `merge_queue` rule, `wb pr land`:
 The queue merges with its own configured method and message, so an explicit
 `--merge-method` that differs from it, `--subject`, or `--keep-commits` is
 refused before anything is written. Once the pull request is queued WB releases
-its landing lane, because the queue now serializes the target. `wb worktree
+its landing lane (`wb lane release`), because the queue now serializes the target. `wb worktree
 land` routes a queue target through the same pull-request path.
 
 Detection reads the target's active ruleset rules (`rules/branches/<target>`);
@@ -117,7 +117,7 @@ ruleset is not detected yet.
 
 ## Release an interrupted landing claim
 
-Once the WB landing command has stopped, `wb lane release owner/repository --target main` releases only your registered session's idle lane claim. An absent
+Once the WB landing command has stopped, `wb lane release owner/repository --target main` releases only your registered session's idle landing lane (`wb lane release`) claim. An absent
 claim succeeds; another owner or a running operation is refused. It leaves the
 PR, branches and worktrees intact. Legacy claims conservatively require no
 other WB executable to be running; see the
@@ -372,6 +372,52 @@ If any named check is required by target policy, passed on target tip, had a dif
 The receipt records each waived check's name, head conclusion, target tip SHA, baseline SHA (and whether it was the tip), authority, and reason; an aggregator also records its inputs and workflow file.
 
 ## Merge reviewed lanes into an integration branch
+
+### Cut a lane from the work branch
+
+The worktree's own branch is the **work branch**: push it as often as you like
+(`wb git push`); it is never reviewed, merged or rewritten. When it is ready,
+cut an **integration lane** (`wb lane cut`), `lane/<task>/<n>`, one commit on
+the integration branch whose tree is the work branch merged onto it. It is
+unrelated to the landing lane (`wb lane release`) that serialises landings:
+
+```sh
+wb lane cut --integration <integration>
+```
+
+- It refuses a dirty tree, an unpushed head, a conflict with the integration
+  branch (files listed), an empty delta and a task another WB operation
+  holds, creating no ref (exit 1).
+- The cut is pushed, then recorded in the task's Work Log. A cut never
+  deletes a lane, and never rewrites one. After a lane merges, run `git merge
+  origin/<integration>` in the work branch before the next cut
+  (`lane-cut-sync-needed` otherwise), then keep fixing or reverting there; lanes never
+  merged (a `land=no` review) need no sync.
+- Review pins the lane SHA. A pin that is not one commit on the integration
+  branch refuses `batch-lane-not-single-commit`, and a review whose last
+  `VERDICT:` line is not `blockers=0 majors=0 ... land=yes` refuses
+  `batch-source-not-landable`. Only the newest lane of a task may enter:
+  merging `lane/<task>/<n>` while origin or the candidate's history holds a
+  higher-numbered lane of the task refuses `integration-lane-superseded`;
+  merge the newest instead. A lane cut before a lower lane of its task
+  merged (staged, published, or arriving by refresh) refuses
+  `integration-lane-unsynced`: merge `origin/<integration>` into the work
+  branch, push, and cut again. A cut is judged by its own `Wb-Lane-Cut:`
+  trailer, whatever branch it is pinned under, and the rule runs again on
+  the complete candidate right before the push.
+  Before pushing, a local merge of a lane cut that no pin of the run names
+  must be a cut this machine's Work Log records (`batch-lane-unrecorded`;
+  ordinary branches need none; the refusal and `wb pr batch add` print the
+  command with its positional pins), and a conflict-free one must carry
+  exactly the plain merge of its parents (`batch-merge-tree-mismatch`).
+- Promote with a merge commit (a squashed promotion is not supported).
+  Landing into the default branch (`wb pr land`, `wb worktree land`) behaves
+  as it does without lane cuts: it deletes no lane, work branch or checkout
+  because of a cut, and the branch sweep of `wb clean` never deletes a lane.
+- `wb history line <path>:<line>` names the lane, task and review that last
+  changed a line on main.
+
+### Merge the reviewed lanes
 
 Lanes that target an integration branch (for example `public-demo`) push their
 branch and open **no** pull request. A reviewer posts the review as a commit

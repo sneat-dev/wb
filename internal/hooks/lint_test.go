@@ -337,7 +337,7 @@ func TestGoPrePushBlocksOnAnErrcheckFindingInANestedModule(t *testing.T) {
 	if code := h.runWithStdin("pre-push", "go", stdin); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(h.stderr.String(), "golangci-lint v2.15.0 failed in module backend (exit 1)") {
+	if !strings.Contains(h.stderr.String(), "golangci-lint v2.16.0 failed in module backend (exit 1)") {
 		t.Fatalf("stderr %q", h.stderr.String())
 	}
 }

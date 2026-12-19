@@ -7879,6 +7879,72 @@
       "notes": "Governed write-boundary push verb closing merge-receipt desync, CI-parity preflight drift, and gh run watch fallback."
     },
     {
+      "id": "wb.history.line",
+      "feature_refs": [
+        "spec/features/lane-cut/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb history line",
+              "flags": [
+                "--format",
+                "--json",
+                "--ref",
+                "--worktree"
+              ],
+              "modes": [
+                "Blames <path>:<line> at origin/<ref> and names the lane branch, task, lane commit, merge commit, review URL and reviewer from the lane merge's Wb-Lane trailers",
+                "Exits 1 with history-line-no-lane when no recorded lane merge brought the line in"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb history line --help",
+              "contains": [
+                "Wb-Lane",
+                "history-line-no-lane"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-merge/references/pr-land.md",
+              "marker": "### Cut a lane from the work branch",
+              "examples": [
+                "wb history line <path>:<line>"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/history_line_e2e_test.go",
+              "name": "TestE2EHistoryLineNamesTheLaneTaskAndReview",
+              "kind": "e2e"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "A squashed promotion leaves no lane merge on main; the line then reports history-line-no-lane."
+    },
+    {
       "id": "wb.hooks.agent.install",
       "feature_refs": [],
       "since": "existing",
@@ -9353,7 +9419,11 @@
               "modes": [
                 "Merges reviewed lane pins as wb pr batch add does, then runs the repository's local-check recipe",
                 "Pushes to origin/<integration> without force only when every local check passed; a moved branch is refused, never overwritten",
-                "Needs no ruleset or CI on the integration branch; a rerun with nothing new runs no check"
+                "Needs no ruleset or CI on the integration branch; a rerun with nothing new runs no check",
+                "Refuses a local merge of a lane cut no pin of the run names unless this machine records the cut (batch-lane-unrecorded); ordinary branches need no record or a conflict-free one whose tree is not the plain merge of its parents (batch-merge-tree-mismatch)",
+                "Refuses a lane while origin or the candidate's history holds a later lane of the same task (integration-lane-superseded); merge the newest lane instead",
+                "Refuses a lane cut before a lower lane of its task merged, staged, published or brought in by the refresh (integration-lane-unsynced); sync the work branch and cut again",
+                "Judges a commit as the lane its Wb-Lane-Cut trailer names, whatever branch it is pinned under, and judges the complete candidate again right before the push"
               ]
             }
           ],
@@ -9553,6 +9623,73 @@
         }
       },
       "notes": "Promoted to a root-level command so the primary completion verb is reachable without the worktree noun; wb land and wb worktree land resolve through the identical constructor and can never drift apart."
+    },
+    {
+      "id": "wb.lane.cut",
+      "feature_refs": [
+        "spec/features/lane-cut/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb lane cut",
+              "flags": [
+                "--format",
+                "--integration",
+                "--json",
+                "--worktree"
+              ],
+              "modes": [
+                "Makes lane/<task>/<n> as one commit on origin/<integration> whose tree is the work branch merged onto it, pushes it without force under the task lock, then records the cut in the Work Log",
+                "Refuses a dirty tree, an unpushed head, a merged lane the work branch has not synced, a conflict, an empty delta and a busy task with exit 1, creating no ref",
+                "Never deletes a lane; n is one more than the highest lane on origin or in the Work Log"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb lane cut --help",
+              "contains": [
+                "one commit",
+                "--integration"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-merge/references/pr-land.md",
+              "marker": "### Cut a lane from the work branch",
+              "examples": [
+                "wb lane cut --integration <integration>"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "cmd/wb/lane_cut_e2e_test.go",
+              "name": "TestE2ELaneCutPushesARecordedOneCommitLane",
+              "kind": "e2e"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The work branch is never rewritten; landing into the default branch deletes no lane, work branch or checkout because of a cut, and the branch sweep of wb clean skips every lane/* ref. Squashed promotions are not supported."
     },
     {
       "id": "wb.lane.release",
