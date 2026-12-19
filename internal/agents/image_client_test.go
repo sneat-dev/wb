@@ -458,6 +458,15 @@ func TestIsolatedDockerTransportSelectsANamedContextFromAPrivateCopyOfItsStore(t
 	if resolveBuildxPlugin(nil, noEnv, noHome) != "" && !strings.HasPrefix(resolveBuildxPlugin(nil, noEnv, noHome), "/usr") {
 		t.Fatal("an unexpected plugin location")
 	}
+	// With no plugin in the user's or the system locations there is no
+	// BuildKit, whatever the host has installed.
+	if got := resolveBuildxPluginIn([]string{"DOCKER_CONFIG=" + filepath.Join(home, "absent")}, noHome, []string{filepath.Join(home, "no-system-plugins")}); got != "" {
+		t.Fatalf("no plugin anywhere, yet resolved %q", got)
+	}
+	// A system location is searched after the user's.
+	if got := resolveBuildxPluginIn(nil, noHome, []string{filepath.Join(home, "absent"), filepath.Dir(plugin)}); got != plugin {
+		t.Fatalf("system plugin = %q, want %q", got, plugin)
+	}
 }
 
 //nolint:paralleltest // a case sets TMPDIR with t.Setenv

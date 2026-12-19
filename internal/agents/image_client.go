@@ -347,6 +347,13 @@ func environmentValue(environment []string, name string) string {
 // resolveBuildxPlugin finds the docker-buildx binary in the user's and the
 // system plugin directories. An empty result means BuildKit is unavailable.
 func resolveBuildxPlugin(user []string, lookup func(string) (string, bool), home func() (string, error)) string {
+	return resolveBuildxPluginIn(user, home, dockerPluginDirectories)
+}
+
+// resolveBuildxPluginIn is resolveBuildxPlugin with the system plugin
+// directories as a parameter, so a test proves the no-plugin answer on a host
+// that has a system buildx (GitHub's Ubuntu runners do).
+func resolveBuildxPluginIn(user []string, home func() (string, error), system []string) string {
 	var directories []string
 	for _, entry := range user {
 		if value, ok := strings.CutPrefix(entry, "DOCKER_CONFIG="); ok && value != "" {
@@ -356,7 +363,7 @@ func resolveBuildxPlugin(user []string, lookup func(string) (string, bool), home
 	if dir, err := home(); err == nil && dir != "" {
 		directories = append(directories, filepath.Join(dir, ".docker", "cli-plugins"))
 	}
-	directories = append(directories, dockerPluginDirectories...)
+	directories = append(directories, system...)
 	for _, directory := range directories {
 		candidate := filepath.Join(directory, "docker-buildx")
 		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
