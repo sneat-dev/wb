@@ -707,9 +707,8 @@ type reachedLane struct {
 // commits' trailer blocks, never a journal, so it holds on any machine: a
 // commit whose own Wb-Lane-Cut trailer names a lane of task, and the merged
 // commit of a Wb-Lane merge under such a lane's name, through any parent.
-// --basic-regexp keeps grep.patternType from changing the prefilter.
 func lanesReachable(ctx context.Context, git batchGit, task string, refs ...string) ([]reachedLane, error) {
-	entries, err := commitLog(ctx, git, append(append([]string{"--basic-regexp", "--grep=^Wb-Lane"}, refs...), "--")...)
+	entries, err := commitLog(ctx, git, append(append([]string{"--grep=^Wb-Lane"}, refs...), "--")...)
 	if err != nil {
 		return nil, err
 	}
@@ -736,39 +735,93 @@ func lanesReachable(ctx context.Context, git batchGit, task string, refs ...stri
 type logEntry struct {
 	sha     string
 	parents []string
+	// subject is git's %s: the title paragraph joined onto one line.
+	subject string
+	// message is the raw message, %B, byte for byte.
 	message string
 }
 
+// commitLogCommand is the one git log invocation every commit message,
+// trailer and lane identity read goes through. Each option pins what a
+// repository's or user's configuration would otherwise change:
+// --literal-pathspecs reads a path argument as that exact path, never as
+// pathspec magic; -z ends every record in a NUL; --encoding=UTF-8 overrides
+// i18n.logOutputEncoding; --no-show-signature overrides log.showSignature,
+// whose signature check git would print ahead of a record; --basic-regexp
+// overrides grep.patternType for a --grep prefilter. Comment characters and
+// trailer.* settings change nothing because WB parses %B itself
+// (trailerValues, parseLaneTrailers).
+var commitLogCommand = []string{"--literal-pathspecs", "log", "-z", "--encoding=UTF-8", "--no-show-signature", "--basic-regexp", "--format=%H %P%n%s%n%B"}
+
 // commitLog runs git log over args, one entry per commit. Each record is
-// "%H %P", a newline, then %B, and ends in a NUL (-z): git refuses a NUL in
-// a commit message, so no message can split a record or forge one, and a
-// record whose first line is not commit IDs is an error, never skipped.
-// --encoding=UTF-8 keeps i18n.logOutputEncoding from re-encoding messages.
+// "%H %P", a newline, %s, a newline, then %B, and ends in a NUL: git refuses
+// a NUL in a commit message and joins the subject onto one line, so no
+// message can split a record or forge one. Stdout is read untrimmed and only
+// that framing is removed, so a message keeps every byte, its final one
+// included. Output that does not end a record, or a record whose first line
+// is not exactly a commit ID and its parents (SHA-1 or SHA-256), is an
+// error, never skipped.
 func commitLog(ctx context.Context, git batchGit, args ...string) ([]logEntry, error) {
-	raw, err := git.out(ctx, append([]string{"log", "-z", "--encoding=UTF-8", "--format=%H %P%n%B"}, args...)...)
+	command := append(slices.Clone(commitLogCommand), args...)
+	result, err := git.exec(ctx, command...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(command, " "), err, strings.TrimSpace(result.Stderr))
+	}
+	if result.Stdout == "" {
+		return nil, nil
+	}
+	if !strings.HasSuffix(result.Stdout, "\x00") {
+		return nil, fmt.Errorf("git log %s printed a record that does not end in a NUL", strings.Join(args, " "))
 	}
 	var entries []logEntry
-	for _, record := range strings.Split(raw, "\x00") {
-		if record == "" {
-			continue
+	for _, record := range strings.Split(strings.TrimSuffix(result.Stdout, "\x00"), "\x00") {
+		entry, ok := logRecord(record)
+		if !ok {
+			return nil, fmt.Errorf("git log %s printed a record %q that is not a commit ID and its parents, its subject, and its message", strings.Join(args, " "), record)
 		}
-		header, message, _ := strings.Cut(record, "\n")
-		ids := strings.Fields(header)
-		if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return !fullSHAPattern.MatchString(id) }) {
-			return nil, fmt.Errorf("git log %s printed a record whose first line %q is not commit IDs", strings.Join(args, " "), header)
-		}
-		entries = append(entries, logEntry{sha: ids[0], parents: ids[1:], message: message})
+		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// logRecord reads one commitLog record: "<sha> <parent>...", a newline, the
+// subject, a newline, the message.
+func logRecord(record string) (logEntry, bool) {
+	header, rest, found := strings.Cut(record, "\n")
+	subject, message, framed := strings.Cut(rest, "\n")
+	sha, parentList, spaced := strings.Cut(header, " ")
+	if !found || !framed || !spaced || !objectIDPattern.MatchString(sha) {
+		return logEntry{}, false
+	}
+	var parents []string
+	if parentList != "" {
+		parents = strings.Split(parentList, " ")
+	}
+	// One repository has one object format: every ID is the commit's length.
+	if slices.ContainsFunc(parents, func(id string) bool { return len(id) != len(sha) || !objectIDPattern.MatchString(id) }) {
+		return logEntry{}, false
+	}
+	return logEntry{sha: sha, parents: parents, subject: subject, message: message}, true
+}
+
+// commitMessage reads one commit through commitLog.
+func commitMessage(ctx context.Context, git batchGit, revision string) (logEntry, error) {
+	entries, err := commitLog(ctx, git, "-1", revision, "--")
+	if err != nil {
+		return logEntry{}, err
+	}
+	if len(entries) != 1 {
+		return logEntry{}, fmt.Errorf("git log -1 %s printed %d commits, not one", revision, len(entries))
+	}
+	return entries[0], nil
 }
 
 // trailerValues returns the value of every key trailer in message's trailer
 // block, one entry per trailer (an empty value included), parsed here from
 // the raw message so that no git configuration -- comment character, trailer
 // separators, trailer key aliases -- changes what a commit says. The block is
-// git's under default configuration: the last paragraph after the title, once
+// git's under default configuration: the last paragraph after the title (the
+// first line that is not blank), once
 // the ignored end of the message is dropped (messageEnd), when every line in
 // it is a trailer, or at least a quarter are and one is a Signed-off-by: or
 // cherry-pick line git writes itself. A trailer is "<token>: <value>", token
@@ -779,6 +832,9 @@ func commitLog(ctx context.Context, git batchGit, args ...string) ([]logEntry, e
 // token is no trailer of its.
 func trailerValues(message, key string) []string {
 	lines := strings.Split(message, "\n")
+	for len(lines) > 1 && blankLine(lines[0]) {
+		lines = lines[1:] // git's title, its %s, is the first line that is not blank
+	}
 	end := messageEnd(lines)
 	if !slices.ContainsFunc(lines[:end], blankLine) {
 		return nil // the title is never a trailer block
@@ -809,11 +865,15 @@ func trailerValues(message, key string) []string {
 	return values
 }
 
-// messageEnd is where a message's text ends for its trailers: before trailing
-// blank lines, lines starting with '#', and the conflicts hint git merge
-// appends ("<c> Conflicts:" over "<c>\t<path>" lines, or the older
+// messageEnd is where a message's text ends for its trailers: before
+// trailing blank lines, lines starting with '#', and the conflicts hint git
+// merge appends ("<c> Conflicts:" over "<c>\t<path>" lines, or the older
 // "Conflicts:" over tab-indented paths), whatever comment character <c> the
-// committer's repository used.
+// committer's repository used. A scissors line ends nothing: git keeps one in
+// a stored message whenever the commit's cleanup mode does not strip it (-m,
+// commit-tree, --cleanup=verbatim), so one in a stored message is text -- a
+// work commit's subject wb lane cut copied into its cut's title -- and ending
+// the message there would hide the trailers wb wrote after it.
 func messageEnd(lines []string) int {
 	end := len(lines)
 	for end > 0 {
@@ -835,19 +895,24 @@ var conflictsHintHeader = regexp.MustCompile(`^(?:(\S+) )?Conflicts:$`)
 
 // conflictsHint returns where a conflicts hint ending lines starts, or -1.
 // Git itself drops the old "Conflicts:" block, paths or none; a heading with
-// a comment character drops only with a "<c>\t<path>" line under it, so a
-// body line such as "Known Conflicts:" is never taken for one.
+// a comment character drops only with a "<c>\t<path>" line under it naming
+// a path, so a body line such as "Known Conflicts:" is never taken for one.
+// A heading that is itself a trailer ("Wb-Lane-Cut: Conflicts:") is git's
+// trailer under its default comment character, never a hint, so it cannot
+// hide the trailer block it ends.
 func conflictsHint(lines []string) int {
 	for index := len(lines) - 1; index >= 0 && !blankLine(lines[index]); index-- {
 		match := conflictsHintHeader.FindStringSubmatch(lines[index])
-		if match == nil {
+		if match == nil || match[1] != "" && trailerSeparator(lines[index]) >= 1 {
 			continue
 		}
 		paths := 0
 		for _, path := range lines[index+1:] {
 			switch {
 			case strings.HasPrefix(path, match[1]+"\t"):
-				paths++
+				if !blankLine(path[len(match[1])+1:]) {
+					paths++
+				}
 			case match[1] == "" || path != match[1]:
 				return -1
 			}
@@ -921,10 +986,11 @@ func gitSpaceAt(line string) bool {
 // branch is none. More than one such trailer, or a lane branch whose trailer
 // names another lane, is an error: nothing is merged or pushed.
 func laneNames(ctx context.Context, git batchGit, branch, sha string) ([]string, error) {
-	message, err := git.out(ctx, "log", "-1", "--encoding=UTF-8", "--format=%B", sha, "--")
+	commit, err := commitMessage(ctx, git, sha)
 	if err != nil {
 		return nil, err
 	}
+	message := commit.message
 	var names []string
 	_, _, isLane := worktrees.ParseLaneBranch(branch)
 	if isLane {
@@ -1000,15 +1066,13 @@ func (options IntegrationOptions) mergedThroughRecord(ctx context.Context, git b
 	if pushed, err := git.test(ctx, "merge-base", "--is-ancestor", sha, options.remoteRef()); err != nil || pushed {
 		return pushed, err
 	}
-	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
+	entries, err := commitLog(ctx, git, "--first-parent", "--merges", "^"+options.remoteRef(), "HEAD", "--")
 	if err != nil {
 		return false, err
 	}
-	for _, entry := range strings.Split(raw, "\x1e") {
-		parents, message, _ := strings.Cut(strings.TrimLeft(entry, "\n"), "\x00")
-		fields := strings.Fields(parents)
-		record, ok := parseLaneTrailers(message)
-		if !ok || len(fields) != 2 || fields[1] != record.SHA {
+	for _, entry := range entries {
+		record, ok := laneMergeOf(entry)
+		if !ok {
 			continue
 		}
 		if contains, err := git.test(ctx, "merge-base", "--is-ancestor", sha, record.SHA); err != nil || contains {
@@ -1079,20 +1143,17 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 // pins of the unrecorded cuts are returned, so one rerun can name them all.
 // Merges already published are not judged again.
 func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit, target string, merged map[string]bool) (string, []BatchIssue, []string, error) {
-	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
+	entries, err := commitLog(ctx, git, "--first-parent", "--merges", "^"+options.remoteRef(), "HEAD", "--")
 	if err != nil {
 		return "", nil, nil, err
 	}
 	github, operator := options.resolveGitHub(), options.resolveOperator()
 	var issues []BatchIssue
 	var missing []string
-	for _, entry := range strings.Split(raw, "\x1e") {
-		fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		parents := strings.Fields(fields[1])
-		if merge, record, ok := laneMergeEntry(entry); ok {
+	for _, entry := range entries {
+		parents := entry.parents
+		if record, ok := laneMergeOf(entry); ok {
+			merge := entry.sha
 			code, reason, err := options.localLaneMergeGate(ctx, git, github, operator, merge, parents[0], record, merged)
 			if err != nil {
 				return "", nil, nil, err
@@ -1114,7 +1175,7 @@ func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit,
 				continue
 			}
 		}
-		return fields[0], issues, missing, nil
+		return entry.sha, issues, missing, nil
 	}
 	return "", issues, missing, nil
 }
@@ -1198,6 +1259,9 @@ type laneRecord struct {
 var (
 	trailerLinePattern = regexp.MustCompile(`(?m)^(Wb-[A-Za-z-]+): (.+)$`)
 	fullSHAPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	// objectIDPattern is a full SHA-1 or SHA-256 object ID: the reader takes
+	// either, and each caller that needs a SHA-1 lane checks for one.
+	objectIDPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // parseLaneTrailers reads a lane merge commit's trailers; ok is false unless

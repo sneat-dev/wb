@@ -246,7 +246,7 @@ func TestVerifyPinsRefusesALaneALaterLaneOfItsTaskSupersedes(t *testing.T) {
 	if _, _, err := laneOrderRefusal(ctx, failing, "lane/t/1", repo.base, "HEAD"); err == nil {
 		t.Error("a failing ls-remote was swallowed")
 	}
-	if _, _, err := options.verifyPins(ctx, batchGit{run: failOn("log -1 --encoding=UTF-8 --format=%B", 0), dir: repo.work}, pins); err == nil {
+	if _, _, err := options.verifyPins(ctx, batchGit{run: failOn("%n%B -1 ", 0), dir: repo.work}, pins); err == nil {
 		t.Error("a failing read of a lane commit's identity was swallowed")
 	}
 	if _, _, err := options.verifyPins(ctx, batchGit{run: failOn("--grep=^Wb-Lane", 0), dir: repo.work}, pins); err == nil {
@@ -334,7 +334,7 @@ func TestLocalLaneMergesNotYetOnOriginPassTheLaneGates(t *testing.T) {
 		t.Fatalf("issue = %+v", issues[0])
 	}
 	failing := options
-	failing.run = failOn("log --first-parent --merges", 0)
+	failing.run = failOn("--first-parent --merges", 0)
 	if _, _, _, err := failing.localMerges(ctx, failing.checkoutGit(), "refs/remotes/origin/main", nil); err == nil {
 		t.Fatal("a failed log was swallowed")
 	}

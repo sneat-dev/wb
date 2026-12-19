@@ -242,15 +242,14 @@ func AdoptLegacyIntegration(ctx context.Context, options LegacyAdoptOptions) (Le
 		return result, err
 	}
 	for _, sha := range strings.Fields(chain) {
-		parents, err := git.out(ctx, "show", "-s", "--format=%P%x00%B", sha)
+		commit, err := commitMessage(ctx, git, sha)
 		if err != nil {
 			return result, err
 		}
-		parentText, message, _ := strings.Cut(parents, "\x00")
-		if carriesLaneTrailer(SourceCommit{Body: message}) {
+		if carriesLaneTrailer(SourceCommit{Body: commit.message}) {
 			return result, fmt.Errorf("recorded lane merges must retain their original review gate")
 		}
-		p := strings.Fields(parentText)
+		p := commit.parents
 		if len(p) != 2 {
 			return result, fmt.Errorf("legacy chain contains an unlisted non-merge or octopus")
 		}

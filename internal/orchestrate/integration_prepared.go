@@ -125,12 +125,11 @@ func adoptPreparedIntegrationWithSnapshot(ctx context.Context, o LegacyAdoptOpti
 		if !containsExactLine(chain, receipt.Candidate.SHA) {
 			return fmt.Errorf("prepared candidate is not a first-parent ancestor")
 		}
-		parents, e := git.out(ctx, "show", "-s", "--format=%P%x00%B", receipt.Candidate.SHA)
+		merge, e := commitMessage(ctx, git, receipt.Candidate.SHA)
 		if e != nil {
 			return e
 		}
-		parentText, message, _ := strings.Cut(parents, "\x00")
-		if parentText != receipt.TargetSHA+" "+receipt.Sources[0].SHA || carriesLaneTrailer(SourceCommit{Body: message}) {
+		if strings.Join(merge.parents, " ") != receipt.TargetSHA+" "+receipt.Sources[0].SHA || carriesLaneTrailer(SourceCommit{Body: merge.message}) {
 			return fmt.Errorf("prepared merge parents/trailers changed")
 		}
 		origin, e := git.out(ctx, "remote", "get-url", "origin")
