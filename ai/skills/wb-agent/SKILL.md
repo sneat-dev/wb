@@ -173,6 +173,19 @@ wb agent prune --older-than 720h
 wb agent prune --older-than 720h --apply
 ```
 
+## The container image behind `agents.execution`
+
+A contained lane runs only in an image this host built and verified. Build and
+check it with the embedded recipe; never hand-build or `docker commit` one:
+
+```sh
+wb agent image build --apply
+wb agent image verify
+```
+
+A stale or missing receipt refuses the run before a container exists and names
+the next command. See [docs/agent-container-image.md](../../../docs/agent-container-image.md).
+
 Read [profiles.md](references/profiles.md) when configuring profiles, providers
 or effort; [task-types.md](references/task-types.md) for task-type policy and
 validation suites; [worktrees.md](references/worktrees.md) for the three modes

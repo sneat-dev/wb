@@ -20,7 +20,7 @@
 - `session.View` in `internal/session` is not modified; the enriched row is a cmd-layer struct embedding it. JSON additive: `efforts []string`, `worktrees []string`, `branches []string` (present, possibly empty arrays — use `[]string{}` not nil so JSON shows `[]`).
 - Gates every task: `go fmt ./...`; `go build ./...`; `golangci-lint run ./...` → `0 issues` (paste output); tests also under `HOME=$(mktemp -d)`; `t.Setenv` for any env the tests rely on (`WB_HOME`).
 - Capability manifest: `wb.session.list` exists in `ai/capabilities.json` (flags `--format`, `--live`; skill `ai/skills/wb-worktrees/references/ownership.md`; feature `spec/features/work-log/README.md`). No new command and no new flags → the validator should stay green; Task 2 verifies and updates the `modes` line + skill reference prose to mention the derived columns (claims must be true of shipped code).
-- Work in `/home/ai/projects/sneat-dev/wb-session-efforts` on branch `feat/session-effort-columns` (from origin/main); never touch the shared checkout `/home/ai/projects/sneat-dev/wb` (currently on another session's branch). `wb session*.go` was authored by a parallel session — rebase onto origin/main before the PR and re-run gates.
+- Work in `/home/user/projects/sneat-dev/wb-session-efforts` on branch `feat/session-effort-columns` (from origin/main); never touch the shared checkout `/home/user/projects/sneat-dev/wb` (currently on another session's branch). `wb session*.go` was authored by a parallel session — rebase onto origin/main before the PR and re-run gates.
 
 ---
 

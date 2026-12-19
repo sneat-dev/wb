@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	goruntime "runtime"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/process"
+	"github.com/sneat-dev/wb/internal/wbconfig"
 )
 
 // This file owns the lifetime of one contained execution on this host. It is a
@@ -73,11 +73,6 @@ const (
 	nanosPerCPU int64 = 1_000_000_000
 )
 
-// containerDockerContextPattern bounds the context name Docker itself reports.
-// A context name is used as an environment value only, but it still must not be
-// empty, option-shaped or able to smuggle whitespace into the transport.
-var containerDockerContextPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-
 // Container labels are the durable identity a recovery or cleanup must see
 // before touching a container. They are fixed here and never supplied by a
 // user or a profile.
@@ -116,6 +111,9 @@ type ContainerRuntimeOptions struct {
 	stateDir string
 	commands *containerCommands
 	host     *containerHost
+	// admission replaces the verification-receipt check in a focused test.
+	// Production leaves it nil, which selects the receipt check.
+	admission imageAdmission
 }
 
 // containerDockerCommand runs one bounded Docker command. Tests replace it to
@@ -170,6 +168,9 @@ type containerHost struct {
 	// symlink component cannot widen the later mount. Production keeps
 	// filepath.EvalSymlinks; a focused test may pin the resolution failure.
 	evalSymlinks func(string) (string, error)
+	// configuredCredentials resolves the credentials the user's configuration
+	// names, for the receipt's fingerprint. Production reads wb.yaml.
+	configuredCredentials func() (credentialSnapshot, error)
 }
 
 func defaultContainerHost() *containerHost {
@@ -281,6 +282,8 @@ type ContainerRuntime struct {
 	host             *containerHost
 	transportEnv     []string
 	workspace        containerWorkspacePlan
+	admission        imageAdmission
+	dockerConfigDir  string
 
 	containerID string
 	imageID     string
@@ -373,6 +376,7 @@ func newContainerRuntime(options ContainerRuntimeOptions) (*ContainerRuntime, er
 		containerLifetime: options.Lifetime,
 		ownerUser:         fmt.Sprintf("%d:%d", ownerUID, ownerGID),
 		commands:          options.commands,
+		admission:         options.admission,
 		commandsInjected:  options.commands != nil,
 		host:              host,
 		transportEnv:      transport,
@@ -395,8 +399,8 @@ func (runtime *ContainerRuntime) open(ctx context.Context) error {
 	}
 	// The resolved context is pinned before any command that reads or writes the
 	// daemon, so a `docker context use` elsewhere cannot redirect a later exec,
-	// reconcile or cleanup. An explicit DOCKER_HOST transport is already the
-	// authority and is respected instead of being replaced by a context.
+	// reconcile or cleanup. The user's own Docker client decides which engine
+	// that is; WB asks it once and never reimplements its precedence.
 	injectedCommands := runtime.commands != nil && runtime.commandsInjected
 	if err := runtime.pinDockerContext(ctx); err != nil {
 		return err
@@ -410,11 +414,14 @@ func (runtime *ContainerRuntime) open(ctx context.Context) error {
 	if err := runtime.recoverPriorReservation(ctx); err != nil {
 		return err
 	}
-	imageID, err := runtime.inspectImage(ctx)
+	imageID, imageArchitecture, err := runtime.inspectImage(ctx)
 	if err != nil {
 		return err
 	}
 	runtime.imageID = imageID
+	if err := runtime.admitImage(ctx, imageArchitecture); err != nil {
+		return err
+	}
 	reservation, err := runtime.newReservation()
 	if err != nil {
 		return err
@@ -428,6 +435,9 @@ func (runtime *ContainerRuntime) open(ctx context.Context) error {
 	runtime.reserved = true
 	runtime.reservation = reservation
 	if err := runtime.createContainer(ctx); err != nil {
+		return err
+	}
+	if err := runtime.verifyCreatedContainer(ctx); err != nil {
 		return err
 	}
 	if err := runtime.attachContainer(); err != nil {
@@ -468,24 +478,19 @@ func (runtime *ContainerRuntime) probeDocker() error {
 	return nil
 }
 
-// pinDockerContext resolves the current Docker context once and pins it into
-// the captured transport. An explicit DOCKER_HOST or DOCKER_CONTEXT already
-// pins the client and is left untouched, as are the TLS settings beside it.
-// A resolution failure is a refusal: guessing a context could reach a daemon
-// that does not own the durable reservation.
+// pinDockerContext isolates the Docker client (agent-container-image
+// REQ: isolated-docker-client): the engine endpoint is resolved once from the
+// user's own context, and every later Docker child runs with a fresh private
+// DOCKER_CONFIG, so the user's proxies and registry credentials never reach a
+// container. A resolution failure is a refusal: guessing an endpoint could
+// reach a daemon that does not own the durable reservation.
 func (runtime *ContainerRuntime) pinDockerContext(ctx context.Context) error {
-	if environmentHas(runtime.transportEnv, "DOCKER_HOST") || environmentHas(runtime.transportEnv, "DOCKER_CONTEXT") {
-		return nil
-	}
-	raw, err := runtime.commands.command(ctx, []string{"context", "show"})
+	environment, directory, err := isolatedDockerTransport(ctx, runtime.dockerPath, runtime.transportEnv, runtime.commands.command, runtime.host.lookupEnvironment, runtime.host.homeDirectory)
 	if err != nil {
-		return fmt.Errorf("resolve the current Docker context: %w; refusing to touch the container slot without a pinned daemon", err)
+		return err
 	}
-	name := strings.TrimSpace(string(raw))
-	if !containerDockerContextPattern.MatchString(name) {
-		return fmt.Errorf("the resolved Docker context %q is not a bounded safe context name; refusing to touch the container slot without a pinned daemon", name)
-	}
-	runtime.transportEnv = append(runtime.transportEnv, "DOCKER_CONTEXT="+name)
+	runtime.transportEnv = environment
+	runtime.dockerConfigDir = directory
 	return nil
 }
 
@@ -531,22 +536,47 @@ func (runtime *ContainerRuntime) confirmDaemonIdentity(ctx context.Context, rese
 	return nil
 }
 
-func environmentHas(environment []string, name string) bool {
-	prefix := name + "="
-	for _, entry := range environment {
-		if strings.HasPrefix(entry, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-func (runtime *ContainerRuntime) inspectImage(ctx context.Context) (string, error) {
+func (runtime *ContainerRuntime) inspectImage(ctx context.Context) (string, string, error) {
 	raw, err := runtime.commands.command(ctx, []string{"image", "inspect", runtime.policy.Image})
 	if err != nil {
-		return "", fmt.Errorf("inspect the configured container image: %w", err)
+		if containerNoSuchImage(err, runtime.policy.Image) {
+			return "", "", fmt.Errorf("the configured container image is not on this host's Docker Engine (an image ID is only valid on the host that built it); run: wb agent image build")
+		}
+		return "", "", fmt.Errorf("inspect the configured container image: %w", err)
 	}
-	return VerifyContainerImage(runtime.policy, raw)
+	imageID, err := VerifyContainerImage(runtime.policy, raw)
+	if err != nil {
+		return "", "", err
+	}
+	// VerifyContainerImage proved the document is exactly one valid object.
+	var inspected []dockerImageInspect
+	_ = json.Unmarshal(raw, &inspected)
+	return imageID, inspected[0].Architecture, nil
+}
+
+// admitImage is the receipt gate: contained admission runs only an image with a
+// passing verification receipt for this engine, this binary's recipe and the
+// credentials configured now. It runs before any reservation or container.
+func (runtime *ContainerRuntime) admitImage(ctx context.Context, imageArchitecture string) error {
+	facts := imageAdmissionFacts{EngineID: runtime.daemonID, ImageID: runtime.imageID, ImageArchitecture: imageArchitecture}
+	if runtime.admission != nil {
+		return runtime.admission(ctx, facts)
+	}
+	raw, err := runtime.commands.command(ctx, []string{"info", "--format", "{{.Architecture}}"})
+	if err != nil {
+		return fmt.Errorf("read the Docker Engine architecture: %w", err)
+	}
+	facts.EngineArchitecture = normalizeEngineArchitecture(strings.TrimSpace(string(raw)))
+	loadCredentials := runtime.host.configuredCredentials
+	if loadCredentials == nil {
+		loadCredentials = func() (credentialSnapshot, error) { return loadCredentialSnapshot(wbconfig.DefaultPath()) }
+	}
+	return checkImageReceipt(imageReceiptStore{root: filepath.Join(runtime.slot.stateDir, imageReceiptDirName)}, facts, loadCredentials)
+}
+
+// normalizeEngineArchitecture maps Docker's architecture names to arm64/amd64.
+func normalizeEngineArchitecture(name string) string {
+	return map[string]string{"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}[name]
 }
 
 func (runtime *ContainerRuntime) newReservation() (ContainerReservation, error) {
@@ -624,6 +654,8 @@ func (runtime *ContainerRuntime) containerCreateArgs(reservation ContainerReserv
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
 		"--pull=never",
+		// No healthcheck defined by the image ever runs, as root or otherwise.
+		"--no-healthcheck",
 	}
 	for _, mount := range runtime.workspace.mounts {
 		args = append(args, mount.dockerArguments()...)
@@ -636,6 +668,23 @@ func (runtime *ContainerRuntime) containerCreateArgs(reservation ContainerReserv
 		strconv.FormatInt(seconds, 10)+"s",
 	)
 	return args
+}
+
+// verifyCreatedContainer is the check before PID1 starts. The engine must
+// still be the one admission read the receipt for, and the created container
+// must be the owned one, run the admitted image ID, carry the bounds Docker
+// applied, have its healthcheck disabled and hold only recipe-declared
+// environment names. Nothing has been attached or started yet, so a refusal
+// here means no image code ran.
+func (runtime *ContainerRuntime) verifyCreatedContainer(ctx context.Context) error {
+	if err := runtime.confirmDaemonIdentity(ctx, runtime.reservation); err != nil {
+		return fmt.Errorf("the Docker Engine changed after image admission: %w", err)
+	}
+	document, err := runtime.inspectContainer(ctx, runtime.containerID)
+	if err != nil {
+		return fmt.Errorf("inspect the created container %s: %w", runtime.containerID, err)
+	}
+	return runtime.verifyInspect(document)
 }
 
 // lifetime is the finite duration passed to the PID1 supervisor. It is stored
@@ -740,9 +789,14 @@ func parseContainerCgroupValues(raw []byte) (ContainerCgroupValues, error) {
 type containerInspectDocument struct {
 	ID     string `json:"Id"`
 	Name   string `json:"Name"`
+	Image  string `json:"Image"`
 	Config struct {
-		User   string            `json:"User"`
-		Labels map[string]string `json:"Labels"`
+		User        string            `json:"User"`
+		Labels      map[string]string `json:"Labels"`
+		Env         []string          `json:"Env"`
+		Healthcheck *struct {
+			Test []string `json:"Test"`
+		} `json:"Healthcheck"`
 	} `json:"Config"`
 	HostConfig struct {
 		Memory      int64                      `json:"Memory"`
@@ -809,7 +863,22 @@ func (runtime *ContainerRuntime) verifyInspect(document containerInspectDocument
 	if err := verifyContainerPID1User(document); err != nil {
 		return err
 	}
+	if err := verifyContainerImageConfig(document, runtime.imageID); err != nil {
+		return err
+	}
 	return verifyContainerHostConfig(runtime.policy, document, runtime.workspace.mounts)
+}
+
+// verifyContainerImageConfig applies the pre-start check the verify probe
+// shares: the container runs exactly the admitted image ID, its healthcheck is
+// disabled, and its real Config.Env holds no name the recipe does not declare
+// (for example one an engine proxy setting added). An unexpected name is
+// reported only by its SHA-256 (agent-container-image REQ: safe-diagnostics).
+func verifyContainerImageConfig(document containerInspectDocument, imageID string) error {
+	if problems := createdContainerProblems(document, imageID); len(problems) != 0 {
+		return fmt.Errorf("container %s is refused before any command runs: %s", document.ID, strings.Join(problems, ", "))
+	}
+	return nil
 }
 
 // containerPID1User is the only accepted container PID1 identity. The image's
@@ -1092,6 +1161,8 @@ func (runtime *ContainerRuntime) teardownLocked() error {
 			errs = append(errs, fmt.Errorf("release the container slot: %w", err))
 		}
 	}
+	removeDockerConfigDir(runtime.dockerConfigDir)
+	runtime.dockerConfigDir = ""
 	return errors.Join(errs...)
 }
 
@@ -1353,11 +1424,21 @@ func (err *containerDockerError) Unwrap() error {
 // this exact identity. A generic failure or another object's message is not
 // absence.
 func containerNoSuchObject(err error, identity string) bool {
+	return containerNoSuch(err, identity, "no such object: ")
+}
+
+// containerNoSuchImage accepts only `docker image inspect`'s exact answer for
+// an image the engine does not have.
+func containerNoSuchImage(err error, identity string) bool {
+	return containerNoSuch(err, identity, "no such image: ")
+}
+
+func containerNoSuch(err error, identity, phrase string) bool {
 	var dockerErr *containerDockerError
 	if !errors.As(err, &dockerErr) || identity == "" {
 		return false
 	}
-	needle := "no such object: " + strings.ToLower(identity)
+	needle := phrase + strings.ToLower(identity)
 	for _, line := range strings.Split(strings.ToLower(dockerErr.Stderr), "\n") {
 		if strings.HasSuffix(strings.TrimSpace(line), needle) {
 			return true

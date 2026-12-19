@@ -117,7 +117,7 @@ rather than locally, and use the machine-qualified reference dispatch printed:
 
 ```sh
 wb agent await hetzner-vm1:agt-… --format json
-ssh 178.104.41.143 'cd <worktree_dir> && <the acceptance command>'
+ssh <vm-host> 'cd <worktree_dir> && <the acceptance command>'
 ```
 
 Credentials are not forwarded, so the target machine needs its own provider
