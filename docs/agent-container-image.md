@@ -123,10 +123,19 @@ contract: 1
 applied: agents.execution.image updated (backup <wb.yaml>.bak-20261218T140102Z-3668107782)
 ```
 
-A build whose verification fails prints no ID and removes the image it built:
+A build whose verification fails prints no ID and removes the image it built,
+but never one that existed before the build (`build.kept-preexisting`, removed
+`false`). A build whose provider credential cannot be resolved stops before
+building and prints only the credential finding:
 
 ```text
-not built: verify.invalid, credential.unresolved provider=deepseek-official
+not built: credential.unresolved provider=deepseek-official
+```
+
+and a rejected image the build created is removed:
+
+```text
+not built: verify.invalid, container.healthcheck-enabled
 rejected image removed: true
 ```
 
@@ -264,8 +273,8 @@ WB-configured credential names, layer digests and SHA-256 values WB computed.
 2. **Export the provider credential** in the shell you will build, verify and
    run from, for example `export DEEPSEEK_API_KEY=…`. Build and verify fail
    closed without the credential a contained `dsh` run uses (the build then
-   reports `credential.unresolved provider=deepseek-official` and removes its
-   image), and admission refuses a run with the same provider named.
+   reports `credential.unresolved provider=deepseek-official` before it builds
+   anything, so no image is built or removed), and admission refuses a run with the same provider named.
 3. **Configure the provider, profile and task type** in
    `~/.config/wb/wb.yaml`:
 

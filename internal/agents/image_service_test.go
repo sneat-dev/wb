@@ -554,7 +554,8 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 		engine.buildImage = newGoodImage(goodID("a"), "arm64")
 		service, _ := newTestService(t, engine, testImageCredentials)
 		ctx, cancel := context.WithCancel(context.Background())
-		service.deps.loadCredentials = func() (credentialSnapshot, error) { cancel(); return nil, context.Canceled }
+		// The cancellation falls after the build, while verification reads state.
+		service.deps.receiptRoot = func() (string, error) { cancel(); return "", context.Canceled }
 		result, err := service.Build(ctx, false, nil)
 		if err != nil || result.RejectedImageRemoved == nil || !*result.RejectedImageRemoved || len(engine.images) != 0 {
 			t.Fatalf("build = %+v, %v; images %v", result, err, engine.images)
@@ -572,6 +573,95 @@ func TestImageBuildReportsEveryFailureWithoutAnImageID(t *testing.T) {
 			t.Fatalf("build = %+v", result)
 		}
 	})
+}
+
+func TestImageBuildNeverDeletesAnImageItDidNotCreate(t *testing.T) {
+	t.Parallel()
+	failVerification := func(service *ImageService) {
+		service.deps.receiptRoot = func() (string, error) { return "", errors.New("no state") }
+	}
+	imageRemovals := func(engine *fakeEngine) int { return countImageVerb(engine, "rm") }
+	for name, credentialErr := range map[string]error{
+		"an unset credential":         &unresolvedCredentialError{Provider: "deepseek-official"},
+		"an undeclared provider":      &unresolvedCredentialError{Provider: "deepseek-official", Undeclared: true},
+		"an unreadable configuration": errors.New("bad yaml"),
+	} {
+		t.Run("the precondition refuses before building: "+name, func(t *testing.T) {
+			t.Parallel()
+			engine := newFakeEngine()
+			engine.buildImage = newGoodImage(goodID("a"), "arm64")
+			engine.add(engine.buildImage)
+			service, _ := newTestService(t, engine, testImageCredentials)
+			service.deps.loadCredentials = func() (credentialSnapshot, error) { return nil, credentialErr }
+			result, err := service.Build(context.Background(), false, nil)
+			want := "credential.config"
+			if unresolved := (*unresolvedCredentialError)(nil); errors.As(credentialErr, &unresolved) {
+				want = unresolved.finding()
+			}
+			if err != nil || result.ImageID != "" || !slices.Equal(result.Findings, []string{want}) || result.RejectedImageRemoved != nil {
+				t.Fatalf("build = %+v, %v; want only %q", result, err, want)
+			}
+			if len(engine.buildArgs) != 0 || imageRemovals(engine) != 0 || len(engine.images) != 1 {
+				t.Fatalf("the build ran or an image was removed: builds %v, images %v", engine.buildArgs, engine.images)
+			}
+		})
+	}
+	t.Run("a rejected image that existed before the build is kept", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		engine.add(engine.buildImage)
+		service, _ := newTestService(t, engine, testImageCredentials)
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.ImageID != "" || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved ||
+			!slices.Contains(result.Findings, "build.kept-preexisting") || slices.Contains(result.Findings, "build.remove-failed") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
+			t.Fatalf("the pre-existing image was removed: images %v", engine.images)
+		}
+	})
+	t.Run("an unreadable image list keeps the rejected image", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		engine.fail = map[string]error{"image ls": errors.New("list failed")}
+		service, _ := newTestService(t, engine, testImageCredentials)
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !slices.Contains(result.Findings, "build.kept-preexisting") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, kept := engine.images[goodID("a")]; !kept || imageRemovals(engine) != 0 {
+			t.Fatalf("an image was removed although the earlier list failed: images %v", engine.images)
+		}
+	})
+	t.Run("a newly created rejected image is still removed beside other images", func(t *testing.T) {
+		t.Parallel()
+		engine := newFakeEngine()
+		engine.buildImage = newGoodImage(goodID("a"), "arm64")
+		other := engine.add(newGoodImage(goodID("c"), "arm64"))
+		service, _ := newTestService(t, engine, testImageCredentials)
+		failVerification(service)
+		result, err := service.Build(context.Background(), false, nil)
+		if err != nil || result.RejectedImageRemoved == nil || !*result.RejectedImageRemoved || slices.Contains(result.Findings, "build.kept-preexisting") {
+			t.Fatalf("build = %+v, %v", result, err)
+		}
+		if _, gone := engine.images[goodID("a")]; gone || engine.images[other.id] != other {
+			t.Fatalf("images = %v; want only the new image removed", engine.images)
+		}
+	})
+}
+
+func countImageVerb(engine *fakeEngine, verb string) int {
+	count := 0
+	for _, call := range engine.callsWith("image") {
+		if call[1] == verb {
+			count++
+		}
+	}
+	return count
 }
 
 func TestImageBuildApplyRewritesOnlyTheImageLine(t *testing.T) {

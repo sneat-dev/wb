@@ -43,7 +43,9 @@ or linux/amd64), verify the result and print its image ID. Nothing is pushed
 and no registry is used.
 
 To use the image, set agents.execution.image in ~/.config/wb/wb.yaml to the
-printed ID. Once that key exists, a later rebuild can pass --apply, which
+printed ID. A build stops before building when the provider credential cannot
+be resolved, and a rejected image is removed only if this build created it;
+one that already existed is kept (build.kept-preexisting). Once that key exists, a later rebuild can pass --apply, which
 rewrites only that key after copying wb.yaml to a timestamped backup beside
 it; --apply refuses a wb.yaml without agents.execution.image. Check the image
 later with:

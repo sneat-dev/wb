@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -356,6 +357,13 @@ func (engine *fakeEngine) run(_ context.Context, args []string) ([]byte, error) 
 			return nil, fakeNoSuchImage(args[2])
 		}
 		return img.inspectDocument(), nil
+	case args[0] == "image" && args[1] == "ls":
+		ids := make([]string, 0, len(engine.images))
+		for id := range engine.images {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		return []byte(strings.Join(ids, "\n") + "\n"), nil
 	case args[0] == "image" && args[1] == "rm":
 		if engine.rmImageErr != nil {
 			return nil, engine.rmImageErr

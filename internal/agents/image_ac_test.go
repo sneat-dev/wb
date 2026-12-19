@@ -216,7 +216,7 @@ func TestAC_credential_in_image_is_refused(t *testing.T) {
 			t.Fatalf("findings = %v", result.Findings)
 		}
 		// A failed removal is reported as a finding.
-		engine.images[goodID("0")] = engine.buildImage
+		delete(engine.images, goodID("0")) // so the next build creates it anew
 		engine.rmImageErr = fmt.Errorf("busy")
 		result, _ = service.Build(context.Background(), false, nil)
 		if result.RejectedImageRemoved == nil || *result.RejectedImageRemoved || !strings.Contains(strings.Join(result.Findings, ","), "build.remove-failed") {

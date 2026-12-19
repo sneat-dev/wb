@@ -70,6 +70,13 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Findings = []string{"engine.buildkit-missing"}
 		return result, nil
 	}
+	// The credential snapshot is a precondition of verification; without it
+	// the build could only be rejected, so nothing is built.
+	if _, credentialErr := service.deps.loadCredentials(); credentialErr != nil {
+		result.Findings = []string{credentialFinding(credentialErr)}
+		return result, nil
+	}
+	preexisting, listErr := listImageIDs(ctx, engine)
 	result.Platform = "linux/" + facts.Architecture
 	imageID, err := service.buildRecipe(ctx, engine, result, progress)
 	if err != nil {
@@ -80,6 +87,14 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 	verified := service.verifyOn(ctx, engine, imageID, facts.ID, ImageVerifyResult{RecipeDigest: result.RecipeDigest, Contract: result.Contract, Findings: []string{}})
 	if verified.Status != ImageStatusCurrent {
 		result.Findings = append([]string{"verify." + verified.Status}, verified.Findings...)
+		// An image the build did not create may be in use; when the earlier
+		// list failed, it cannot be told apart, so it is kept too.
+		if listErr != nil || preexisting[imageID] {
+			kept := false
+			result.RejectedImageRemoved = &kept
+			result.Findings = append(result.Findings, "build.kept-preexisting")
+			return result, nil
+		}
 		removed := removeRejectedImage(engine, facts.ID, imageID)
 		result.RejectedImageRemoved = &removed
 		if !removed {
@@ -98,6 +113,28 @@ func (service *ImageService) Build(ctx context.Context, apply bool, progress io.
 		result.Backup = backup
 	}
 	return result, nil
+}
+
+// credentialFinding is the finding verify reports for a credential snapshot
+// that cannot be loaded.
+func credentialFinding(err error) string {
+	if unresolved := (*unresolvedCredentialError)(nil); errors.As(err, &unresolved) {
+		return unresolved.finding()
+	}
+	return "credential.config"
+}
+
+// listImageIDs lists the full IDs of the images the engine holds.
+func listImageIDs(ctx context.Context, engine *imageEngine) (map[string]bool, error) {
+	raw, err := engine.commands.command(ctx, []string{"image", "ls", "-q", "--no-trunc"})
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, id := range strings.Fields(string(raw)) {
+		ids[id] = true
+	}
+	return ids, nil
 }
 
 // removeRejectedImage removes an image that failed verification and proves it

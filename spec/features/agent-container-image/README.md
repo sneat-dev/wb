@@ -443,7 +443,11 @@ platform:
 
 1. It refuses, with a finding, an engine whose platform is not linux/arm64 or
    linux/amd64, or an engine without BuildKit. Debian's `docker.io` needs the
-   `docker-buildx` package.
+   `docker-buildx` package. It then resolves the credential snapshot verify
+   uses; when that fails it reports verify's finding
+   (`credential.unresolved provider=<name>`, `credential.undeclared
+   provider=<name>` or `credential.config`), builds nothing and removes
+   nothing.
 2. It builds into the local engine only, with no `--push`, through the isolated
    client (REQ: isolated-docker-client).
 3. It runs the full verification (REQ: verify-command) on the result, which
@@ -466,7 +470,12 @@ If verification does not return `current`, for any reason including a
 receipt-state failure or a cancelled command, the command removes the built
 image by its ID with its own bounded deadline, confirms the engine no longer
 has it, reports whether that removal succeeded, and prints the findings and no
-usable ID.
+usable ID. It removes only an image the build created: before building it lists
+the engine's image IDs, and a rejected image whose ID was in that list (the
+build is reproducible, so it can return an image that already existed and is in
+use) is kept, with `rejected_image_removed` false and the finding
+`build.kept-preexisting`. When the list could not be read, the image is treated
+as pre-existing and kept.
 
 Build progress shows only the recipe's own step names, taken from the embedded
 `Dockerfile`, and each step's status. BuildKit's raw output, which includes
@@ -904,7 +913,9 @@ wb agent status <run-id> --json
 - each finding names the variable or rule, and the layer digest or field;
 - no output, JSON field, log or record contains the credential value or any fragment of it, nor any label, environment name or file name from the image, including the ones shaped like a digest or version;
 - verifying with the credential file removed, or with a truncated `docker image save` stream, reports `invalid`;
-- a build whose result fails verification prints no usable ID and removes the rejected image.
+- a build whose result fails verification prints no usable ID and removes the rejected image, when the build created it;
+- a build with an unresolvable credential reports the credential finding, builds nothing and removes nothing;
+- a rejected image that existed before the build, or whose pre-build image list could not be read, is kept and reported as `build.kept-preexisting`.
 
 ### AC: credential-change-revokes-a-receipt
 
