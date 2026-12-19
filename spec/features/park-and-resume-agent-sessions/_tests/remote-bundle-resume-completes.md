@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/scenario-specification
+format: https://specscore.org/scenario-specification
 ---
 
 # Rehearse: Remote Bundle Resume Completes
@@ -33,3 +33,6 @@ requests must prove zero delivery, zero source aggregate mutation, zero session
 registry mutation, and zero Work Log/custody mutation until the actual courier
 and one-receipted-successor journey is implemented. That refusal evidence is a
 nonterminal safety checkpoint, not evidence that this positive AC passes.
+
+---
+*This document follows the https://specscore.org/scenario-specification*

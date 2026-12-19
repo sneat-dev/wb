@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 
@@ -1242,4 +1242,4 @@ pilot. Whole CI elapsed-time improvement remains to be measured; a package move
 alone is not evidence of reduced end-to-end CI time.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

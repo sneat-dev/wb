@@ -13,4 +13,4 @@ Per-run recap reports produced by `specstudio:recap`. Each report is named `<sha
 None at this time.
 
 ---
-*This document follows the https://specscore.md/index-specification*
+*This document follows the https://specscore.org/index-specification*

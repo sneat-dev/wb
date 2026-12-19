@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implemented
 ---
 
@@ -54,4 +54,4 @@ and links to the records directory on GitHub at the immutable commit.
 None at this time.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

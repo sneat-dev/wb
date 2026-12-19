@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 # Idea: Fleet liveness audit
@@ -464,4 +464,4 @@ fixes must be materially shorter.
    command has proved itself on the fleet?
 
 ---
-*This document follows the https://specscore.md/idea-specification*
+*This document follows the https://specscore.org/idea-specification*

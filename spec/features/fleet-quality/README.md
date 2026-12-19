@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -210,4 +210,4 @@ without emitting a graduation receipt.
 - Should a future threshold flag turn a coverage report into a fleet quality gate without duplicating CI policy configuration?
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

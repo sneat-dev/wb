@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -575,4 +575,4 @@ help output that matches the implementation; `run`/`compare` expose no `--to`.
   deliverable is prose rather than a passing build.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

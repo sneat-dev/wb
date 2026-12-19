@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Specifying
 ---
 
@@ -116,3 +116,6 @@ issue #1019. Docker, npm and pnpm are not pruned.
 ## Open Questions
 
 - Should hand-made artifacts under `~/.wb/reports` get a sanctioned home with a declared retention, so a later prune can act on them?
+
+---
+*This document follows the https://specscore.org/idea-specification*

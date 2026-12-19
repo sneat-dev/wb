@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -217,3 +217,6 @@ hook-management release.
    observe an event that Git deliberately skipped?
 7. Which diagnostics may be automated safely, and which should remain
    recommendations requiring a developer to opt in?
+
+---
+*This document follows the https://specscore.org/idea-specification*

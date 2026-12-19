@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/specification-index
+format: https://specscore.org/specification-index
 ---
 
 # Specifications

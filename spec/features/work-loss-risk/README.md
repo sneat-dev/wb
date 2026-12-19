@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
@@ -361,4 +361,4 @@ Then the worktree is first listed at risk with `branch_never_pushed`, then absen
   only for one target at a time, before a mutation, never for the read model.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

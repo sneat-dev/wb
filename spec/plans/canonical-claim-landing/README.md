@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Draft
 ---
 # Plan: Canonical Claim Landing
@@ -125,4 +125,4 @@ and `worktree end`.
 None at this time. The release verb and the fleet-reader inventory (first step of task-3) are confirmed.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

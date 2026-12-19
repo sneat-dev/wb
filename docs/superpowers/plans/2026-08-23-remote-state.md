@@ -2067,7 +2067,7 @@ Create `spec/features/remote-state/README.md`, copying the front matter and Stud
 
 ```markdown
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 

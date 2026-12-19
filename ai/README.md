@@ -74,7 +74,7 @@ fictional command or example is exposed.
 not a second schema authority. Its canonical source is
 `specscore` commit `e06f6ab`, path
 `new/cli-capability-delivery.schema.json`, with schema ID
-`https://specscore.md/new/cli-capability-delivery.schema.json`. The WB validator
+`https://specscore.org/new/cli-capability-delivery.schema.json`. The WB validator
 in `cmd/wb/skills_test.go` pins the exact SHA-256 digest of that file before it
 compiles the schema. An upstream schema update therefore fails until an
 explicit migration replaces the vendored input, updates the digest, and makes

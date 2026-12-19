@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -72,3 +72,6 @@ Go CI only: same-repository pull requests merged into main, one receipt artifact
    artifact if reuse expands to repositories that accept untrusted same-org
    contributors? The MVP refuses forks and workflow changes, and falls back to
    full validation whenever the normal GitHub API evidence is incomplete.
+
+---
+*This document follows the https://specscore.org/idea-specification*

@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Stable
 ---
 
@@ -76,4 +76,4 @@ Adopt the first-party asset/command in a new, independently reviewed successor o
 None requiring product permission. The Plan records verified source, cold/warm policy and cleanup evidence for [WB v0.205.0](https://github.com/sneat-dev/wb/releases/tag/v0.205.0), published through successful main CI, signed macOS promotion and published-artifact checks.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

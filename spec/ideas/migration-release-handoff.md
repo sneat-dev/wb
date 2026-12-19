@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -191,3 +191,6 @@ follow-up slices.
    must it always resume every now-unblocked dependent?
 4. What separate command and confirmation model would be appropriate for
    optional tag/release publication in a later phase?
+
+---
+*This document follows the https://specscore.org/idea-specification*

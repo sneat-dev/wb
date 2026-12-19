@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/decisions-index-specification
+format: https://specscore.org/decisions-index-specification
 ---
 
 # Decisions
@@ -19,4 +19,4 @@ format: https://specscore.md/decisions-index-specification
 None at this time.
 
 ---
-*This document follows the https://specscore.md/decisions-index-specification*
+*This document follows the https://specscore.org/decisions-index-specification*

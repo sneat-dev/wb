@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -233,3 +233,6 @@ delimiters so a finding cannot forge an annotation.
    18 of 54 Go modules under `sneat-co/*` match no type.
 3. Should `report` and `drift` remain separate verbs, or is `report` better as
    `check --fleet` with the exit code suppressed?
+
+---
+*This document follows the https://specscore.org/feature-specification*

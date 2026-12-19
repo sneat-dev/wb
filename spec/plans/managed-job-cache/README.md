@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 
@@ -73,4 +73,7 @@ None requiring product permission. The final adapter/profile pins and actual qua
 Explicitly user-approved archive slice delivered ahead of recorded lifecycle. Tasks 3/4 now reflect real cold/warm policy and 82-test adoption, independent review, code merge/release and normal cleanup; no failed or aborted task overridden.
 
 Evidence: Code: https://github.com/sneat-dev/wb/pull/965; merge 3a850624864b5c524bb7148ef8776f7b40dec1f5; CI: https://github.com/sneat-dev/wb/actions/runs/41636972526; release WB 0.205.0: https://github.com/sneat-dev/wb/releases/tag/v0.205.0. Selected producer: seven packages, 1308 positive blocks and zero uncovered (audit sha256:12047995d94dd868a1f9264beb8b86578b045e7e8250cd3e356a7d8a5441868e). Real cold/warm adoption: identical 130135-entry tree, install skipped on fresh restore, 82 tests in five files with zero Nx result-cache hits; lock/reserve refusal, no-write planning and bounded eviction verified with protected entries preserved (audit sha256:78ed88df292c75c9f46848b52f5958576ce4ae163dd8c357340da3c8cbb009f0). Normal hook publication audit sha256:4766dd6eb92baf3190dc54d3032d0e1fb81456f0687e28e9b99a1a6cb44b25b6. All owned runtime containers/volumes and the merged code branch/worktree were normally cleaned.
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
+
+---
+*This document follows the https://specscore.org/plan-specification*

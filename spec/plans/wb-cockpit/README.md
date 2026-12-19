@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Approved
 ---
 # Plan: WB Cockpit master plan
@@ -134,4 +134,4 @@ The Cockpit UX redesign for a dispatcher: fleet read model schema version 2 with
   be planned. Their order is the founder's to set.
 
 ---
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*

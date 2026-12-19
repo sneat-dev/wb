@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -158,3 +158,6 @@ No CLI change, no new flags.
 - Harness-native subagents bypass WB's CPU admission entirely. Does the
   instruction also need to require `wb run --` for test commands inside a
   worktree, or is that a separate concern?
+
+---
+*This document follows the https://specscore.org/idea-specification*

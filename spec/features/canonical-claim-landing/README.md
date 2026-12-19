@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 
@@ -196,4 +196,4 @@ abort. [Fleet Status](../fleet-status/README.md) owns canonical health reporting
 - The set of "fleet readers" that treat the canonical working tree as the base tip is not yet enumerated; the plan's first step in task 3 (confirmed by the founder) inventories them before any reader changes. The release verb (`wb worktree end <task>`) is confirmed.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

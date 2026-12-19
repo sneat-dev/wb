@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Approved
 ---
 # Feature: Cockpit views
@@ -3208,4 +3208,4 @@ Then merged repositories, tasks with state, the "Needs you" items, the ready-to-
   carries no start time), so Home shows how long ago the checks were read.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

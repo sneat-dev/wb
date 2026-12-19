@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
@@ -334,4 +334,4 @@ None at this time. Resolved 2026-09-11 with the founder's approval:
   (about 0.5 MB on a 28 MB binary) is acceptable.
 
 ---
-*This document follows the https://specscore.md/feature-specification*
+*This document follows the https://specscore.org/feature-specification*

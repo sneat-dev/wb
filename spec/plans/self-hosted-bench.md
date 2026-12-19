@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/plan-specification
+format: https://specscore.org/plan-specification
 status: Implemented
 ---
 # Plan: Self-hosted bench implementation plan
@@ -154,4 +154,7 @@ mount in `cmd/wb`.
 **Reconciled Approved → Implemented outside the tracked `change-status` flow** (3 task(s) marked complete; this did not walk the legal-transition matrix).
 
 Tasks 1 and 2 landed on main as 8a26d81 and 1b7c3f7; Task 3 (webhook mode, release build of the dashboard, whole-journey e2e) is implemented on self-hosted-bench-task-3.
-*This document follows the https://specscore.md/plan-specification*
+*This document follows the https://specscore.org/plan-specification*
+
+---
+*This document follows the https://specscore.org/plan-specification*

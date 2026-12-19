@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/idea-specification
+format: https://specscore.org/idea-specification
 status: Draft
 ---
 
@@ -153,4 +153,4 @@ collision is the whole MVP; deciding what to do about it stays with the operator
 - Does the session axis belong in the claim file itself, or in a separate live-session index the claim references? The first is simpler; the second keeps the claim file stable across a session's lifetime.
 
 ---
-*This document follows the https://specscore.md/idea-specification*
+*This document follows the https://specscore.org/idea-specification*

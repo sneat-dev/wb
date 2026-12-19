@@ -1,5 +1,5 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Draft
 ---
 
@@ -57,3 +57,6 @@ personal repositories remain opt-in with `--user`.
 ## Open Questions
 
 None at this time.
+
+---
+*This document follows the https://specscore.org/feature-specification*
