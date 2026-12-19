@@ -79,6 +79,10 @@ func newLaneGateRepo(t *testing.T) *laneGateRepo {
 	repo := &laneGateRepo{t: t, origin: filepath.Join(root, "origin.git"), work: filepath.Join(root, "work")}
 	gateGit(t, root, "init", "--quiet", "--bare", repo.origin)
 	gateGit(t, root, "clone", "--quiet", repo.origin, repo.work)
+	// The code under test commits too (wb lane cut), so the clone carries its own
+	// identity, as main's fixtures do: CI has no global git identity.
+	gateGit(t, repo.work, "config", "user.name", "WB Test")
+	gateGit(t, repo.work, "config", "user.email", "wb@example.test")
 	repo.commit("a.txt", "base\n", "base")
 	gateGit(t, repo.work, "push", "--quiet", "origin", "HEAD:main", "HEAD:public-demo")
 	repo.base = gateGit(t, repo.work, "rev-parse", "HEAD")
