@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/landinglane"
+	"github.com/sneat-dev/wb/internal/orchestrate"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
@@ -135,5 +137,57 @@ func TestLaneReleaseUsesRegisteredOwnerAgainstRealStore(t *testing.T) {
 	}
 	if _, held, err := landinglane.Read(home, "acme/app", "main"); err != nil || !held {
 		t.Fatalf("active lane held=%v err=%v", held, err)
+	}
+}
+
+func TestLaneCutCommandRendersAndMapsExitCodes(t *testing.T) {
+	t.Parallel()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		args   []string
+		result orchestrate.LaneCutResult
+		err    error
+		want   string
+		code   int
+	}{
+		{name: "text cut in the current directory", args: []string{"--integration", "integration/d"},
+			result: orchestrate.LaneCutResult{Outcome: orchestrate.LandSuccess, Lane: "lane/t/1", LaneSHA: "abc"}, want: "lane/t/1 abc\n", code: exitOK},
+		{name: "json finding", args: []string{"--integration", "integration/d", "--json"},
+			result: orchestrate.LaneCutResult{Outcome: orchestrate.LandFindings, Finding: orchestrate.LaneCutEmpty, Reason: "nothing"}, want: `"finding": "lane-cut-empty"`, code: exitFindings},
+		{name: "operational error", args: []string{"--integration", "integration/d"}, err: errors.New("git broke"), code: -1},
+		{name: "bad format", args: []string{"--integration", "integration/d", "--format", "yaml"}, code: exitUsage},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var output bytes.Buffer
+			command := newLaneCutCommand(&invocation{projectsRoot: "projects"}, func(_ context.Context, options orchestrate.LaneCutOptions) (orchestrate.LaneCutResult, error) {
+				if options.ProjectsRoot != "projects" || options.Worktree != cwd || options.Integration != "integration/d" {
+					t.Fatalf("options = %+v", options)
+				}
+				return test.result, test.err
+			})
+			command.SetOut(&output)
+			command.SetErr(io.Discard)
+			command.SetArgs(test.args)
+			err := command.Execute()
+			switch test.code {
+			case -1:
+				if err == nil || !strings.Contains(err.Error(), "git broke") {
+					t.Fatalf("err = %v", err)
+				}
+			case exitUsage:
+				if err == nil {
+					t.Fatal("a bad format was accepted")
+				}
+			default:
+				if code := exitCodeOf(t, err); code != test.code || !strings.Contains(output.String(), test.want) {
+					t.Fatalf("exit %d output %q", code, output.String())
+				}
+			}
+		})
 	}
 }

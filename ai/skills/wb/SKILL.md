@@ -15,7 +15,7 @@ wb pr create --commit-staged -m "…"      # or --commit-all; open the pull requ
 wb pr land <owner/repo#n>                # land an already-open pull request with no local worktree
 wb git commit -m "…"                     # governed commit during iterative PR/candidate fixes
 wb git push --wait                       # governed push + preflight + receipt sync + CI wait
-wb lane release <owner/repository>       # release your idle landing claim; --target defaults to main
+wb lane release <owner/repository>       # release your idle landing lane claim; --target defaults to main
 ```
 
 Never hand-roll `gh pr create`, `gh pr merge`, a manual ancestry check,
@@ -43,14 +43,18 @@ record the confirmation. Never challenge the same instruction twice.
 - Creating, resuming, listing, or renaming isolated worktrees, or
   landing/merging/reverting a batch of compatible work → `wb-worktrees` and
   `wb-merge`
+- A finished work branch into an integration branch as one reviewed squash
+  commit → integration lane (`wb lane cut`): `wb lane cut --integration
+  <integration>`; landing to main deletes no lane automatically. Read `wb-merge`
+  [cut a lane](../wb-merge/references/pr-land.md#cut-a-lane-from-the-work-branch)
 - Committing or pushing iterative fixes to an open PR or `wb/integration/...`
   branch (`wb git commit`, `wb git push --wait`) → `wb-git`
 - Cleaning up: "clean up worktrees", "delete merged branches", "what is safe
   to delete?" → `wb clean` (dry run; `--apply` retires), `wb worktree retire
   <task|branch>` for one item; read `wb-worktrees`
   [clean.md](../wb-worktrees/references/clean.md)
-- Releasing your own idle landing claim after an interrupted command →
-  `wb lane release owner/repository --target main`; read `wb-worktrees`
+- Releasing your own idle landing lane (`wb lane release`) after an
+  interrupted command → `wb lane release owner/repository --target main`; read `wb-worktrees`
   [lifecycle](../wb-worktrees/references/lifecycle.md#release-an-idle-landing-lane)
   for ownership and active-operation refusals
 - Fleet-wide sync, status, coverage, verify, or check → `wb-fleet`

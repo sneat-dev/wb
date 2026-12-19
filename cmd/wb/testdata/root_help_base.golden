@@ -51,7 +51,7 @@
     create <task> [owner/repository...] [--flags]        Create isolated feature branches in the selected checkout root
     git [command]                                        Governed write-boundary Git commands (commit and push)
     land <source-worktree...> [--flags]                  Validate, land, prove, and clean completed WB worktrees
-    lane [command]                                       Manage landing lane ownership
+    lane [command]                                       Cut lane branches and manage landing lane ownership
     pr [command]                                         Update or land pull requests with exact-head evidence
     session [command]                                    Record and inspect the agent sessions running on this machine
     task [command]                                       Park, pick up, offload or check a portion of work
@@ -80,6 +80,7 @@
   DEPENDENCIES AND CHANGE
 
     deps [command]                                       Inspect and coordinate dependencies across repositories
+    history [command]                                    Trace main's history back to lanes and reviews
     integration [command]                                Merge, check and push reviewed lanes into an integration branch
     migrate <spec.hcl> <root> [root...] [--flags]        Plan or apply a declarative source migration (dry-run by default)
     run [recipe] | run -- <command> [args...] [--flags]  Run a fleet recipe or execute one command through WB

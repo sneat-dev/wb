@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,34 @@ const (
 	// its second parent to a still-valid review, and which brings in no
 	// target history.
 	BatchRefusalUnrecordedMerge = "batch-unrecorded-merge"
+	// BatchRefusalLaneNotSingleCommit: the pinned commit is not one commit
+	// whose only parent is integration history (REQ batch-lane-gates).
+	BatchRefusalLaneNotSingleCommit = "batch-lane-not-single-commit"
+	// BatchRefusalSourceNotLandable: the review's last VERDICT: line does not
+	// say blockers=0 majors=0 land=yes.
+	BatchRefusalSourceNotLandable = "batch-source-not-landable"
+	// BatchRefusalMergeTreeMismatch: a conflict-free lane merge whose tree is
+	// not the plain merge of its two parents (REQ batch-lane-gates).
+	BatchRefusalMergeTreeMismatch = "batch-merge-tree-mismatch"
+	// BatchRefusalLaneUnrecorded: a local lane merge WB did not make from a
+	// verified pin this run names a lane that no task's Work Log here
+	// records at that SHA (REQ batch-lane-gates).
+	BatchRefusalLaneUnrecorded = "batch-lane-unrecorded"
+	// IntegrationRefusalLaneSuperseded: origin holds a later lane of the same
+	// task, cut from the same work branch; only the newest may enter, so a
+	// stale lane can never land after a later one (REQ batch-lane-gates).
+	IntegrationRefusalLaneSuperseded = "integration-lane-superseded"
+	// IntegrationRefusalLaneUnsynced: a lower lane of the same task merged
+	// into the integration branch after this lane was cut, so the cut could
+	// bring back what its work branch removed since (REQ batch-lane-gates).
+	IntegrationRefusalLaneUnsynced = "integration-lane-unsynced"
+)
+
+// laneCutTrailer names, in a cut commit's own message, the lane wb lane cut
+// made it for, so the commit is judged as that lane under any branch name.
+const (
+	laneCutKey     = "Wb-Lane-Cut"
+	laneCutTrailer = laneCutKey + ":"
 )
 
 // Lane merge states.
@@ -90,15 +119,10 @@ type LanePin struct {
 var (
 	lanePinPattern          = regexp.MustCompile(`^(\S+)@([0-9a-fA-F]{7,40})=(\S+)$`)
 	commitCommentURLPattern = regexp.MustCompile(`^https://github\.com/([^/\s]+/[^/\s]+)/commit/([0-9a-fA-F]{7,40})#commitcomment-([0-9]+)$`)
-	// laneBranchPattern keeps a branch name from ever reaching git as an
-	// option or a revision expression.
-	laneBranchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+-]*$`)
 )
 
 // validBranchName reports a branch name WB passes to git.
-func validBranchName(name string) bool {
-	return laneBranchPattern.MatchString(name) && !strings.Contains(name, "..") && !strings.HasSuffix(name, "/") && !strings.HasSuffix(name, ".lock")
-}
+func validBranchName(name string) bool { return worktrees.ValidBranchName(name) }
 
 // ParseLanePin parses `<branch>@<sha>=<commit-comment-url>`.
 func ParseLanePin(repository, raw string) (LanePin, error) {
@@ -129,6 +153,7 @@ func ParseLanePin(repository, raw string) (LanePin, error) {
 type LaneMerge struct {
 	Branch        string   `json:"branch"`
 	SHA           string   `json:"sha"`
+	Subject       string   `json:"subject,omitempty"`
 	Review        string   `json:"review"`
 	ReviewDigest  string   `json:"review_digest,omitempty"`
 	Reviewer      string   `json:"reviewer,omitempty"`
@@ -244,8 +269,11 @@ type IntegrationOptions struct {
 	run         runner.Runner
 	checkout    func(worktree string) (repository string, err error)
 	laneSession func(projectsRoot, repository, branch string) string
-	operator    func() ReviewerIdentity
-	verify      func(ctx context.Context, repository, dir string, checks []quality.Check, timeout time.Duration) quality.VerificationReport
+	// laneCut reports whether a task's Work Log on this machine records a
+	// cut of exactly lane at sha.
+	laneCut  func(projectsRoot, repository, lane, sha string) (bool, error)
+	operator func() ReviewerIdentity
+	verify   func(ctx context.Context, repository, dir string, checks []quality.Check, timeout time.Duration) quality.VerificationReport
 }
 
 func (options IntegrationOptions) checkoutGit() batchGit {
@@ -278,6 +306,13 @@ func (options IntegrationOptions) resolveLaneSession() func(string, string, stri
 		return options.laneSession
 	}
 	return claimSessionForBranch
+}
+
+func (options IntegrationOptions) resolveLaneCut() func(string, string, string, string) (bool, error) {
+	if options.laneCut != nil {
+		return options.laneCut
+	}
+	return worktrees.RecordedLaneCut
 }
 
 func (options IntegrationOptions) resolveOperator() ReviewerIdentity {
@@ -334,9 +369,16 @@ func claimSessionForBranch(projectsRoot, repository, branch string) string {
 	return claimSessionIn(claims, repository, branch)
 }
 
+// claimSessionIn finds the claim that authored branch: the claim on that
+// branch, or for a cut lane lane/<task>/<n> (n a lane number, never any
+// other suffix) the claim of <task>, whose work branch the lane was cut from.
 func claimSessionIn(claims []worktrees.ActiveClaimSummary, repository, branch string) string {
+	task, _, ok := worktrees.ParseLaneBranch(branch)
+	if !ok {
+		task = ""
+	}
 	for _, claim := range claims {
-		if strings.EqualFold(claim.Repository, repository) && claim.Branch == branch {
+		if strings.EqualFold(claim.Repository, repository) && (claim.Branch == branch || task != "" && claim.Task == task) {
 			return claim.WBSessionID
 		}
 	}
@@ -396,11 +438,28 @@ func (options IntegrationOptions) integrationArg(verb string) string {
 
 // rerunCommand is the same invocation again, pins quoted.
 func (options IntegrationOptions) rerunCommand() string {
-	command := options.command(options.verb)
+	return options.withPins(options.command(options.verb))
+}
+
+// withPins appends --to and the run's positional pins, quoted, to command.
+func (options IntegrationOptions) withPins(command string) string {
 	if options.To != "" {
 		command += " --to " + shellSingleQuote(options.To)
 	}
 	for _, pin := range options.Pins {
+		command += " " + shellSingleQuote(pin)
+	}
+	return command
+}
+
+// withMissingPins is this invocation again -- its --to and its pins -- with
+// every pin in missing added, or "" when none is missing.
+func (options IntegrationOptions) withMissingPins(missing []string) string {
+	if len(missing) == 0 {
+		return ""
+	}
+	command := options.rerunCommand()
+	for _, pin := range missing {
 		command += " " + shellSingleQuote(pin)
 	}
 	return command
@@ -517,31 +576,421 @@ func (options IntegrationOptions) verifyPins(ctx context.Context, git batchGit, 
 			lanes = append(lanes, lane)
 			continue
 		}
-		comment, err := github.CommitComment(ctx, options.Repository, pin.ReviewCommentID)
+		code, reason, comment, reviewer, err := options.laneGate(ctx, git, github, operator, pin.Branch, full, "HEAD", pin.ReviewCommentID, pin.ReviewURL)
 		if err != nil {
-			issue(BatchRefusalSourceUnreviewed, err.Error())
-			continue
+			return nil, nil, err
 		}
-		if !strings.EqualFold(comment.CommitID, full) {
-			issue(BatchRefusalSourceUnreviewed, fmt.Sprintf("review comment %d is on %s, not %s", pin.ReviewCommentID, shortMergeRevision(comment.CommitID), shortMergeRevision(full)))
-			continue
-		}
-		if reviewed, parseErr := parseReviewedHeadLine(comment.Body); parseErr != nil || reviewed != full {
-			issue(BatchRefusalSourceUnreviewed, fmt.Sprintf("review %s does not end Reviewed-Head: %s", pin.ReviewURL, full))
-			continue
-		}
-		reviewer := declaredReviewer(comment.Body)
-		author := options.resolveLaneSession()(options.ProjectsRoot, options.Repository, pin.Branch)
-		// Independence is judged on the session alone: the same session
-		// declaring another model name is still the same author.
-		if !identityComplete(reviewer) || (author != "" && strings.EqualFold(reviewer.Session, author)) || strings.EqualFold(reviewer.Session, operator.Session) {
-			issue(BatchRefusalSourceSelfReview, fmt.Sprintf("review identity %q is incomplete, the lane author's, or the operator's", reviewer.String()))
+		if code != "" {
+			issue(code, reason)
 			continue
 		}
 		lane.ReviewDigest, lane.Reviewer = ReviewDigest(comment.Body), reviewer.String()
 		lanes = append(lanes, lane)
 	}
 	return lanes, issues, nil
+}
+
+// laneGate applies REQ batch-source-pins' review binding and REQ
+// batch-lane-gates to one lane commit: one commit on the integration branch,
+// a review comment on it ending Reviewed-Head naming it, by a complete
+// identity that is neither the author of any lane it is (laneNames) nor the
+// operator, whose last VERDICT: line is landable. With order, it also applies
+// the ordering rule against the history order reaches (laneOrderRefusal). It
+// returns the refusal code and reason, both "" when the lane passes.
+func (options IntegrationOptions) laneGate(ctx context.Context, git batchGit, github commitCommentReader, operator ReviewerIdentity, branch, sha, order string, commentID int64, reviewURL string) (string, string, CommitComment, ReviewerIdentity, error) {
+	if reason, err := options.laneShapeRefusal(ctx, git, sha); err != nil || reason != "" {
+		return BatchRefusalLaneNotSingleCommit, reason, CommitComment{}, ReviewerIdentity{}, err
+	}
+	names, err := laneNames(ctx, git, branch, sha)
+	if err != nil {
+		return "", "", CommitComment{}, ReviewerIdentity{}, err
+	}
+	if order != "" {
+		if code, reason, err := laneOrderRefusal(ctx, git, branch, sha, order); err != nil || code != "" {
+			return code, reason, CommitComment{}, ReviewerIdentity{}, err
+		}
+	}
+	comment, err := github.CommitComment(ctx, options.Repository, commentID)
+	if err != nil {
+		return BatchRefusalSourceUnreviewed, err.Error(), comment, ReviewerIdentity{}, nil
+	}
+	if !strings.EqualFold(comment.CommitID, sha) {
+		return BatchRefusalSourceUnreviewed, fmt.Sprintf("review comment %d is on %s, not %s", commentID, shortMergeRevision(comment.CommitID), shortMergeRevision(sha)), comment, ReviewerIdentity{}, nil
+	}
+	if reviewed, parseErr := parseReviewedHeadLine(comment.Body); parseErr != nil || reviewed != sha {
+		return BatchRefusalSourceUnreviewed, fmt.Sprintf("review %s does not end Reviewed-Head: %s", reviewURL, sha), comment, ReviewerIdentity{}, nil
+	}
+	reviewer := declaredReviewer(comment.Body)
+	// Independence is judged on the session alone: the same session
+	// declaring another model name is still the same author. A cut's author
+	// is its task's, under whatever branch name it was pinned.
+	selfReview := strings.EqualFold(reviewer.Session, operator.Session)
+	for _, name := range append([]string{branch}, names...) {
+		author := options.resolveLaneSession()(options.ProjectsRoot, options.Repository, name)
+		selfReview = selfReview || author != "" && strings.EqualFold(reviewer.Session, author)
+	}
+	if !identityComplete(reviewer) || selfReview {
+		return BatchRefusalSourceSelfReview, fmt.Sprintf("review identity %q is incomplete, the lane author's, or the operator's", reviewer.String()), comment, reviewer, nil
+	}
+	if !landableVerdict(comment.Body) {
+		return BatchRefusalSourceNotLandable, fmt.Sprintf("review %s does not end with a VERDICT: line saying blockers=0 majors=0 land=yes", reviewURL), comment, reviewer, nil
+	}
+	return "", "", comment, reviewer, nil
+}
+
+// laneOrderRefusal is REQ batch-lane-gates' one ordering rule for the commit
+// sha merged as branch, judged as each lane it is (laneNames), against the
+// other cuts the history ref reaches: a lane of its task numbered higher,
+// there, on origin or in the history alsoSupersede reaches, supersedes it; a
+// lower one in ref's history that sha (so the integration commit it was cut
+// from) lacks means it was cut before that lane merged, and another cut under
+// its own number means a number was reused. It returns the refusal code and
+// reason, or "".
+func laneOrderRefusal(ctx context.Context, git batchGit, branch, sha, ref string, alsoSupersede ...string) (string, string, error) {
+	names, err := laneNames(ctx, git, branch, sha)
+	if err != nil {
+		return "", "", err
+	}
+	for _, name := range names {
+		task, number, _ := worktrees.ParseLaneBranch(name)
+		reached, err := lanesReachable(ctx, git, task, ref)
+		if err != nil {
+			return "", "", err
+		}
+		numbers, err := remoteLaneNumbers(ctx, git, task)
+		if err != nil {
+			return "", "", err
+		}
+		for _, lane := range reached {
+			numbers = append(numbers, lane.number)
+		}
+		if len(alsoSupersede) > 0 {
+			elsewhere, err := lanesReachable(ctx, git, task, alsoSupersede...)
+			if err != nil {
+				return "", "", err
+			}
+			for _, lane := range elsewhere {
+				numbers = append(numbers, lane.number)
+			}
+		}
+		if newest := slices.Max(append(numbers, number)); newest > number {
+			return IntegrationRefusalLaneSuperseded, fmt.Sprintf("%s is superseded by lane/%s/%d, cut later from the same work branch; merge lane/%s/%d instead", name, task, newest, task, newest), nil
+		}
+		for _, lane := range reached {
+			if lane.number == number && lane.sha != sha {
+				return IntegrationRefusalLaneUnsynced, fmt.Sprintf("%s names two cuts, %s and %s; merge the integration branch into the work branch, push, and cut again", name, shortMergeRevision(lane.sha), shortMergeRevision(sha)), nil
+			}
+			if lane.number >= number {
+				continue
+			}
+			// An unanswered question is an error, never "cut before".
+			inBase, err := git.test(ctx, "merge-base", "--is-ancestor", lane.sha, sha)
+			if err != nil {
+				return "", "", err
+			}
+			if !inBase {
+				return IntegrationRefusalLaneUnsynced, fmt.Sprintf("%s was cut before %s merged; merge the integration branch into the work branch, push, and cut again", name, lane.name), nil
+			}
+		}
+	}
+	return "", "", nil
+}
+
+// reachedLane is one cut of a task found in history.
+type reachedLane struct {
+	name   string
+	number int
+	sha    string
+}
+
+// lanesReachable lists every cut of task reachable from refs, read from the
+// commits' trailer blocks, never a journal, so it holds on any machine: a
+// commit whose own Wb-Lane-Cut trailer names a lane of task, and the merged
+// commit of a Wb-Lane merge under such a lane's name, through any parent.
+// --basic-regexp keeps grep.patternType from changing the prefilter.
+func lanesReachable(ctx context.Context, git batchGit, task string, refs ...string) ([]reachedLane, error) {
+	entries, err := commitLog(ctx, git, append(append([]string{"--basic-regexp", "--grep=^Wb-Lane"}, refs...), "--")...)
+	if err != nil {
+		return nil, err
+	}
+	var lanes []reachedLane
+	add := func(name, sha string) {
+		other, number, ok := worktrees.ParseLaneBranch(name)
+		if ok && other == task && !slices.Contains(lanes, reachedLane{name, number, sha}) {
+			lanes = append(lanes, reachedLane{name, number, sha})
+		}
+	}
+	for _, entry := range entries {
+		for _, cut := range trailerValues(entry.message, laneCutKey) {
+			add(cut, entry.sha)
+		}
+		// A merge counts only when its trailer block holds that one Wb-Lane.
+		if record, ok := laneMergeOf(entry); ok && slices.Equal(trailerValues(entry.message, trailerLane), []string{record.Branch + "@" + record.SHA}) {
+			add(record.Branch, record.SHA)
+		}
+	}
+	return lanes, nil
+}
+
+// logEntry is one commit as commitLog read it.
+type logEntry struct {
+	sha     string
+	parents []string
+	message string
+}
+
+// commitLog runs git log over args, one entry per commit. Each record is
+// "%H %P", a newline, then %B, and ends in a NUL (-z): git refuses a NUL in
+// a commit message, so no message can split a record or forge one, and a
+// record whose first line is not commit IDs is an error, never skipped.
+// --encoding=UTF-8 keeps i18n.logOutputEncoding from re-encoding messages.
+func commitLog(ctx context.Context, git batchGit, args ...string) ([]logEntry, error) {
+	raw, err := git.out(ctx, append([]string{"log", "-z", "--encoding=UTF-8", "--format=%H %P%n%B"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []logEntry
+	for _, record := range strings.Split(raw, "\x00") {
+		if record == "" {
+			continue
+		}
+		header, message, _ := strings.Cut(record, "\n")
+		ids := strings.Fields(header)
+		if len(ids) == 0 || slices.ContainsFunc(ids, func(id string) bool { return !fullSHAPattern.MatchString(id) }) {
+			return nil, fmt.Errorf("git log %s printed a record whose first line %q is not commit IDs", strings.Join(args, " "), header)
+		}
+		entries = append(entries, logEntry{sha: ids[0], parents: ids[1:], message: message})
+	}
+	return entries, nil
+}
+
+// trailerValues returns the value of every key trailer in message's trailer
+// block, one entry per trailer (an empty value included), parsed here from
+// the raw message so that no git configuration -- comment character, trailer
+// separators, trailer key aliases -- changes what a commit says. The block is
+// git's under default configuration: the last paragraph after the title, once
+// the ignored end of the message is dropped (messageEnd), when every line in
+// it is a trailer, or at least a quarter are and one is a Signed-off-by: or
+// cherry-pick line git writes itself. A trailer is "<token>: <value>", token
+// letters, digits and '-', optionally followed by blanks before the ':'; a
+// line starting with a blank continues the trailer above it, kept as git
+// prints it (no lane name has one, so such a value names none). Unlike git, the
+// key matches exactly: wb writes these trailers, and a differently cased
+// token is no trailer of its.
+func trailerValues(message, key string) []string {
+	lines := strings.Split(message, "\n")
+	end := messageEnd(lines)
+	if !slices.ContainsFunc(lines[:end], blankLine) {
+		return nil // the title is never a trailer block
+	}
+	start := end
+	for !blankLine(lines[start-1]) {
+		start--
+	}
+	block := lines[start:end]
+	if !trailerBlock(block) {
+		return nil
+	}
+	var values []string
+	last := -1
+	for _, line := range block {
+		switch {
+		case strings.HasPrefix(line, "#"):
+		case last >= 0 && gitSpaceAt(line):
+			values[last] += "\n" + line
+		default:
+			last = -1
+			if at := trailerSeparator(line); at >= 1 && strings.Trim(line[:at], gitSpace) == key {
+				values = append(values, strings.Trim(line[at+1:], gitSpace))
+				last = len(values) - 1
+			}
+		}
+	}
+	return values
+}
+
+// messageEnd is where a message's text ends for its trailers: before trailing
+// blank lines, lines starting with '#', and the conflicts hint git merge
+// appends ("<c> Conflicts:" over "<c>\t<path>" lines, or the older
+// "Conflicts:" over tab-indented paths), whatever comment character <c> the
+// committer's repository used.
+func messageEnd(lines []string) int {
+	end := len(lines)
+	for end > 0 {
+		if line := lines[end-1]; blankLine(line) || strings.HasPrefix(line, "#") {
+			end--
+			continue
+		}
+		hint := conflictsHint(lines[:end])
+		if hint < 0 {
+			break
+		}
+		end = hint
+	}
+	return end
+}
+
+// conflictsHintHeader is the first line of git merge's conflicts hint.
+var conflictsHintHeader = regexp.MustCompile(`^(?:(\S+) )?Conflicts:$`)
+
+// conflictsHint returns where a conflicts hint ending lines starts, or -1.
+// Git itself drops the old "Conflicts:" block, paths or none; a heading with
+// a comment character drops only with a "<c>\t<path>" line under it, so a
+// body line such as "Known Conflicts:" is never taken for one.
+func conflictsHint(lines []string) int {
+	for index := len(lines) - 1; index >= 0 && !blankLine(lines[index]); index-- {
+		match := conflictsHintHeader.FindStringSubmatch(lines[index])
+		if match == nil {
+			continue
+		}
+		paths := 0
+		for _, path := range lines[index+1:] {
+			switch {
+			case strings.HasPrefix(path, match[1]+"\t"):
+				paths++
+			case match[1] == "" || path != match[1]:
+				return -1
+			}
+		}
+		if match[1] != "" && paths == 0 {
+			return -1
+		}
+		return index
+	}
+	return -1
+}
+
+// trailerBlock applies git's test of a final paragraph: trailers only, or at
+// least a quarter trailers with a line git itself generates.
+func trailerBlock(block []string) bool {
+	trailers, others, continued, generated := 0, 0, 0, false
+	for index := len(block) - 1; index >= 0; index-- {
+		switch line := block[index]; {
+		case strings.HasPrefix(line, "#"):
+			others, continued = others+continued, 0
+		case strings.HasPrefix(line, "Signed-off-by: ") || strings.HasPrefix(line, "(cherry picked from commit "):
+			trailers, continued, generated = trailers+1, 0, true
+		case trailerSeparator(line) >= 1:
+			trailers, continued = trailers+1, 0
+		case gitSpaceAt(line):
+			continued++
+		default:
+			others, continued = others+continued+1, 0
+		}
+	}
+	others += continued
+	return trailers > 0 && (others == 0 || generated && trailers*3 >= others)
+}
+
+// trailerSeparator is git's find_separator with the default separator ':':
+// the index of the ':' ending a token of letters, digits and '-' that blanks
+// may follow, or -1.
+func trailerSeparator(line string) int {
+	blank := false
+	for index := 0; index < len(line); index++ {
+		switch c := line[index]; {
+		case c == ':':
+			return index
+		case !blank && (c == '-' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'):
+		case index > 0 && (c == ' ' || c == '\t'):
+			blank = true
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
+// gitSpace is what git's own isspace accepts: no vertical tab, form feed or
+// non-ASCII space.
+const gitSpace = " \t\n\r"
+
+func blankLine(line string) bool {
+	return strings.Trim(line, gitSpace) == ""
+}
+
+// gitSpaceAt reports whether a non-empty line starts with a git space, so
+// it continues the trailer above.
+func gitSpaceAt(line string) bool {
+	return strings.IndexByte(gitSpace, line[0]) >= 0
+}
+
+// laneNames lists the lanes a candidate commit is judged as: branch, when it
+// is lane/<task>/<n>, and the lane its one Wb-Lane-Cut trailer (in the
+// trailer block, never the subject) names. An ordinary commit on an ordinary
+// branch is none. More than one such trailer, or a lane branch whose trailer
+// names another lane, is an error: nothing is merged or pushed.
+func laneNames(ctx context.Context, git batchGit, branch, sha string) ([]string, error) {
+	message, err := git.out(ctx, "log", "-1", "--encoding=UTF-8", "--format=%B", sha, "--")
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	_, _, isLane := worktrees.ParseLaneBranch(branch)
+	if isLane {
+		names = append(names, branch)
+	}
+	switch cuts := trailerValues(message, laneCutKey); {
+	case len(cuts) > 1:
+		return nil, fmt.Errorf("%s carries %d %s trailers; a cut names exactly one lane", shortMergeRevision(sha), len(cuts), laneCutTrailer)
+	case len(cuts) == 0 || cuts[0] == branch:
+	case isLane:
+		return nil, fmt.Errorf("%s is %s, but its %s trailer names %s", shortMergeRevision(sha), branch, laneCutTrailer, cuts[0])
+	default:
+		if _, _, ok := worktrees.ParseLaneBranch(cuts[0]); ok {
+			names = append(names, cuts[0])
+		}
+	}
+	return names, nil
+}
+
+// laneShapeRefusal applies REQ batch-lane-gates' shape rule: the pinned commit
+// has exactly one parent, and that parent is history of origin/<integration>.
+// It returns why not, or "".
+func (options IntegrationOptions) laneShapeRefusal(ctx context.Context, git batchGit, sha string) (string, error) {
+	parents, err := git.out(ctx, "rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(parents)[1:]
+	if len(fields) != 1 {
+		return fmt.Sprintf("%s has %d parents; a lane is one commit (cut it with wb lane cut --integration %s)", shortMergeRevision(sha), len(fields), options.Integration), nil
+	}
+	if onIntegration, err := git.test(ctx, "merge-base", "--is-ancestor", fields[0], options.remoteRef()); err != nil || onIntegration {
+		return "", err
+	}
+	return fmt.Sprintf("the parent %s of %s is not on origin/%s; a lane is one commit on the integration branch (cut it with wb lane cut --integration %s)",
+		shortMergeRevision(fields[0]), shortMergeRevision(sha), options.Integration, options.Integration), nil
+}
+
+var (
+	verdictLinePattern  = regexp.MustCompile(`(?m)^VERDICT:(.*)$`)
+	verdictTokenPattern = regexp.MustCompile(`^(blockers|majors|minors|land)=(\S+)$`)
+	verdictCountPattern = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// landableVerdict reports whether the last VERDICT: line of a review is well
+// formed and says blockers=0, majors=0 and land=yes (REQ batch-lane-gates).
+// Well formed means space- or comma-separated key=value tokens only, from
+// blockers, majors, minors and land, none repeated; integer counts; land
+// exactly yes or no; blockers, majors and land present.
+func landableVerdict(body string) bool {
+	lines := verdictLinePattern.FindAllStringSubmatch(body, -1)
+	if len(lines) == 0 {
+		return false
+	}
+	values := map[string]string{}
+	for _, token := range strings.FieldsFunc(lines[len(lines)-1][1], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' }) {
+		match := verdictTokenPattern.FindStringSubmatch(token)
+		if match == nil || values[match[1]] != "" {
+			return false
+		}
+		if (match[1] == "land" && match[2] != "yes" && match[2] != "no") || (match[1] != "land" && !verdictCountPattern.MatchString(match[2])) {
+			return false
+		}
+		values[match[1]] = match[2]
+	}
+	return values["blockers"] == "0" && values["majors"] == "0" && values["land"] == "yes"
 }
 
 // mergedThroughRecord reports whether sha, already in HEAD, is either on
@@ -602,7 +1051,7 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 	}
 	subject := fmt.Sprintf("Merge %s (%s) into %s", to, shortMergeRevision(tip), options.Integration)
 	trailers := fmt.Sprintf("%s: %s@%s\n%s: %s", trailerRefresh, to, tip, trailerMergedBy, options.resolveOperator().String())
-	if _, mergeErr := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", trailers, tip)...); mergeErr != nil {
+	if _, mergeErr := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "--no-log", "-m", subject, "-m", trailers, tip)...); mergeErr != nil {
 		if runner.Indeterminate(mergeErr) {
 			return ref, "", nil, mergeErr
 		}
@@ -619,35 +1068,120 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 	return ref, tip, nil, nil
 }
 
-// unrecordedLocalMerge returns the first local first-parent merge, not yet on
-// origin/<integration>, that neither names its own second parent in Wb-Lane
-// trailers nor brings in target history.
-func (options IntegrationOptions) unrecordedLocalMerge(ctx context.Context, git batchGit, target string) (string, error) {
+// localMerges walks every local first-parent merge not yet on
+// origin/<integration>. It returns the first that neither names its own
+// second parent in Wb-Lane trailers nor brings in target history, and the
+// lane-gate issues (REQ batch-lane-gates) of the recorded lane merges, so a
+// merge made by hand, or one a rerun recognised as already merged, is gated
+// before it is pushed. A recorded merge WB did not make this run from a
+// verified pin (merged, keyed branch@sha) must name a recorded lane cut, and
+// a conflict-free one must carry exactly the plain merge of its parents; the
+// pins of the unrecorded cuts are returned, so one rerun can name them all.
+// Merges already published are not judged again.
+func (options IntegrationOptions) localMerges(ctx context.Context, git batchGit, target string, merged map[string]bool) (string, []BatchIssue, []string, error) {
 	raw, err := git.out(ctx, "log", "--first-parent", "--merges", "--format=%H%x00%P%x00%B%x1e", "^"+options.remoteRef(), "HEAD")
 	if err != nil {
-		return "", err
+		return "", nil, nil, err
 	}
+	github, operator := options.resolveGitHub(), options.resolveOperator()
+	var issues []BatchIssue
+	var missing []string
 	for _, entry := range strings.Split(raw, "\x1e") {
 		fields := strings.SplitN(strings.TrimLeft(entry, "\n"), "\x00", 3)
 		if len(fields) != 3 {
 			continue
 		}
 		parents := strings.Fields(fields[1])
-		if record, ok := parseLaneTrailers(fields[2]); ok && len(parents) == 2 && parents[1] == record.SHA {
+		if merge, record, ok := laneMergeEntry(entry); ok {
+			code, reason, err := options.localLaneMergeGate(ctx, git, github, operator, merge, parents[0], record, merged)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			if code != "" {
+				issues = append(issues, BatchIssue{Code: code, Source: record.Branch + "@" + record.SHA, Reason: fmt.Sprintf("local merge %s: %s", shortMergeRevision(merge), reason)})
+			}
+			if code == BatchRefusalLaneUnrecorded {
+				missing = append(missing, record.Branch+"@"+record.SHA+"="+record.Review)
+			}
 			continue
 		}
 		if len(parents) == 2 {
 			refresh, err := git.test(ctx, "merge-base", "--is-ancestor", parents[1], target)
 			if err != nil {
-				return "", err
+				return "", nil, nil, err
 			}
 			if refresh {
 				continue
 			}
 		}
-		return fields[0], nil
+		return fields[0], issues, missing, nil
 	}
-	return "", nil
+	return "", issues, missing, nil
+}
+
+// localLaneMergeGate judges one recorded local lane merge: the lane is a
+// recorded cut unless WB merged it this run from a verified pin, it passes the
+// lane gates, and when its parents merge without a conflict its tree is
+// exactly that merge. A conflicted merge carries the operator's resolution,
+// which the promotion review reads (REQ batch-conflict-stop-rerun).
+func (options IntegrationOptions) localLaneMergeGate(ctx context.Context, git batchGit, github commitCommentReader, operator ReviewerIdentity, merge, first string, record laneRecord, merged map[string]bool) (string, string, error) {
+	if !merged[record.Branch+"@"+record.SHA] {
+		if reason, err := options.unrecordedCut(ctx, git, record); err != nil || reason != "" {
+			return BatchRefusalLaneUnrecorded, reason, err
+		}
+	}
+	code, reason, _, _, err := options.laneGate(ctx, git, github, operator, record.Branch, record.SHA, "", record.CommentID, record.Review)
+	if err != nil || code != "" {
+		return code, reason, err
+	}
+	// The review must still be the one the merge recorded, by a reviewer
+	// independent of its merger, as promotion will require (Astra M25).
+	if !reviewStillBinds(ctx, github, options.Repository, record) {
+		return BatchRefusalSourceUnreviewed, fmt.Sprintf("review %s no longer matches the Wb-Review-Digest the merge recorded, or its reviewer is the merge's merger; merge the lane again from a fresh pin", record.Review), nil
+	}
+	want, conflicts, err := laneTree(ctx, git, first, record.SHA)
+	if err != nil || conflicts != nil {
+		return "", "", err
+	}
+	got, err := git.out(ctx, "rev-parse", merge+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	if got != want {
+		return BatchRefusalMergeTreeMismatch, fmt.Sprintf("its tree %s is not the conflict-free merge %s of its parents", shortMergeRevision(got), shortMergeRevision(want)), nil
+	}
+	return "", "", nil
+}
+
+// unrecordedCut says why a staged merge of a lane cut no explicit pin of
+// this run names must wait: no Work Log here records a cut of any lane it is
+// at its SHA. An ordinary commit, which is no lane, needs no record; its
+// review binding is checked like any other.
+func (options IntegrationOptions) unrecordedCut(ctx context.Context, git batchGit, record laneRecord) (string, error) {
+	names, err := laneNames(ctx, git, record.Branch, record.SHA)
+	if err != nil || len(names) == 0 {
+		return "", err
+	}
+	for _, name := range names {
+		if recorded, err := options.resolveLaneCut()(options.ProjectsRoot, options.Repository, name, record.SHA); err != nil || recorded {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("no task's Work Log here records a cut of %s at %s; rerun naming its pin %s (the next command adds every missing pin)", strings.Join(names, " or "), shortMergeRevision(record.SHA),
+		shellSingleQuote(record.Branch+"@"+record.SHA+"="+record.Review)), nil
+}
+
+// mergedThisRun keys the lanes this run's verified pins name: merged now,
+// or already merged through a recorded merge (a rerun after a conflict or
+// after wb pr batch add).
+func mergedThisRun(lanes []LaneMerge) map[string]bool {
+	merged := map[string]bool{}
+	for _, lane := range lanes {
+		if lane.State == LaneStateMerged || lane.State == LaneStateAlreadyMerged {
+			merged[lane.Branch+"@"+lane.SHA] = true
+		}
+	}
+	return merged
 }
 
 // laneRecord is what a lane merge commit's trailers claim.
@@ -699,7 +1233,7 @@ func laneTrailers(lane LaneMerge, operator ReviewerIdentity) string {
 // with the merge left in progress.
 func (options IntegrationOptions) mergeLane(ctx context.Context, git batchGit, lane *LaneMerge, operator ReviewerIdentity) ([]string, error) {
 	subject := fmt.Sprintf("Merge %s (%s) into %s", lane.Branch, shortMergeRevision(lane.SHA), options.Integration)
-	if _, err := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", laneTrailers(*lane, operator), lane.SHA)...); err != nil {
+	if _, err := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "--no-log", "-m", subject, "-m", laneTrailers(*lane, operator), lane.SHA)...); err != nil {
 		if runner.Indeterminate(err) {
 			return nil, err
 		}
@@ -793,7 +1327,8 @@ func AddToBatch(ctx context.Context, options IntegrationOptions) (IntegrationRes
 	result.Outcome = LandSuccess
 	result.Reason = fmt.Sprintf("merged %d lane(s), %d already merged", merged, len(lanes)-merged)
 	if options.verb == "pr batch add" {
-		result.Command = options.command("integration merge")
+		// The pins stay named, so publishing needs no Work Log record of them.
+		result.Command = options.withPins(options.command("integration merge"))
 	}
 	return result, nil
 }
@@ -847,11 +1382,16 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 	}
 	// Whatever is pushed must be what WB merged: every local merge carries
 	// trailers naming its own second parent.
-	if unrecorded, err := options.unrecordedLocalMerge(ctx, git, target); err != nil {
+	unrecorded, issues, missing, err := options.localMerges(ctx, git, target, mergedThisRun(result.Lanes))
+	switch {
+	case err != nil:
 		return result, err
-	} else if unrecorded != "" {
+	case unrecorded != "":
 		return result.refuse(BatchRefusalUnrecordedMerge,
 			fmt.Sprintf("local merge %s carries no Wb-Lane trailers naming its second parent; nothing was checked or pushed", shortMergeRevision(unrecorded)), ""), nil
+	case len(issues) > 0:
+		result.Refusals = issues
+		return result.refuse(issues[0].Code, fmt.Sprintf("%d local lane merge(s) fail the lane gates; nothing was checked or pushed", len(issues)), options.withMissingPins(missing)), nil
 	}
 	report := options.resolveVerify()(ctx, options.Repository, options.Worktree, options.Checks, options.CheckTimeout)
 	result.Checks = &report
@@ -865,6 +1405,34 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 	default:
 		return result.finding(IntegrationRefusalCheckFailed,
 			fmt.Sprintf("the local checks failed on %s; nothing was pushed", shortMergeRevision(head)), options.command("integration merge")), nil
+	}
+	// The one ordering rule, on the exact candidate right before it is
+	// published: every lane it brings in unpublished, this run's and any an
+	// earlier invocation staged, against every cut the candidate reaches
+	// through any parent. The candidate contains the promotion target just
+	// fetched (refreshFromTarget), so that branch's cuts count too.
+	// With --to naming a branch other than origin's default, the default's
+	// cuts still supersede (a merged lane whose ref was deleted).
+	var trunk []string
+	if options.To != "" {
+		if ref, err := fetchDefaultBranch(ctx, git); err != nil {
+			return result, err
+		} else if ref != "" && ref != target {
+			trunk = append(trunk, ref)
+		}
+	}
+	unpublished, err := commitLog(ctx, git, "--first-parent", "--merges", "^"+options.remoteRef(), head)
+	if err != nil {
+		return result, err
+	}
+	for _, entry := range unpublished {
+		if record, ok := laneMergeOf(entry); !ok {
+			continue
+		} else if code, reason, err := laneOrderRefusal(ctx, git, record.Branch, record.SHA, head, trunk...); err != nil {
+			return result, err
+		} else if code != "" {
+			return result.refuse(code, reason+"; nothing was pushed", ""), nil
+		}
 	}
 	// Push exactly the commit that was checked.
 	if pushed, err := git.push(ctx, "--quiet", "origin", head+":refs/heads/"+options.Integration); err != nil {

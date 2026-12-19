@@ -234,6 +234,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		groupedRootCommand(newStreamCmd(inv), rootGroupChange),
 		groupedRootCommand(newUmbrellaCmd(inv), rootGroupChange),
 		groupedRootCommand(newIntegrationCmd(inv), rootGroupChange),
+		groupedRootCommand(newHistoryCmd(), rootGroupChange),
 		groupedRootCommand(newStatusCmd(inv), rootGroupFleet),
 		groupedRootCommand(newFleetCmd(inv), rootGroupFleet),
 		groupedRootCommand(newSyncCmd(inv), rootGroupFleet),
@@ -286,8 +287,8 @@ func sideEffectFreeCommand(id string) bool {
 // silently ignoring it is unsafe for scripts and agents.
 var persistentFlagSupport = map[string]map[string]bool{
 	"projects-root": {
-		"lane release": true,
-		"sync":         true, "run": true, "migrate": true,
+		"lane release": true, "lane cut": true,
+		"sync": true, "run": true, "migrate": true,
 		"sync-report publish": true,
 		"dashboard":           true,
 		"cockpit":             true,

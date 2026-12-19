@@ -165,7 +165,7 @@ diagnose it; do not repeat the whole gate.
   retires one item. Start there before touching raw Git.
 - Read [lifecycle.md](references/lifecycle.md) to inspect live tasks,
   finalize merged work, recycle caches safely, abort interrupted task claims,
-  or release your idle landing lane with `wb lane release owner/repository --target main` after its command exits. This releases the lane without
+  or release your idle landing lane (`wb lane release`) with `wb lane release owner/repository --target main` after its command exits. This releases the lane without
   retiring the task or changing its branches/worktrees/PRs.
 - Read [worklog.md](references/worklog.md) for local work-log mutating verbs
   (checkpoint, steer, refresh, handoff, recover, finalize, sync).
@@ -176,6 +176,23 @@ diagnose it; do not repeat the whole gate.
 - Consult [capabilities.json](../../capabilities.json) before assuming a WB
   surface exists; execute only commands whose runtime evidence is present.
 - Use `$wb-change` when the task spans implementation, hooks, tests, and PRs.
+
+## Integration lanes (`wb lane cut`)
+
+When a finished work branch should go into an integration branch as one
+reviewed squash commit, cut an integration lane (`wb lane cut`) from its
+worktree once the branch is pushed. This is not the landing lane (`wb lane
+release`).
+
+```sh
+wb lane cut --integration <integration>
+```
+
+Keep pushing the work branch; it is never rewritten. Landing to main deletes
+no lane, work branch or checkout automatically; lanes stay until an explicit
+retire. Read
+[cut a lane](../wb-merge/references/pr-land.md#cut-a-lane-from-the-work-branch)
+before the next cut after a lane merged.
 
 ## Clean up branches and worktrees
 
