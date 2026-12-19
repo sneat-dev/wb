@@ -1,0 +1,17 @@
+packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: true
+overrides:
+  '@deepseek-ai/cordis': 4.0.1
+  '@deepseek-ai/cordis-plugin-group': 1.0.5
+  '@deepseek-ai/cordis-plugin-hmr': 1.0.16
+  '@deepseek-ai/cordis-plugin-include': 1.0.6
+  '@deepseek-ai/cordis-plugin-loader': 1.0.2
+allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': true
+  '@google/genai': true
+  koffi: true
+  node-pty: true
+  protobufjs: true

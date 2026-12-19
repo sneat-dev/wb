@@ -14,13 +14,14 @@ import (
 // TestContainerRuntimeDefaultCommandWrapperIsBuiltBeforeTheDaemonIsRead
 // exercises the production command wrapper the runtime builds when no test
 // command seam is supplied: it starts the harmless docker stand-in for real,
-// so it belongs to the e2e tier. The stand-in answers the daemon identity probe
-// with an empty ID, which the runtime must refuse before it touches the slot.
+// so it belongs to the e2e tier. The stand-in reports one default context, as
+// docker context inspect does, and answers the daemon identity probe with an
+// empty ID, which the runtime must refuse before it touches the slot.
 func TestE2EContainerRuntimeDefaultCommandWrapperIsBuiltBeforeTheDaemonIsRead(t *testing.T) {
 	t.Parallel()
 	policy := executionTestPolicy()
 	script := filepath.Join(t.TempDir(), "docker")
-	if err := testenv.WriteExecutableFile(script, []byte("#!/bin/sh\ncase \"$1\" in context) printf 'default\\n';; info) printf '';; *) printf 'unused\\n';; esac\n"), 0o700); err != nil {
+	if err := testenv.WriteExecutableFile(script, []byte("#!/bin/sh\ncase \"$1\" in context) printf '[{\"Name\":\"default\",\"Endpoints\":{\"docker\":{\"Host\":\"unix:///var/run/fake.sock\"}}}]\\n';; info) printf '';; *) printf 'unused\\n';; esac\n"), 0o700); err != nil {
 		t.Fatalf("write the harmless docker stand-in: %v", err)
 	}
 	fake := newReadyFake(t, policy)

@@ -59,6 +59,7 @@ var containerTransportEnvironmentNames = []string{
 	"DOCKER_CONFIG",
 	"DOCKER_CONTEXT",
 	"DOCKER_HOST",
+	"DOCKER_TLS",
 	"DOCKER_TLS_VERIFY",
 	"DOCKER_CERT_PATH",
 	"DOCKER_API_VERSION",

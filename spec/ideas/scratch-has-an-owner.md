@@ -27,7 +27,7 @@ On 2026-09-17 the VM filled. `/` reached 144 GB of 150 GB, leaving **101 MB**.
 The first symptom was not a warning. It was a Go build failing in the linker:
 
 ```text
-/home/ai/.local/go/pkg/tool/linux_amd64/link:
+/home/user/.local/go/pkg/tool/linux_amd64/link:
 mapping output file failed: no space left on device
 ```
 
@@ -104,7 +104,7 @@ location, so every tool invents its own under `/tmp` and nothing cleans up.
 `wb clean --apply` on 2026-09-17 printed dozens of lines of this form:
 
 ```text
-artifact secure_worktree_stage /home/ai/projects/strongo/cli-helpers/
+artifact secure_worktree_stage /home/user/projects/strongo/cli-helpers/
   .worktrees/.wb-retired-stage-24956daa3d37…: empty retired canonical local
   sibling stage is terminal residue; no task cleanup action is authorized
 ```

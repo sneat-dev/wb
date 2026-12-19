@@ -214,7 +214,7 @@ treat a missing path as a success case.
 ```markdown
 # WB sync issues
 
-**Run:** 2026-09-01T10:15:00Z · **Projects root:** /home/ai/projects
+**Run:** 2026-09-01T10:15:00Z · **Projects root:** /home/user/projects
 **Scanned:** 214 repositories · **Needs attention:** 2 · **Errors:** 1
 
 > Inspection commands are read-only and safe to run as-is. Resolution options
@@ -224,15 +224,15 @@ treat a missing path as a success case.
 
 ### sneat-dev/wb — no upstream
 
-- **Clone:** `/home/ai/projects/sneat-dev/wb`
+- **Clone:** `/home/user/projects/sneat-dev/wb`
 - **Branch:** `fix/sync-authentication-failure`
 - **Upstream:** none configured for this branch
 - **Impact:** not pulled; 1 commit exists on no remote
 
 **Inspect**
 
-    git -C /home/ai/projects/sneat-dev/wb log --oneline origin/main..HEAD
-    git -C /home/ai/projects/sneat-dev/wb status -sb
+    git -C /home/user/projects/sneat-dev/wb log --oneline origin/main..HEAD
+    git -C /home/user/projects/sneat-dev/wb status -sb
 
 **Resolve** — choose after inspecting:
 
@@ -252,13 +252,13 @@ clone because `--prune-archived` was not passed. Nothing is broken.
 
 ### owner/example — failed
 
-- **Clone:** `/home/ai/projects/owner/example`
+- **Clone:** `/home/user/projects/owner/example`
 - **Error:** `git pull: could not read Username for 'https://github.com'`
 
 **Inspect**
 
     gh auth status -h github.com
-    git -C /home/ai/projects/owner/example config --get remote.origin.url
+    git -C /home/user/projects/owner/example config --get remote.origin.url
 
 **Resolve** — choose after inspecting:
 
@@ -271,7 +271,7 @@ The clean-run body:
 ```markdown
 # WB sync issues
 
-**Run:** 2026-09-01T10:15:00Z · **Projects root:** /home/ai/projects
+**Run:** 2026-09-01T10:15:00Z · **Projects root:** /home/user/projects
 **Scanned:** 214 repositories · **Issues:** none
 
 All repositories are in sync. Nothing requires attention.

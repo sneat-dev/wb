@@ -25,7 +25,7 @@
 - Gates for every task: `go fmt ./...` before build/test; `go build ./...`; `golangci-lint run ./...` → `0 issues` (paste output — a prior task shipped a staticcheck failure while claiming "pristine"); tests that commit via `gitops.run()` set git identity with `t.Setenv`; run key suites also with `HOME=$(mktemp -d)`.
 - New public commands need `ai/skills/commands.json` coverage, skill reference, `spec/features/...`, `ai/capabilities.json` entries (sorted IDs), and `persistentFlagSupport` rows in `cmd/wb/main.go` (`--projects-root` yes for all three claim commands; `--filter`/`--org` not) — `cmd/wb/skills_test.go` and `TestPersistentFlagMatrix` enforce this.
 - Coverage floor: total ≥ 58% (`MINIMUM_COVERAGE`); new code aims for full coverage of its own statements.
-- Work in the worktree `/home/ai/projects/sneat-dev/wb-claims` on branch `feat/remote-claims` (created from `spec/remote-claims`); never touch the shared checkout `/home/ai/projects/sneat-dev/wb`.
+- Work in the worktree `/home/user/projects/sneat-dev/wb-claims` on branch `feat/remote-claims` (created from `spec/remote-claims`); never touch the shared checkout `/home/user/projects/sneat-dev/wb`.
 
 ---
 

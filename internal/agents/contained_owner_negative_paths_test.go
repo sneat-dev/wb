@@ -597,7 +597,10 @@ func TestE2EContainedStopCommandStopsAStartedProcessWithoutACancelHook(t *testin
 	waited := make(chan error, 1)
 	go func() { waited <- command.Wait() }()
 	select {
-	case <-waited:
+	case waitErr := <-waited:
+		if waitErr == nil {
+			t.Fatal("a stopped worker process exited cleanly")
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a stopped worker process did not reap")
 	}

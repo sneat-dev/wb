@@ -16,7 +16,7 @@
 - Same commit: claim-file change + snapshot stamp must land atomically (one commit) so the CAS/race machinery in `mutateStore` covers both.
 - Gates per task: `go fmt ./...`; `go build ./...`; targeted tests + `HOME=$(mktemp -d)` full-package run; `golangci-lint run ./...` → `0 issues` (paste); manifest validators + `specscore spec lint` in Task 2.
 - Docs claims must be true of shipped code (spec features remote-state/remote-claims mention staleness = snapshot heartbeat — Task 2 amends them to "effective heartbeat (publish or claim activity)"; same for `ai/skills/wb-fleet/references/remote.md` and any capability `modes` lines that mention staleness).
-- Work in `/home/ai/projects/sneat-dev/wb-heartbeat` on `feat/claims-refresh-heartbeat` (from origin/main @ 1354baf); never touch other checkouts; pin every command with `cd`; rebase before PR (main moves fast).
+- Work in `/home/user/projects/sneat-dev/wb-heartbeat` on `feat/claims-refresh-heartbeat` (from origin/main @ 1354baf); never touch other checkouts; pin every command with `cd`; rebase before PR (main moves fast).
 
 ---
 

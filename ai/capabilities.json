@@ -379,6 +379,150 @@
       "notes": "An experiment is durable before any worker starts, so an interrupted comparison is still inspectable."
     },
     {
+      "id": "wb.agent.image.build",
+      "feature_refs": [
+        "spec/features/agent-container-image/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb agent image build",
+              "flags": [
+                "--apply",
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Builds the recipe embedded in the binary for the engine's native platform through an isolated Docker client, verifies the result and prints its image ID; nothing is pushed.",
+                "--apply rewrites only agents.execution.image in wb.yaml after a timestamped backup, and only for a verified image."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb agent image build --help",
+              "contains": [
+                "--apply",
+                "verify"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/SKILL.md",
+              "marker": "# WB agent",
+              "examples": [
+                "wb agent image build --apply"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/agents/image_ac_test.go",
+              "name": "TestAC_recipe_is_pinned_and_keyless_and_its_inventory_digest_ignores_paths_outside_opt",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdagent/image_test.go",
+              "name": "TestImageBuildPrintsTheIDAndHowToUseIt",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Each host builds its own image; an image ID is meaningful only on the host that built it."
+    },
+    {
+      "id": "wb.agent.image.verify",
+      "feature_refs": [
+        "spec/features/agent-container-image/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb agent image verify",
+              "flags": [
+                "--format",
+                "--json"
+              ],
+              "modes": [
+                "Verifies the configured image or the one given, scans its layers for configured credentials and forbidden paths, probes it in an isolated container, and writes or revokes the host-local verification receipt.",
+                "Exits 0 only for current; stale, missing and invalid exit 1."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb agent image verify --help",
+              "contains": [
+                "current",
+                "invalid"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-agent/SKILL.md",
+              "marker": "# WB agent",
+              "examples": [
+                "wb agent image verify"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/agents/image_ac_test.go",
+              "name": "TestAC_credential_in_image_is_refused",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/agents/image_ac_test.go",
+              "name": "TestAC_image_meets_the_runtime_contract",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdagent/image_test.go",
+              "name": "TestImageVerifyExitCodesFollowTheStatus",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Contained admission requires this receipt; nothing the image controls is ever printed."
+    },
+    {
       "id": "wb.agent.list",
       "feature_refs": [
         "spec/features/agent-dispatch/README.md"
