@@ -80,7 +80,7 @@ golangci-lint is the version the repository's CI pins: a
 `golangci/golangci-lint-action` `version` input in `.github/workflows/*`, or in
 a reusable workflow it calls (for example `strongo/cicd/...@<sha>`), read from
 that repository's local clone at the pinned ref without fetching;
-`v2.15.0` otherwise. It is built once per machine and Go toolchain into
+`v2.16.0` otherwise. It is built once per machine and Go toolchain into
 `<user cache>/wb/golangci-lint/<go version>/<version>/` by the first pre-push
 that needs it (seconds with a warm module cache, about a minute cold). Any
 non-zero exit of a lint step blocks — a finding, a crash, or `wb run` itself
