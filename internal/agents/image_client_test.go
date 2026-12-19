@@ -91,8 +91,20 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 	if target, _ := os.Readlink(filepath.Join(directory, "bin", "docker")); target != "/usr/local/bin/docker" {
 		t.Fatalf("docker link = %q", target)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(directory, "config")); len(entries) != 0 {
-		t.Fatalf("no plugin exists, yet the private configuration holds %v", entries)
+	// The user's plugin locations are empty here, but the host may have a
+	// system buildx (GitHub's Ubuntu runners do): then the private
+	// configuration holds only the link to it, otherwise nothing.
+	entries, _ = os.ReadDir(filepath.Join(directory, "config"))
+	if system := resolveBuildxPlugin(nil, noEnv, noHome); system == "" {
+		if len(entries) != 0 {
+			t.Fatalf("no plugin exists, yet the private configuration holds %v", entries)
+		}
+	} else {
+		plugins, _ := os.ReadDir(filepath.Join(directory, "config", "cli-plugins"))
+		target, _ := os.Readlink(filepath.Join(directory, "config", "cli-plugins", "docker-buildx"))
+		if len(entries) != 1 || entries[0].Name() != "cli-plugins" || len(plugins) != 1 || target != system {
+			t.Fatalf("with only the system buildx %s, the private configuration holds %v (plugins %v, link %q)", system, entries, plugins, target)
+		}
 	}
 	if entries, _ := os.ReadDir(filepath.Join(directory, "home")); len(entries) != 0 {
 		t.Fatalf("the private HOME holds %v", entries)
@@ -177,6 +189,9 @@ func TestIsolatedDockerTransportAsksTheUsersClientWhichEngineToUse(t *testing.T)
 		}
 		entries, _ := os.ReadDir(filepath.Join(directory, "config"))
 		removeDockerConfigDir(directory)
+		// A system buildx (GitHub's Ubuntu runners have one) adds only the
+		// cli-plugins link; anything else would be a copied certificate.
+		entries = slices.DeleteFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == "cli-plugins" })
 		if len(entries) != 0 {
 			t.Fatalf("%s: certificates were copied: %v", name, entries)
 		}
