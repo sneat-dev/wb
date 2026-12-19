@@ -103,7 +103,7 @@ func TestDeadcodeInstallsThePinnedAnalyzerForTheHostThenRunsItPerDefaultPlatform
 	fake := runnertest.New(t)
 	fake.Expect(func(call runnertest.Call) bool {
 		return isGoInstall(call) && slices.Contains(call.Opts.Env, "GOOS="+runtime.GOOS) && slices.Contains(call.Opts.Env, "GOARCH="+runtime.GOARCH) &&
-			slices.ContainsFunc(call.Opts.Env, func(entry string) bool { return strings.HasPrefix(entry, "GOBIN=") }) && call.Opts.CaptureCombined
+			slices.ContainsFunc(call.Opts.Env, func(entry string) bool { return strings.HasPrefix(entry, "GOBIN=") }) && call.Opts.DiscardStdout && !call.Opts.CaptureCombined
 	}, runner.Result{}, nil)
 	for _, platform := range DefaultDeadcodePlatforms {
 		fake.Expect(func(call runnertest.Call) bool {
@@ -125,8 +125,7 @@ func TestDeadcodeInstallsThePinnedAnalyzerForTheHostThenRunsItPerDefaultPlatform
 func TestDeadcodeFailsWhenTheAnalyzerCannotBeInstalled(t *testing.T) {
 	t.Parallel()
 	for name, result := range map[string]runner.Result{
-		"combined output": {CombinedOutput: "module lookup failed\n"},
-		"split streams":   {Stdout: "module ", Stderr: "lookup failed"},
+		"stderr diagnostic": {ExitCode: 1, Stderr: "module lookup failed\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

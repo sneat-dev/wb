@@ -154,7 +154,7 @@ func TestClosingIssueAdoptedEditContracts(t *testing.T) {
 					err = sentinel
 				}
 				fake.Expect(func(c runnertest.Call) bool {
-					return c.Op == "RunOpts" && c.Dir == "private-worktree" && c.Opts.CaptureCombined && len(c.Opts.Env) > 0 && reflect.DeepEqual(c.Argv(), []string{"gh", "pr", "edit", "https://github.com/acme/app/pull/7", "--repo", "acme/app", "--body", "Closes #9\n\n" + body})
+					return c.Op == "RunOpts" && c.Dir == "private-worktree" && !c.Opts.CaptureCombined && len(c.Opts.Env) > 0 && reflect.DeepEqual(c.Argv(), []string{"gh", "pr", "edit", "https://github.com/acme/app/pull/7", "--repo", "acme/app", "--body", "Closes #9\n\n" + body})
 				}, runner.Result{}, err)
 			}
 			err := applyClosesToAdoptedPullRequest(t.Context(), "private-worktree", "acme/app", "https://github.com/acme/app/pull/7", body, issues, Options{run: fake})

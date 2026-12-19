@@ -504,21 +504,28 @@ func proveAbsorbedConflictSourceWithRunner(ctx context.Context, run runner.Runne
 	if mergeBase == source.SHA {
 		return absorbedConflictProof{method: "ancestor"}, nil
 	}
-	diffOutput, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "diff", "--name-only", mergeBase, source.SHA)
+	// -z keeps every name byte-exact: no quoting of a non-ASCII name, no
+	// trimming of a name's own leading or trailing spaces, so each tree
+	// lookup below asks for the path the source really changed.
+	diffOutput, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", mergeBase, source.SHA)
 	if err != nil {
 		return absorbedConflictProof{}, fmt.Errorf("diff source from its merge base with current target: %w", err)
 	}
-	paths := nonEmptyTrimmedLines(diffOutput)
+	paths := splitNUL(diffOutput)
 	if len(paths) == 0 {
 		return absorbedConflictProof{}, fmt.Errorf("source changed no path relative to its merge base %s with the current target; it is neither an ancestor nor content-absorbed", mergeBase)
 	}
 	goUpgradeProved := false
 	if slices.Contains(paths, "go.mod") && slices.Contains(paths, "go.sum") {
-		sourceModBlob, sourceModPresent := gitBlobAtPath(ctx, worktree, source.SHA, "go.mod")
-		targetModBlob, targetModPresent := gitBlobAtPath(ctx, worktree, currentTarget, "go.mod")
-		sourceSumBlob, sourceSumPresent := gitBlobAtPath(ctx, worktree, source.SHA, "go.sum")
-		targetSumBlob, targetSumPresent := gitBlobAtPath(ctx, worktree, currentTarget, "go.sum")
-		if sourceModPresent != targetModPresent || sourceModBlob != targetModBlob || sourceSumPresent != targetSumPresent || sourceSumBlob != targetSumBlob {
+		modEqual, err := sameObjectAtPath(ctx, run, worktree, source.SHA, currentTarget, "go.mod")
+		if err != nil {
+			return absorbedConflictProof{}, err
+		}
+		sumEqual, err := sameObjectAtPath(ctx, run, worktree, source.SHA, currentTarget, "go.sum")
+		if err != nil {
+			return absorbedConflictProof{}, err
+		}
+		if !modEqual || !sumEqual {
 			if _, err := proveGoDependencyUpgradePair(ctx, worktree, source.SHA, currentTarget); err != nil {
 				return absorbedConflictProof{}, fmt.Errorf("root Go dependency files are not safely absorbed: %w", err)
 			}
@@ -543,9 +550,11 @@ func proveAbsorbedConflictSourceWithRunner(ctx context.Context, run runner.Runne
 			pathProofs = append(pathProofs, WorktreeMergeAbsorbedConflictPathProof{Path: path, Method: "lines_absorbed", AddedLines: added, MatchedLines: matched})
 			continue
 		}
-		sourceBlob, sourcePresent := gitBlobAtPath(ctx, worktree, source.SHA, path)
-		targetBlob, targetPresent := gitBlobAtPath(ctx, worktree, currentTarget, path)
-		if sourcePresent != targetPresent || sourceBlob != targetBlob {
+		equal, err := sameObjectAtPath(ctx, run, worktree, source.SHA, currentTarget, path)
+		if err != nil {
+			return absorbedConflictProof{}, err
+		}
+		if !equal {
 			return absorbedConflictProof{}, fmt.Errorf("path %q is not content-absorbed: current target %s does not carry the exact blob source %s carries", path, currentTarget, source.SHA)
 		}
 		pathProofs = append(pathProofs, WorktreeMergeAbsorbedConflictPathProof{Path: path, Method: "blob_absorbed"})
@@ -566,7 +575,10 @@ func proveLinesAbsorbedPath(ctx context.Context, worktree, mergeBase, sourceSHA,
 	if len(addedLines) == 0 {
 		return 0, 0, nil
 	}
-	targetLines, targetPresent := gitFileLines(ctx, worktree, targetSHA, path)
+	targetLines, targetPresent, err := gitFileLines(ctx, worktree, targetSHA, path)
+	if err != nil {
+		return 0, 0, err
+	}
 	if !targetPresent {
 		return 0, 0, fmt.Errorf("path %q is not lines-absorbed: current target %s does not carry the file at all", path, targetSHA)
 	}
@@ -601,17 +613,22 @@ func gitDiffAddedLines(ctx context.Context, worktree, mergeBase, sourceSHA, path
 }
 
 // gitFileLines returns revision's copy of path split into lines, or
-// present=false if the path does not exist at that revision.
-func gitFileLines(ctx context.Context, worktree, revision, path string) (lines []string, present bool) {
-	output, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "show", revision+":"+path)
+// present=false when git established that revision has no entry at path. A
+// read that did not answer is an error, never an absent file.
+func gitFileLines(ctx context.Context, worktree, revision, path string) (lines []string, present bool, err error) {
+	object, present, err := gitBlobAtPath(ctx, defaultRunner, worktree, revision, path)
+	if err != nil || !present {
+		return nil, present, err
+	}
+	output, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "cat-file", "blob", object)
 	if err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("read %s at %s: %w", path, revision, err)
 	}
 	trimmed := strings.TrimSuffix(output, "\n")
 	if trimmed == "" {
-		return []string{}, true
+		return []string{}, true, nil
 	}
-	return strings.Split(trimmed, "\n"), true
+	return strings.Split(trimmed, "\n"), true, nil
 }
 
 // validateAbsorbedConflictDerivedPaths normalizes and validates the
@@ -636,7 +653,11 @@ func validateAbsorbedConflictDerivedPaths(ctx context.Context, worktree, current
 		if !mergeack.IsDerivedPathAllowed(path) {
 			return nil, nil, fmt.Errorf("--derived-path %q is not an allowed derived-index shape (spec/**/README.md)", path)
 		}
-		if _, present := gitBlobAtPath(ctx, worktree, currentTarget, path); !present {
+		_, present, err := gitBlobAtPath(ctx, defaultRunner, worktree, currentTarget, path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("--derived-path %q: %w", path, err)
+		}
+		if !present {
 			return nil, nil, fmt.Errorf("--derived-path %q does not exist on the current target %s", path, currentTarget)
 		}
 		excused = append(excused, path)
@@ -655,28 +676,61 @@ func validateAbsorbedConflictDerivedPaths(ctx context.Context, worktree, current
 // neither the local store nor the current tip of its own origin branch
 // refuses closed.
 func resolveAbsorbedConflictSourceObject(ctx context.Context, worktree string, source WorktreeMergeSource) error {
-	if _, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "cat-file", "-e", source.SHA+"^{commit}"); err == nil {
+	if _, err := runStatus(ctx, defaultRunner, worktree, "git", "cat-file", "-e", source.SHA+"^{commit}"); err == nil {
 		return nil
 	}
-	if _, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", source.Branch); err != nil {
+	if _, err := runCommandStatus(ctx, defaultRunner, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", source.Branch); err != nil {
 		return fmt.Errorf("fetch origin %s to resolve receipted source %s: %w", source.Branch, source.SHA, err)
 	}
-	if _, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "cat-file", "-e", source.SHA+"^{commit}"); err != nil {
-		return fmt.Errorf("receipted source commit %s is reachable from neither the local object store nor the current origin %s", source.SHA, source.Branch)
+	if code, err := runStatus(ctx, defaultRunner, worktree, "git", "cat-file", "-e", source.SHA+"^{commit}"); err != nil {
+		// Only git's own answer (exit 1 or 128 under a live context, in the
+		// repository the fetch just read) says the commit is not there; a
+		// stopped or failed probe keeps its cause and claims nothing.
+		if code != 1 && code != 128 {
+			return fmt.Errorf("check receipted source commit %s: %w", source.SHA, err)
+		}
+		return fmt.Errorf("receipted source commit %s is reachable from neither the local object store nor the current origin %s: %w", source.SHA, source.Branch, err)
 	}
 	return nil
 }
 
-// gitBlobAtPath resolves the blob at path in revision. Any failure --
-// including the path genuinely being absent at that revision -- is treated
-// as "absent" so a real infrastructure error fails the equality comparison
-// closed rather than silently passing it.
-func gitBlobAtPath(ctx context.Context, worktree, revision, path string) (blob string, present bool) {
-	output, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "rev-parse", "--verify", "-q", revision+":"+path)
+// gitBlobAtPath resolves the object at path in revision. It reports
+// present=false only when git answered, completely, that revision has no
+// entry at path: `git ls-tree` of a commit it could read exited 0 and printed
+// nothing. Every other outcome -- an unreadable revision, output cut by a
+// descendant holding stdout, a stopped or failed git -- is an error, so an
+// interrupted lookup can never read as "absent" and two interrupted lookups
+// can never compare equal (sneat-dev/wb#1127).
+func gitBlobAtPath(ctx context.Context, run runner.Runner, worktree, revision, path string) (object string, present bool, err error) {
+	output, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "--literal-pathspecs", "ls-tree", "--full-tree", "-z", revision, "--", path)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("read %s at %s: %w", path, revision, err)
 	}
-	return strings.TrimSpace(output), true
+	entry, _, _ := strings.Cut(output, "\x00")
+	if entry == "" {
+		return "", false, nil
+	}
+	meta, name, _ := strings.Cut(entry, "\t")
+	fields := strings.Fields(meta)
+	if name != path || len(fields) != 3 {
+		return "", false, fmt.Errorf("read %s at %s: unexpected tree entry %q", path, revision, entry)
+	}
+	return fields[2], true, nil
+}
+
+// sameObjectAtPath reports whether source and target carry the same object
+// at path, both absent included. Either lookup failing is an error: equality
+// is decided only by two complete answers.
+func sameObjectAtPath(ctx context.Context, run runner.Runner, worktree, source, target, path string) (bool, error) {
+	sourceObject, sourcePresent, err := gitBlobAtPath(ctx, run, worktree, source, path)
+	if err != nil {
+		return false, err
+	}
+	targetObject, targetPresent, err := gitBlobAtPath(ctx, run, worktree, target, path)
+	if err != nil {
+		return false, err
+	}
+	return sourcePresent == targetPresent && sourceObject == targetObject, nil
 }
 
 func nonEmptyTrimmedLines(value string) []string {

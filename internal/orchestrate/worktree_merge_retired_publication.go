@@ -419,7 +419,11 @@ func retiredPublicationGit(ctx context.Context, run runner.Runner, held heldReti
 
 func fetchRetiredMergeTarget(ctx context.Context, run runner.Runner, held heldRetiredCheckout, path, target string) (string, error) {
 	refspec := "+refs/heads/" + target + ":refs/remotes/origin/" + target
-	if _, err := retiredPublicationGit(ctx, run, held, path, "fetch", "--no-tags", "origin", refspec); err != nil {
+	if held != nil {
+		if _, err := held.Git(ctx, "fetch", "--no-tags", "origin", refspec); err != nil {
+			return "", fmt.Errorf("fetch exact remote target %s: %w", target, err)
+		}
+	} else if _, err := runCommandStatus(ctx, run, 0, 0, path, "git", "fetch", "--no-tags", "origin", refspec); err != nil {
 		return "", fmt.Errorf("fetch exact remote target %s: %w", target, err)
 	}
 	output, err := retiredPublicationGit(ctx, run, held, path, "rev-parse", "--verify", "refs/remotes/origin/"+target+"^{commit}")

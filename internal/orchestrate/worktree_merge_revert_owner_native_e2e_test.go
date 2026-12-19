@@ -127,7 +127,7 @@ func (r *revertStageRunner) RunOpts(ctx context.Context, dir string, opts runner
 		return runner.Result{}, r.sentinel
 	}
 	result, err := r.Runner.RunOpts(ctx, dir, opts, name, args...)
-	if stage == "diff" && err == nil && result.CombinedOutput != r.fixture.patch {
+	if stage == "diff" && err == nil && observedOutput(result) != r.fixture.patch {
 		r.t.Fatal("created candidate binary diff changed historical delta")
 	}
 	if stage == "HEAD" && err == nil && r.afterHEAD != nil {

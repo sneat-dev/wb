@@ -4,6 +4,9 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
+	"os/exec"
+
 	"github.com/sneat-dev/wb/internal/progress"
 	"github.com/sneat-dev/wb/internal/testenv"
 	"os"
@@ -139,5 +142,50 @@ func TestE2ELandOwnerNormalPublishedDescendantRefusesRealPredecessorDrift(t *tes
 	}
 	if got.LandingSHA != "" || got.CanonicalSync != "" || len(got.CleanedTasks) != 0 {
 		t.Fatalf("refusal performed later landing: %+v", got)
+	}
+}
+
+// TestE2EPublishedDescendantPushKilledBySignalIsHeldNeverConflict: the git
+// wrapper dies by SIGTERM before the descendant push runs, so the push
+// answers nothing. The receipt keeps its published status with the failure
+// named -- never conflict -- and a rerun publishes the descendant.
+//
+//nolint:paralleltest // Process-wide PATH change.
+func TestE2EPublishedDescendantPushKilledBySignalIsHeldNeverConflict(t *testing.T) {
+	fixture, receipt := landOwnerNativeFixture(t)
+	original := receipt.Candidate.SHA
+	installWorktreeMergeEngineGH(t, fixture, original, receipt.Candidate.Branch)
+	options := WorktreeMergeLandOptions{ProjectsRoot: fixture.githubDir, Receipt: receipt.ReceiptPath, Route: WorktreeMergeRoutePullRequest, StopBeforeMerge: true, Timeout: 5 * time.Second, CheckPollInterval: time.Millisecond, WaitSlice: 5 * time.Second}
+	published, err := LandWorktreeMerge(context.Background(), options)
+	if err != nil || published.Status != WorktreeMergePublished || published.PublishedCandidateSHA != original {
+		t.Fatalf("publish = %+v %v", published.Status, err)
+	}
+	writeEngineFile(t, filepath.Join(published.Candidate.Worktree, "killed-descendant.txt"), "descendant\n")
+	runEngineGit(t, published.Candidate.Worktree, "add", "killed-descendant.txt")
+	runEngineGit(t, published.Candidate.Worktree, "commit", "-m", "test: descendant whose push is killed")
+	descendant := strings.TrimSpace(runEngineGit(t, published.Candidate.Worktree, "rev-parse", "HEAD"))
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = push ]; then kill -TERM $$; fi\nexec %q \"$@\"\n", gitPath)
+	if err := testenv.WriteExecutableFile(filepath.Join(wrapper, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+path)
+	held, err := LandWorktreeMerge(context.Background(), options)
+	if err == nil || !strings.Contains(err.Error(), "descendant push to") || !strings.Contains(err.Error(), "left its outcome unknown") {
+		t.Fatalf("killed descendant push = %v, want its unknown outcome reported", err)
+	}
+	stored, readErr := readWorktreeMergeReceipt(receipt.ReceiptPath)
+	if readErr != nil || held.Status == WorktreeMergeConflict || stored.Status != WorktreeMergePublished || !strings.Contains(stored.Failure, "left its outcome unknown") || stored.PublishedCandidateSHA != original {
+		t.Fatalf("held receipt = status %s / %s failure %q published %s (read %v), want published with the unknown outcome named", held.Status, stored.Status, stored.Failure, stored.PublishedCandidateSHA, readErr)
+	}
+	t.Setenv("PATH", path)
+	resumed, err := LandWorktreeMerge(context.Background(), options)
+	if err != nil || resumed.PublishedCandidateSHA != descendant {
+		t.Fatalf("rerun = status %s published %s err %v, want the descendant published", resumed.Status, resumed.PublishedCandidateSHA, err)
 	}
 }

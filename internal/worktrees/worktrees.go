@@ -2187,12 +2187,12 @@ func localBranchExists(ctx context.Context, root, branch string) (bool, error) {
 }
 
 func localBranchExistsWith(ctx context.Context, run runner.Runner, root, branch string) (bool, error) {
-	result, err := run.RunOpts(ctx, "", runner.RunOptions{Env: console.Env(), DiscardStderr: true}, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	result, err := run.RunOpts(ctx, "", runner.RunOptions{Env: console.Env(), DiscardStdout: true, DiscardStderr: true}, "git", "-C", root, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	if err == nil {
 		return true, nil
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && result.ExitCode == 1 {
+	if errors.As(err, &exitErr) && result.ExitCode == 1 && !runner.Indeterminate(err) {
 		return false, nil
 	}
 	return false, fmt.Errorf("inspect branch %q in %s: %w", branch, root, err)
@@ -2241,7 +2241,7 @@ func validBranchWith(ctx context.Context, run runner.Runner, branch string) bool
 		// backlog stage after removing that checkout; using a stable directory keeps
 		// validation independent of the caller's current directory. Safe on the
 		// shared runner: it reads only git's exit status, never stdout.
-		if _, err := run.RunOpts(ctx, os.TempDir(), runner.RunOptions{Env: console.Env(), DiscardStderr: true}, gitPath, "check-ref-format", "--branch", branch); err == nil {
+		if _, err := run.RunOpts(ctx, os.TempDir(), runner.RunOptions{Env: console.Env(), DiscardStdout: true, DiscardStderr: true}, gitPath, "check-ref-format", "--branch", branch); err == nil {
 			validBranchMemo.Store(branch, true)
 			return true
 		}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,7 +17,8 @@ import (
 )
 
 // absorbedSourceProofRunner delegates all successes to native Git; only exact
-// negative query argv are controlled. Resolver and content reads bypass it.
+// negative query argv are controlled. Resolver and line-evidence reads
+// bypass it; the blob comparison's tree lookups go through it.
 type absorbedSourceProofRunner struct {
 	runner.Runner
 	t     *testing.T
@@ -24,6 +26,9 @@ type absorbedSourceProofRunner struct {
 	fail  []string
 	cause error
 	calls [][]string
+	// interrupt names a path whose tree lookups exit 0 with their stdout
+	// cut, as when a descendant holds git's stdout past the wait delay.
+	interrupt string
 }
 
 func (r *absorbedSourceProofRunner) RunOpts(ctx context.Context, dir string, opts runner.RunOptions, name string, args ...string) (runner.Result, error) {
@@ -35,11 +40,14 @@ func (r *absorbedSourceProofRunner) RunOpts(ctx context.Context, dir string, opt
 	if _, ok := ctx.Deadline(); ok {
 		r.t.Fatal("query acquired owner deadline")
 	}
-	if !opts.CaptureCombined {
-		r.t.Fatal("query lost combined capture")
+	if opts.CaptureCombined {
+		r.t.Fatal("query lost separate stdout capture")
 	}
 	if reflect.DeepEqual(argv, r.fail) {
 		return runner.Result{ExitCode: 1}, r.cause
+	}
+	if r.interrupt != "" && slices.Contains(args, "ls-tree") && args[len(args)-1] == r.interrupt {
+		return runner.Result{}, runner.ErrOutputIncomplete
 	}
 	return r.Runner.RunOpts(ctx, dir, opts, name, args...)
 }
@@ -140,7 +148,7 @@ func TestE2EAbsorbedConflictSourceProofUsesOneNativeMergeBase(t *testing.T) {
 			cause := errors.New("owned query refusal")
 			r := &absorbedSourceProofRunner{Runner: defaultRunner, t: t, repo: repo, cause: cause}
 			mergeArgv := []string{"git", "merge-base", sourceSHA, targetSHA}
-			diffArgv := []string{"git", "diff", "--name-only", base, sourceSHA}
+			diffArgv := []string{"git", "diff", "--name-only", "-z", "--no-renames", "--no-relative", base, sourceSHA}
 			prefix := ""
 			if stage == "merge-base refusal" {
 				r.fail = mergeArgv
@@ -154,6 +162,13 @@ func TestE2EAbsorbedConflictSourceProofUsesOneNativeMergeBase(t *testing.T) {
 			expected := [][]string{mergeArgv}
 			if stage != "success ancestor" && stage != "merge-base refusal" {
 				expected = append(expected, diffArgv)
+			}
+			if stage == "success content" {
+				// The blob comparison reads both tree entries through the same
+				// injected runner.
+				for _, revision := range []string{sourceSHA, targetSHA} {
+					expected = append(expected, []string{"git", "--literal-pathspecs", "ls-tree", "--full-tree", "-z", revision, "--", "plain.txt"})
+				}
 			}
 			if !reflect.DeepEqual(r.calls, expected) {
 				t.Fatalf("queries=%q want exactly %q", r.calls, expected)
@@ -169,6 +184,29 @@ func TestE2EAbsorbedConflictSourceProofUsesOneNativeMergeBase(t *testing.T) {
 			}
 		})
 	}
+	// Two different blobs whose lookups were both interrupted: the old shape
+	// read each as "absent", so the two compared equal and the path was
+	// recorded as absorbed. An interrupted lookup is an error, never absence.
+	t.Run("interrupted lookups of different blobs refuse", func(t *testing.T) {
+		t.Parallel()
+		r := &absorbedSourceProofRunner{Runner: defaultRunner, t: t, repo: repo, interrupt: "plain.txt"}
+		got, err := proveAbsorbedConflictSourceWithRunner(context.Background(), r, repo, diverged, WorktreeMergeSource{SHA: source}, derived)
+		if !errors.Is(err, runner.ErrOutputIncomplete) || !reflect.DeepEqual(got, absorbedConflictProof{}) {
+			t.Fatalf("proof=%+v err=%v, want no proof and the interrupted lookup's error", got, err)
+		}
+	})
+	// The root Go dependency pair is compared the same way: an interrupted
+	// lookup of either file refuses rather than reading as absent.
+	for _, path := range []string{"go.mod", "go.sum"} {
+		t.Run("interrupted "+path+" lookup refuses", func(t *testing.T) {
+			t.Parallel()
+			r := &absorbedSourceProofRunner{Runner: defaultRunner, t: t, repo: repo, interrupt: path}
+			got, err := proveAbsorbedConflictSourceWithRunner(context.Background(), r, repo, goUpgrade, WorktreeMergeSource{SHA: goSource}, nil)
+			if !errors.Is(err, runner.ErrOutputIncomplete) || !reflect.DeepEqual(got, absorbedConflictProof{}) {
+				t.Fatalf("proof=%+v err=%v, want no proof and the interrupted lookup's error", got, err)
+			}
+		})
+	}
 	// Abbreviated source input must retain exact source-string equality semantics:
 	// native merge-base emits the full ID, so this remains a content proof.
 	t.Run("abbreviated source preserves exact comparison", func(t *testing.T) {
@@ -178,4 +216,45 @@ func TestE2EAbsorbedConflictSourceProofUsesOneNativeMergeBase(t *testing.T) {
 			t.Fatalf("proof=%+v error=%v", got, err)
 		}
 	})
+}
+
+// A source that changed a quoted non-ASCII name, or a name with its own
+// leading and trailing spaces, against a target that carries a different
+// blob there: the path list is byte-exact, so both tree lookups ask for the
+// real path and the different blobs refuse. A quoted or trimmed name would
+// be absent from both trees and compare equal.
+func TestE2EAbsorbedConflictSourceProofComparesByteExactNames(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"café.go", " spaced.go "} {
+		t.Run(strings.TrimSpace(name), func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			runEngineGit(t, repo, "init", "-q", "-b", "main")
+			runEngineGit(t, repo, "config", "user.name", "WB Test")
+			runEngineGit(t, repo, "config", "user.email", "wb@example.test")
+			commit := func(base, body, message string) string {
+				t.Helper()
+				if base != "" {
+					runEngineGit(t, repo, "checkout", "-q", "--detach", base)
+				}
+				writeEngineFile(t, filepath.Join(repo, name), body)
+				runEngineGit(t, repo, "add", "-A")
+				runEngineGit(t, repo, "commit", "-q", "-m", message)
+				return strings.TrimSpace(runEngineGit(t, repo, "rev-parse", "HEAD"))
+			}
+			base := commit("", "base\n", "base")
+			source := commit(base, "source\n", "source")
+			target := commit(base, "target\n", "target")
+			got, err := proveAbsorbedConflictSource(context.Background(), repo, target, WorktreeMergeSource{SHA: source}, nil)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("path %q is not content-absorbed", name)) || !reflect.DeepEqual(got, absorbedConflictProof{}) {
+				t.Fatalf("proof=%+v err=%v, want the different blobs at %q refused", got, err, name)
+			}
+			same := commit(base, "source\n", "independently identical target")
+			got, err = proveAbsorbedConflictSource(context.Background(), repo, same, WorktreeMergeSource{SHA: source}, nil)
+			want := absorbedConflictProof{method: "content_absorbed", mergeBaseSHA: base, pathCount: 1, pathProofs: []WorktreeMergeAbsorbedConflictPathProof{{Path: name, Method: "blob_absorbed"}}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("proof=%+v err=%v, want %+v", got, err, want)
+			}
+		})
+	}
 }

@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,10 @@ func TestInjectedMergeTreeDistinguishesCleanConflictAndFailure(t *testing.T) {
 		{name: "conflict", result: runner.Result{ExitCode: 1}, err: errors.New("exit status 1")},
 		{name: "Git failure", result: runner.Result{ExitCode: 128, Stderr: "missing object"}, err: errors.New("exit status 128"), wantError: "missing object"},
 		{name: "invalid tree", result: runner.Result{Stdout: "not a tree\n"}, wantError: "invalid tree"},
+		// Exit 1 with its output cut, or after the call was stopped, is no
+		// conflict answer: containment stays unknown.
+		{name: "conflict with cut output", result: runner.Result{ExitCode: 1}, err: fmt.Errorf("%w: %w", errors.New("exit status 1"), runner.ErrOutputIncomplete), wantError: "output"},
+		{name: "conflict after a stop", result: runner.Result{ExitCode: 1}, err: fmt.Errorf("%w: %w", errors.New("exit status 1"), context.DeadlineExceeded), wantError: "deadline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

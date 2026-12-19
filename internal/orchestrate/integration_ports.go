@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/runner"
 )
 
@@ -82,16 +83,39 @@ func (git batchGit) out(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(result.Stdout), nil
 }
 
-// test answers a yes/no git question: exit 0 is yes, exit 1 is no.
+// mutate runs a git mutation (fetch, merge) for its exit status and the
+// diagnostics on stderr, with stdout discarded like push: a fetch that
+// updated the ref, or a merge that committed, succeeded whatever a
+// descendant -- a post-merge hook's background job -- still holds
+// (sneat-dev/wb#1127). A merge's conflicts are read from the index, never
+// from its stdout.
+func (git batchGit) mutate(ctx context.Context, args ...string) (runner.Result, error) {
+	result, err := git.run.RunOpts(ctx, git.dir, runner.RunOptions{Env: console.Env(), DiscardStdout: true}, "git", args...)
+	if err != nil {
+		err = fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(result.Stderr))
+	}
+	return result, err
+}
+
+// push runs git push for its exit status and the diagnostics on stderr.
+// Stdout is discarded: git hands a pre-push hook its own stdout, and a
+// background job the hook starts may hold it past the wait delay
+// (sneat-dev/wb#1127).
+func (git batchGit) push(ctx context.Context, args ...string) (runner.Result, error) {
+	return git.run.RunOpts(ctx, git.dir, runner.RunOptions{Env: console.Env(), DiscardStdout: true}, "git", append([]string{"push"}, args...)...)
+}
+
+// test answers a yes/no git question: exit 0 is yes, exit 1 is no. The
+// answer is the exit status alone, so stdout is discarded and nothing a
+// descendant holds open can turn it into an error.
 func (git batchGit) test(ctx context.Context, args ...string) (bool, error) {
-	result, err := git.exec(ctx, args...)
-	switch {
+	switch code, err := runStatus(ctx, git.run, git.dir, "git", args...); {
 	case err == nil:
 		return true, nil
-	case result.ExitCode == 1:
+	case code == 1:
 		return false, nil
 	default:
-		return false, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(result.Stderr))
+		return false, err
 	}
 }
 

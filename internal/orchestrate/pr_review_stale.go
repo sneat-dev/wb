@@ -112,7 +112,7 @@ func reviewedHeadStillCurrent(ctx context.Context, options PullRequestLandOption
 	// before the walk needs its objects; a failure here (a deleted branch
 	// after merge) is not fatal — verifyUpdateBranchMergeProof's own M4
 	// fallback (the commits API) covers a head this fetch could not reach.
-	_, _, _ = runCommand(ctx, options.resolveRunner(), 0, 0, worktree, "git", "fetch", "--no-tags", "origin",
+	_, _ = runCommandStatus(ctx, options.resolveRunner(), 0, 0, worktree, "git", "fetch", "--no-tags", "origin",
 		"+refs/heads/"+branch+":refs/remotes/origin/"+branch)
 	return reviewedHeadAdvanceChain(ctx, options.resolveGit(), options.resolveRunner(), worktree, branch, options.Repository, view.Base.Ref, reviewedHead, currentHead)
 }
