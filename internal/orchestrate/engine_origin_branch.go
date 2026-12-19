@@ -18,7 +18,7 @@ func resolveOriginDefaultBranch(ctx context.Context, canonical string, options O
 	if ref, err := readOriginHeadSymref(ctx, canonical, options); err == nil && ref != "" {
 		return ref, nil
 	}
-	if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "remote", "set-head", "origin", "--auto"); err == nil {
+	if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, canonical, "git", "remote", "set-head", "origin", "--auto"); err == nil {
 		if ref, err := readOriginHeadSymref(ctx, canonical, options); err == nil && ref != "" {
 			return ref, nil
 		}

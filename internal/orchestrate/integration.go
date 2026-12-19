@@ -447,7 +447,7 @@ func (options IntegrationOptions) checkWorktree(ctx context.Context, git batchGi
 	if status != "" {
 		return refuse(fmt.Sprintf("%s has uncommitted changes or a merge in progress (commit a resolution with git commit --no-edit)", options.Worktree))
 	}
-	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+options.Integration+":"+options.remoteRef()); err != nil {
+	if _, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+options.Integration+":"+options.remoteRef()); err != nil {
 		return refuse(fmt.Sprintf("fetch origin %s: %v", options.Integration, err))
 	}
 	contains, err := git.test(ctx, "merge-base", "--is-ancestor", options.remoteRef(), "HEAD")
@@ -473,18 +473,26 @@ func (options IntegrationOptions) verifyPins(ctx context.Context, git batchGit, 
 			issues = append(issues, BatchIssue{Code: code, Source: label, Reason: reason})
 		}
 		remote := "refs/remotes/origin/" + pin.Branch
-		if result, err := git.exec(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+pin.Branch+":"+remote); err != nil {
-			if !strings.Contains(result.Stderr, "couldn't find remote ref") {
-				return nil, nil, fmt.Errorf("fetch origin %s: %w: %s", pin.Branch, err, strings.TrimSpace(result.Stderr))
+		if result, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+pin.Branch+":"+remote); err != nil {
+			if runner.Indeterminate(err) || !strings.Contains(result.Stderr, "couldn't find remote ref") {
+				return nil, nil, fmt.Errorf("fetch origin %s: %w", pin.Branch, err)
 			}
 			issue(BatchRefusalSourceNotOnBranch, fmt.Sprintf("origin has no branch %s", pin.Branch))
 			continue
 		}
-		full, err := git.out(ctx, "rev-parse", "--verify", "--quiet", pin.SHA+"^{commit}")
+		resolved, err := git.exec(ctx, "rev-parse", "--verify", "--quiet", pin.SHA+"^{commit}")
 		if err != nil {
+			// Exit 1 under a live context, with every stream complete, is
+			// git's answer that the pin names no unique commit; any other
+			// failure -- a cut answer, a stopped or broken git -- answered
+			// nothing about the pin.
+			if resolved.ExitCode != 1 || runner.Indeterminate(err) {
+				return nil, nil, fmt.Errorf("resolve pin %s: %w: %s", pin.SHA, err, strings.TrimSpace(resolved.Stderr))
+			}
 			issue(BatchRefusalSourceNotOnBranch, fmt.Sprintf("%s is not a unique commit", pin.SHA))
 			continue
 		}
+		full := strings.TrimSpace(resolved.Stdout)
 		if onBranch, err := git.test(ctx, "merge-base", "--is-ancestor", full, remote); err != nil {
 			return nil, nil, err
 		} else if !onBranch {
@@ -582,7 +590,7 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 		}, nil
 	}
 	ref := "refs/remotes/origin/" + to
-	if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+to+":"+ref); err != nil {
+	if _, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+to+":"+ref); err != nil {
 		return "", "", nil, err
 	}
 	if contained, err := git.test(ctx, "merge-base", "--is-ancestor", ref, "HEAD"); err != nil || contained {
@@ -594,7 +602,10 @@ func (options IntegrationOptions) refreshFromTarget(ctx context.Context, git bat
 	}
 	subject := fmt.Sprintf("Merge %s (%s) into %s", to, shortMergeRevision(tip), options.Integration)
 	trailers := fmt.Sprintf("%s: %s@%s\n%s: %s", trailerRefresh, to, tip, trailerMergedBy, options.resolveOperator().String())
-	if _, mergeErr := git.out(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", trailers, tip)...); mergeErr != nil {
+	if _, mergeErr := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", trailers, tip)...); mergeErr != nil {
+		if runner.Indeterminate(mergeErr) {
+			return ref, "", nil, mergeErr
+		}
 		conflicts, listErr := git.out(ctx, "diff", "--name-only", "--diff-filter=U")
 		if listErr != nil || conflicts == "" {
 			return ref, "", nil, mergeErr
@@ -688,7 +699,10 @@ func laneTrailers(lane LaneMerge, operator ReviewerIdentity) string {
 // with the merge left in progress.
 func (options IntegrationOptions) mergeLane(ctx context.Context, git batchGit, lane *LaneMerge, operator ReviewerIdentity) ([]string, error) {
 	subject := fmt.Sprintf("Merge %s (%s) into %s", lane.Branch, shortMergeRevision(lane.SHA), options.Integration)
-	if _, err := git.out(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", laneTrailers(*lane, operator), lane.SHA)...); err != nil {
+	if _, err := git.mutate(ctx, configArgs(batchMergeOptions, "merge", "--no-ff", "--no-edit", "-m", subject, "-m", laneTrailers(*lane, operator), lane.SHA)...); err != nil {
+		if runner.Indeterminate(err) {
+			return nil, err
+		}
 		conflicts, listErr := git.out(ctx, "diff", "--name-only", "--diff-filter=U")
 		if listErr != nil || conflicts == "" {
 			return nil, err
@@ -853,8 +867,8 @@ func MergeIntegration(ctx context.Context, options IntegrationOptions) (Integrat
 			fmt.Sprintf("the local checks failed on %s; nothing was pushed", shortMergeRevision(head)), options.command("integration merge")), nil
 	}
 	// Push exactly the commit that was checked.
-	if pushed, err := git.exec(ctx, "push", "--quiet", "origin", head+":refs/heads/"+options.Integration); err != nil {
-		stderr := pushed.Stderr + pushed.Stdout
+	if pushed, err := git.push(ctx, "--quiet", "origin", head+":refs/heads/"+options.Integration); err != nil {
+		stderr := pushed.Stderr
 		if strings.Contains(stderr, "[rejected]") || strings.Contains(stderr, "non-fast-forward") || strings.Contains(stderr, "fetch first") {
 			return result.refuse(IntegrationRefusalMoved,
 				fmt.Sprintf("origin/%s moved; nothing was force-pushed. Rerun in a fresh worktree of %s: merged pins are skipped", options.Integration, options.Integration), ""), nil

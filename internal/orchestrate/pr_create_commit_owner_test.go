@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -231,9 +232,6 @@ func TestCreateCommitOwnerPathAndSecretContracts(t *testing.T) {
 	if !reflect.DeepEqual(pullRequestCreateSecretPaths([]string{"safe", "x/.ENV.local", "x/.env", "x/cert.KEY", "cert.p12", "id_ed25519.pub", "id_ecdsa", "id_rsa.pub"}), []string{"x/.ENV.local", "x/.env", "x/cert.KEY", "cert.p12", "id_ed25519.pub", "id_ecdsa", "id_rsa.pub"}) {
 		t.Fatal("secret classifications changed")
 	}
-	if isNothingToCommit(nil) || isNothingToCommit(errors.New("hook refused")) || !isNothingToCommit(errors.New("NO CHANGES ADDED TO COMMIT")) {
-		t.Fatal("rerun error contract changed")
-	}
 	if !addedPathCovers([]string{"dir/"}, "dir/file") || addedPathCovers([]string{"dir"}, "directory/file") {
 		t.Fatal("directory boundary changed")
 	}
@@ -266,5 +264,100 @@ func TestCreateCommitOwnerControlledPathResolutionRefusesBeforeInspection(t *tes
 	got, err = resolveAddPathsWithPathResolver(t.Context(), probe, dir, []string{"safe.txt"}, filepath.Abs)
 	if err != nil || !reflect.DeepEqual(got, []string{"safe.txt"}) || len(probe.Calls()) != 0 {
 		t.Fatalf("native resolver success paths=%v err=%v runnerCalls=%v", got, err, probe.Calls())
+	}
+}
+
+// A commit whose outcome is unknown -- here, stopped by its deadline -- is
+// never read as "nothing left to commit": it returns its error.
+func TestCreateCommitOwnerNeverReadsAnIndeterminateCommitAsANoOp(t *testing.T) {
+	t.Parallel()
+	dir := createCommitOwnerRepository(t)
+	writeEngineFile(t, filepath.Join(dir, "tracked.txt"), "changed\n")
+	cause := fmt.Errorf("stopped: %w", context.DeadlineExceeded)
+	run := &createCommitOwnerFaultRunner{Runner: defaultRunner, args: []string{"commit", "-m", "change"}, cause: cause}
+	refusal, committed, err := performPullRequestCreateCommit(t.Context(), dir, PullRequestCreateOptions{Message: "change", CommitAll: true, run: run})
+	if refusal != nil || committed != nil || !errors.Is(err, context.DeadlineExceeded) || run.consumed != 1 {
+		t.Fatalf("refusal=%+v committed=%v err=%v consumed=%d, want the indeterminate commit's error", refusal, committed, err, run.consumed)
+	}
+}
+
+// createCommitOwnerFailAfterRunner runs the real commit -- so the index is
+// empty afterwards -- and then reports result and cause, the way a commit
+// wrapper that fails a policy step after git wrote the commit does.
+type createCommitOwnerFailAfterRunner struct {
+	runner.Runner
+	result   runner.Result
+	cause    error
+	consumed int
+}
+
+func (r *createCommitOwnerFailAfterRunner) RunOpts(ctx context.Context, dir string, options runner.RunOptions, name string, args ...string) (runner.Result, error) {
+	if name == "git" && len(args) > 0 && args[0] == "commit" {
+		r.consumed++
+		if _, err := r.Runner.RunOpts(ctx, dir, options, name, args...); err != nil {
+			return runner.Result{}, err
+		}
+		return r.result, r.cause
+	}
+	return r.Runner.RunOpts(ctx, dir, options, name, args...)
+}
+
+// Nothing staged is the no-op, and it is decided before any commit runs.
+func TestCreateCommitOwnerDecidesNothingToCommitBeforeCommitting(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"add", "all"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := createCommitOwnerRepository(t)
+			run := &createCommitOwnerFailAfterRunner{Runner: defaultRunner, result: runner.Result{ExitCode: 2}, cause: errors.New("exit status 2")}
+			options := PullRequestCreateOptions{Message: "change", run: run}
+			if mode == "add" {
+				options.Add = []string{"tracked.txt"}
+			} else {
+				options.CommitAll = true
+			}
+			refusal, committed, err := performPullRequestCreateCommit(t.Context(), dir, options)
+			if refusal != nil || committed != nil || err != nil || run.consumed != 0 {
+				t.Fatalf("refusal=%+v committed=%v err=%v commits=%d, want a no-op with no commit run", refusal, committed, err, run.consumed)
+			}
+		})
+	}
+}
+
+// ordinaryCommitState: only with none of the four markers present is an
+// empty staged diff a no-op; a marker that exists, an unreadable marker, an
+// unanswered rev-parse or a malformed answer is never "ordinary".
+func TestOrdinaryCommitStateReadsEveryMarker(t *testing.T) {
+	t.Parallel()
+	markers := []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"}
+	dir := t.TempDir()
+	writeEngineFile(t, filepath.Join(dir, "present"), "x\n")
+	writeEngineFile(t, filepath.Join(dir, "line\nbreak"), "x\n")
+	absent := []string{".git/MERGE_HEAD\n", ".git/CHERRY_PICK_HEAD\n", ".git/REVERT_HEAD\n", filepath.Join(dir, ".git", "sequencer") + "\n"}
+	for _, row := range []struct {
+		name     string
+		outputs  []string
+		err      error
+		ordinary bool
+		fails    bool
+	}{
+		{name: "ordinary", outputs: absent, ordinary: true},
+		{name: "relative marker present", outputs: []string{"present\n"}},
+		{name: "absolute marker present", outputs: append(append([]string{}, absent[:3]...), filepath.Join(dir, "present")+"\n")},
+		// Only the one trailing newline is git's; an embedded one is part
+		// of the path.
+		{name: "marker path with a newline", outputs: append(append([]string{}, absent[:1]...), "line\nbreak\n")},
+		{name: "unreadable marker", outputs: []string{"present/MERGE_HEAD\n"}, fails: true},
+		{name: "empty answer", outputs: []string{"\n"}, fails: true},
+		{name: "unanswered", outputs: []string{""}, err: runner.ErrOutputIncomplete, fails: true},
+	} {
+		fake := runnertest.New(t)
+		for i, output := range row.outputs {
+			fake.ExpectArgv([]string{"git", "rev-parse", "--git-path", markers[i]}, runner.Result{Stdout: output}, row.err)
+		}
+		ordinary, err := ordinaryCommitState(t.Context(), fake, dir, 0, 0)
+		if ordinary != row.ordinary || (err != nil) != row.fails {
+			t.Fatalf("%s = (%v, %v), want ordinary=%v failing=%v", row.name, ordinary, err, row.ordinary, row.fails)
+		}
 	}
 }

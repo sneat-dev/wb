@@ -62,7 +62,8 @@ func TestE2EAbsorbedConflictDerivedPathsReadImmutableTargetObjects(t *testing.T)
 		{name: "allowed missing path", raw: []string{"spec/absent/README.md"}, revision: target, diagnostic: "does not exist on the current target " + target},
 		{name: "present checkout absent immutable target", raw: []string{tasks}, revision: oldTarget, diagnostic: "does not exist on the current target " + oldTarget},
 		{name: "present new target", raw: []string{tasks}, revision: target, want: []string{tasks}},
-		{name: "invalid revision collapses to absence", raw: []string{plans}, revision: "missing-target-object", diagnostic: "does not exist on the current target missing-target-object"},
+		// An unreadable revision is no evidence the path is absent: it is an error.
+		{name: "invalid revision is an error, not absence", raw: []string{plans}, revision: "missing-target-object", diagnostic: "--derived-path \"spec/plans/README.md\": read spec/plans/README.md at missing-target-object:"},
 		{name: "no partial results after absence", raw: []string{plans, "spec/absent/README.md"}, revision: target, diagnostic: "does not exist on the current target " + target},
 	}
 	for _, tc := range cases {

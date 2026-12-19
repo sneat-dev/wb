@@ -5,6 +5,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/sneat-dev/wb/internal/landinglane"
 	"github.com/sneat-dev/wb/internal/progress"
 	"github.com/sneat-dev/wb/internal/runner"
@@ -1113,7 +1114,7 @@ func TestE2EPrepareOwnerNativeRebatchRecoveryReprovesUnderRealLock(t *testing.T)
 
 func TestE2EPrepareOwnerNativeOriginalRebatchMergeFaultsPersistPrimaryFailure(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"ancestry", "merge", "merged head", "merged save", "postlock original read", "final ancestry error", "final native DAG drift"} {
+	for _, mode := range []string{"ancestry", "merge", "merge unanswered", "merged head", "merged save", "postlock original read", "final ancestry error", "final native DAG drift"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newPrepareOwnerFixture(t)
@@ -1190,6 +1191,9 @@ func TestE2EPrepareOwnerNativeOriginalRebatchMergeFaultsPersistPrimaryFailure(t 
 					return nil
 				}
 				reject := mode == "ancestry" && strings.HasPrefix(argv, "merge-base "+first.Candidate.SHA+" ") || mode == "merge" && isMerge || mode == "merged head" && merging.Load() && argv == "rev-parse --verify HEAD^{commit}" || mode == "final ancestry error" && finalProof
+				if mode == "merge unanswered" && isMerge && rejected.CompareAndSwap(false, true) {
+					return fmt.Errorf("%w: %w", runner.ErrOutputIncomplete, sentinel)
+				}
 				if reject && rejected.CompareAndSwap(false, true) {
 					return sentinel
 				}
@@ -1215,8 +1219,12 @@ func TestE2EPrepareOwnerNativeOriginalRebatchMergeFaultsPersistPrimaryFailure(t 
 				return
 			}
 			durable, readErr := readWorktreeMergeReceipt(got.ReceiptPath)
-			if readErr != nil || mode != "merged save" && (got.Status != WorktreeMergeConflict || durable.Status != got.Status) || mode == "merged save" && durable.Status != WorktreeMergePreparing {
+			held := mode == "merged save" || mode == "merge unanswered"
+			if readErr != nil || !held && (got.Status != WorktreeMergeConflict || durable.Status != got.Status) || held && durable.Status != WorktreeMergePreparing {
 				t.Fatalf("rebatch refusal durable status=%+v, %v", durable, readErr)
+			}
+			if mode == "merge unanswered" && (!unanswered(err) || !strings.Contains(durable.Failure, "left its outcome unknown")) {
+				t.Fatalf("unanswered rebatch merge = %v, durable failure %q, want it held with the unknown outcome named", err, durable.Failure)
 			}
 			if _, err := os.Stat(rebatchPath(first.ReceiptPath)); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("failed integration published acknowledgement: %v", err)

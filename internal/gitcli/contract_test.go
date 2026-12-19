@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -284,6 +285,31 @@ func TestContractGitcliCherryPickMatchesRealGit(t *testing.T) {
 	}
 }
 
+// A conflicting cherry-pick names the conflicting file: git prints its
+// CONFLICT lines on stdout, which the status-only call discards, so the
+// paths are read back from the index.
+func TestContractGitcliCherryPickConflictNamesTheConflictingFile(t *testing.T) {
+	t.Parallel()
+	dir := contractRepo(t)
+	contractGit(t, dir, "checkout", "-q", "feature")
+	pickSHA := contractCommitWithFile(t, dir, "clash.txt", "feature side\n", "feature clash")
+	contractGit(t, dir, "checkout", "-q", "main")
+	contractCommitWithFile(t, dir, "clash.txt", "main side\n", "main clash")
+	worktree := t.TempDir()
+	contractGit(t, dir, "worktree", "add", "--detach", worktree, "main")
+	client := gitcli.New(runner.New())
+	for name, pick := range map[string]func() error{
+		"cherry-pick":           func() error { return client.CherryPick(context.Background(), worktree, pickSHA) },
+		"cherry-pick no-commit": func() error { return client.CherryPickNoCommit(context.Background(), worktree, pickSHA) },
+	} {
+		err := pick()
+		if err == nil || !strings.Contains(err.Error(), "conflicting paths: clash.txt") {
+			t.Fatalf("%s = %v, want the conflicting file named", name, err)
+		}
+		contractGit(t, worktree, "reset", "-q", "--hard")
+	}
+}
+
 func TestContractGitcliPushForceWithLeaseHeadMatchesRealGit(t *testing.T) {
 	t.Parallel()
 	dir := contractRepo(t)
@@ -499,6 +525,19 @@ func TestContractGitcliCommitObjectExistsMatchesRealGit(t *testing.T) {
 	absent, err := realClient.CommitObjectExists(context.Background(), dir, "0000000000000000000000000000000000000000")
 	if err != nil || absent {
 		t.Fatalf("real Client.CommitObjectExists = (%v, %v), want (false, nil) for a SHA that does not exist", absent, err)
+	}
+	tree := contractGit(t, dir, "rev-parse", "feature^{tree}")
+	if isCommit, err := realClient.CommitObjectExists(context.Background(), dir, tree); err != nil || isCommit {
+		t.Fatalf("real Client.CommitObjectExists = (%v, %v), want (false, nil) for an object that is no commit", isCommit, err)
+	}
+	// A directory that is no repository is no answer about the commit:
+	// cat-file -e exited 128 for it exactly as for a missing object.
+	notRepository := t.TempDir()
+	if err := os.WriteFile(filepath.Join(notRepository, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if unknown, err := realClient.CommitObjectExists(context.Background(), notRepository, featureSHA); err == nil || unknown {
+		t.Fatalf("real Client.CommitObjectExists = (%v, %v), want an error for a directory that is no repository", unknown, err)
 	}
 
 	fake := &gitclitest.Fake{CommitObjectExistsByCase: map[string]gitclitest.BoolResult{dir + "\x00" + featureSHA: {Value: true}}}

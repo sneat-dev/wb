@@ -566,7 +566,7 @@ func TestQuarantineGitMutationHelpersUseRunnerForPreservingCAS(t *testing.T) {
 	run := runnertest.New(t)
 	run.ExpectArgv([]string{"git", "-C", path, "rev-parse", "--verify", parent + "^{tree}"}, runner.Result{CombinedOutput: tree + "\n"}, nil)
 	run.Expect(func(call runnertest.Call) bool {
-		return call.Op == "RunWithInput" && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "commit-tree", tree, "-p", parent, "-F", "-"}, "\x00") && string(call.Input) == "retirement receipt\n"
+		return call.Op == "RunOpts" && !call.Opts.DiscardStdout && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "commit-tree", tree, "-p", parent, "-F", "-"}, "\x00") && string(call.Input) == "retirement receipt\n"
 	}, runner.Result{Stdout: metadata + "\n"}, nil)
 	got, err := quarantineMetadataCommit(withGitRunner(ctx, run), path, parent, "retirement receipt\n")
 	if err != nil || got != metadata {
@@ -574,13 +574,16 @@ func TestQuarantineGitMutationHelpersUseRunnerForPreservingCAS(t *testing.T) {
 	}
 	retireInput := "start\ncreate refs/heads/retired/old " + metadata + "\ndelete refs/heads/feature/old " + parent + "\nprepare\ncommit\n"
 	run.Expect(func(call runnertest.Call) bool {
-		return call.Op == "RunWithInput" && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "update-ref", "--stdin"}, "\x00") && string(call.Input) == retireInput
+		// The ref mutations answer by exit status alone: stdout is discarded,
+		// so no lingering descendant can report a completed transaction as
+		// failed (sneat-dev/wb#1127).
+		return call.Op == "RunOpts" && call.Opts.DiscardStdout && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "update-ref", "--stdin"}, "\x00") && string(call.Input) == retireInput
 	}, runner.Result{}, nil)
 	if err := atomicLocalBranchRetirement(withGitRunner(ctx, run), path, "feature/old", "retired/old", parent, metadata); err != nil {
 		t.Fatalf("atomicLocalBranchRetirement = %v", err)
 	}
 	run.Expect(func(call runnertest.Call) bool {
-		return call.Op == "RunWithInput" && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "update-ref", "refs/heads/retired/old", replacement, metadata}, "\x00")
+		return call.Op == "RunOpts" && call.Opts.DiscardStdout && strings.Join(call.Argv(), "\x00") == strings.Join([]string{"git", "-C", path, "update-ref", "refs/heads/retired/old", replacement, metadata}, "\x00")
 	}, runner.Result{}, nil)
 	if err := atomicLocalRetiredAnnotation(withGitRunner(ctx, run), path, "retired/old", metadata, replacement); err != nil {
 		t.Fatalf("atomicLocalRetiredAnnotation = %v", err)
@@ -611,6 +614,11 @@ func TestQuarantineGitMutationHelpersReportCommandFailures(t *testing.T) {
 	casFailure.ExpectArgv([]string{"git", "-C", path, "update-ref", "refs/heads/retired/old", parent, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, runner.Result{}, errors.New("exit status 128"))
 	if err := atomicLocalRetiredAnnotation(withGitRunner(context.Background(), casFailure), path, "retired/old", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", parent); err == nil || !strings.Contains(err.Error(), "exit status 128") {
 		t.Fatalf("annotation CAS error = %v", err)
+	}
+	retirementFailure := runnertest.New(t)
+	retirementFailure.ExpectArgv([]string{"git", "-C", path, "update-ref", "--stdin"}, runner.Result{Stderr: "cannot lock ref"}, errors.New("exit status 128"))
+	if err := atomicLocalBranchRetirement(withGitRunner(context.Background(), retirementFailure), path, "feature/old", "retired/old", parent, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); err == nil || !strings.Contains(err.Error(), "cannot lock ref") {
+		t.Fatalf("retirement transaction error = %v", err)
 	}
 }
 

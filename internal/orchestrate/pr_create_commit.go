@@ -2,7 +2,9 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +62,7 @@ func performPullRequestCreateCommit(ctx context.Context, worktree string, option
 			}
 		}
 		addArgs := append([]string{"add", "--"}, paths...)
-		if _, _, addErr := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", addArgs...); addErr != nil {
+		if _, addErr := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", addArgs...); addErr != nil {
 			return nil, nil, fmt.Errorf("git add -- %s: %w", strings.Join(paths, " "), addErr)
 		}
 		// Checking the STAGED diff, not the requested paths, is what catches a
@@ -74,24 +76,32 @@ func performPullRequestCreateCommit(ctx context.Context, worktree string, option
 		secrets := pullRequestCreateSecretPaths(staged)
 		if len(secrets) > 0 {
 			unstageArgs := append([]string{"reset", "-q", "--"}, paths...)
-			_, _, _ = runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", unstageArgs...)
+			_, _ = runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", unstageArgs...)
 			return &createRefusal{
 				code:    CreateRefusalSecretPath,
 				reason:  "refusing to stage what looks like a secret: " + strings.Join(secrets, ", "),
 				command: "remove the listed paths from --add",
 			}, nil, nil
 		}
-		commitMsg := commitMessageWithUmbrella(options.ProjectsRoot, worktree, options.Message)
-		commitArgs := append([]string{"commit", "-m", commitMsg, "--"}, paths...)
-		if _, _, commitErr := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", commitArgs...); commitErr != nil {
-			if isNothingToCommit(commitErr) {
-				// A rerun with HEAD already ahead (the previous invocation's
-				// commit already landed the named paths) finds nothing left to
-				// commit here; that is success, not a refusal, so this
-				// continues rather than erroring on a change that already
-				// happened.
+		if len(staged) == 0 {
+			// A rerun with HEAD already ahead (the previous invocation's
+			// commit already landed the named paths) stages nothing here;
+			// that is success, not a refusal. It is decided from the staged
+			// paths before any commit runs, so a commit that ran and failed
+			// is never read as a no-op (sneat-dev/wb#1127) -- and only in an
+			// ordinary state: during a merge, cherry-pick or revert git
+			// itself decides, and refuses a partial commit.
+			ordinary, stateErr := ordinaryCommitState(ctx, options.resolveRunner(), worktree, options.Timeout, options.Retry)
+			if stateErr != nil {
+				return nil, nil, stateErr
+			}
+			if ordinary {
 				return nil, nil, nil
 			}
+		}
+		commitMsg := commitMessageWithUmbrella(options.ProjectsRoot, worktree, options.Message)
+		commitArgs := append([]string{"commit", "-m", commitMsg, "--"}, paths...)
+		if _, commitErr := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", commitArgs...); commitErr != nil {
 			return nil, nil, fmt.Errorf("git commit: %w", commitErr)
 		}
 		committed, err := pullRequestCreateCommittedPaths(ctx, options.resolveRunner(), worktree, options.Timeout, options.Retry)
@@ -125,14 +135,14 @@ func performPullRequestCreateCommit(ctx context.Context, worktree string, option
 		}
 	}
 	if options.CommitAll {
-		if _, _, addErr := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "add", "-A"); addErr != nil {
+		if _, addErr := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "add", "-A"); addErr != nil {
 			return nil, nil, fmt.Errorf("git add -A: %w", addErr)
 		}
 		// .worktree.md is untracked and git-ignored on purpose (see CLAUDE.md),
 		// so `git add -A` never stages it in the first place. This unstages it
 		// defensively anyway, and is a no-op — never an error — when it was
 		// never staged to begin with.
-		_, _, _ = runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "reset", "-q", "--", ".worktree.md")
+		_, _ = runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "reset", "-q", "--", ".worktree.md")
 		// Checking the STAGED diff, not `git status --porcelain`, is what
 		// catches a secret inside an untracked directory: porcelain collapses
 		// an untracked directory to its own name ("?? config/"), never
@@ -144,26 +154,65 @@ func performPullRequestCreateCommit(ctx context.Context, worktree string, option
 		}
 		secrets := pullRequestCreateSecretPaths(staged)
 		if len(secrets) > 0 {
-			_, _, _ = runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "reset", "-q")
+			_, _ = runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "reset", "-q")
 			return &createRefusal{
 				code:    CreateRefusalSecretPath,
 				reason:  "refusing to stage what looks like a secret: " + strings.Join(secrets, ", "),
 				command: "remove the listed paths from the change, or stage the safe paths explicitly and use --commit-staged",
 			}, nil, nil
 		}
+		if len(staged) == 0 {
+			// A rerun with HEAD already ahead: the previous invocation's
+			// commit already happened and --commit-all finds nothing left to
+			// add. That is success, decided before any commit runs -- but
+			// only in an ordinary state: a merge resolved by keeping the
+			// current tree stages nothing and still needs its merge commit.
+			ordinary, stateErr := ordinaryCommitState(ctx, options.resolveRunner(), worktree, options.Timeout, options.Retry)
+			if stateErr != nil {
+				return nil, nil, stateErr
+			}
+			if ordinary {
+				return nil, nil, nil
+			}
+		}
 	}
 	commitMsg := commitMessageWithUmbrella(options.ProjectsRoot, worktree, options.Message)
-	if _, _, commitErr := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "commit", "-m", commitMsg); commitErr != nil {
-		if isNothingToCommit(commitErr) {
-			// A rerun with HEAD already ahead: the previous invocation's
-			// commit already happened, --commit-staged/--commit-all now find
-			// nothing left to add, and that is success, not a refusal.
-			return nil, nil, nil
-		}
+	if _, commitErr := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "commit", "-m", commitMsg); commitErr != nil {
+		// Every failure of a commit that ran is a failure: the only no-op,
+		// nothing staged, was decided above before the commit ran.
 		return nil, nil, fmt.Errorf("git commit: %w", commitErr)
 	}
 	committed, err = pullRequestCreateCommittedPaths(ctx, options.resolveRunner(), worktree, options.Timeout, options.Retry)
 	return nil, committed, err
+}
+
+// ordinaryCommitState reports whether worktree has no operation in progress
+// that a commit would conclude: none of MERGE_HEAD, CHERRY_PICK_HEAD,
+// REVERT_HEAD or the sequencer directory exists. Only then is an empty
+// staged diff "nothing to commit".
+func ordinaryCommitState(ctx context.Context, run runner.Runner, worktree string, timeout time.Duration, retry int) (bool, error) {
+	// One call per marker: a path may itself contain a newline (a linked
+	// worktree under such a directory), so only the single newline git
+	// appends is removed and the answer is never split.
+	for _, marker := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"} {
+		output, _, err := runCommand(ctx, run, timeout, retry, worktree, "git", "rev-parse", "--git-path", marker)
+		if err != nil {
+			return false, fmt.Errorf("read commit state: %w", err)
+		}
+		path := strings.TrimSuffix(output, "\n")
+		if path == "" {
+			return false, fmt.Errorf("read commit state: git rev-parse --git-path %s answered no path", marker)
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(worktree, path)
+		}
+		if _, statErr := os.Lstat(path); statErr == nil {
+			return false, nil
+		} else if !errors.Is(statErr, fs.ErrNotExist) {
+			return false, fmt.Errorf("read commit state: %w", statErr)
+		}
+	}
+	return true, nil
 }
 
 // resolveAddPaths validates --add's own paths against worktree: each must
@@ -257,18 +306,6 @@ func stagedFileList(ctx context.Context, run runner.Runner, worktree string, tim
 		}
 	}
 	return paths, nil
-}
-
-// isNothingToCommit reports whether a failed `git commit` failed only
-// because there was nothing left to commit, the way a rerun of
-// --commit-staged/--commit-all/--add finds the worktree already exactly at
-// the state the previous, successful invocation already committed.
-func isNothingToCommit(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "nothing to commit") || strings.Contains(message, "no changes added to commit")
 }
 
 // leftoverAfterStagedCommit names every entry that a plain commit of the

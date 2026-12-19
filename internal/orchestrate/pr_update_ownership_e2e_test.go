@@ -63,7 +63,7 @@ func TestE2EPullRequestUpdateLocalSyncRechecksGuardAfterRegistrationObservation(
 	}
 	run := runnertest.New(t).Expect(func(call runnertest.Call) bool {
 		return call.Dir == fixture.canonical && strings.Join(call.Argv(), " ") == "git worktree list --porcelain"
-	}, runner.Result{CombinedOutput: registration}, nil)
+	}, runner.Result{Stdout: registration}, nil)
 	options := PullRequestUpdateOptions{ProjectsRoot: fixture.githubDir, Repository: fixture.repository.Slug}
 	note := syncOwnedPullRequestUpdateWorktreeWithRunner(context.Background(), options, branch, "unobserved-head", run)
 	if note != "local sync skipped: checkout did not pass WB guard" || run.CallCount() != 1 {

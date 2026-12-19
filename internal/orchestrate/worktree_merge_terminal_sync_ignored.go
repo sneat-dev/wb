@@ -192,7 +192,10 @@ func syncIgnoreGit(ctx context.Context, run runner.Runner, dir string, stdin []b
 	if err == nil && result.ExitCode != 0 {
 		err = fmt.Errorf("exit status %d", result.ExitCode)
 	}
-	if err != nil && (!allowNoMatch || result.ExitCode != 1) {
+	// Exit 1 is check-ignore's "nothing ignored" answer; with a cut stdout
+	// the records it printed before exiting may be lost, and an exit after
+	// the context ended may be the runner stopping git: neither is an answer.
+	if err != nil && (!allowNoMatch || result.ExitCode != 1 || runner.Indeterminate(err)) {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(result.Stderr))
 	}
 	return result.Stdout, nil

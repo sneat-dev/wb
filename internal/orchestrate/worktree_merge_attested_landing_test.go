@@ -93,8 +93,8 @@ const attestedDiff = "kept.txt\x00dropped.txt\x00changed.txt\x00renamed-away.txt
 func attestedSteps() []attestedStep {
 	return []attestedStep{
 		{match: []string{"fetch"}},
-		{match: []string{"rev-parse"}, result: runner.Result{CombinedOutput: attestedTarget + "\n"}},
-		{match: []string{"merge-base"}, result: runner.Result{CombinedOutput: attestedMerge + "\n"}},
+		{match: []string{"rev-parse"}, result: runner.Result{Stdout: attestedTarget + "\n"}},
+		{match: []string{"merge-base"}, result: runner.Result{Stdout: attestedMerge + "\n"}},
 		{match: []string{"cat-file"}},
 		{match: []string{"diff"}, result: runner.Result{Stdout: attestedDiff}},
 		{match: []string{"ls-tree", attestedCandidate}, result: runner.Result{Stdout: "100644 blob aaa\tkept.txt\x00100644 blob bbb\tdropped.txt\x00100644 blob ccc\tchanged.txt\x00100644 blob ddd\trenamed-away.txt\x00"}},
@@ -238,7 +238,7 @@ func TestAttestedLandingRefusesUnprovedMergeOrSignOff(t *testing.T) {
 		}, pr: "", noGit: true, want: "repository"},
 		{name: "target fetch fails", git: setAttestedStep("fetch", runner.Result{}, failure), want: "fetch exact remote target main"},
 		{name: "merge commit ancestry unreadable", git: setAttestedStep("merge-base", runner.Result{}, failure), want: "prove merge commit " + attestedMerge},
-		{name: "merge commit not on target", git: setAttestedStep("merge-base", runner.Result{CombinedOutput: attestedBase + "\n"}, nil), want: "does not contain pull request " + attestedPR + " merge commit " + attestedMerge},
+		{name: "merge commit not on target", git: setAttestedStep("merge-base", runner.Result{Stdout: attestedBase + "\n"}, nil), want: "does not contain pull request " + attestedPR + " merge commit " + attestedMerge},
 		{name: "candidate object missing", git: setAttestedStep("cat-file", runner.Result{}, failure), want: "candidate " + attestedCandidate + " is not available"},
 		{name: "changed paths unreadable", git: setAttestedStep("diff", runner.Result{Stderr: "bad revision"}, failure), want: "bad revision"},
 		{name: "candidate tree unreadable", git: setAttestedStep("ls-tree", runner.Result{}, failure), want: "ls-tree"},

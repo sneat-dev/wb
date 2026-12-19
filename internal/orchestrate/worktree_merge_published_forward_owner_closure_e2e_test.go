@@ -319,7 +319,7 @@ func TestE2EPublishedForwardOwnerNativePostCreateRefusalsAndAbort(t *testing.T) 
 			}}
 			run.after = func(_ context.Context, dir, name string, args []string, result runner.Result, queryErr error) {
 				if stage == "final ancestor false" && restoreReplacement != nil && dir == candidateDir && name == "git" && reflect.DeepEqual(args, []string{"merge-base", evidence.roots[0].SHA, finalHead}) {
-					if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) == evidence.roots[0].SHA || strings.TrimSpace(result.CombinedOutput) == "" {
+					if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) == evidence.roots[0].SHA || strings.TrimSpace(observedOutput(result)) == "" {
 						t.Fatalf("delegated connected native false: %+v %v", result, queryErr)
 					}
 					restoreReplacement()
@@ -417,7 +417,7 @@ func TestE2EPublishedForwardEvidenceAdvancedTargetNativeAncestry(t *testing.T) {
 					return nil
 				}, after: func(_ context.Context, dir, name string, args []string, result runner.Result, queryErr error) {
 					if restoreReplacement != nil && dir == r.Candidate.Worktree && name == "git" && reflect.DeepEqual(args, []string{"merge-base", s.CurrentTargetSHA, advanced}) {
-						if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) == s.CurrentTargetSHA || strings.TrimSpace(result.CombinedOutput) == "" {
+						if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) == s.CurrentTargetSHA || strings.TrimSpace(observedOutput(result)) == "" {
 							t.Fatalf("actual connected target false: %+v %v", result, queryErr)
 						}
 						restoreReplacement()
@@ -559,7 +559,7 @@ func TestE2EPublishedForwardSourceSecondNativeClaimObservationRefusesTerminalCla
 		if dir != source || name != "git" || !reflect.DeepEqual(args, []string{"rev-parse", "--verify", "HEAD^{commit}"}) {
 			return
 		}
-		if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != o.ExpectedSourceSHAs[len(o.ExpectedSourceSHAs)-1] {
+		if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != o.ExpectedSourceSHAs[len(o.ExpectedSourceSHAs)-1] {
 			t.Fatalf("actual accepted source HEAD observation: %+v %v", result, queryErr)
 		}
 		consumed++
@@ -628,7 +628,7 @@ func TestE2EPublishedForwardOwnerActualListAndPromptFilesystemRefusals(t *testin
 					if calls != 2 {
 						return
 					}
-					if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != o.ExpectedCurrentTargetSHA {
+					if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != o.ExpectedCurrentTargetSHA {
 						t.Fatalf("native prompt-stage target observation: %+v %v", result, queryErr)
 					}
 					consumed = true
@@ -706,7 +706,7 @@ func TestE2EPublishedForwardOwnerNativeListCreationAndTargetIdentity(t *testing.
 					if dir == r.Candidate.Worktree && name == "git" && reflect.DeepEqual(args, []string{"rev-parse", "--verify", "refs/remotes/origin/main^{commit}"}) {
 						count++
 						if count == 2 {
-							if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != o.ExpectedCurrentTargetSHA {
+							if queryErr != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != o.ExpectedCurrentTargetSHA {
 								t.Fatalf("authentic precreation target observation: %+v %v", result, queryErr)
 							}
 							consumed = true

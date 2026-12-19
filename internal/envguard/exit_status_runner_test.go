@@ -1,7 +1,9 @@
 package envguard
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"testing"
 
@@ -30,7 +32,7 @@ func TestGitPathExistsAtHEADReadsOnlyTheExitStatus(t *testing.T) {
 		if got != test.want || (err != nil) != test.fails {
 			t.Fatalf("%+v: got %v, err %v", test.result, got, err)
 		}
-		if opts := fake.Calls()[0].Opts; !opts.DiscardStderr || opts.Env != nil || len(opts.Stdin) != 0 {
+		if opts := fake.Calls()[0].Opts; !opts.DiscardStdout || !opts.DiscardStderr || opts.Env != nil || len(opts.Stdin) != 0 {
 			t.Fatalf("options = %+v", opts)
 		}
 	}
@@ -51,13 +53,15 @@ func TestGitPathUnchangedFromHEADReadsOnlyTheExitStatus(t *testing.T) {
 		{runner.Result{ExitCode: 1}, &exec.ExitError{}, false, false},
 		{runner.Result{ExitCode: 128}, &exec.ExitError{}, false, true},
 		{runner.Result{}, errors.New("git not found"), false, true},
+		// Exit 1 after the context ended is no answer.
+		{runner.Result{ExitCode: 1}, fmt.Errorf("%w: %w", &exec.ExitError{}, context.DeadlineExceeded), false, true},
 	} {
 		fake := runnertest.New(t).ExpectArgv(argv, test.result, test.err)
 		got, err := gitPathUnchangedFromHEADWith(fake, "/repo", "go.work")
 		if got != test.want || (err != nil) != test.fails {
 			t.Fatalf("%+v: got %v, err %v", test.result, got, err)
 		}
-		if opts := fake.Calls()[0].Opts; !opts.DiscardStderr || opts.Env != nil || len(opts.Stdin) != 0 {
+		if opts := fake.Calls()[0].Opts; !opts.DiscardStdout || !opts.DiscardStderr || opts.Env != nil || len(opts.Stdin) != 0 {
 			t.Fatalf("options = %+v", opts)
 		}
 	}

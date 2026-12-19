@@ -513,7 +513,7 @@ func updateBranchMergeProof(ctx context.Context, git Git, run runner.Runner, wor
 		// It was produced server-side by GitHub and this worktree has not
 		// necessarily fetched it yet. A failure here (deleted branch) is not
 		// fatal - the tree can still be read from GitHub's commit API below.
-		if _, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin",
+		if _, err := runCommandStatus(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin",
 			"+refs/heads/"+branch+":refs/remotes/origin/"+branch); err == nil {
 			headLocal, headLocalErr = commitExistsLocally(ctx, git, worktree, headSHA)
 			if headLocalErr != nil {

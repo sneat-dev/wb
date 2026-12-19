@@ -5,11 +5,13 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/progress"
 	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -593,5 +595,135 @@ func TestE2ELandOwnerPublishedDescendantRecoveryFaultsKeepOriginalPublication(t 
 				t.Fatalf("negative recovery changed last real durable bytes: %v", readErr)
 			}
 		})
+	}
+}
+
+// TestE2EUnresolvedCreateOnlyPushRecordsNothingAndIsNeverAdopted drives the
+// unpublished pre-push retry through a git wrapper whose background job holds
+// the create-only push's stdout: the push creates the candidate ref, but its
+// porcelain -- the only proof WB created it -- is cut. Nothing about the
+// attempt is recorded: the durable receipt is again the earlier pre-push
+// refusal it resumed (gate evidence withdrawn, failure unchanged, nothing
+// published). A rerun re-runs the gate and the lease: a ref that is there is
+// refused, never adopted; an absent one is pushed create-only again.
+//
+//nolint:paralleltest // scripted gh, PATH and the native Git remote are private to this test
+func TestE2EUnresolvedCreateOnlyPushRecordsNothingAndIsNeverAdopted(t *testing.T) {
+	for _, remoteAfter := range []string{"present", "deleted", "unsaved"} {
+		//nolint:paralleltest // Process-wide PATH changes; rows stay sequential.
+		t.Run("ref "+remoteAfter, func(t *testing.T) {
+			fixture, receipt := landOwnerNativeFixture(t)
+			installWorktreeMergePublishOnlyPRGH(t)
+			t.Setenv("WB_TEST_CANDIDATE_SHA", receipt.Candidate.SHA)
+			t.Setenv("WB_TEST_GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
+			t.Setenv("WB_TEST_REMOTE", fixture.repository.CloneURL)
+			hooks := t.TempDir()
+			writeHook := func(code string) {
+				t.Helper()
+				if err := testenv.WriteExecutableFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nexit "+code+"\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeHook("1")
+			runEngineGit(t, receipt.Candidate.Worktree, "config", "core.hooksPath", hooks)
+			options := WorktreeMergeLandOptions{ProjectsRoot: fixture.githubDir, Receipt: receipt.ReceiptPath, Route: WorktreeMergeRoutePullRequest, StopBeforeMerge: true, Timeout: 5 * time.Second, CheckPollInterval: time.Millisecond}
+			first, err := LandWorktreeMerge(t.Context(), options)
+			if err == nil || first.Status != WorktreeMergeConflict {
+				t.Fatalf("first hook refusal: status=%s err=%v", first.Status, err)
+			}
+			writeHook("0")
+			gitPath, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapper := t.TempDir()
+			// The "unsaved" row freezes the receipt during the push, so the
+			// withdrawal of the gate evidence cannot be written.
+			freeze := ""
+			if remoteAfter == "unsaved" {
+				freeze = fmt.Sprintf("  chmod a-w %q %q\n", receipt.ReceiptPath, filepath.Dir(receipt.ReceiptPath))
+				t.Cleanup(func() {
+					_ = os.Chmod(filepath.Dir(receipt.ReceiptPath), 0o700)
+					_ = os.Chmod(receipt.ReceiptPath, 0o600)
+				})
+			}
+			script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = push ]; then\n%s  %q \"$@\"\n  rc=$?\n  (sleep 2) &\n  exit $rc\nfi\nexec %q \"$@\"\n", freeze, gitPath, gitPath)
+			if err := testenv.WriteExecutableFile(filepath.Join(wrapper, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			path := os.Getenv("PATH")
+			t.Setenv("PATH", wrapper+string(os.PathListSeparator)+path)
+			second, err := LandWorktreeMerge(t.Context(), options)
+			if err == nil || !strings.Contains(err.Error(), "left its outcome unknown") {
+				t.Fatalf("cut create-only push = %v, want its unknown outcome reported", err)
+			}
+			if remoteAfter == "unsaved" {
+				if !strings.Contains(err.Error(), "withdraw pre-push gate evidence") || second.PublishedCandidateSHA != "" {
+					t.Fatalf("unsaved withdrawal = %v, want the failed write reported with the unknown outcome", err)
+				}
+				return
+			}
+			persisted, readErr := readWorktreeMergeReceipt(receipt.ReceiptPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if persisted.Status != first.Status || persisted.Failure != first.Failure || persisted.PushGate != nil || persisted.PublishedCandidateSHA != "" || persisted.PullRequest != "" || second.PublishedCandidateSHA != "" {
+				t.Fatalf("receipt = status %s failure %q gate %v published %q pr %q, want the resumed pre-push refusal unchanged, gate withdrawn, nothing adopted",
+					persisted.Status, persisted.Failure, persisted.PushGate, persisted.PublishedCandidateSHA, persisted.PullRequest)
+			}
+			remoteRef := "refs/heads/" + receipt.Candidate.Branch
+			if remote := strings.TrimSpace(runEngineGit(t, fixture.repository.CloneURL, "rev-parse", remoteRef)); remote != receipt.Candidate.SHA {
+				t.Fatalf("the cut push did not create the candidate ref: %s", remote)
+			}
+			t.Setenv("PATH", path)
+			if remoteAfter == "deleted" {
+				runEngineGit(t, fixture.repository.CloneURL, "update-ref", "-d", remoteRef)
+				third, err := LandWorktreeMerge(t.Context(), options)
+				if err != nil || third.PublishedCandidateSHA != receipt.Candidate.SHA || third.PullRequest == "" {
+					t.Fatalf("resume of an absent ref = status %s err %v, want the create-only push to publish", third.Status, err)
+				}
+				return
+			}
+			third, err := LandWorktreeMerge(t.Context(), options)
+			if err == nil || third.PublishedCandidateSHA != "" || third.PullRequest != "" {
+				t.Fatalf("resume adopted a ref whose creator is unknown: status %s err %v published %q", third.Status, err, third.PublishedCandidateSHA)
+			}
+		})
+	}
+}
+
+// TestE2ECandidatePushKilledBySignalIsHeldNeverConflict: the first
+// publication's candidate push dies by SIGTERM before it runs. The remote ref
+// is absent, so the outcome stays unknown: the receipt keeps its status with
+// the failure named -- never conflict -- and a rerun publishes.
+//
+//nolint:paralleltest // Process-wide PATH change.
+func TestE2ECandidatePushKilledBySignalIsHeldNeverConflict(t *testing.T) {
+	fixture, receipt := landOwnerNativeFixture(t)
+	installWorktreeMergeEngineGH(t, fixture, receipt.Candidate.SHA, receipt.Candidate.Branch)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = push ]; then kill -TERM $$; fi\nexec %q \"$@\"\n", gitPath)
+	if err := testenv.WriteExecutableFile(filepath.Join(wrapper, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+path)
+	options := WorktreeMergeLandOptions{ProjectsRoot: fixture.githubDir, Receipt: receipt.ReceiptPath, Route: WorktreeMergeRoutePullRequest, StopBeforeMerge: true, Timeout: 5 * time.Second, CheckPollInterval: time.Millisecond, WaitSlice: 5 * time.Second}
+	held, err := LandWorktreeMerge(t.Context(), options)
+	if err == nil || !strings.Contains(err.Error(), "candidate push to") || !strings.Contains(err.Error(), "left its outcome unknown") {
+		t.Fatalf("killed candidate push = %v, want its unknown outcome reported", err)
+	}
+	stored, readErr := readWorktreeMergeReceipt(receipt.ReceiptPath)
+	if readErr != nil || held.Status == WorktreeMergeConflict || stored.Status == WorktreeMergeConflict || stored.Status != held.Status || !strings.Contains(stored.Failure, "left its outcome unknown") || stored.PublishedCandidateSHA != "" {
+		t.Fatalf("held receipt = status %s / %s failure %q (read %v), want the prior status with the unknown outcome named", held.Status, stored.Status, stored.Failure, readErr)
+	}
+	t.Setenv("PATH", path)
+	resumed, err := LandWorktreeMerge(t.Context(), options)
+	if err != nil || resumed.PublishedCandidateSHA != receipt.Candidate.SHA {
+		t.Fatalf("rerun = status %s published %s err %v, want the candidate published", resumed.Status, resumed.PublishedCandidateSHA, err)
 	}
 }
