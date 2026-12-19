@@ -419,6 +419,7 @@ func nextLaneNumber(task string, lanes []int, cuts []worktrees.LaneCut) int {
 // firstCommitSubject is the subject of the work branch's first commit at
 // head, the work head the cut captured: the oldest first-parent commit after
 // its recorded base, else after its merge base with the integration branch.
+// It is trimmed, as it always was, to title the cut.
 func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration, head string) (string, error) {
 	base, known := strings.ToLower(baseSHA), false
 	if fullSHAPattern.MatchString(base) {
@@ -441,5 +442,6 @@ func firstCommitSubject(ctx context.Context, git batchGit, baseSHA, integration,
 	if first == "" {
 		first = head
 	}
-	return git.out(ctx, "log", "-1", "--format=%s", first, "--")
+	commit, err := commitMessage(ctx, git, first)
+	return strings.TrimSpace(commit.subject), err
 }

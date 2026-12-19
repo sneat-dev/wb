@@ -652,7 +652,7 @@ func TestCutLaneSurfacesEachGitFailure(t *testing.T) {
 		{"ls-remote --symref origin HEAD", 0},
 		{"fetch --quiet origin +refs/heads/main:", 0},
 		{"--grep=^Wb-Lane", 0},
-		{"log -1 --format=%s", 0},
+		{"%n%B -1 ", 0},
 		{"commit-tree", 0},
 	} {
 		fixture.cuts = append([]worktrees.LaneCut(nil), recorded...)

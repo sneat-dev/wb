@@ -256,17 +256,13 @@ func (options *PromoteOptions) open(ctx context.Context, git batchGit, result *P
 // localWalk lists the first-parent commits of head the target lacks, newest
 // first.
 func localWalk(ctx context.Context, git batchGit, target, head string) ([]integrationCommit, error) {
-	raw, err := git.out(ctx, "log", "--first-parent", "--format=%H%x00%P%x00%B%x1e", "^"+target, head)
+	entries, err := commitLog(ctx, git, "--first-parent", "^"+target, head, "--")
 	if err != nil {
 		return nil, err
 	}
 	var walk []integrationCommit
-	for _, record := range strings.Split(raw, "\x1e") {
-		fields := strings.SplitN(strings.TrimLeft(record, "\n"), "\x00", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		walk = append(walk, integrationCommit{SHA: fields[0], Parents: strings.Fields(fields[1]), Message: fields[2]})
+	for _, entry := range entries {
+		walk = append(walk, integrationCommit{SHA: entry.sha, Parents: entry.parents, Message: entry.message})
 	}
 	return walk, nil
 }
@@ -441,14 +437,14 @@ func overlapParts(ctx context.Context, git batchGit, verdict provenance) ([]Batc
 }
 
 // laneSubjects fills in each lane commit's subject, which the promotion body
-// lists next to its SHA.
+// lists next to its SHA, trimmed for display as it always was.
 func laneSubjects(ctx context.Context, git batchGit, lanes []LaneMerge) error {
 	for i := range lanes {
-		subject, err := git.out(ctx, "log", "-1", "--format=%s", lanes[i].SHA, "--")
+		commit, err := commitMessage(ctx, git, lanes[i].SHA)
 		if err != nil {
 			return err
 		}
-		lanes[i].Subject = subject
+		lanes[i].Subject = strings.TrimSpace(commit.subject)
 	}
 	return nil
 }
