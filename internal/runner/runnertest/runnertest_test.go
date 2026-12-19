@@ -3,7 +3,9 @@ package runnertest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -359,4 +361,19 @@ func (s *fatalSpy) Helper() {}
 
 func (s *fatalSpy) Fatalf(string, ...any) {
 	s.fatalCalled = true
+}
+
+func TestRecordedCallsPrintTheirEnvironmentRedacted(t *testing.T) {
+	t.Parallel()
+	const synthetic = "synthetic-recorded-token-41c2"
+	fake := New(t)
+	fake.Expect(func(Call) bool { return true }, runner.Result{}, nil)
+	if _, err := fake.RunOpts(context.Background(), "/repo", runner.RunOptions{Env: []string{"SERVICE_TOKEN=" + synthetic}}, "git", "status"); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		if text := fmt.Sprintf(verb, fake.Calls()); strings.Contains(text, synthetic) || !strings.Contains(text, "SERVICE_TOKEN=<redacted>") {
+			t.Fatalf("%s of recorded calls = %q, want the name kept and the value redacted", verb, text)
+		}
+	}
 }

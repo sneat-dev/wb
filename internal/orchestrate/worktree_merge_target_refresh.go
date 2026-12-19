@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/runner"
 )
 
 // refreshPublishedWorktreeMergeCandidateTarget is the published-branch
@@ -35,9 +37,9 @@ func refreshPublishedWorktreeMergeCandidateTarget(ctx context.Context, receipt *
 	}
 	previousCandidate := receipt.Candidate.SHA
 	previousTarget := receipt.TargetSHA
-	if _, _, mergeErr := runCommand(ctx, defaultRunner, timeout, retry, receipt.Candidate.Worktree, "git", "merge", "--no-edit", remoteTarget); mergeErr != nil {
+	if _, mergeErr := runCommandStatus(ctx, defaultRunner, timeout, retry, receipt.Candidate.Worktree, "git", "merge", "--no-edit", remoteTarget); mergeErr != nil {
 		conflicts, conflictErr := conflictingWorktreeMergePaths(ctx, receipt.Candidate.Worktree)
-		_, _, _ = runCommand(ctx, defaultRunner, timeout, 0, receipt.Candidate.Worktree, "git", "merge", "--abort")
+		_, _ = runCommandStatus(ctx, defaultRunner, timeout, 0, receipt.Candidate.Worktree, "git", "merge", "--abort")
 		if conflictErr != nil || len(conflicts) == 0 {
 			return fmt.Errorf(
 				"target advanced to %s and refreshing published candidate %s (PR %s) failed to merge cleanly: %w",
@@ -68,6 +70,25 @@ func refreshPublishedWorktreeMergeCandidateTarget(ctx context.Context, receipt *
 // conflictingWorktreeMergePaths reads the unmerged paths left behind by a
 // failed `git merge` so a refusal or conflict receipt can name them exactly,
 // alongside the recovery command, instead of only echoing git's own output.
+// withConflictingMergePaths names the unmerged paths a definitive merge
+// failure left in worktree. Git prints its CONFLICT lines on stdout, which a
+// status-only mutation discards (sneat-dev/wb#1127), so they are read back
+// from the index -- for the diagnostic only. A failure that answered nothing,
+// or an index read that fails, adds nothing.
+func withConflictingMergePaths(ctx context.Context, run runner.Runner, worktree string, err error) error {
+	if err == nil || unanswered(err) {
+		return err
+	}
+	output, _, readErr := runCommand(ctx, run, 0, 0, worktree, "git", "diff", "--name-only", "-z", "--diff-filter=U")
+	if readErr != nil {
+		return err
+	}
+	if paths := splitNUL(output); len(paths) > 0 {
+		return fmt.Errorf("%w; conflicting paths: %s", err, strings.Join(paths, ", "))
+	}
+	return err
+}
+
 func conflictingWorktreeMergePaths(ctx context.Context, worktree string) ([]string, error) {
 	output, _, err := runCommand(ctx, defaultRunner, 0, 0, worktree, "git", "diff", "--name-only", "--diff-filter=U")
 	if err != nil {

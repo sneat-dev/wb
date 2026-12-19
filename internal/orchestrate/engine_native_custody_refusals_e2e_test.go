@@ -102,11 +102,11 @@ type engineFallbackVerificationRunner struct {
 }
 
 func (r *engineFallbackVerificationRunner) RunOpts(ctx context.Context, dir string, opts runner.RunOptions, name string, args ...string) (runner.Result, error) {
-	if dir != r.canonical || name != "git" || !opts.CaptureCombined || !reflect.DeepEqual(opts.Env, console.Env()) {
+	if dir != r.canonical || name != "git" || opts.CaptureCombined || !reflect.DeepEqual(opts.Env, console.Env()) {
 		r.t.Fatalf("canonical command %q %q %v %+v", dir, name, args, opts)
 	}
 	r.calls = append(r.calls, append([]string{name}, args...))
-	if reflect.DeepEqual(args, []string{"rev-parse", "--verify", "origin/main^{commit}"}) {
+	if reflect.DeepEqual(args, []string{"rev-parse", "--verify", "--quiet", "origin/main^{commit}"}) {
 		return runner.Result{}, r.cause
 	}
 	return r.Runner.RunOpts(ctx, dir, opts, name, args...)
@@ -124,7 +124,7 @@ func TestE2EEngineCanonicalFallbackVerificationPreservesCheckout(t *testing.T) {
 	if got != (ResolvedBase{}) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "does not contain origin/absent-configured-ref, and its default branch origin/main also failed verification") || options.Ref != "absent-configured-ref" {
 		t.Fatalf("fallback verification %+v %v", got, err)
 	}
-	want := [][]string{{"git", "fetch", "--quiet", "origin"}, {"git", "rev-parse", "--verify", "origin/absent-configured-ref^{commit}"}, {"git", "symbolic-ref", "refs/remotes/origin/HEAD"}, {"git", "rev-parse", "--verify", "origin/main^{commit}"}}
+	want := [][]string{{"git", "fetch", "--quiet", "origin"}, {"git", "rev-parse", "--verify", "--quiet", "origin/absent-configured-ref^{commit}"}, {"git", "symbolic-ref", "refs/remotes/origin/HEAD"}, {"git", "rev-parse", "--verify", "--quiet", "origin/main^{commit}"}}
 	if !reflect.DeepEqual(run.calls, want) {
 		t.Fatalf("native fallback order %v", run.calls)
 	}

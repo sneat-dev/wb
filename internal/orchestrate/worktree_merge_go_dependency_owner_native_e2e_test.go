@@ -44,9 +44,13 @@ func TestE2EGoDependencyOwnerNativeImmutableBlobPairs(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			for _, blob := range []struct{ revision, path, want string }{{row.sourceSHA, "go.mod", row.sourceMod}, {row.sourceSHA, "go.sum", row.sourceSum}, {row.targetSHA, "go.mod", row.targetMod}, {row.targetSHA, "go.sum", row.targetSum}} {
-				got, present := gitFileContentsAtRevision(t.Context(), fixture.canonical, blob.revision, blob.path)
-				if present != (blob.want != "") || got != blob.want {
-					t.Fatalf("native blob %s:%s=%q/%v want %q", blob.revision, blob.path, got, present, blob.want)
+				object, present, err := gitBlobAtPath(t.Context(), defaultRunner, fixture.canonical, blob.revision, blob.path)
+				got := ""
+				if present {
+					got = runEngineGit(t, fixture.canonical, "cat-file", "blob", object)
+				}
+				if err != nil || present != (blob.want != "") || got != blob.want {
+					t.Fatalf("native blob %s:%s=%q/%v/%v want %q", blob.revision, blob.path, got, present, err, blob.want)
 				}
 			}
 			count, err := proveGoDependencyUpgradePair(t.Context(), fixture.canonical, row.sourceSHA, row.targetSHA)
@@ -61,11 +65,12 @@ func TestE2EGoDependencyOwnerNativeImmutableBlobPairs(t *testing.T) {
 	}
 	t.Run("absent revision and path", func(t *testing.T) {
 		t.Parallel()
-		for _, blob := range []struct{ revision, path string }{{"missing-dependency-revision", "go.mod"}, {rows[0].sourceSHA, "missing-dependency-path"}} {
-			got, present := gitFileContentsAtRevision(t.Context(), fixture.canonical, blob.revision, blob.path)
-			if present || got != "" {
-				t.Fatalf("absent native blob=%q/%v", got, present)
-			}
+		// An absent path is an answer; an unreadable revision is an error.
+		if object, present, err := gitBlobAtPath(t.Context(), defaultRunner, fixture.canonical, rows[0].sourceSHA, "missing-dependency-path"); present || object != "" || err != nil {
+			t.Fatalf("absent native blob=%q/%v/%v", object, present, err)
+		}
+		if object, present, err := gitBlobAtPath(t.Context(), defaultRunner, fixture.canonical, "missing-dependency-revision", "go.mod"); present || object != "" || err == nil {
+			t.Fatalf("unreadable revision blob=%q/%v/%v, want an error", object, present, err)
 		}
 		if count, err := proveGoDependencyUpgradePair(t.Context(), fixture.canonical, "missing-dependency-revision", rows[0].targetSHA); count != 0 || err == nil || !strings.Contains(err.Error(), "requires go.mod and go.sum") {
 			t.Fatalf("missing revision proof=%d/%v", count, err)

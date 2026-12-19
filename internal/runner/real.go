@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 
@@ -29,36 +31,14 @@ func New() Real { return Real{} }
 // (nonInteractiveChildEnv, GIT_SSH_COMMAND), so a consumer that migrates
 // onto Run keeps the same "never hangs on a prompt" guarantee without
 // reproducing that env-building itself.
-func (Real) Run(ctx context.Context, dir, name string, args ...string) (Result, error) {
-	if err := guardRealProcess(); err != nil {
-		return Result{}, err
-	}
-	command := process.CommandContext(ctx, name, args...)
-	command.Dir = dir
-	command.Env = console.Env()
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	runErr := command.Run()
-	result := Result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: exitCodeOf(runErr)}
-	return withoutSpuriousWaitDelay(command, result, runErr)
+func (r Real) Run(ctx context.Context, dir, name string, args ...string) (Result, error) {
+	return r.RunOpts(ctx, dir, RunOptions{Env: console.Env()}, name, args...)
 }
 
 // RunWithInput writes input to the child's stdin and inherits the parent
 // environment. Use RunOpts to supply both input and a custom environment.
-func (Real) RunWithInput(ctx context.Context, dir string, input []byte, name string, args ...string) (Result, error) {
-	if err := guardRealProcess(); err != nil {
-		return Result{}, err
-	}
-	command := process.CommandContext(ctx, name, args...)
-	command.Dir = dir
-	command.Stdin = bytes.NewReader(input)
-	var stdout, stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	runErr := command.Run()
-	result := Result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: exitCodeOf(runErr)}
-	return withoutSpuriousWaitDelay(command, result, runErr)
+func (r Real) RunWithInput(ctx context.Context, dir string, input []byte, name string, args ...string) (Result, error) {
+	return r.RunOpts(ctx, dir, RunOptions{Stdin: input}, name, args...)
 }
 
 // RunOpts is Run with a RunOptions value: a per-call environment, stdin,
@@ -72,27 +52,14 @@ func (Real) RunOpts(ctx context.Context, dir string, opts RunOptions, name strin
 	if opts.Env != nil {
 		command.Env = opts.Env
 	}
-	if len(opts.Stdin) > 0 {
-		command.Stdin = bytes.NewReader(opts.Stdin)
-	}
 	if opts.WaitDelay > 0 {
 		command.WaitDelay = opts.WaitDelay
 	}
-	capture := configureOutputCapture(command, opts.CaptureCombined)
-	var limited *limitedWriter
-	if opts.StdoutLimit > 0 && !opts.CaptureCombined {
-		limited = &limitedWriter{dst: &capture.stdout, max: opts.StdoutLimit}
-		command.Stdout = limited
+	capture, err := startCapture(ctx, command, opts)
+	if err != nil {
+		return Result{}, err
 	}
-	if opts.DiscardStderr && !opts.CaptureCombined {
-		command.Stderr = nil
-	}
-	runErr := command.Run()
-	result := Result{Stdout: capture.stdout.String(), Stderr: capture.stderr.String(), CombinedOutput: capture.combined.String(), ExitCode: exitCodeOf(runErr)}
-	if limited != nil && limited.exceeded {
-		return result, ErrOutputTooLarge
-	}
-	return withoutSpuriousWaitDelay(command, result, runErr)
+	return capture.wait()
 }
 
 // limitedWriter forwards writes to dst until one would pass max bytes in
@@ -112,25 +79,194 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return w.dst.Write(p)
 }
 
-// outputCapture owns the writers attached to one child. Keeping it alive
-// through command.Run also keeps every captured buffer alive through Wait.
-type outputCapture struct {
-	stdout   bytes.Buffer
-	stderr   bytes.Buffer
-	combined bytes.Buffer
+// openPipe is os.Pipe, replaceable by a test that must reach a pipe failure.
+var openPipe = os.Pipe
+
+// stream is one output pipe the runner reads itself rather than through
+// os/exec, so it knows whether that pipe -- and not merely some pipe of the
+// child's -- reached end of file (sneat-dev/wb#1127).
+type stream struct {
+	read *os.File
+	// consumed marks a stream whose bytes are the caller's answer: stdout,
+	// or a combined capture. Standard error captured on its own is
+	// diagnostics: whatever arrived is kept, and a descendant holding it
+	// open never makes the call fail.
+	consumed bool
+	done     chan struct{}
+	// err is io.Copy's result once done is closed: nil only when the pipe
+	// reached end of file.
+	err error
 }
 
-func configureOutputCapture(command *exec.Cmd, combined bool) *outputCapture {
-	capture := &outputCapture{}
-	if combined {
-		// The same writer makes os/exec use one pipe, matching CombinedOutput.
-		command.Stdout = &capture.combined
-		command.Stderr = &capture.combined
-	} else {
-		command.Stdout = &capture.stdout
-		command.Stderr = &capture.stderr
+func (s *stream) copy(dst io.Writer) {
+	_, s.err = io.Copy(dst, s.read)
+	// Closing here, as os/exec does, stops a child that keeps writing after
+	// a refused write (StdoutLimit) on a broken pipe.
+	_ = s.read.Close()
+	close(s.done)
+}
+
+// input is the stdin pipe the runner writes itself. Owning it, rather than
+// letting os/exec copy it, means os/exec starts no goroutine at all, so
+// Cmd.Wait returns when the child exits and one wait-delay deadline covers
+// stdin and every output pipe together.
+type input struct {
+	write *os.File
+	done  chan struct{}
+}
+
+// deliver writes data and closes the pipe. A write the child refuses by
+// exiting (a broken pipe) ends delivery as os/exec's own stdin copy does:
+// the child chose not to read. Only a write still blocked at the deadline,
+// because a descendant holds stdin without reading it, is incomplete input.
+func (in *input) deliver(data []byte) {
+	_, _ = in.write.Write(data)
+	_ = in.write.Close()
+	close(in.done)
+}
+
+// capture is one started child and the output it is collecting.
+type capture struct {
+	// ctx is the call's context: a child that exits after it ended may have
+	// exited because the runner stopped it, so its exit decides nothing.
+	ctx                      context.Context
+	command                  *exec.Cmd
+	stdout, stderr, combined bytes.Buffer
+	limited                  *limitedWriter
+	streams                  []*stream
+	input                    *input
+}
+
+// startCapture attaches the pipes opts asks for and starts command. A
+// discarded stream goes to the null device and has no pipe at all, so a call
+// that discards both reads nothing a descendant could hold open.
+func startCapture(ctx context.Context, command *exec.Cmd, opts RunOptions) (*capture, error) {
+	c := &capture{ctx: ctx, command: command}
+	var childEnds []*os.File
+	attach := func(dst io.Writer, consumed bool, targets ...*io.Writer) error {
+		read, write, err := openPipe()
+		if err != nil {
+			return err
+		}
+		s := &stream{read: read, consumed: consumed, done: make(chan struct{})}
+		go s.copy(dst)
+		for _, target := range targets {
+			*target = write
+		}
+		c.streams = append(c.streams, s)
+		childEnds = append(childEnds, write)
+		return nil
 	}
-	return capture
+	err := func() error {
+		if len(opts.Stdin) > 0 {
+			read, write, err := openPipe()
+			if err != nil {
+				return err
+			}
+			c.input = &input{write: write, done: make(chan struct{})}
+			go c.input.deliver(opts.Stdin)
+			command.Stdin = read
+			childEnds = append(childEnds, read)
+		}
+		if opts.CaptureCombined {
+			// One pipe on both descriptors keeps the child's write order, as
+			// exec.Cmd.CombinedOutput does, and the whole capture is the
+			// answer.
+			return attach(&c.combined, true, &command.Stdout, &command.Stderr)
+		}
+		if !opts.DiscardStdout {
+			var dst io.Writer = &c.stdout
+			if opts.StdoutLimit > 0 {
+				c.limited = &limitedWriter{dst: &c.stdout, max: opts.StdoutLimit}
+				dst = c.limited
+			}
+			if err := attach(dst, true, &command.Stdout); err != nil {
+				return err
+			}
+		}
+		if !opts.DiscardStderr {
+			return attach(&c.stderr, false, &command.Stderr)
+		}
+		return nil
+	}()
+	if err == nil {
+		err = command.Start()
+	}
+	// The child holds its own copies now. Closing the parent's ends is what
+	// lets each output pipe reach end of file and a refused stdin write fail;
+	// after a failed start it ends every goroutine already running.
+	for _, end := range childEnds {
+		_ = end.Close()
+	}
+	if err != nil {
+		return nil, notStartedError{err}
+	}
+	return c, nil
+}
+
+// wait waits for the child, then for its pipes, and reports the result.
+func (c *capture) wait() (Result, error) {
+	runErr := c.command.Wait()
+	// Read at the child's exit, before the drain: a context that ends only
+	// while a descendant holds a pipe did not stop the child, and the drain
+	// reports that pipe itself.
+	ctxErr := c.ctx.Err()
+	outputCut, inputCut := c.awaitStreams()
+	result := Result{Stdout: c.stdout.String(), Stderr: c.stderr.String(), CombinedOutput: c.combined.String(), ExitCode: exitCodeOf(runErr)}
+	if c.limited != nil && c.limited.exceeded {
+		return result, ErrOutputTooLarge
+	}
+	return result, outcome(stopped(runErr, ctxErr), outputCut, inputCut)
+}
+
+// stopped adds ctxErr to runErr when the call's context had ended by the time
+// the child exited. os/exec reports the context only when the child exited 0
+// and prefers any exit status otherwise, so a child that traps the runner's
+// SIGTERM and exits 1 would read as a genuine "no" from a status-only
+// question. With ctxErr joined, an exit observed after the context ended is
+// never mistaken for an answer; errors.As still finds the *exec.ExitError.
+func stopped(runErr, ctxErr error) error {
+	if ctxErr == nil || errors.Is(runErr, ctxErr) {
+		return runErr
+	}
+	return withCondition(runErr, ctxErr)
+}
+
+// awaitStreams waits for stdin delivery and for every output pipe to reach
+// end of file, for at most the command's WaitDelay once the child has exited
+// (without bound when that is zero, as os/exec itself waits). The runner
+// owns every pipe, so Cmd.Wait returned at the child's exit and this one
+// deadline is the whole drain: the wait delay is spent once, however many
+// pipes a descendant holds. A pipe still open then is closed -- a descendant
+// gets a broken pipe on its next write, the blocked stdin write returns --
+// and awaitStreams reports whether a consumed stream was cut and whether
+// stdin was left undelivered.
+func (c *capture) awaitStreams() (outputCut, inputCut bool) {
+	expired := context.Background()
+	if delay := c.command.WaitDelay; delay > 0 {
+		var cancel context.CancelFunc
+		expired, cancel = context.WithTimeout(expired, delay)
+		defer cancel()
+	}
+	if c.input != nil {
+		select {
+		case <-c.input.done:
+		case <-expired.Done():
+			inputCut = true
+			_ = c.input.write.Close()
+			<-c.input.done
+		}
+	}
+	for _, s := range c.streams {
+		select {
+		case <-s.done:
+		case <-expired.Done():
+			_ = s.read.Close()
+			<-s.done
+		}
+		outputCut = outputCut || (s.consumed && s.err != nil)
+	}
+	return outputCut, inputCut
 }
 
 // Start begins name with args in dir and returns a Handle without waiting
@@ -141,13 +277,11 @@ func (Real) Start(ctx context.Context, dir, name string, args ...string) (Handle
 	}
 	command := process.CommandContext(ctx, name, args...)
 	command.Dir = dir
-	handle := &realHandle{command: command}
-	command.Stdout = &handle.stdout
-	command.Stderr = &handle.stderr
-	if err := command.Start(); err != nil {
+	capture, err := startCapture(ctx, command, RunOptions{})
+	if err != nil {
 		return nil, err
 	}
-	return handle, nil
+	return &realHandle{capture: capture}, nil
 }
 
 // Detach starts name with args in dir as a process that outlives the
@@ -184,18 +318,14 @@ func (Real) Interactive(ctx context.Context, dir, name string, args ...string) e
 	return command.Run()
 }
 
-// realHandle is Real's Handle: a started *exec.Cmd whose output accumulates
-// in buffers Wait reads back.
+// realHandle is Real's Handle: a started child whose output accumulates in
+// its capture until Wait reads it back.
 type realHandle struct {
-	command *exec.Cmd
-	stdout  bytes.Buffer
-	stderr  bytes.Buffer
+	capture *capture
 }
 
 func (h *realHandle) Wait() (Result, error) {
-	waitErr := h.command.Wait()
-	result := Result{Stdout: h.stdout.String(), Stderr: h.stderr.String(), ExitCode: exitCodeOf(waitErr)}
-	return withoutSpuriousWaitDelay(h.command, result, waitErr)
+	return h.capture.wait()
 }
 
 // Signal and Pid are only ever called on a Handle Start returned, and Start
@@ -203,35 +333,38 @@ func (h *realHandle) Wait() (Result, error) {
 // is always non-nil here.
 
 func (h *realHandle) Signal(signal os.Signal) error {
-	return h.command.Process.Signal(signal)
+	return h.capture.command.Process.Signal(signal)
 }
 
 func (h *realHandle) Pid() int {
-	return h.command.Process.Pid
+	return h.capture.command.Process.Pid
 }
 
-// withoutSpuriousWaitDelay clears runErr when Cmd.Wait returned the bare
-// exec.ErrWaitDelay sentinel: a grandchild that inherited the child's
-// stdout/stderr (an ssh ControlPersist master from `git ls-remote`/`fetch`
-// over ssh, a credential helper) kept one of those pipes open past
-// command.WaitDelay after the child itself had already exited successfully.
-// The child's own captured output is complete by then -- only the
-// lingering descendant's pipe was force-closed -- so callers must see
-// success rather than a spurious failure the child never had.
+// outcome is the error a call returns once its child and pipes are settled.
+// Each condition is added to whatever else is reported, a non-zero exit
+// included, so errors.As still finds the *exec.ExitError:
 //
-// Per os/exec's Cmd.Wait (awaitGoroutines), that bare, unwrapped
-// exec.ErrWaitDelay is returned only on the path where the process's own
-// exit was already successful: a non-zero exit becomes *exec.ExitError
-// before the I/O goroutines are ever consulted, so it never reaches this
-// function and keeps its error untouched. command.ProcessState.Success()
-// is checked all the same, defensively, so a future stdlib change that
-// widened when ErrWaitDelay can appear would not silently swallow a real
-// failure.
-func withoutSpuriousWaitDelay(command *exec.Cmd, result Result, runErr error) (Result, error) {
-	if errors.Is(runErr, exec.ErrWaitDelay) && command.ProcessState != nil && command.ProcessState.Success() {
-		return result, nil
+//   - stdin left undelivered at the deadline adds ErrInputIncomplete;
+//   - a consumed stream cut at the deadline adds ErrOutputIncomplete, so a
+//     caller that takes an exit status such as 1 as an answer can tell its
+//     output may be a prefix.
+func outcome(runErr error, outputCut, inputCut bool) error {
+	err := runErr
+	if inputCut {
+		err = withCondition(err, ErrInputIncomplete)
 	}
-	return result, runErr
+	if outputCut {
+		err = withCondition(err, ErrOutputIncomplete)
+	}
+	return err
+}
+
+// withCondition reports condition alone, or joined to err.
+func withCondition(err, condition error) error {
+	if err == nil {
+		return condition
+	}
+	return fmt.Errorf("%w: %w", err, condition)
 }
 
 // exitCodeOf reports err's process exit code, or 0 for a nil error (success)

@@ -567,9 +567,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, ancestorErr, save)
 			}
 			reportWorktreeMergeProgress(options.Progress, "rebase_candidate", progress.Started, shortMergeRevision(remoteTarget))
-			if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, receipt.Candidate.Worktree,
+			if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, receipt.Candidate.Worktree,
 				"git", "rebase", "--rebase-merges", "--onto", remoteTarget, preparedTarget, receipt.Candidate.Branch); err != nil {
-				_, _, _ = runCommand(ctx, options.resolveRunner(), options.Timeout, 0, receipt.Candidate.Worktree, "git", "rebase", "--abort")
+				_, _ = runCommandStatus(ctx, options.resolveRunner(), options.Timeout, 0, receipt.Candidate.Worktree, "git", "rebase", "--abort")
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("target drift conflicts while rebasing the isolated candidate onto %s: %w", remoteTarget, err), save)
 			}
 			receipt.Candidate.SHA, err = mergeRevision(ctx, options.resolveRunner(), receipt.Candidate.Worktree, "HEAD")
@@ -767,6 +767,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 				return receipt, err
 			}
 			if err := pushWorktreeMergeRef(ctx, receipt.Candidate.Worktree, receipt.Candidate.SHA, remoteRef, true, options.Timeout, options.Retry); err != nil {
+				if unanswered(err) {
+					return holdUnresolvedWorktreeMergeReceipt(receipt, fmt.Errorf("candidate descendant push to %s left its outcome unknown; resume re-observes the remote ref: %w", remoteRef, err), save)
+				}
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("candidate descendant push failed without force: %w", err), save)
 			}
 			reportWorktreeMergeProgress(options.Progress, "publish_candidate", progress.Completed, remoteRef+"@"+shortMergeRevision(receipt.Candidate.SHA))
@@ -807,6 +810,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			return receipt, err
 		}
 		if err := pushWorktreeMergeRef(ctx, receipt.Candidate.Worktree, receipt.Candidate.SHA, remoteRef, false, options.Timeout, options.Retry); err != nil {
+			if unanswered(err) {
+				return holdUnresolvedWorktreeMergeReceipt(receipt, fmt.Errorf("direct target push to %s left its outcome unknown; resume re-observes the remote ref: %w", remoteRef, err), save)
+			}
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("direct target push failed without force: %w", err), save)
 		}
 		reportWorktreeMergeProgress(options.Progress, "publish_target", progress.Completed, remoteRef+"@"+shortMergeRevision(receipt.Candidate.SHA))
@@ -827,6 +833,25 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			return receipt, err
 		}
 		if err := pushWorktreeMergeRefWithExpectedAbsent(ctx, receipt.Candidate.Worktree, receipt.Candidate.SHA, remoteRef, true, unpublishedPrePushRetry, options.Timeout, options.Retry); err != nil {
+			if unanswered(err) {
+				failure := fmt.Errorf("candidate push to %s left its outcome unknown: %w", remoteRef, err)
+				if unpublishedPrePushRetry {
+					// Whether this push created the ref is unknown, and a
+					// matching remote tip cannot prove it did. Nothing about
+					// this attempt is recorded: only the gate evidence saved
+					// just before the push is withdrawn, so the durable
+					// receipt is again the one this attempt resumed -- the
+					// earlier pre-push refusal -- and a rerun re-runs the gate
+					// and the lease: an absent ref is pushed create-only
+					// again, a present one is refused, never adopted.
+					receipt.PushGate = nil
+					if persistErr := save(receipt); persistErr != nil {
+						return receipt, fmt.Errorf("%w; withdraw pre-push gate evidence: %v", failure, persistErr)
+					}
+					return receipt, failure
+				}
+				return holdUnresolvedWorktreeMergeReceipt(receipt, failure, save)
+			}
 			if unpublishedPrePushRetry {
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("candidate create-only push failed: %w", err), save)
 			}
@@ -901,6 +926,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 	receipt.LandingSHA = landing
 	reportWorktreeMergeProgress(options.Progress, "verify_remote_landing", progress.Completed, receipt.Target+"@"+shortMergeRevision(landing))
 	receipt.Status = WorktreeMergeLanded
+	// The landing is verified on the remote: an earlier attempt's failure --
+	// a push whose outcome was unknown (sneat-dev/wb#1127) -- is resolved.
+	receipt.Failure = ""
 	receipt.UpdatedAt = time.Now().UTC()
 	if err := save(receipt); err != nil {
 		return receipt, err
@@ -979,6 +1007,25 @@ func applyWorktreeMergeValidationLimits(receipt *WorktreeMergeReceipt, options W
 	receipt.ValidationTimeouts = worktreeMergeValidationTimeouts(storedCheckTimeout, storedShardAttemptTimeout)
 	receipt.UpdatedAt = time.Now().UTC()
 	return save(*receipt)
+}
+
+// holdUnresolvedWorktreeMergeReceipt records a push or merge whose outcome is
+// unknown -- it may have happened -- without classifying it: the receipt
+// keeps the resumable status it had before the attempt (preparing,
+// prepared, published_merge_pending, ...) and names the failure, so a resume
+// re-observes what the attempt left (sneat-dev/wb#1127). A receipt that was
+// already a conflict is not written at all: the error is returned and the
+// durable receipt stays as it was.
+func holdUnresolvedWorktreeMergeReceipt(receipt WorktreeMergeReceipt, failure error, save func(WorktreeMergeReceipt) error) (WorktreeMergeReceipt, error) {
+	if receipt.Status == WorktreeMergeConflict {
+		return receipt, failure
+	}
+	receipt.Failure = failure.Error()
+	receipt.UpdatedAt = time.Now().UTC()
+	if persistErr := save(receipt); persistErr != nil {
+		return receipt, fmt.Errorf("%w; persist unresolved receipt: %v", failure, persistErr)
+	}
+	return receipt, failure
 }
 
 // failWorktreeMergeReceiptWithSave keeps primary failure identity while recording

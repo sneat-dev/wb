@@ -165,6 +165,7 @@ WB records it and cleans the remaining live assets normally.
   and recovery state.
 - A clean retry is idempotent. Mutable remote facts are re-read before mutation;
   immutable completed phase receipts are replayed without repeating effects.
+- `--retry` replays only a definitive failure (a non-zero exit under a live context); a timed-out, cancelled, signalled or truncated command is indeterminate and is never retried, its outcome left for a resume to re-observe.
 - A prepared, unlanded lane can be rebatched only by naming its immutable
   receipt and supplying every original source ref (at the same or a descendant
   head) plus at least one new distinct ref. WB rejects target drift, dirty

@@ -81,7 +81,7 @@ func verifyWorktreeMergeImportedMainDeadcode(ctx context.Context, run runner.Run
 	}
 	defer func() { _ = os.RemoveAll(temporary) }()
 	archivePath := filepath.Join(temporary, "main.tar")
-	if _, _, err := runCommand(ctx, run, timeout, retry, candidateWorktree, "git", "archive", "--format=tar", "--output="+archivePath, importedSHA); err != nil {
+	if _, err := runCommandStatus(ctx, run, timeout, retry, candidateWorktree, "git", "archive", "--format=tar", "--output="+archivePath, importedSHA); err != nil {
 		return quality.VerificationReport{}, fmt.Errorf("archive imported main %s: %w", importedSHA, err)
 	}
 	snapshot := filepath.Join(temporary, "tree")
@@ -117,7 +117,7 @@ func verifyWorktreeMergeImportedMainDeadcode(ctx context.Context, run runner.Run
 func verifyImportedMainLineage(ctx context.Context, run runner.Runner, repository, importedSHA, previousAttestedSHA string, retry int) (string, error) {
 	remoteCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, _, err := runCommand(remoteCtx, run, 30*time.Second, retry, repository, "git", "fetch", "--no-tags", "origin", "refs/heads/main"); err != nil {
+	if _, err := runCommandStatus(remoteCtx, run, 30*time.Second, retry, repository, "git", "fetch", "--no-tags", "origin", "refs/heads/main"); err != nil {
 		return "", fmt.Errorf("fetch origin/main: %w", err)
 	}
 	fetchedOutput, _, err := runCommand(remoteCtx, run, 30*time.Second, retry, repository, "git", "rev-parse", "--verify", "FETCH_HEAD^{commit}")
@@ -162,7 +162,7 @@ func requireGitAncestor(ctx context.Context, run runner.Runner, repository, ance
 	if strings.TrimSpace(ancestor) == "" || strings.TrimSpace(descendant) == "" {
 		return errors.New("both ancestry revisions are required")
 	}
-	if _, _, err := runCommand(ctx, run, 30*time.Second, 0, repository, "git", "merge-base", "--is-ancestor", ancestor, descendant); err != nil {
+	if _, err := runCommandStatus(ctx, run, 30*time.Second, 0, repository, "git", "merge-base", "--is-ancestor", ancestor, descendant); err != nil {
 		return err
 	}
 	return nil

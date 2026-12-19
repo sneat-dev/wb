@@ -343,7 +343,7 @@ func createPullRequest(ctx context.Context, options PullRequestCreateOptions) (P
 	result.BaseRef = base
 	result.HeadRef = branch
 
-	if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "fetch", "--no-tags", "origin", base); err != nil {
+	if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "fetch", "--no-tags", "origin", base); err != nil {
 		return result, fmt.Errorf("fetch base branch %s: %w", base, err)
 	}
 	subjectsRaw, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "log", "--format=%s", "origin/"+base+"..HEAD")
@@ -373,7 +373,7 @@ func createPullRequest(ctx context.Context, options PullRequestCreateOptions) (P
 	// is already set to the same ref; and on a detached HEAD it pushes fine
 	// and simply sets nothing (Git only warns, and only via the message
 	// this command's own output already carries) rather than failing.
-	if _, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "push", "--set-upstream", "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if _, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "git", "push", "--set-upstream", "origin", "HEAD:refs/heads/"+branch); err != nil {
 		return result, fmt.Errorf("push %s: %w", branch, err)
 	}
 

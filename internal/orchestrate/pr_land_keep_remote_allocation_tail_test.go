@@ -26,8 +26,7 @@ func TestTemporaryRemoteAllocationPreservesBoundedCollisionProtocol(t *testing.T
 		{"available first", 0, runner.Result{ExitCode: 1}, errors.New("exit status 1"), ""},
 		{"one collision then available", 1, runner.Result{ExitCode: 1}, errors.New("exit status 1"), ""},
 		{"three collisions exhausted", 3, runner.Result{}, nil, "could not allocate an unused temporary Git remote name"},
-		{"combined diagnostic takes precedence", 0, runner.Result{ExitCode: 2, CombinedOutput: "combined config fault\n", Stdout: "ignored fallback", Stderr: "ignored stderr"}, configFailure, "check temporary Git remote name: owned config failure: combined config fault"},
-		{"split diagnostic fallback", 0, runner.Result{ExitCode: 2, Stdout: "split ", Stderr: "config fault\n"}, configFailure, "check temporary Git remote name: owned config failure: split config fault"},
+		{"stderr diagnostic", 0, runner.Result{ExitCode: 2, Stderr: "config fault\n"}, configFailure, "check temporary Git remote name: owned config failure: config fault"},
 		{"exit one with diagnostic is not absence", 0, runner.Result{ExitCode: 1, Stderr: "config refusal"}, configFailure, "check temporary Git remote name: owned config failure: config refusal"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -41,7 +40,7 @@ func TestTemporaryRemoteAllocationPreservesBoundedCollisionProtocol(t *testing.T
 				return true
 			}
 			for range row.collisions {
-				fake.Expect(match, runner.Result{CombinedOutput: "existing remote configuration"}, nil)
+				fake.Expect(match, runner.Result{}, nil)
 			}
 			wantCalls := row.collisions
 			if row.collisions < 3 {
@@ -77,10 +76,10 @@ func TestTemporaryRemoteAllocationRefusalPreventsDeletePush(t *testing.T) {
 				want = "could not allocate an unused temporary Git remote name"
 			}
 			for range calls {
-				result := runner.Result{ExitCode: 2, CombinedOutput: "config fault"}
+				result := runner.Result{ExitCode: 2, Stderr: "config fault"}
 				injected := errors.New("owned config failure")
 				if kind == "collision exhaustion" {
-					result = runner.Result{CombinedOutput: "existing config"}
+					result = runner.Result{}
 					injected = nil
 				}
 				fake.Expect(func(call runnertest.Call) bool { assertTemporaryRemoteConfigQuery(t, call, dir); return true }, result, injected)
@@ -98,7 +97,7 @@ func TestTemporaryRemoteAllocationRefusalPreventsDeletePush(t *testing.T) {
 
 func assertTemporaryRemoteConfigQuery(t *testing.T, call runnertest.Call, dir string) string {
 	t.Helper()
-	if call.Op != "RunOpts" || call.Dir != dir || call.Name != "git" || len(call.Args) != 3 || call.Args[0] != "config" || call.Args[1] != "--get-regexp" || !call.Opts.CaptureCombined || !reflect.DeepEqual(call.Opts.Env, console.Env()) {
+	if call.Op != "RunOpts" || call.Dir != dir || call.Name != "git" || len(call.Args) != 3 || call.Args[0] != "config" || call.Args[1] != "--get-regexp" || !call.Opts.DiscardStdout || call.Opts.CaptureCombined || !reflect.DeepEqual(call.Opts.Env, console.Env()) {
 		t.Fatalf("allocation command changed: %+v", call)
 	}
 	query := call.Args[2]
@@ -123,7 +122,7 @@ func TestTemporaryRemoteDeletionRedactsSplitDiagnosticsWithExactLease(t *testing
 		return true
 	}, runner.Result{ExitCode: 1}, errors.New("exit status 1"))
 	fake.Expect(func(call runnertest.Call) bool {
-		if call.Op != "RunOpts" || call.Dir != dir || call.Name != "git" || !call.Opts.CaptureCombined || !reflect.DeepEqual(call.Args, []string{"push", "--force-with-lease=" + remoteRef + ":" + lease, allocated, ":" + remoteRef}) {
+		if call.Op != "RunOpts" || call.Dir != dir || call.Name != "git" || call.Opts.CaptureCombined || !call.Opts.DiscardStdout || !reflect.DeepEqual(call.Args, []string{"push", "--force-with-lease=" + remoteRef + ":" + lease, allocated, ":" + remoteRef}) {
 			t.Fatalf("lease push changed: %+v", call)
 		}
 		if strings.Contains(strings.Join(call.Argv(), " "), remoteURL) {
@@ -138,9 +137,11 @@ func TestTemporaryRemoteDeletionRedactsSplitDiagnosticsWithExactLease(t *testing
 			t.Fatal("URL was not scoped to the isolated child remote")
 		}
 		return true
-	}, runner.Result{Stdout: "stdout " + remoteURL + "\n", Stderr: "stderr " + remoteURL + "\n"}, errors.New("push refusal "+remoteURL))
+	}, runner.Result{Stderr: "stderr " + remoteURL + "\n"}, errors.New("push refusal "+remoteURL))
 	output, err := runGitPushDeleteWithLease(t.Context(), fake, dir, remoteURL, remoteRef, lease)
-	if output != "" || err == nil || strings.Contains(err.Error(), remoteURL) || strings.Contains(err.Error(), "secret") || strings.Count(err.Error(), "<redacted-origin-push-url>") != 3 || !strings.Contains(err.Error(), "stdout") || !strings.Contains(err.Error(), "stderr") {
+	// The push discards stdout (a pre-push hook's background job may hold it,
+	// sneat-dev/wb#1127), so its diagnostics are stderr and the error.
+	if output != "" || err == nil || strings.Contains(err.Error(), remoteURL) || strings.Contains(err.Error(), "secret") || strings.Count(err.Error(), "<redacted-origin-push-url>") != 2 || !strings.Contains(err.Error(), "stderr") {
 		t.Fatalf("split-stream refusal = %q, %v", output, err)
 	}
 	if len(fake.Calls()) != 2 || !reflect.DeepEqual(console.Env(), baseEnv) {

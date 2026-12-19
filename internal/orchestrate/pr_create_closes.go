@@ -247,7 +247,7 @@ func applyAdoptedPullRequestBody(ctx context.Context, worktree, repository, url,
 	if newBody == currentBody {
 		return nil
 	}
-	_, _, err := runCommand(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "gh", "pr", "edit", url, "--repo", repository, "--body", newBody)
+	_, err := runCommandStatus(ctx, options.resolveRunner(), options.Timeout, options.Retry, worktree, "gh", "pr", "edit", url, "--repo", repository, "--body", newBody)
 	return err
 }
 

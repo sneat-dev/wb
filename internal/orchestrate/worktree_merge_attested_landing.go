@@ -284,7 +284,7 @@ func readAttestedLandingPullRequest(ctx context.Context, readPR func(context.Con
 // receipted target and compares each one's candidate-side blob with the
 // blob at that exact path on the fetched target.
 func attestedLandingPaths(ctx context.Context, run runner.Runner, canonical, base, candidate, target string) ([]WorktreeMergeAttestedLandingPath, error) {
-	if _, _, err := runCommand(ctx, run, 0, 0, canonical, "git", "cat-file", "-e", candidate+"^{commit}"); err != nil {
+	if _, err := runCommandStatus(ctx, run, 0, 0, canonical, "git", "cat-file", "-e", candidate+"^{commit}"); err != nil {
 		return nil, fmt.Errorf("candidate %s is not available in canonical clone %s: %w", candidate, canonical, err)
 	}
 	diff, err := attestedLandingGit(ctx, run, canonical, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-relative", base, candidate)

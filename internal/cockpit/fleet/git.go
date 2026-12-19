@@ -100,7 +100,7 @@ func readGit(ctx context.Context, run runner.Runner, binary, dir string, args ..
 // process group, which ctx ending stops with SIGTERM, a 250 ms grace and then
 // SIGKILL (other systems kill the process only). Its pipes are abandoned after
 // gitWaitDelay, and a descendant that keeps stdout open after the command has
-// exited cleanly does not fail the call.
+// exited cleanly fails the call, since what was read may be only a prefix.
 func gitOutputLimited(ctx context.Context, run runner.Runner, binary, dir string, limit int, args ...string) ([]byte, error) {
 	return runCapped(ctx, run, binary, gitEnvironment(os.Environ()), limit, gitArguments(dir, args))
 }
@@ -132,7 +132,9 @@ func (commandMissingError) Is(target error) bool {
 // puts the command in its own process group, ended with SIGTERM, a 250 ms grace
 // and then SIGKILL when ctx ends (other systems kill the process only), and
 // abandons the pipes after gitWaitDelay; a descendant that keeps stdout open
-// after a clean exit does not fail the call. Standard input is empty and
+// after a clean exit makes the output possibly incomplete, so the call fails
+// with errGit rather than return a prefix (runner.ErrOutputIncomplete,
+// sneat-dev/wb#1127). Standard input is empty and
 // standard error is discarded, so what a command prints to it, which can carry
 // a path, never comes back. A call whose ctx ended is errGit whatever the
 // command exited with: a child that trapped the signal and exited 1 must not
@@ -147,7 +149,8 @@ func runCapped(ctx context.Context, run runner.Runner, binary string, env []stri
 	switch {
 	case err == nil:
 		return []byte(result.Stdout), nil
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, runner.Indeterminate(err):
+		// Stopped, or exited with its stdout cut: no exit status is an answer.
 		return nil, errGit
 	case errors.Is(err, runner.ErrOutputTooLarge):
 		return nil, errGitOutputTooLarge

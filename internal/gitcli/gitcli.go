@@ -76,27 +76,39 @@ func (e *GitError) Error() string {
 func (e *GitError) Unwrap() error { return e.Err }
 
 func gitError(args []string, result runner.Result, err error) *GitError {
-	output := result.CombinedOutput
-	if output == "" {
-		// A custom runner may return separate streams even when asked for
-		// combined capture. Preserve both in its failure diagnostic.
-		output = result.Stdout + result.Stderr
-	}
-	return &GitError{Argv: args, Output: output, Stderr: result.Stderr, Err: err}
+	return &GitError{Argv: args, Output: result.Stdout + result.Stderr, Stderr: result.Stderr, Err: err}
 }
 
-// run executes git with args in dir, preserving CombinedOutput's stream
-// ordering for both successful output and failure diagnostics.
+// run executes git with args in dir and returns its trimmed output. The
+// streams are captured separately: stdout is the answer, and stderr --
+// which an ssh ControlPersist master, a credential helper or a hook's
+// background job may keep open after git exits -- is diagnostics that can
+// never make the call fail (sneat-dev/wb#1127). Only stdout is the answer:
+// a warning git or a helper writes to stderr (an ambiguous refname, an ssh
+// banner) never reaches a parsed SHA, branch or tree. Stderr stays in a
+// failure's diagnostic.
 func (c Client) run(ctx context.Context, dir string, args ...string) (string, error) {
-	result, err := c.Runner.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env(), CaptureCombined: true}, "git", args...)
+	result, err := c.Runner.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env()}, "git", args...)
 	if err != nil {
 		return "", gitError(args, result, err)
 	}
-	output := result.CombinedOutput
-	if output == "" {
-		output = result.Stdout + result.Stderr
+	return strings.TrimSpace(result.Stdout), nil
+}
+
+// status runs a git question answered by its exit status alone. Stdout is
+// discarded, so nothing a descendant holds open can make the answer
+// incomplete; stderr is kept for a failure's diagnostic.
+func (c Client) status(ctx context.Context, dir string, args ...string) (runner.Result, error) {
+	return c.Runner.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env(), DiscardStdout: true}, "git", args...)
+}
+
+// statusVoid is c.status for a caller that only cares whether the call
+// failed, with the failure as a *GitError.
+func (c Client) statusVoid(ctx context.Context, dir string, args ...string) error {
+	if result, err := c.status(ctx, dir, args...); err != nil {
+		return gitError(args, result, err)
 	}
-	return strings.TrimSpace(output), nil
+	return nil
 }
 
 // CurrentBranch reports the checked-out branch of dir.
@@ -117,11 +129,11 @@ var errIsAncestorAmbiguous = errors.New("gitcli: git merge-base --is-ancestor ga
 
 // IsAncestor reports whether ancestor is reachable from descendant in dir.
 func (c Client) IsAncestor(ctx context.Context, dir, ancestor, descendant string) (bool, error) {
-	result, err := c.Runner.Run(ctx, dir, "git", "merge-base", "--is-ancestor", ancestor, descendant)
+	result, err := c.status(ctx, dir, "merge-base", "--is-ancestor", ancestor, descendant)
 	if err == nil {
 		return true, nil
 	}
-	if result.ExitCode == 1 {
+	if result.ExitCode == 1 && !runner.Indeterminate(err) {
 		return false, nil
 	}
 	argv := []string{"merge-base", "--is-ancestor", ancestor, descendant}
@@ -130,14 +142,7 @@ func (c Client) IsAncestor(ctx context.Context, dir, ancestor, descendant string
 
 // Fetch refreshes remote in dir.
 func (c Client) Fetch(ctx context.Context, dir, remote string) error {
-	_, err := c.run(ctx, dir, "fetch", "--quiet", remote)
-	return err
-}
-
-// runVoid is c.run for a caller that only cares whether the call failed.
-func (c Client) runVoid(ctx context.Context, dir string, args ...string) error {
-	_, err := c.run(ctx, dir, args...)
-	return err
+	return c.statusVoid(ctx, dir, "fetch", "--quiet", remote)
 }
 
 // The methods below back internal/orchestrate's Git port
@@ -146,37 +151,64 @@ func (c Client) runVoid(ctx context.Context, dir string, args ...string) error {
 // onto it changes nothing observable. Every one of orchestrate's git values
 // that a caller actually reads (a SHA, a branch name, a tree id) comes from a
 // git subcommand that only ever writes that value to stdout on success.
-// c.run preserves the former CombinedOutput behavior on both success and
-// failure; gitcli_test.go covers the failure diagnostics.
+// c.run returns stdout alone on success and keeps both streams in a
+// failure's diagnostic; a mutation answered by its exit status (fetch,
+// commit, cherry-pick, worktree add/remove) runs through c.statusVoid with
+// stdout discarded; gitcli_test.go covers the failure diagnostics.
 
 // WorktreeRemoveForce removes worktree from dir's repository, discarding any
 // modification it holds.
 func (c Client) WorktreeRemoveForce(ctx context.Context, dir, worktree string) error {
-	return c.runVoid(ctx, dir, "worktree", "remove", "--force", worktree)
+	return c.statusVoid(ctx, dir, "worktree", "remove", "--force", worktree)
 }
 
 // WorktreeAddDetached adds a new worktree at path, checked out detached at
 // revision.
 func (c Client) WorktreeAddDetached(ctx context.Context, dir, path, revision string) error {
-	return c.runVoid(ctx, dir, "worktree", "add", "--detach", path, revision)
+	return c.statusVoid(ctx, dir, "worktree", "add", "--detach", path, revision)
 }
 
 // CherryPickNoCommit replays shas onto the current commit without writing a
 // commit, leaving the result staged.
 func (c Client) CherryPickNoCommit(ctx context.Context, dir string, shas ...string) error {
 	args := append([]string{"cherry-pick", "--no-commit"}, shas...)
-	return c.runVoid(ctx, dir, args...)
+	return c.withConflictingPaths(ctx, dir, c.statusVoid(ctx, dir, args...))
+}
+
+// withConflictingPaths names the unmerged paths a failed cherry-pick left in
+// dir. Git prints its CONFLICT lines on stdout, which a status-only mutation
+// discards (sneat-dev/wb#1127), so they are read back from the index -- for
+// the diagnostic only; nothing parses them. A failure that answered nothing,
+// or an index read that fails, adds nothing.
+func (c Client) withConflictingPaths(ctx context.Context, dir string, err error) error {
+	if err == nil || runner.Indeterminate(err) {
+		return err
+	}
+	output, readErr := c.Runner.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env()}, "git", "diff", "--name-only", "-z", "--diff-filter=U")
+	if readErr != nil {
+		return err
+	}
+	var paths []string
+	for _, path := range strings.Split(output.Stdout, "\x00") {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w; conflicting paths: %s", err, strings.Join(paths, ", "))
 }
 
 // CommitNoVerify writes a commit from the current staged state without
 // running hooks.
 func (c Client) CommitNoVerify(ctx context.Context, dir, message string) error {
-	return c.runVoid(ctx, dir, "commit", "--no-verify", "-m", message)
+	return c.statusVoid(ctx, dir, "commit", "--no-verify", "-m", message)
 }
 
 // CherryPick replays sha onto the current commit and commits it.
 func (c Client) CherryPick(ctx context.Context, dir, sha string) error {
-	return c.runVoid(ctx, dir, "cherry-pick", sha)
+	return c.withConflictingPaths(ctx, dir, c.statusVoid(ctx, dir, "cherry-pick", sha))
 }
 
 // PushForceWithLeaseHead publishes the current commit (HEAD) to ref under a
@@ -184,14 +216,16 @@ func (c Client) CherryPick(ctx context.Context, dir, sha string) error {
 // replace ref only if it still matches what was read before the rewrite
 // started.
 func (c Client) PushForceWithLeaseHead(ctx context.Context, dir, ref, leaseSHA string) error {
-	return c.runVoid(ctx, dir, "push",
+	// Exit status alone: git hands a pre-push hook its own stdout, and a
+	// background job the hook starts may hold it past the wait delay.
+	return c.statusVoid(ctx, dir, "push",
 		"--force-with-lease=refs/heads/"+ref+":"+leaseSHA, "origin", "HEAD:refs/heads/"+ref)
 }
 
 // FetchRefs refreshes remote in dir for exactly refs, without --quiet.
 func (c Client) FetchRefs(ctx context.Context, dir, remote string, refs ...string) error {
 	args := append([]string{"fetch", remote}, refs...)
-	return c.runVoid(ctx, dir, args...)
+	return c.statusVoid(ctx, dir, args...)
 }
 
 // RevListReverseRange lists the commits in the exclusive range from..to,
@@ -227,12 +261,12 @@ func (c Client) BranchShowCurrent(ctx context.Context, dir string) (string, erro
 // so this is a second, deliberately stricter method rather than a reuse of
 // IsAncestor.
 func (c Client) MergeBaseIsAncestorStrict(ctx context.Context, dir, ancestor, descendant string) error {
-	return c.runVoid(ctx, dir, "merge-base", "--is-ancestor", ancestor, descendant)
+	return c.statusVoid(ctx, dir, "merge-base", "--is-ancestor", ancestor, descendant)
 }
 
 // BranchSetUpstreamTo points branch's upstream at upstream.
 func (c Client) BranchSetUpstreamTo(ctx context.Context, dir, upstream, branch string) error {
-	return c.runVoid(ctx, dir, "branch", "--set-upstream-to="+upstream, branch)
+	return c.statusVoid(ctx, dir, "branch", "--set-upstream-to="+upstream, branch)
 }
 
 // MergeTreeWriteTree performs a real-merge write-tree of a and b without
@@ -247,31 +281,27 @@ func (c Client) ShowTreeFormat(ctx context.Context, dir, commit string) (string,
 }
 
 // CommitObjectExists reports whether sha's commit object already exists in
-// dir's object database. Unlike ConfigRegexpMatches and IsAncestor above,
-// it cannot lean on one fixed "exit code 1 means no" shape: `cat-file -e
-// <sha>^{commit}` exits 1 for an object that exists but is not (yet) a
-// commit, and exits 128 with a "fatal: Not a valid object name" message for
-// a sha that is not any object at all -- both are ordinary, error-free
-// negative answers. What must never be read as one is
-// [github.com/sneat-dev/wb/internal/runner.ErrRealProcessBlocked]: once
-// this method is reached through a guarded runner (as it is once a
-// consumer package migrates onto it), that sentinel means task-24's runtime
-// guard refused to start the process at all, which is a real error the
-// caller must not treat as "the commit doesn't exist". Collapsing every
-// failure into false was the shape this replaced before
-// spec/plans/coverage-to-100 task-17 routed it through a guarded runner:
-// internal/orchestrate's pre-migration commitExistsLocally called an
-// unguarded exec.CommandContext directly, so ErrRealProcessBlocked could
-// never occur there. It can here, so this method (and commitExistsLocally,
-// its only caller) must tell it apart from every other failure, which stays
-// a negative answer exactly as before.
+// dir's object database, by exit status alone -- so a descendant holding a
+// pipe cannot cut its answer. `git cat-file -e` exits 128 both for a missing
+// object and for a directory that is no readable repository, so dir is first
+// proved a readable repository (sneat-dev/wb#1127): an unreadable one is an
+// error, never "absent". After that, only a definitive non-zero exit from
+// cat-file is "no"; every other failure -- git stopped by its context, a
+// signal, output cut by the wait delay, task-24's runtime guard refusing to
+// start the process (runner.ErrRealProcessBlocked) -- is an error.
 func (c Client) CommitObjectExists(ctx context.Context, dir, sha string) (bool, error) {
-	result, err := c.Runner.Run(ctx, dir, "git", "cat-file", "-e", sha+"^{commit}")
+	if sha == "" || strings.ContainsAny(sha, " \t\r\n") {
+		return false, fmt.Errorf("git cat-file: %q is not an object name", sha)
+	}
+	if err := c.statusVoid(ctx, dir, "rev-parse", "--git-dir"); err != nil {
+		return false, err
+	}
+	args := []string{"cat-file", "-e", sha + "^{commit}"}
+	result, err := c.status(ctx, dir, args...)
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, runner.ErrRealProcessBlocked) {
-		args := []string{"cat-file", "-e", sha + "^{commit}"}
+	if result.ExitCode <= 0 || runner.Indeterminate(err) {
 		return false, gitError(args, result, err)
 	}
 	return false, nil
@@ -286,7 +316,10 @@ func (c Client) ConfigRegexpMatches(ctx context.Context, dir, pattern string) (b
 	if err == nil {
 		return true, nil
 	}
-	if result.ExitCode == 1 && strings.TrimSpace(result.Stdout+result.Stderr) == "" {
+	// Exit 1 is "no match" only when it is an answer: a cut stdout may have
+	// lost the matches git printed, and an exit after the context ended may
+	// be the runner stopping git.
+	if result.ExitCode == 1 && strings.TrimSpace(result.Stdout+result.Stderr) == "" && !runner.Indeterminate(err) {
 		return false, nil
 	}
 	args := []string{"config", "--get-regexp", pattern}

@@ -82,7 +82,7 @@ func fastForwardWorktreeToUpdatedHead(ctx context.Context, git Git, run runner.R
 
 	remoteRef := "refs/remotes/origin/" + branch
 	refspec := "+refs/heads/" + branch + ":" + remoteRef
-	if _, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", refspec); err != nil {
+	if _, err := runCommandStatus(ctx, run, 0, 0, worktree, "git", "fetch", "--no-tags", "origin", refspec); err != nil {
 		return prefix + "fetch failed: " + err.Error()
 	}
 
@@ -99,7 +99,7 @@ func fastForwardWorktreeToUpdatedHead(ctx context.Context, git Git, run runner.R
 		return prefix + "diverged local commits"
 	}
 
-	if _, _, err := runCommand(ctx, run, 0, 0, worktree, "git", "merge", "--ff-only", remoteRef); err != nil {
+	if _, err := runCommandStatus(ctx, run, 0, 0, worktree, "git", "merge", "--ff-only", remoteRef); err != nil {
 		return prefix + "fast-forward failed: " + err.Error()
 	}
 

@@ -442,7 +442,7 @@ func restoreAbsorbedAckOwnedRemoteRef(repo, branch string) error {
 		if err != nil || result.ExitCode != 0 {
 			return "", fmt.Errorf("inspect owned cleanup ref %s: result=%+v: %w", branch, result, err)
 		}
-		return strings.TrimSpace(result.CombinedOutput), nil
+		return strings.TrimSpace(observedOutput(result)), nil
 	}
 	before, err := observe()
 	if err != nil {

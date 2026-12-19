@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 type fakeGit struct {
 	notRepo       bool
 	commits       map[string]bool     // cat-file -e <sha>^{commit}
+	catFileErr    error               // every cat-file -e fails with this
 	defaultBranch string              // refs/remotes/origin/<branch>
 	mergeBases    map[string]string   // pushed tip -> merge base with the default branch
 	diffs         map[string][]string // "<base>..<tip>" -> changed paths
@@ -52,6 +54,9 @@ func (g *fakeGit) answer(t *testing.T, repo, dir string, args []string) (string,
 		}
 		return strings.Repeat("f", 40) + "\n", nil
 	case "cat-file":
+		if g.catFileErr != nil {
+			return "", g.catFileErr
+		}
 		if g.commits[strings.TrimSuffix(args[2], "^{commit}")] {
 			return "", nil
 		}
@@ -149,6 +154,14 @@ func (h *lintHarness) options(hook, language string) LintOptions {
 				h.t.Errorf("unexpected helper %s %q", name, args)
 				return "", errors.New("unexpected")
 			},
+			Status: func(dir string, name string, args ...string) error {
+				if name != "git" {
+					h.t.Errorf("unexpected status helper %s %q", name, args)
+					return errors.New("unexpected")
+				}
+				_, err := h.git.answer(h.t, h.repo, dir, args)
+				return err
+			},
 			Governed: func(dir string, env []string, _ time.Duration, stdout, stderr io.Writer, args ...string) (int, error) {
 				rel, _ := filepath.Rel(h.repo, dir)
 				h.mu.Lock()
@@ -236,6 +249,24 @@ func TestLintRefusesToRunOutsideAGitCheckout(t *testing.T) {
 	h.git.notRepo = true
 	if code := h.run("pre-push", "go"); code != 2 || !strings.Contains(h.stderr.String(), "inside a Git checkout") {
 		t.Fatalf("exit %d, stderr %q", code, h.stderr.String())
+	}
+}
+
+func TestStatusWithDiscardsStdoutAndReportsTheDiagnostic(t *testing.T) {
+	t.Parallel()
+	fake := runnertest.New(t).
+		ExpectArgv([]string{"git", "cat-file", "-e", "abc^{commit}"}, runner.Result{}, nil).
+		ExpectArgv([]string{"git", "cat-file", "-e", "def^{commit}"}, runner.Result{Stderr: "fatal: not a valid object\n", ExitCode: 128}, errors.New("exit status 128"))
+	if err := statusWith(fake, "/repo", "git", "cat-file", "-e", "abc^{commit}"); err != nil {
+		t.Fatalf("present object: %v", err)
+	}
+	if err := statusWith(fake, "/repo", "git", "cat-file", "-e", "def^{commit}"); err == nil || !strings.Contains(err.Error(), "not a valid object") {
+		t.Fatalf("missing object: %v, want the stderr diagnostic", err)
+	}
+	for _, call := range fake.Calls() {
+		if call.Op != "RunOpts" || call.Dir != "/repo" || !call.Opts.DiscardStdout || call.Opts.CaptureCombined {
+			t.Fatalf("call %s %q: want RunOpts with stdout discarded", call.Op, call.Args)
+		}
 	}
 }
 
@@ -407,6 +438,13 @@ func TestPushedFilesFallsBackToEverythingWithoutABase(t *testing.T) {
 		"no default branch":       func(g *fakeGit) { g.defaultBranch = "" },
 		"no merge base":           func(*fakeGit) {},
 		"the diff cannot be read": func(g *fakeGit) { g.commits[sha('1')] = true },
+		// A merge-base stand-in would answer here, and could leave out what a
+		// force push dropped from the remote tip it could not confirm.
+		"the remote tip probe gave no answer": func(g *fakeGit) {
+			g.catFileErr = fmt.Errorf("git cat-file: %w", context.DeadlineExceeded)
+			g.mergeBases[sha('2')] = sha('0')
+			g.diffs[sha('0')+".."+sha('2')] = []string{"a.go"}
+		},
 	} {
 		h := newLintHarness(t, t.TempDir())
 		configure(h.git)
