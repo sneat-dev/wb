@@ -443,8 +443,9 @@ func mergePublishedForwardRepairRootsWithRunner(ctx context.Context, run runner.
 		if contains {
 			continue
 		}
-		if _, _, err := runCommand(ctx, run, timeout, retry, worktree, "git", "merge", "--no-edit", root.SHA); err != nil {
-			_, _, _ = runCommand(ctx, run, timeout, 0, worktree, "git", "merge", "--abort")
+		if _, err := runCommandStatus(ctx, run, timeout, retry, worktree, "git", "merge", "--no-edit", root.SHA); err != nil {
+			err = withConflictingMergePaths(ctx, run, worktree, err)
+			_, _ = runCommandStatus(ctx, run, timeout, 0, worktree, "git", "merge", "--abort")
 			return fmt.Errorf("merge required %s root %s: %w", root.Kind, root.SHA, err)
 		}
 	}

@@ -150,7 +150,7 @@ func TestE2EConflictReplacementOwnerNativeEntryAndPinnedPolicy(t *testing.T) {
 						remoteDeleted = true
 					}
 					result, err := defaultRunner.RunOpts(cleanupCtx, f.fixture.canonical, runner.RunOptions{CaptureCombined: true}, "git", "ls-remote", "--heads", "origin", "refs/heads/"+f.receipt.Candidate.Branch)
-					if err != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != "" {
+					if err != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != "" {
 						t.Errorf("restored remote branch still present: %+v %v", result, err)
 						return
 					}
@@ -259,7 +259,7 @@ func TestE2EConflictReplacementOwnerNativeInspectionRefusals(t *testing.T) {
 						return
 					}
 					result, err = defaultRunner.RunOpts(cleanupCtx, f.receipt.Candidate.Worktree, runner.RunOptions{CaptureCombined: true}, "git", "rev-parse", "--verify", "HEAD^{commit}")
-					if err != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != old {
+					if err != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != old {
 						t.Errorf("restored descendant HEAD differs: %+v %v", result, err)
 						return
 					}
@@ -652,7 +652,7 @@ func TestE2EConflictReplacementOwnerNativePostCreationRunnerFaults(t *testing.T)
 			}
 			run.after = func(_ context.Context, dir, name string, args []string, result runner.Result, err error) {
 				if nativeFalse && dir == createdPath && name == "git" && len(args) == 3 && args[0] == "merge-base" && args[1] == f.receipt.Candidate.SHA {
-					if err != nil || (strings.TrimSpace(result.CombinedOutput) == args[1] || strings.TrimSpace(result.CombinedOutput) == "") {
+					if err != nil || (strings.TrimSpace(observedOutput(result)) == args[1] || strings.TrimSpace(observedOutput(result)) == "") {
 						t.Fatalf("real false/nil query=%+v %v", result, err)
 					}
 					restoreNativeDAG()
@@ -802,7 +802,7 @@ func TestE2EConflictReplacementOwnerNativeListAndPromptFilesystemRefusals(t *tes
 				if calls != 2 {
 					return
 				}
-				if err != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != o.ExpectedCurrentTargetSHA {
+				if err != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != o.ExpectedCurrentTargetSHA {
 					t.Fatalf("native captured precreation target=%+v %v", result, err)
 				}
 				consumed = true
@@ -884,7 +884,7 @@ func TestE2EConflictReplacementOwnerNativeResumedHistoricalBaseIdentityRefusal(t
 		if earlier == claim.BaseSHA {
 			t.Fatal("fixture needs real distinct base")
 		}
-		if yes, err := isMergeAncestor(ctx, dir, earlier, strings.TrimSpace(result.CombinedOutput)); err != nil || !yes {
+		if yes, err := isMergeAncestor(ctx, dir, earlier, strings.TrimSpace(observedOutput(result))); err != nil || !yes {
 			t.Fatalf("real alternate base=%t %v", yes, err)
 		}
 		newID := worktrees.WorkLogClaimID(claim.EffortID, worktrees.CreateResult{Repository: claim.Repository, WorktreeDir: claim.Worktree, Branch: claim.Branch, Base: claim.Base, BaseSHA: earlier})

@@ -241,7 +241,7 @@ func (options *PromoteOptions) open(ctx context.Context, git batchGit, result *P
 	}
 	result.To = options.To
 	for _, branch := range []string{options.Integration, options.To} {
-		if _, err := git.out(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+		if _, err := git.mutate(ctx, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 			return refuse(fmt.Sprintf("fetch origin %s: %v", branch, err))
 		}
 	}
@@ -368,7 +368,9 @@ func mergeDelta(ctx context.Context, git batchGit, merge integrationCommit, unre
 		return &part, err
 	}
 	tree, err := git.exec(ctx, configArgs(batchMergeOptions, "merge-tree", "--write-tree", merge.Parents[0], merge.Parents[1])...)
-	if err != nil && tree.ExitCode != 1 {
+	// Exit 1 is merge-tree's conflicted answer, whose stdout still names the
+	// tree -- unless that stdout was cut or git was stopped.
+	if err != nil && (tree.ExitCode != 1 || runner.Indeterminate(err)) {
 		return nil, fmt.Errorf("git merge-tree %s: %w: %s", shortMergeRevision(merge.SHA), err, strings.TrimSpace(tree.Stderr))
 	}
 	mechanical, _, _ := strings.Cut(strings.TrimSpace(tree.Stdout), "\n")

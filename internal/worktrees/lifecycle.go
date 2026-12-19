@@ -4601,7 +4601,7 @@ func isAncestor(ctx context.Context, repository, ancestor, descendant string) (b
 			if injected, ok := ctx.Value(gitRunnerContextKey{}).(runner.Runner); ok {
 				commandRunner = injected
 			}
-			result, err := commandRunner.RunOpts(ctx, "", runner.RunOptions{Env: console.Env()}, "git",
+			result, err := commandRunner.RunOpts(ctx, "", runner.RunOptions{Env: console.Env(), DiscardStdout: true}, "git",
 				"-C", repository, "merge-base", "--is-ancestor", ancestor, descendant)
 			return result.ExitCode, err
 		}, lookup, store)
@@ -4656,7 +4656,14 @@ func landingReceiptService() worktreelanding.ReceiptService {
 			}
 			result, err := commandRunner.RunOpts(ctx, "", runner.RunOptions{Env: console.Env()}, "git", "-C", repository,
 				"merge-tree", "--write-tree", "--no-messages", "--end-of-options", ours, theirs)
-			return result.Stdout, result.Stderr, result.ExitCode, err
+			// The exit status is merge-tree's answer (1: conflicted) only
+			// when git answered: an exit whose output was cut or that came
+			// after the call was stopped reports -1 (sneat-dev/wb#1127).
+			code := result.ExitCode
+			if runner.Indeterminate(err) {
+				code = -1
+			}
+			return result.Stdout, result.Stderr, code, err
 		},
 	}}
 }

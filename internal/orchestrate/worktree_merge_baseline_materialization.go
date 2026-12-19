@@ -23,10 +23,10 @@ func configureWorktreeMergeBaselineRemote(ctx context.Context, candidateWorktree
 	if remote == "" {
 		return errors.New("candidate origin remote for target baseline is empty")
 	}
-	if _, _, err := runCommand(ctx, defaultRunner, timeout, retry, snapshot, "git", "init", "--quiet"); err != nil {
+	if _, err := runCommandStatus(ctx, defaultRunner, timeout, retry, snapshot, "git", "init", "--quiet"); err != nil {
 		return fmt.Errorf("initialize target baseline Git context: %w", err)
 	}
-	if _, _, err := runCommand(ctx, defaultRunner, timeout, retry, snapshot, "git", "remote", "add", "origin", remote); err != nil {
+	if _, err := runCommandStatus(ctx, defaultRunner, timeout, retry, snapshot, "git", "remote", "add", "origin", remote); err != nil {
 		return fmt.Errorf("configure target baseline origin remote: %w", err)
 	}
 	return nil

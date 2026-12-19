@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/sneat-dev/wb/internal/mergeack"
 )
@@ -11,20 +12,18 @@ import (
 // delegating the content proof. It accepts neither a lone module file nor a
 // successful observation of only part of the pair.
 func proveGoDependencyUpgradePair(ctx context.Context, gitRoot, sourceSHA, targetSHA string) (int, error) {
-	sourceMod, sourceModPresent := gitFileContentsAtRevision(ctx, gitRoot, sourceSHA, "go.mod")
-	targetMod, targetModPresent := gitFileContentsAtRevision(ctx, gitRoot, targetSHA, "go.mod")
-	sourceSum, sourceSumPresent := gitFileContentsAtRevision(ctx, gitRoot, sourceSHA, "go.sum")
-	targetSum, targetSumPresent := gitFileContentsAtRevision(ctx, gitRoot, targetSHA, "go.sum")
-	if !sourceModPresent || !targetModPresent || !sourceSumPresent || !targetSumPresent {
-		return 0, errors.New("go dependency upgrade proof requires go.mod and go.sum at both revisions")
+	var contents [4]string
+	for i, read := range []struct{ revision, path string }{{sourceSHA, "go.mod"}, {targetSHA, "go.mod"}, {sourceSHA, "go.sum"}, {targetSHA, "go.sum"}} {
+		object, present, err := gitBlobAtPath(ctx, defaultRunner, gitRoot, read.revision, read.path)
+		if err == nil && !present {
+			err = errors.New("absent")
+		}
+		if err == nil {
+			contents[i], _, err = runCommand(ctx, defaultRunner, 0, 0, gitRoot, "git", "cat-file", "blob", object)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("go dependency upgrade proof requires go.mod and go.sum at both revisions: %s at %s: %w", read.path, read.revision, err)
+		}
 	}
-	return mergeack.ProveGoDependencyUpgrade(sourceMod, targetMod, sourceSum, targetSum)
-}
-
-func gitFileContentsAtRevision(ctx context.Context, gitRoot, revision, path string) (string, bool) {
-	output, _, err := runCommand(ctx, defaultRunner, 0, 0, gitRoot, "git", "show", revision+":"+path)
-	if err != nil {
-		return "", false
-	}
-	return output, true
+	return mergeack.ProveGoDependencyUpgrade(contents[0], contents[1], contents[2], contents[3])
 }

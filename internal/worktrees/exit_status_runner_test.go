@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"reflect"
@@ -29,13 +30,15 @@ func TestLocalBranchExistsReadsOnlyTheExitStatus(t *testing.T) {
 		{runner.Result{ExitCode: 1}, &exec.ExitError{}, false, false},
 		{runner.Result{ExitCode: 128}, &exec.ExitError{}, false, true},
 		{runner.Result{}, errors.New("git not found"), false, true},
+		// Exit 1 after the context ended is no answer.
+		{runner.Result{ExitCode: 1}, fmt.Errorf("%w: %w", &exec.ExitError{}, context.DeadlineExceeded), false, true},
 	} {
 		fake := runnertest.New(t).ExpectArgv(argv, test.result, test.err)
 		got, err := localBranchExistsWith(context.Background(), fake, "/repo", "topic")
 		if got != test.want || (err != nil) != test.fails {
 			t.Fatalf("%+v: got %v, err %v", test.result, got, err)
 		}
-		if opts := fake.Calls()[0].Opts; !opts.DiscardStderr || !reflect.DeepEqual(opts.Env, console.Env()) || len(opts.Stdin) != 0 {
+		if opts := fake.Calls()[0].Opts; !opts.DiscardStdout || !opts.DiscardStderr || !reflect.DeepEqual(opts.Env, console.Env()) || len(opts.Stdin) != 0 {
 			t.Fatalf("options = %+v", opts)
 		}
 	}
@@ -62,7 +65,7 @@ func TestValidBranchReadsOnlyTheExitStatus(t *testing.T) {
 	if fake.CallCount() != 1 {
 		t.Fatalf("a valid name was not remembered after one call: %d calls", fake.CallCount())
 	}
-	if opts := fake.Calls()[0].Opts; !opts.DiscardStderr || !reflect.DeepEqual(opts.Env, console.Env()) || len(opts.Stdin) != 0 {
+	if opts := fake.Calls()[0].Opts; !opts.DiscardStdout || !opts.DiscardStderr || !reflect.DeepEqual(opts.Env, console.Env()) || len(opts.Stdin) != 0 {
 		t.Fatalf("options = %+v", opts)
 	}
 	invalid := "exit-status-invalid-" + strings.ReplaceAll(t.Name(), "/", "-")

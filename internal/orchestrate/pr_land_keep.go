@@ -271,7 +271,8 @@ func rewrittenHeadTreeRefusal(ctx context.Context, git Git, run runner.Runner, w
 		return nil
 	}
 	merged, mergeErr := run.RunOpts(ctx, worktree, runner.RunOptions{Env: console.Env()}, "git", "merge-tree", "--write-tree", baseSHA, landedHead)
-	if mergeErr != nil && merged.ExitCode != 1 {
+	// Exit 1 is merge-tree's conflicted answer only when git answered.
+	if mergeErr != nil && (merged.ExitCode != 1 || runner.Indeterminate(mergeErr)) {
 		return unverified(fmt.Errorf("git merge-tree: %w", mergeErr))
 	}
 	if mergedTree, _, _ := strings.Cut(strings.TrimSpace(merged.Stdout), "\n"); mergeErr == nil && mergedTree == strings.TrimSpace(rewrittenTree) {
@@ -304,7 +305,13 @@ func buildAt(ctx context.Context, run runner.Runner, worktree string, source Sou
 		}
 	}
 	result, err := run.RunOpts(ctx, worktree, runner.RunOptions{Env: console.Env(), CaptureCombined: true}, command[0], command[1:]...)
-	if err != nil {
+	// The build's verdict is its exit status; its output is only a failure's
+	// diagnostic. A build server it starts (a Gradle or Bazel daemon) may keep
+	// the output pipe open, which must not turn a successful build into a
+	// refusal. Only that exact outcome is tolerated: the standalone sentinel
+	// the runner returns for a zero exit under a live context. Joined with a
+	// cancellation or an exit status it is a failure.
+	if err != nil && (err != runner.ErrOutputIncomplete || result.ExitCode != 0) { //nolint:errorlint // only the standalone sentinel is a successful build
 		output := result.CombinedOutput
 		if output == "" {
 			output = result.Stdout + result.Stderr
@@ -363,11 +370,10 @@ func runGitPushDeleteWithLease(ctx context.Context, run runner.Runner, dir, remo
 		"GIT_CONFIG_KEY_"+strconv.Itoa(configCount)+"=remote."+remoteName+".url",
 		"GIT_CONFIG_VALUE_"+strconv.Itoa(configCount)+"="+remoteURL,
 	)
-	result, err := run.RunOpts(ctx, dir, runner.RunOptions{Env: env, CaptureCombined: true}, "git", args...)
-	output := result.CombinedOutput
-	if output == "" {
-		output = result.Stdout + result.Stderr
-	}
+	// Stdout is discarded: a pre-push hook inherits it and its background job
+	// may hold it (sneat-dev/wb#1127); the diagnostics are on stderr.
+	result, err := run.RunOpts(ctx, dir, runner.RunOptions{Env: env, DiscardStdout: true}, "git", args...)
+	output := result.Stderr
 	redact := func(value string) string {
 		if remoteURL == "" {
 			return value
@@ -386,16 +392,15 @@ func runGitPushDeleteWithLease(ctx context.Context, run runner.Runner, dir, remo
 func unusedTemporaryGitRemoteName(ctx context.Context, run runner.Runner, dir string) (string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		name := "wb-landing-" + rand.Text()
-		result, err := run.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env(), CaptureCombined: true},
+		// Exit status alone answers: 0 is taken, 1 with no diagnostic is
+		// free. Stdout, which would print the remote's URL, is discarded.
+		result, err := run.RunOpts(ctx, dir, runner.RunOptions{Env: console.Env(), DiscardStdout: true},
 			"git", "config", "--get-regexp", "^remote\\."+name+"\\.")
-		output := result.CombinedOutput
-		if output == "" {
-			output = result.Stdout + result.Stderr
-		}
+		output := result.Stderr
 		if err == nil {
 			continue
 		}
-		if result.ExitCode == 1 && strings.TrimSpace(output) == "" {
+		if result.ExitCode == 1 && strings.TrimSpace(output) == "" && !runner.Indeterminate(err) {
 			return name, nil
 		}
 		return "", fmt.Errorf("check temporary Git remote name: %v: %s", err, strings.TrimSpace(output))

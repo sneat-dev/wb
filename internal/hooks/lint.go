@@ -51,6 +51,10 @@ type LintOptions struct {
 type LintTools struct {
 	// Capture runs a plain helper (git, go env) and returns its stdout.
 	Capture func(dir string, env []string, name string, args ...string) (string, error)
+	// Status runs a plain helper answered by its exit status alone, with its
+	// stdout discarded, so nothing a descendant holds open can turn the
+	// answer into a failure.
+	Status func(dir string, name string, args ...string) error
 	// Governed runs one check through `wb run --`, streaming its output to
 	// stdout and stderr, and returns the checked command's exit code. A
 	// check still running after timeout is killed and reported as an error.
@@ -121,6 +125,12 @@ func withLintDefaults(options LintOptions) LintOptions {
 			return captureWith(real, dir, env, name, args...)
 		}
 	}
+	if tools.Status == nil {
+		real := runner.New()
+		tools.Status = func(dir string, name string, args ...string) error {
+			return statusWith(real, dir, name, args...)
+		}
+	}
 	if tools.Governed == nil {
 		executable, projectsRoot := options.WBExecutable, options.ProjectsRoot
 		tools.Governed = func(dir string, env []string, timeout time.Duration, stdout, stderr io.Writer, args ...string) (int, error) {
@@ -162,6 +172,18 @@ func captureWith(commands runner.Runner, dir string, env []string, name string, 
 		return "", fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(result.Stderr))
 	}
 	return result.Stdout, nil
+}
+
+// statusWith runs one helper answered by its exit status alone, through the
+// task-8 command runner, with stdout discarded and stderr kept for the error.
+func statusWith(commands runner.Runner, dir string, name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), captureTimeout)
+	defer cancel()
+	result, err := commands.RunOpts(ctx, dir, runner.RunOptions{Env: os.Environ(), DiscardStdout: true}, name, args...)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(result.Stderr))
+	}
+	return nil
 }
 
 // gatewayGrace is how long past a check's own deadline the hook waits for
@@ -357,8 +379,15 @@ func (r lintRunner) pushedFiles(updates []RefUpdate) (files []string, all bool) 
 // known locally.
 func (r lintRunner) pushBase(update RefUpdate) (string, bool) {
 	if !isZeroOID(update.RemoteSHA) {
-		if _, err := r.git("cat-file", "-e", update.RemoteSHA+"^{commit}"); err == nil {
+		err := r.options.Tools.Status(r.options.RepoRoot, "git", "cat-file", "-e", update.RemoteSHA+"^{commit}")
+		if err == nil {
 			return update.RemoteSHA, true
+		}
+		if runner.Indeterminate(err) {
+			// git gave no answer about the remote tip, and a merge-base
+			// stand-in could leave out what a force push dropped: check
+			// everything.
+			return "", false
 		}
 	}
 	defaultBranch := detectDefaultBranchWith(r.git)

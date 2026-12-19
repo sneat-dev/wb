@@ -420,14 +420,13 @@ func installDeadcodeTool(ctx context.Context, run runner.Runner, repositoryPath,
 	}
 	cleanup := func() { _ = os.RemoveAll(directory) }
 	env := append(os.Environ(), "GOBIN="+directory, "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0", "GOFLAGS=")
-	result, err := run.RunOpts(ctx, repositoryPath, runner.RunOptions{Env: env, CaptureCombined: true}, goCommand, "install", deadcodeToolPackage)
+	// The install's answer is its exit status; stderr is only a failure's
+	// diagnostic, so stdout is discarded and nothing a descendant holds
+	// open can turn an installed analyzer into a failure.
+	result, err := run.RunOpts(ctx, repositoryPath, runner.RunOptions{Env: env, DiscardStdout: true}, goCommand, "install", deadcodeToolPackage)
 	if err != nil {
 		cleanup()
-		output := result.CombinedOutput
-		if output == "" {
-			output = result.Stdout + result.Stderr
-		}
-		return "", nil, fmt.Errorf("install deadcode analyzer %s: %w: %s", deadcodeToolPackage, err, strings.TrimSpace(output))
+		return "", nil, fmt.Errorf("install deadcode analyzer %s: %w: %s", deadcodeToolPackage, err, strings.TrimSpace(result.Stderr))
 	}
 	return filepath.Join(directory, deadcodeBinaryName(runtime.GOOS)), cleanup, nil
 }

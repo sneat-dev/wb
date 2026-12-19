@@ -24,7 +24,7 @@ func TestRunGitPushDeleteWithLeaseKeepsCredentialsOutOfArgvAndErrors(t *testing.
 		return len(argv) == 5 && argv[0] == "git" && argv[1] == "push" &&
 			argv[2] == "--force-with-lease=refs/heads/candidate:abc123" &&
 			strings.HasPrefix(argv[3], "wb-landing-") && argv[4] == ":refs/heads/candidate"
-	}, runner.Result{CombinedOutput: "fatal: unable to access " + remoteURL + "\n"}, errors.New("exit status 1: "+remoteURL))
+	}, runner.Result{Stderr: "fatal: unable to access " + remoteURL + "\n"}, errors.New("exit status 1: "+remoteURL))
 
 	_, err := runGitPushDeleteWithLease(context.Background(), fake, t.TempDir(), remoteURL,
 		"refs/heads/candidate", "abc123")
@@ -35,8 +35,12 @@ func TestRunGitPushDeleteWithLeaseKeepsCredentialsOutOfArgvAndErrors(t *testing.
 	if len(calls) != 2 {
 		t.Fatalf("runner calls = %+v, want config check and push", calls)
 	}
-	for _, call := range calls {
-		if call.Op != "RunOpts" || !call.Opts.CaptureCombined || strings.Contains(strings.Join(call.Argv(), " "), "secret") {
+	for i, call := range calls {
+		// The push reads stdout apart from stderr, so an ssh helper holding
+		// stderr cannot fail a push that succeeded, and the name check
+		// discards stdout, where git would print a remote's URL
+		// (sneat-dev/wb#1127).
+		if call.Op != "RunOpts" || call.Opts.CaptureCombined || (i == 0 && !call.Opts.DiscardStdout) || strings.Contains(strings.Join(call.Argv(), " "), "secret") {
 			t.Fatalf("runner call = %+v", call)
 		}
 	}
@@ -55,7 +59,7 @@ func TestRunGitPushDeleteWithLeaseAcceptsEmptyRemoteURLWithoutRedaction(t *testi
 	}, runner.Result{ExitCode: 1}, errors.New("exit status 1"))
 	fake.Expect(func(call runnertest.Call) bool {
 		return len(call.Argv()) == 5 && call.Argv()[1] == "push"
-	}, runner.Result{CombinedOutput: "deleted branch\n"}, nil)
+	}, runner.Result{Stderr: "deleted branch\n"}, nil)
 	got, err := runGitPushDeleteWithLease(context.Background(), fake, t.TempDir(), "", "refs/heads/candidate", "abc123")
 	if err != nil || got != "deleted branch" {
 		t.Fatalf("empty-URL push = %q, %v", got, err)
@@ -67,7 +71,7 @@ func TestUnusedTemporaryGitRemoteNameReportsConfigFailure(t *testing.T) {
 	fake := runnertest.New(t)
 	fake.Expect(func(call runnertest.Call) bool {
 		return strings.HasPrefix(strings.Join(call.Argv(), " "), "git config --get-regexp ^remote\\.wb-landing-")
-	}, runner.Result{ExitCode: 2, CombinedOutput: "invalid config"}, errors.New("git config failed"))
+	}, runner.Result{ExitCode: 2, Stderr: "invalid config"}, errors.New("git config failed"))
 	name, err := unusedTemporaryGitRemoteName(context.Background(), fake, t.TempDir())
 	if name != "" || err == nil || !strings.Contains(err.Error(), "invalid config") {
 		t.Fatalf("temporary remote = %q, %v", name, err)

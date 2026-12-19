@@ -230,7 +230,7 @@ func TestE2EPRRouteLiveAndResumeUseDistinctNativeAdoptionPolicies(t *testing.T) 
 						revision, expected = cmd.args[1], cmd.args[2]
 					}
 					result, e = defaultRunner.RunOpts(ctx, cmd.dir, runner.RunOptions{CaptureCombined: true}, "git", "rev-parse", "--verify", revision+"^{commit}")
-					if e != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != expected {
+					if e != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != expected {
 						t.Errorf("native restored HEAD differs: %+v %v", result, e)
 					}
 				}
@@ -386,7 +386,7 @@ func TestE2EPRRouteSharedEnginePreservesFailureAndServerResultContracts(t *testi
 						t.Errorf("restore private remote %s: %+v %v", ref, result, e)
 					}
 					result, e = defaultRunner.RunOpts(ctx, f.f.repository.CloneURL, runner.RunOptions{CaptureCombined: true}, "git", "rev-parse", "--verify", ref+"^{commit}")
-					if e != nil || result.ExitCode != 0 || strings.TrimSpace(result.CombinedOutput) != head {
+					if e != nil || result.ExitCode != 0 || strings.TrimSpace(observedOutput(result)) != head {
 						t.Errorf("restored remote %s differs: %+v %v", ref, result, e)
 					}
 				}
