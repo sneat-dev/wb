@@ -54,7 +54,9 @@ current directory) and takes `--format text|json`. A pin is
 `<branch>@<sha>=<review-url>`, where the review URL is a commit comment
 (`https://github.com/<owner>/<repo>/commit/<sha>#commitcomment-<id>`); the
 review is named explicitly, never discovered. `--to` defaults to the
-repository's default branch. Every command WB prints quotes its pins.
+repository's default branch. Every command WB prints quotes its pins, and
+`wb pr batch add` prints the `wb integration merge` that publishes the batch
+with the same positional pins.
 
 ### What is reused, and what is not
 
@@ -86,6 +88,128 @@ reported together (exit `2`, `Outcome: refused`) with nothing changed:
 A pin already contained in the integration worktree's HEAD is skipped and
 reported `already merged`, so a rerun is idempotent.
 
+### REQ: batch-lane-gates
+
+Every pin that is not already merged, and every recorded lane merge in the
+integration worktree's HEAD that is not yet on `origin/<integration>` (a merge
+made by hand, or one a rerun recognises as already merged), MUST pass the
+review binding of REQ batch-source-pins and two lane gates (sneat-dev/wb#1121,
+squash policy D). `wb integration merge` gates the unpublished local merges
+before its checks and refuses, checking and pushing nothing, when any fails.
+
+1. **one commit:** the lane commit has exactly one parent, and that parent
+   is an ancestor of `origin/<integration>` — the shape `wb lane cut`
+   produces ([Lane Cut](../lane-cut/README.md)). Otherwise
+   `batch-lane-not-single-commit`. Lanes of one task also obey one
+   ordering rule. A commit is judged as every lane it is: the branch it is
+   pinned or merged under, when that is `lane/<task>/<n>`, and the lane its
+   own `Wb-Lane-Cut:` trailer names, so an alias of a cut is judged as the
+   cut, and the cut's task is its author for the self-review rule. Identity
+   is read from the commit's trailer block only, parsed by WB from the raw
+   message (read as UTF-8, one NUL-terminated record per commit, a record
+   whose first line is not commit IDs an error) so no repository
+   configuration (comment character, trailer separators or key aliases,
+   grep pattern type, log output encoding) changes it. The block is the last
+   paragraph after the title, once trailing blank lines, lines starting
+   with `#`, and a merge's conflicts hint are dropped (git's old
+   `Conflicts:` block with or without paths; `<c> Conflicts:` under any
+   other comment character `<c>` only with at least one `<c>\t<path>` line
+   under it), when all its lines are trailers, or at least a quarter are
+   with one `Signed-off-by: ` or `(cherry picked from commit ` line. A
+   trailer is a token of letters, digits and `-`, optional spaces or tabs,
+   `:`, then its value; a line starting with a space, tab or CR continues
+   the trailer above; blanks are space, tab, CR and LF only (never `\v`,
+   `\f` or a non-ASCII space). Keys match exactly, in case too, unlike git,
+   and a scissors line is not honoured. Identity is never read from the
+   subject or body, which a cut copies from the work branch;
+   a commit with more than one `Wb-Lane-Cut:` trailer (an empty one counts),
+   or a lane branch whose trailer names another lane, is an error and
+   nothing is merged or pushed. A commit
+   with neither is an ordinary commit and the rule does not apply. For a
+   cut judged as `lane/<task>/<n>`, S is every other cut of `<task>` the
+   history reaches, read from the commits themselves through any parent
+   (never a journal, so it holds on any machine and after a failed Work Log
+   append): a commit whose `Wb-Lane-Cut:` trailer names a lane of `<task>`,
+   and the merged commit of a recorded merge whose trailer block's one
+   `Wb-Lane` names such a lane.
+   - **superseded:** when S, or origin's `refs/heads/lane/<task>/*`
+     (listed with `git ls-remote`), holds a lane numbered above n (numbers
+     compare as integers), the lane refuses `integration-lane-superseded`,
+     naming the newest lane to merge instead. A lane cut later from the
+     same work branch carries everything the earlier one did; letting the
+     earlier one enter after it would bring back what the work branch
+     deleted in between ([Lane Cut](../lane-cut/README.md)). With `--to`
+     naming a branch other than origin's default, the cuts origin's freshly
+     fetched default branch reaches supersede too, so a lane merged there
+     and deleted from origin still counts.
+   - **unsynced:** when S holds a lane numbered below n that is not an
+     ancestor of the cut (so of the integration commit it was cut from),
+     the lane was cut before that lane merged and refuses
+     `integration-lane-unsynced`: merge `origin/<integration>` into the work
+     branch, push, and cut again. Whichever of the two lanes was published
+     first, the later-cut one then enters only after it is recut.
+   - **reused number:** when S holds another cut under the same lane name
+     at a different SHA (a number reused after a lost record and a deleted
+     ref), the lane refuses `integration-lane-unsynced`: sync and cut again.
+
+   A pin is judged when it is verified, against the integration worktree's
+   HEAD. Then, immediately before its push and after the local checks,
+   `wb integration merge` judges every lane merge on the complete candidate's
+   first-parent history that `origin/<integration>` does not hold (those it
+   merged from pins in this run and those an earlier invocation, such as
+   `wb pr batch add`, staged) against the candidate itself, which contains
+   the promotion target it just fetched and any refresh merge of it. So
+   admission order, staging and refresh all meet the same rule, and it
+   refuses with nothing pushed when any lane fails it (or a read fails).
+2. **landable verdict:** the review comment's last line starting `VERDICT:`
+   is well formed and carries `blockers=0`, `majors=0` and `land=yes`. Well
+   formed: `key=value` tokens separated by spaces or commas, with no space
+   around `=`; keys only `blockers`, `majors`, `minors` and `land`, each at
+   most once, lower case; counts are non-negative integers; `land` is
+   exactly `yes` or `no`; `blockers`, `majors` and `land` are present. Any
+   other line refuses `batch-source-not-landable`.
+
+A recorded local merge is also held to three merge gates:
+
+3. **recorded cut:** a merge of a commit judged as a lane (see gate 1)
+   that no explicit pin of this run names (same branch and SHA, merged now
+   or already merged through its recorded merge, as on a rerun after a
+   conflict or after `wb pr batch add`) must be a cut the Work Log of the
+   task's active claim on this machine records at that SHA, under one of
+   the lanes the commit is; a journal that cannot be read is an error.
+   Otherwise `batch-lane-unrecorded`, so a trailer cannot name a branch no
+   claim owns to escape the self-review check. The refusal's next command
+   is this invocation again, its `--to` and pins kept, with the pin of every
+   unrecorded cut added. A merge of an ordinary
+   commit needs no record; its review is checked like any other (gates 2
+   and 5).
+4. **merge tree:** when `git merge-tree --write-tree <first parent> <second
+   parent>` (fixed merge options) is conflict-free, the merge's tree MUST
+   equal its result; otherwise `batch-merge-tree-mismatch`. A merge-tree
+   exit 1 whose output was cut short or that came after the run was
+   stopped is no conflict but an error, with nothing pushed; so is any gate
+   question git did not answer (an ancestry test, a listing of origin's
+   lanes). A conflicted
+   merge carries the operator's resolution (REQ batch-conflict-stop-rerun)
+   and is not compared: the promotion review reads it.
+5. **review still binds:** the review comment, reread, is still on the lane
+   SHA, ends `Reviewed-Head:` naming it, digests to the merge's
+   `Wb-Review-Digest`, and declares a complete reviewer other than the
+   merge's `Wb-Merged-By` session, exactly as promotion judges it; otherwise
+   `batch-source-unreviewed`, with nothing pushed. A review edited after the
+   merge was staged is refused here rather than stranding the published
+   merge at promotion.
+
+For a lane `lane/<task>/<n>` (n a lane number; `lane/<task>/<other>` is an
+ordinary branch, its author only its own claim), the author whose review is
+self-review (`batch-source-self-review`) is the session of the claim of
+`<task>`: the work branch the lane was cut from.
+
+Merges already on `origin/<integration>` are history and are not judged
+again, so a rerun stays idempotent; nor are the gates re-applied when
+promotion re-proves a recorded merge (REQ batch-merge-provenance). The
+promotion review (REQ promote-landing) uses the same verdict grammar.
+
 ### REQ: batch-construction
 
 `wb pr batch add` MUST run in a clean checkout whose HEAD contains
@@ -94,7 +218,8 @@ worktree create <task> <repo> --base <integration>`). For each pin in order,
 having fetched `origin/<branch>` and proved the pinned SHA is on it, `git merge --no-ff
 --no-edit` with WB's fixed merge options (`-c merge.renames=true -c
 merge.conflictStyle=merge -c rerere.enabled=false`) and the message
-`Merge <branch> (<short-sha>) into <integration>` carrying the trailers
+`Merge <branch> (<short-sha>) into <integration>` (with `--no-log`, so
+`merge.log` never appends a shortlog after the trailer block) carrying the trailers
 `Wb-Lane: <branch>@<full-sha>`, `Wb-Review: <url>`, `Wb-Review-Digest:
 <digest>`, `Wb-Reviewer: <identity>` and `Wb-Merged-By: <operator identity>`.
 Every pinned SHA becomes the second parent of exactly one merge commit. WB
@@ -119,7 +244,7 @@ resolution committed without the trailers) the rerun refuses
 `wb integration merge` MUST perform `wb pr batch add` for any pins given;
 then, when HEAD does not contain `--to` (default the repository's default
 branch: the target moved, or a promotion squashed), merge it with the fixed
-options as `Merge <to> (<short-sha>) into <integration>` carrying
+options and `--no-log` as `Merge <to> (<short-sha>) into <integration>` carrying
 `Wb-Refresh: <to>@<sha>` and `Wb-Merged-By` (a conflict stops as in REQ
 batch-conflict-stop-rerun); then refuse `batch-unrecorded-merge` when any
 local first-parent merge not yet on `origin/<integration>` neither names its
@@ -173,8 +298,10 @@ and paths.
 
 `wb integration promote` MUST pass REQ batch-merge-provenance, then open, or
 refresh the body of, the one pull request from `<integration>` to `--to`.
-The body lists every recorded lane merge (branch, SHA, review) on the walk,
-carries the marker `<!-- wb-integration-promote -->`, and names the `wb pr
+The body lists every recorded lane merge (branch, SHA, review and reviewer)
+on the walk in a table, then each lane commit's subject in a separate list,
+HTML-escaped so no subject can change the table or a machine-read marker
+such as the legacy provenance inventory; it carries the marker `<!-- wb-integration-promote -->`, and names the `wb pr
 batch delta` and `wb pr land` commands to run next. A rerun with nothing new
 changes nothing.
 
@@ -186,7 +313,8 @@ the marker, and then, before merging or enqueueing:
 1. refuse `batch-behind-target`, naming `wb integration merge <repo>
    <integration> --to <target>`, when the head does not contain the target;
 2. require `--approved-by <comment-url>` naming a comment on that pull
-   request whose `Reviewed-Head:` is its current head (`batch-delta-unreviewed`
+   request whose `Reviewed-Head:` is its current head and whose last
+   `VERDICT:` line is landable (REQ batch-lane-gates) (`batch-delta-unreviewed`
    naming `wb pr batch delta`); the review's declared identity must have no
    `unknown` part and a session different from the operator's and from every
    `Wb-Merged-By` session on the walk (`batch-delta-self-review`);
@@ -273,6 +401,76 @@ unchanged.
 comment declares session S
 **When** `wb pr batch add` runs
 **Then** it refuses `batch-source-self-review`.
+
+### AC: lane-gates-refuse-shape-and-verdict
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** pins whose commit is a merge, whose single parent is not in
+`origin/<integration>`, whose review has no `VERDICT:` line, and whose last
+`VERDICT:` line says `land=no` or `majors=1`
+**When** `wb integration merge` runs
+**Then** it refuses `batch-lane-not-single-commit` for the first two and
+`batch-source-not-landable` for the others, and merges nothing.
+
+### AC: superseded-lane-is-refused
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** pins of `lane/t/1`, `lane/t/9` and `lane/t/10` of one task and
+`lane/u/1` of another, all on origin
+**When** `wb integration merge` verifies the pins
+**Then** it refuses `integration-lane-superseded` for `lane/t/1` and
+`lane/t/9`, naming `lane/t/10`, and accepts `lane/t/10` and `lane/u/1`.
+And when `lane/t/2` appears on origin while the checks for a merge of
+`lane/t/1` run, nothing is pushed and it refuses `integration-lane-superseded`,
+both when the run pins `lane/t/1` and when an earlier `wb pr batch add` staged
+it and the run has no pins. And a pin of an ordinary branch `alias` at
+`lane/t/1`'s cut commit is refused as `lane/t/1`, superseded by `lane/t/2`.
+
+### AC: lane-cut-before-an-earlier-merged-lane-is-refused
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** `lane/t/1` and `lane/t/2` both cut from the same integration
+commit, and `lane/t/1` merged into the integration branch, either because it
+was published first or because its merge reached the branch after
+`lane/t/2` was published
+**When** `wb integration merge` merges `lane/t/2`, pinned or staged
+**Then** it refuses `integration-lane-unsynced` naming `lane/t/1`, pushes
+nothing, and a lane of the task cut again from the merged tip enters.
+And `lane/t/2` is refused with nothing pushed when `lane/t/1` reached the
+promotion target through another integration branch and arrives only by the
+run's refresh merge, and `lane/t/1` is refused as superseded when
+`lane/t/2` is staged in the same checkout and its origin ref deleted. And a
+`lane/t/1` cut whose subject line reads `Wb-Lane-Cut: lane/other/99` is
+judged as `lane/t/1` alone, so `lane/other/1` still enters afterwards.
+With `--to release`, `lane/t/1` is refused as superseded by a `lane/t/2`
+merged into main and deleted from origin; and a second cut numbered
+`lane/t/1` is refused when the refresh brings the first one in.
+
+### AC: local-merge-gates-refuse-unrecorded-and-altered-merges
+
+**Requirements:** integration-branch-batches#req:batch-lane-gates
+
+**Given** local recorded merges of a lane no Work Log records, and of a
+conflict-free lane merged with `-s ours`
+**When** `wb integration merge` gates the unpublished local merges
+**Then** it refuses `batch-lane-unrecorded` for the first (unless a pin of
+this run names it) and `batch-merge-tree-mismatch` for the second, checking
+and pushing nothing. And an ordinary reviewed branch, and a recorded cut
+under an alias, publish after `wb pr batch add` and resume after a resolved
+conflict when the same pins are rerun.
+
+### AC: promotion-body-lists-lane-subjects
+
+**Requirements:** integration-branch-batches#req:integration-promote
+
+**Given** recorded lane merges whose lane commits have subjects
+**When** `wb integration promote` renders the body
+**Then** the lane table is unchanged and a separate list names each lane
+with its HTML-escaped subject, so a subject quoting the legacy inventory
+marker leaves the inventory parse unchanged.
 
 ### AC: clean-merge-checked-and-pushed
 

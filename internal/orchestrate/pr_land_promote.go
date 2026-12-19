@@ -259,6 +259,9 @@ func promotionReview(ctx context.Context, options PullRequestLandOptions, ports 
 	if !identityComplete(reviewer) || strings.EqualFold(reviewer.Session, ports.operator().Session) {
 		return ReviewerIdentity{}, promoteRefusal(LandRefusalBatchDeltaSelfReview, fmt.Sprintf("review identity %q is incomplete or yours", reviewer.String()), delta)
 	}
+	if !landableVerdict(comment.Body) {
+		return unreviewed("the review does not end with a VERDICT: line saying blockers=0 majors=0 land=yes")
+	}
 	return reviewer, nil
 }
 

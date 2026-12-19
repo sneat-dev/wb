@@ -33,7 +33,7 @@ func landPromotionFixture(t *testing.T) (*landFixture, PullRequestLandOptions) {
 		t.Fatal(err)
 	}
 	fixture.writeState(t, "commits", string(encoded))
-	review := "**Review by opus@codex@delta-reviewer**\nReviewed-Head: " + fixture.headSHA + "\n"
+	review := "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 minors=0 land=yes\nReviewed-Head: " + fixture.headSHA + "\n"
 	ports := &promoteLandingPorts{
 		comment: func(context.Context, string, int64) (IssueComment, error) {
 			return IssueComment{Body: review, PullRequest: 7}, nil
@@ -58,6 +58,22 @@ func TestE2ELandRefusesAPromotionWithoutAFreshReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalBatchDeltaUnreviewed {
+		t.Fatalf("outcome = %s/%s (%s)", result.Outcome, result.RefusalCode, result.Reason)
+	}
+}
+
+//nolint:paralleltest // Native Land fixture sets WB_PROJECTS_ROOT and installs the process-wide GH/PATH shim.
+func TestE2ELandRefusesAPromotionWhoseReviewSaysLandNo(t *testing.T) {
+	fixture, opts := landPromotionFixture(t)
+	opts.ApprovedBy = "https://github.com/acme/app/pull/7#issuecomment-2"
+	opts.promotePorts.comment = func(context.Context, string, int64) (IssueComment, error) {
+		return IssueComment{Body: "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=no\nReviewed-Head: " + fixture.headSHA + "\n", PullRequest: 7}, nil
+	}
+	result, err := LandPullRequest(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != LandRefused || result.RefusalCode != LandRefusalBatchDeltaUnreviewed || !strings.Contains(result.Reason, "VERDICT") {
 		t.Fatalf("outcome = %s/%s (%s)", result.Outcome, result.RefusalCode, result.Reason)
 	}
 }

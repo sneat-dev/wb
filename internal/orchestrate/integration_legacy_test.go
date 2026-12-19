@@ -215,7 +215,7 @@ func TestLegacyPromotionLandingRequiresInventoryAndCurrentHeadReview(t *testing.
 			r := legacyTestRecord()
 			binding, body := legacyTestBinding(r)
 			world := newPromoteWorld()
-			world.review = "**Review by opus@codex@delta-reviewer**\nReviewed-Head: " + r.CandidateSHA + "\nReviewed-Legacy-Provenance: " + legacyInventoryDigest([]LegacyBinding{binding}) + "\n"
+			world.review = "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + r.CandidateSHA + "\nReviewed-Legacy-Provenance: " + legacyInventoryDigest([]LegacyBinding{binding}) + "\n"
 			view := promotionView()
 			view.Head.SHA = r.CandidateSHA
 			view.Head.Ref = r.Integration
@@ -434,7 +434,7 @@ func TestLegacyLandingCanonicalizesTwoPortableReceiptBindings(t *testing.T) {
 	bindings := []LegacyBinding{b2, b1}
 	canonical := []LegacyBinding{b2, b1} // second candidate starts1, so this is URL order.
 	world := newPromoteWorld()
-	world.review = "**Review by opus@codex@delta-reviewer**\nReviewed-Head: " + second.CandidateSHA + "\nReviewed-Legacy-Provenance: " + legacyInventoryDigest(canonical)
+	world.review = "**Review by opus@codex@delta-reviewer**\nVERDICT: blockers=0 majors=0 land=yes\nReviewed-Head: " + second.CandidateSHA + "\nReviewed-Legacy-Provenance: " + legacyInventoryDigest(canonical)
 	view := promotionView()
 	view.Head.SHA = second.CandidateSHA
 	view.Head.Ref = first.Integration

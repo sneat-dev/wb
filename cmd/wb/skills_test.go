@@ -938,3 +938,38 @@ func assertCodexManifestExposesSkills(t *testing.T, repoRoot string) {
 		t.Fatalf("Codex skills root %s is not an existing directory: %v", skillRoot, err)
 	}
 }
+
+// TestSkillsRouteToLaneCutAndNameBothLanes keeps `wb lane cut` discoverable
+// from the entry, merge and worktrees skills, checks the command, flag and
+// linked reference section they name exist, and keeps the integration lane
+// and the landing lane apart wherever a skill mentions both.
+func TestSkillsRouteToLaneCutAndNameBothLanes(t *testing.T) {
+	t.Parallel()
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	cut, _, err := newRootCmd().Find([]string{"lane", "cut"})
+	if err != nil || cut.Name() != "cut" || cut.Flags().Lookup("integration") == nil {
+		t.Fatalf("wb lane cut --integration is not a command: %v", err)
+	}
+	reference, err := os.ReadFile(filepath.Join(repoRoot, "ai", "skills", "wb-merge", "references", "pr-land.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reference), "\n### Cut a lane from the work branch\n") {
+		t.Fatal("pr-land.md lost the section the skills link to")
+	}
+	for _, skill := range []string{"wb", "wb-merge", "wb-worktrees"} {
+		contents, err := os.ReadFile(filepath.Join(repoRoot, "ai", "skills", skill, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(contents)), " ")
+		for _, required := range []string{"wb lane cut --integration <integration>", "pr-land.md#cut-a-lane-from-the-work-branch", "landing to main deletes no lane", "integration lane (`wb lane cut`)"} {
+			if !strings.Contains(strings.ToLower(text), strings.ToLower(required)) {
+				t.Errorf("%s SKILL.md lacks %q", skill, required)
+			}
+		}
+		if strings.Contains(text, "wb lane release") && !strings.Contains(text, "landing lane (`wb lane release`)") {
+			t.Errorf("%s SKILL.md names wb lane release without calling it the landing lane (`wb lane release`)", skill)
+		}
+	}
+}
