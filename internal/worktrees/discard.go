@@ -88,13 +88,16 @@ type DiscardEvidence struct {
 	// Containment is "contained" when merging the head into origin/<base>
 	// adds nothing (a squash that carried the work landed), "not contained"
 	// otherwise, or "unknown: ..." when origin/<base> cannot be read.
-	Containment      string   `json:"containment,omitempty"`
-	DirtyCount       int      `json:"dirty_count"`
-	DirtyFiles       []string `json:"dirty_files,omitempty"`
-	IgnoredCount     int      `json:"ignored_count"`
-	IgnoredFiles     []string `json:"ignored_files,omitempty"`
-	RemoteSHA        string   `json:"remote_sha,omitempty"`
-	OpenPullRequests []int    `json:"open_pull_requests,omitempty"`
+	Containment  string   `json:"containment,omitempty"`
+	DirtyCount   int      `json:"dirty_count"`
+	DirtyFiles   []string `json:"dirty_files,omitempty"`
+	IgnoredCount int      `json:"ignored_count"`
+	IgnoredFiles []string `json:"ignored_files,omitempty"`
+	// ContentDigest binds every dirty and ignored path with its content
+	// identity; the printed names are capped, the binding is not.
+	ContentDigest    string `json:"content_digest,omitempty"`
+	RemoteSHA        string `json:"remote_sha,omitempty"`
+	OpenPullRequests []int  `json:"open_pull_requests,omitempty"`
 	// WorkLogClaim is the Work Log claim the discard seals; empty for a
 	// checkout older than the Work Log.
 	WorkLogClaim string `json:"work_log_claim,omitempty"`
@@ -115,6 +118,9 @@ type DiscardEvidence struct {
 	lockRoot      string
 	claim         discardClaim
 	entry         ListResult
+	// recorded is this generation's journaled progress from an interrupted
+	// run, whose completed steps a retry keeps.
+	recorded *discardJournalMember
 }
 
 // DiscardOutcome is the plan, or the result, of one founder discard.
@@ -243,6 +249,9 @@ func discardWithPorts(ctx context.Context, options DiscardOptions, ports discard
 func discardPlan(ctx context.Context, ports discardPorts, resolution wbhome.Resolution, options DiscardOptions) (DiscardOutcome, error) {
 	outcome := DiscardOutcome{Task: options.Task, Reason: DiscardReason, Repositories: []DiscardEvidence{}}
 	home := resolution.Write.Home
+	if resolution.Root != "" {
+		options.ProjectsRoot = resolution.Root
+	}
 	members, diagnostics, err := discardMembers(ctx, ports, resolution, options.ProjectsRoot, options.Task)
 	if err != nil {
 		return outcome, err
@@ -293,9 +302,11 @@ func discardPlan(ctx context.Context, ports discardPorts, resolution wbhome.Reso
 
 // discardDigest binds a plan to exactly what apply may act on: each
 // repository's identity, checkout, local branch and head, remote push URL,
-// remote ref and SHA, dirty and ignored counts, Work Log claim and retired
-// tag, so a plan made with --keep-tag binds an apply to push it. A
-// repository that joins or leaves the task changes it too.
+// remote ref and SHA, every dirty and ignored path with its content
+// identity, Work Log claim and retired tag stem, so a plan made with
+// --keep-tag binds an apply to push it. The tag's date is left out: it is
+// the apply day, so a plan made before midnight UTC still applies after it.
+// A repository that joins or leaves the task changes the digest too.
 func discardDigest(repositories []DiscardEvidence) string {
 	lines := make([]string, 0, len(repositories))
 	for _, evidence := range repositories {
@@ -307,13 +318,22 @@ func discardDigest(repositories []DiscardEvidence) string {
 			evidence.Repository, evidence.Worktree, evidence.Branch, evidence.HeadSHA,
 			strconv.FormatBool(evidence.CheckoutGone), evidence.LocalBranchSHA,
 			evidence.RemoteURL, remoteRef, evidence.RemoteSHA,
-			strconv.Itoa(evidence.DirtyCount), strconv.Itoa(evidence.IgnoredCount), evidence.WorkLogClaim,
-			evidence.TagRef,
+			strconv.Itoa(evidence.DirtyCount), strconv.Itoa(evidence.IgnoredCount), evidence.ContentDigest,
+			evidence.WorkLogClaim, discardTagStem(evidence.TagRef),
 		}, "\x1f"))
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// discardTagStem is a retired tag without its yyyymmdd- date prefix.
+func discardTagStem(ref string) string {
+	stem := strings.TrimPrefix(ref, "refs/tags/retired/")
+	if len(stem) > 9 && stem[8] == '-' && strings.Trim(stem[:8], "0123456789") == "" {
+		return stem[9:]
+	}
+	return stem
 }
 
 // discardLock is the held task lock.
@@ -323,13 +343,26 @@ type discardLock struct {
 }
 
 func acquireDiscardLock(lockRoot, task string) (*discardLock, error) {
-	// A proven-dead interrupted run's lock is reclaimed; a live one refuses.
+	return acquireDiscardLockProving(lockRoot, task, interruptedTaskLockPID)
+}
+
+// acquireDiscardLockProving reclaims an interrupted run's lock only when
+// its metadata names this task and a process proven dead. A malformed lock
+// or a live or ambiguous owner refuses, and the lock is left as found.
+func acquireDiscardLockProving(lockRoot, task string, prove func(*os.File, string) (int, error)) (*discardLock, error) {
 	handle, err := acquireCleanupTaskAtReclaimingInterrupted(lockRoot, task, true)
 	if errors.Is(err, os.ErrNotExist) {
 		handle, err = acquireCleanupTaskAtOrCreate(lockRoot, task)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if handle.lock.interrupted {
+		if _, err := prove(handle.lock.file, task); err != nil {
+			handle.preserveLock()
+			handle.close()
+			return nil, fmt.Errorf("an interrupted run left the task lock and its process is not proven dead: %w", err)
+		}
 	}
 	return &discardLock{handle: handle, release: func() {
 		_ = handle.lock.release()

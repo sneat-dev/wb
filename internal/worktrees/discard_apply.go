@@ -134,18 +134,44 @@ func writeDiscardJSON(ports discardPorts, directory, name string, value any, exc
 	return ports.write(directory, name, append(content, '\n'), exclusive)
 }
 
-func newDiscardJournal(options DiscardOptions, outcome *DiscardOutcome, now time.Time) *discardJournal {
+// newDiscardJournal records the bound plan. A retry of an interrupted run
+// keeps every step that run completed, and its members already sealed.
+func newDiscardJournal(options DiscardOptions, outcome *DiscardOutcome, prior *discardJournal, now time.Time) *discardJournal {
 	journal := &discardJournal{Task: options.Task, Plan: outcome.Plan, StartedAt: now, Actor: options.Actor}
 	for _, evidence := range outcome.Repositories {
-		journal.Members = append(journal.Members, discardJournalMember{
+		member := discardJournalMember{
 			Repository: evidence.Repository, Canonical: evidence.Canonical, WorktreesRoot: evidence.worktreesRoot,
 			LockRoot: evidence.lockRoot, Worktree: evidence.Worktree, Branch: evidence.Branch, Base: evidence.Base,
 			HeadSHA: evidence.HeadSHA, RemoteURL: evidence.RemoteURL, RemoteSHA: evidence.RemoteSHA, Claim: evidence.claim,
 			RemoteDeleted: evidence.RemoteSHA == "", CheckoutRemoved: evidence.CheckoutGone,
 			BranchDeleted: evidence.Branch == "" || (evidence.CheckoutGone && evidence.LocalBranchSHA == ""),
-		})
+		}
+		if recorded := evidence.recorded; recorded != nil {
+			member.RemoteDeleted = member.RemoteDeleted || recorded.RemoteDeleted
+			member.CheckoutRemoved = member.CheckoutRemoved || recorded.CheckoutRemoved
+			member.BranchDeleted = member.BranchDeleted || recorded.BranchDeleted
+		}
+		journal.Members = append(journal.Members, member)
+	}
+	if prior == nil || prior.finished() {
+		return journal
+	}
+	for _, recorded := range prior.Members {
+		if recorded.Sealed && journal.member(recorded.Repository, recorded.Worktree) == nil {
+			journal.Members = append(journal.Members, recorded)
+		}
 	}
 	return journal
+}
+
+// finished says every member of the journal is sealed.
+func (journal *discardJournal) finished() bool {
+	for _, member := range journal.Members {
+		if !member.Sealed {
+			return false
+		}
+	}
+	return true
 }
 
 // applyDiscard runs after the coordinated preflight. It records the
@@ -155,7 +181,11 @@ func newDiscardJournal(options DiscardOptions, outcome *DiscardOutcome, now time
 func applyDiscard(ctx context.Context, ports discardPorts, home string, lock *discardLock, options DiscardOptions, outcome *DiscardOutcome) error {
 	now := options.Now().UTC()
 	directory := discardDirectory(home, options.Task)
-	journal := newDiscardJournal(options, outcome, now)
+	prior, err := ports.journal(home, options.Task)
+	if err != nil {
+		return err
+	}
+	journal := newDiscardJournal(options, outcome, prior, now)
 	saveJournal := func() error {
 		if err := writeDiscardJSON(ports, directory, "journal.json", journal, false); err != nil {
 			return fmt.Errorf("record discard progress: %w", err)
@@ -281,10 +311,28 @@ func discardSecureGit(ctx context.Context, canonicalDir string, args ...string) 
 	return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", args...)
 }
 
+// discardSecurePush pushes to the validated origin URL only after the push's
+// own Git configuration shows no rule rewriting it.
+func discardSecurePush(ctx context.Context, evidence DiscardEvidence, args ...string) error {
+	canonical, err := openCanonicalRepository(evidence.Canonical)
+	if err != nil {
+		return err
+	}
+	defer canonical.close()
+	config, err := gitCanonical(ctx, canonical, "config", "--null", "--list")
+	if err != nil {
+		return fmt.Errorf("read the Git configuration: %w", err)
+	}
+	if refusal := discardRewriteRefusal(config, evidence.RemoteURL); refusal != "" {
+		return errors.New(refusal)
+	}
+	return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", append([]string{"push"}, args...)...)
+}
+
 // discardPushTag pins the head under a tag that must not exist yet, at the
 // validated origin URL.
 func discardPushTag(ctx context.Context, evidence DiscardEvidence) error {
-	return discardSecureGit(ctx, evidence.Canonical, "push", "--force-with-lease="+evidence.TagRef+":", evidence.RemoteURL, evidence.HeadSHA+":"+evidence.TagRef)
+	return discardSecurePush(ctx, evidence, "--force-with-lease="+evidence.TagRef+":", evidence.RemoteURL, evidence.HeadSHA+":"+evidence.TagRef)
 }
 
 // discardDeleteRemote deletes the remote branch at the validated origin URL
@@ -293,7 +341,7 @@ func discardDeleteRemote(ctx context.Context, evidence DiscardEvidence) error {
 	if err := cockpitapproval.Ref(evidence.Branch, evidence.RemoteSHA, true); err != nil {
 		return err
 	}
-	return discardSecureGit(ctx, evidence.Canonical, "push", "--force-with-lease=refs/heads/"+evidence.Branch+":"+evidence.RemoteSHA,
+	return discardSecurePush(ctx, evidence, "--force-with-lease=refs/heads/"+evidence.Branch+":"+evidence.RemoteSHA,
 		evidence.RemoteURL, ":refs/heads/"+evidence.Branch)
 }
 
@@ -319,7 +367,8 @@ func productionDiscardCheckoutOps() discardCheckoutOps {
 }
 
 // discardRemoveCheckout rechecks the checkout's branch and head against the
-// plan under held descriptors, then force-removes it, dirty files included.
+// plan under held descriptors, and that no other checkout or repository sits
+// inside it, then force-removes it, dirty files included.
 func discardRemoveCheckout(ops discardCheckoutOps) func(context.Context, *discardLock, DiscardEvidence) error {
 	return func(ctx context.Context, lock *discardLock, evidence DiscardEvidence) error {
 		worktree, err := openCleanupWorktree(lock.handle, CleanupResult{ListResult: evidence.entry})
@@ -341,6 +390,16 @@ func discardRemoveCheckout(ops discardCheckoutOps) func(context.Context, *discar
 		if branch != evidence.Branch || head != evidence.HeadSHA {
 			return fmt.Errorf("the checkout moved to %s at %s after the plan bound %s at %s; dry-run again", branch, head, evidence.Branch, evidence.HeadSHA)
 		}
+		registry, err := ops.read(ctx, evidence.Canonical, "worktree", "list", "--porcelain")
+		if err != nil {
+			return err
+		}
+		if refusal, err := discardNestedRefusal(evidence.Worktree, parseDiscardCheckouts(registry)); err != nil || refusal != "" {
+			if err == nil {
+				err = errors.New(refusal)
+			}
+			return err
+		}
 		canonical, err := ops.openCanonical(evidence.Canonical)
 		if err != nil {
 			return err
@@ -356,9 +415,18 @@ func discardRemoveCheckout(ops discardCheckoutOps) func(context.Context, *discar
 	}
 }
 
-// discardDeleteBranch deletes the local branch only at the bound head, and
-// only when no checkout holds it.
+// discardDeleteBranch deletes the local branch only at the bound head, only
+// when no checkout holds it and only as a plain ref: a symbolic ref refuses,
+// and --no-deref keeps the deletion from following one.
 func discardDeleteBranch(ctx context.Context, evidence DiscardEvidence) error {
+	ref := "refs/heads/" + evidence.Branch
+	listing, err := git(ctx, evidence.Canonical, discardLocalBranchArgs(ref)...)
+	if err != nil {
+		return err
+	}
+	if _, symref := parseDiscardLocalBranch(listing, ref); symref != "" {
+		return fmt.Errorf("%s became a symbolic ref to %s; refusing to delete it", ref, symref)
+	}
 	registry, err := git(ctx, evidence.Canonical, "worktree", "list", "--porcelain")
 	if err != nil {
 		return err
@@ -371,7 +439,7 @@ func discardDeleteBranch(ctx context.Context, evidence DiscardEvidence) error {
 	if err := cockpitapproval.Ref(evidence.Branch, evidence.HeadSHA, false); err != nil {
 		return err
 	}
-	return discardSecureGit(ctx, evidence.Canonical, "update-ref", "-d", "refs/heads/"+evidence.Branch, evidence.HeadSHA)
+	return discardSecureGit(ctx, evidence.Canonical, "update-ref", "--no-deref", "-d", ref, evidence.HeadSHA)
 }
 
 // sealDiscardClaim seals the bound Work Log claim "discarded" at the bound

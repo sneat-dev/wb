@@ -54,6 +54,16 @@ func (fake *fakeDiscardGit) run(_ context.Context, _ string, _ []string, args ..
 		return fake.overrides[best], nil
 	}
 	switch {
+	case args[0] == "hash-object":
+		var hashes []string
+		for range args[3:] {
+			hashes = append(hashes, fakeDiscardHead)
+		}
+		return strings.Join(hashes, "\n") + "\n", nil
+	case strings.HasPrefix(joined, "diff --cached"):
+		return "", nil
+	case args[0] == "for-each-ref":
+		return "refs/heads/lane\x00" + fakeDiscardHead + "\x00\n", nil
 	case strings.HasPrefix(joined, "worktree list"):
 		return "worktree " + fake.root + "/acme/app\nHEAD " + fakeDiscardBase + "\nbranch refs/heads/main\n\nworktree " + fake.worktree + "\nHEAD " + fakeDiscardHead + "\nbranch refs/heads/lane\n", nil
 	case strings.HasPrefix(joined, "config --null"):
@@ -96,6 +106,9 @@ func newFakeDiscard(t *testing.T) *fakeDiscardRun {
 	root := t.TempDir()
 	worktrees := filepath.Join(root, ".wb", "worktrees")
 	worktree := filepath.Join(worktrees, "lane", "acme", "app")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	fake := &fakeDiscardGit{root: root, worktree: worktree, overrides: map[string]string{}, failures: map[string]bool{}}
 	effects := &[]string{}
 	run := &fakeDiscardRun{git: fake, effects: effects, writes: map[string][]byte{}, root: root, worktree: worktree}
@@ -105,7 +118,7 @@ func newFakeDiscard(t *testing.T) *fakeDiscardRun {
 	}
 	run.ports = discardPorts{
 		resolve: func(string) (wbhome.Resolution, error) {
-			return wbhome.Resolution{Write: wbhome.Layout{Home: filepath.Join(root, ".wb"), WorktreesRoot: worktrees}}, nil
+			return wbhome.Resolution{Root: root, Write: wbhome.Layout{Home: filepath.Join(root, ".wb"), WorktreesRoot: worktrees}}, nil
 		},
 		inventory: func(context.Context, string, string) (ListOutcome, error) {
 			return ListOutcome{Results: []ListResult{{
@@ -140,6 +153,15 @@ func newFakeDiscard(t *testing.T) *fakeDiscardRun {
 		},
 	}
 	return run
+}
+
+// removeCheckout leaves the lane as an interrupted apply does: its
+// checkout directory gone.
+func (run *fakeDiscardRun) removeCheckout(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(run.worktree); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (run *fakeDiscardRun) plan(t *testing.T) string {
@@ -429,6 +451,7 @@ func TestDiscardRecheckRefusesAPullRequestOpenedAfterPreflight(t *testing.T) {
 func TestDiscardResumesAJournaledRepositoryWhoseCheckoutIsGone(t *testing.T) {
 	t.Parallel()
 	run := newFakeDiscard(t)
+	run.removeCheckout(t)
 	run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) { return ListOutcome{}, nil }
 	journal := &discardJournal{Members: []discardJournalMember{
 		{Repository: "acme/app", Canonical: filepath.Join(run.root, "acme", "app"), WorktreesRoot: filepath.Dir(filepath.Dir(filepath.Dir(run.worktree))),
@@ -437,7 +460,7 @@ func TestDiscardResumesAJournaledRepositoryWhoseCheckoutIsGone(t *testing.T) {
 	}}
 	run.ports.journal = func(string, string) (*discardJournal, error) { return journal, nil }
 	run.git.overrides["worktree list"] = "worktree " + run.root + "/acme/app\nbranch refs/heads/main\n"
-	run.git.overrides["for-each-ref"] = fakeDiscardHead + "\n"
+	run.git.overrides["for-each-ref"] = "refs/heads/lane\x00" + fakeDiscardHead + "\x00\n"
 	run.git.overrides[fakeDiscardURL+" refs/heads/lane"] = ""
 	outcome, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)
 	if err != nil || len(outcome.Repositories) != 1 || !outcome.Repositories[0].CheckoutGone || outcome.Repositories[0].LocalBranchSHA != fakeDiscardHead {
@@ -593,6 +616,9 @@ func TestDiscardOriginURLNeedsOneDestinationNamingTheRepository(t *testing.T) {
 		"foreign":       {map[string]string{"get-url": "https://github.com/acme/other.git\n"}, nil, "does not identify acme/app"},
 		"unparseable":   {map[string]string{"get-url": "not a url\n"}, nil, "resolves to 3 URLs"},
 		"relative path": {map[string]string{"get-url": "relative/app\n"}, nil, "does not identify"},
+		"push rewrite":  {map[string]string{"config --null --list": "core.bare\nfalse\x00url.ssh://git@mirror.example/.pushinsteadof\nhttps://github.com/\x00"}, nil, "rewrites https://github.com/acme/app.git"},
+		"fetch rewrite": {map[string]string{"config --null --list": "url.https://mirror.example/.insteadOf\nhttps://github.com/acme\x00"}, nil, "rewrites"},
+		"config unread": {nil, map[string]bool{"--list": true}, "read the Git configuration"},
 	} {
 		run := newFakeDiscard(t)
 		for match, output := range test.overrides {
@@ -601,13 +627,22 @@ func TestDiscardOriginURLNeedsOneDestinationNamingTheRepository(t *testing.T) {
 		for match := range test.failures {
 			run.git.failures[match] = true
 		}
-		if _, err := discardOriginURL(context.Background(), run.ports, "/c", "acme/app"); err == nil || !strings.Contains(err.Error(), test.want) {
+		if _, err := discardOriginURL(context.Background(), run.ports, "/p", "/p/acme/app", "acme/app"); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: %v, want %q", name, err, test.want)
 		}
 	}
 	run := newFakeDiscard(t)
-	if got, err := discardOriginURL(context.Background(), run.ports, "/c", "ACME/App"); err != nil || got != fakeDiscardURL {
-		t.Fatalf("healthy origin = %q, %v", got, err)
+	run.git.overrides["config --null --list"] = "url.https://mirror.example/.insteadof\nhttps://gitlab.com/\x00"
+	for _, canonical := range []string{"/p/acme/app", "/p/github.com/acme/app"} {
+		if got, err := discardOriginURL(context.Background(), run.ports, "/p", canonical, "ACME/App"); err != nil || got != fakeDiscardURL {
+			t.Fatalf("healthy origin of %s = %q, %v", canonical, got, err)
+		}
+	}
+	if _, err := discardOriginURL(context.Background(), run.ports, "/p", "/p/gitlab.com/acme/app", "acme/app"); err == nil || !strings.Contains(err.Error(), "not on gitlab.com") {
+		t.Fatalf("another forge's repository of the same name = %v", err)
+	}
+	if _, err := discardOriginURL(context.Background(), run.ports, "/p", "/elsewhere/app", "acme/app"); err == nil || !strings.Contains(err.Error(), "locate the canonical clone's forge") {
+		t.Fatalf("a canonical clone outside the layout = %v", err)
 	}
 }
 
@@ -645,9 +680,12 @@ func TestDiscardProtectedBranchesRefuse(t *testing.T) {
 
 func TestDiscardStatusPathsSplitDirtyFromIgnoredAndDropWBMetadata(t *testing.T) {
 	t.Parallel()
-	dirty, ignored := discardStatusPaths("R  new.txt\x00old.txt\x00?? .worktree.md\x00!! build/\x00!! .env\x00 M a.txt\x00x\x00")
+	dirty, ignored, entries := discardStatusPaths("R  new.txt\x00old.txt\x00?? .worktree.md\x00!! build/\x00!! .env\x00 M a.txt\x00x\x00")
 	if strings.Join(dirty, ",") != "a.txt,new.txt" || strings.Join(ignored, ",") != ".env,build/" {
 		t.Fatalf("dirty %v ignored %v", dirty, ignored)
+	}
+	if len(entries) != 4 || entries[0] != (discardStatusEntry{code: "R ", path: "new.txt"}) || entries[1] != (discardStatusEntry{code: "!!", path: "build/"}) {
+		t.Fatalf("entries %v", entries)
 	}
 }
 
@@ -731,8 +769,8 @@ func TestDiscardMutationsRefuseWhatTheyCannotProve(t *testing.T) {
 	if err := sealDiscardClaim(t.TempDir(), "lane", DiscardEvidence{claim: discardClaim{EffortID: "e", RunID: "r", ClaimID: "c"}}); err == nil {
 		t.Fatal("sealed a claim whose run is missing")
 	}
-	if claim, err := discardTerminalState(t.TempDir(), "/w", discardClaim{}, fakeDiscardHead); err != nil || claim.ClaimID != "" {
-		t.Fatalf("no claim = %+v, %v", claim, err)
+	if _, err := discardTerminalState(t.TempDir(), "/w", discardClaim{}, fakeDiscardHead); err == nil || !strings.Contains(err.Error(), "no Work Log claim") {
+		t.Fatalf("a checkout without a claim = %v", err)
 	}
 	if _, err := discardTerminalState(t.TempDir(), "/w", discardClaim{EffortID: "e", RunID: "r", ClaimID: "c"}, fakeDiscardHead); err == nil {
 		t.Fatal("read a terminal of a missing run")
@@ -753,7 +791,7 @@ func TestDiscardWorkLogClaimProvesTheClaimBeforeTrustingIt(t *testing.T) {
 		want        discardClaim
 		wantErr     string
 	}{
-		"legacy checkout": {func(string) (workLogProjection, error) { return workLogProjection{}, errWorkLogProjectionNotFound }, open, agrees, discardClaim{}, ""},
+		"legacy checkout": {func(string) (workLogProjection, error) { return workLogProjection{}, errWorkLogProjectionNotFound }, open, agrees, discardClaim{}, "no Work Log claim"},
 		"unreadable":      {func(string) (workLogProjection, error) { return workLogProjection{}, failing }, open, agrees, discardClaim{}, "boom"},
 		"conflicting terminal": {found, func(string, string, discardClaim, string) (discardClaim, error) {
 			return discardClaim{}, errors.New("already sealed landed")
@@ -815,6 +853,7 @@ func TestDiscardInventoryKeepsOnlyTheTaskInStableOrder(t *testing.T) {
 func TestDiscardAsksAboutPullRequestsFromTheCanonicalCloneOnceTheCheckoutIsGone(t *testing.T) {
 	t.Parallel()
 	run := newFakeDiscard(t)
+	run.removeCheckout(t)
 	run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) { return ListOutcome{}, nil }
 	canonical := filepath.Join(run.root, "acme", "app")
 	run.ports.journal = func(string, string) (*discardJournal, error) {
@@ -822,7 +861,7 @@ func TestDiscardAsksAboutPullRequestsFromTheCanonicalCloneOnceTheCheckoutIsGone(
 			WorktreesRoot: filepath.Join(run.root, ".wb", "worktrees"), Worktree: run.worktree, Branch: "lane", Base: "main", HeadSHA: fakeDiscardHead}}}, nil
 	}
 	run.git.overrides["worktree list"] = "worktree " + canonical + "\nbranch refs/heads/main\n"
-	run.git.overrides["for-each-ref"] = fakeDiscardHead + "\n"
+	run.git.overrides["for-each-ref"] = "refs/heads/lane\x00" + fakeDiscardHead + "\x00\n"
 	var asked string
 	run.ports.openPRs = func(_ context.Context, directory, _, _ string) ([]int, error) { asked = directory; return nil, nil }
 	outcome, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)

@@ -27,9 +27,11 @@ type discardClaim struct {
 	EffortID string `json:"effort_id"`
 	RunID    string `json:"run_id"`
 	ClaimID  string `json:"claim_id"`
-	// Task is the task the claim must name; a claim of another task refuses
-	// before anything is deleted.
-	Task string `json:"task,omitempty"`
+	// Task and Branch are what the claim must name: a claim of another task,
+	// or one whose recorded creation branch is not the checkout's live
+	// branch, refuses before anything is deleted.
+	Task   string `json:"task,omitempty"`
+	Branch string `json:"branch,omitempty"`
 	// Sealed says a terminal "discarded" record at the bound head already
 	// exists, so only an interrupted earlier apply is being finished.
 	Sealed bool `json:"sealed,omitempty"`
@@ -119,7 +121,11 @@ func discardMembers(ctx context.Context, ports discardPorts, resolution wbhome.R
 		layout := abortResultLayout(resolution, entry)
 		member := discardMember{ListResult: entry, lockRoot: lifecycleTaskLockRoot(home, layout)}
 		if journal != nil {
-			member.journal = journal.member(entry.Repository, entry.WorktreeDir)
+			// A sealed member is a finished run's; a live checkout at its path
+			// is a new generation of the task.
+			if recorded := journal.member(entry.Repository, entry.WorktreeDir); recorded != nil && !recorded.Sealed {
+				member.journal = recorded
+			}
 		}
 		live[filepath.Clean(entry.WorktreeDir)] = true
 		members = append(members, member)
@@ -181,7 +187,26 @@ func gatherDiscardEvidence(ctx context.Context, ports discardPorts, home, scratc
 		evidence.Refusal = refusal
 		return evidence, nil
 	}
-	remoteURL, err := discardOriginURL(ctx, ports, member.CanonicalDir, member.Repository)
+	if !member.gone {
+		if refusal, err := discardNestedRefusal(member.WorktreeDir, checkouts); err != nil || refusal != "" {
+			evidence.Refusal = refusal
+			return evidence, err
+		}
+	}
+	if member.Branch != "" {
+		local, symref, err := discardLocalBranch(ctx, ports, member.CanonicalDir, member.Branch)
+		if err != nil {
+			return evidence, err
+		}
+		if symref != "" {
+			evidence.Refusal = fmt.Sprintf("refs/heads/%s is a symbolic ref to %s; discard deletes only a plain branch", member.Branch, symref)
+			return evidence, nil
+		}
+		if member.gone {
+			evidence.LocalBranchSHA = local
+		}
+	}
+	remoteURL, err := discardOriginURL(ctx, ports, options.ProjectsRoot, member.CanonicalDir, member.Repository)
 	if err != nil {
 		evidence.Refusal = err.Error()
 		return evidence, nil
@@ -192,6 +217,7 @@ func gatherDiscardEvidence(ctx context.Context, ports discardPorts, home, scratc
 		return evidence, err
 	}
 	if member.gone {
+		evidence.recorded = member.journal
 		if err := discardGoneMemberState(ctx, ports, home, options.Task, member, &evidence); err != nil || evidence.Refusal != "" {
 			return evidence, err
 		}
@@ -202,6 +228,10 @@ func gatherDiscardEvidence(ctx context.Context, ports discardPorts, home, scratc
 			return evidence, nil
 		}
 		evidence.claim = claim
+		if member.journal != nil && member.journal.Claim.ClaimID != claim.ClaimID {
+			member.journal = nil // an earlier generation's interrupted run
+		}
+		evidence.recorded = member.journal
 		if err := discardDirtyEvidence(ctx, ports, member.WorktreeDir, &evidence); err != nil {
 			return evidence, err
 		}
@@ -333,7 +363,7 @@ func gitAdminDirectoryFor(worktree string) string {
 // discardOriginURL is the one URL a discard reads from and pushes to: the
 // push destination must be a single URL, equal to the single fetch URL, and
 // it must identify the task's recorded owner/repository.
-func discardOriginURL(ctx context.Context, ports discardPorts, canonical, repository string) (string, error) {
+func discardOriginURL(ctx context.Context, ports discardPorts, projectsRoot, canonical, repository string) (string, error) {
 	configured, err := ports.git(ctx, canonical, nil, "config", "--null", "--get-regexp", `^remote\.origin\.(url|pushurl)$`)
 	if err != nil {
 		return "", fmt.Errorf("origin is not configured: %v", err)
@@ -370,7 +400,40 @@ func discardOriginURL(ctx context.Context, ports discardPorts, canonical, reposi
 	if err != nil || !strings.EqualFold(remote.Identity.Repository, repository) {
 		return "", fmt.Errorf("origin %s does not identify %s", effective[1], repository)
 	}
+	// A host-qualified canonical clone names its forge; a two-level clone
+	// names none, so only owner/repository can be compared there.
+	host, _, _, err := canonicalCoordinates(projectsRoot, canonical)
+	if err != nil {
+		return "", fmt.Errorf("locate the canonical clone's forge: %v", err)
+	}
+	if host != "" && !strings.EqualFold(remote.Identity.Host(), host) {
+		return "", fmt.Errorf("origin %s is not on %s, the forge the canonical clone %s names", effective[1], host, canonical)
+	}
+	config, err := ports.git(ctx, canonical, nil, "config", "--null", "--list")
+	if err != nil {
+		return "", fmt.Errorf("read the Git configuration: %v", err)
+	}
+	if refusal := discardRewriteRefusal(config, effective[1]); refusal != "" {
+		return "", errors.New(refusal)
+	}
 	return effective[1], nil
+}
+
+// discardRewriteRefusal names a url.<base>.insteadOf or pushInsteadOf rule,
+// in any configuration scope Git reads, whose prefix matches the validated
+// URL: Git would then push the literal URL somewhere else.
+func discardRewriteRefusal(config, url string) string {
+	for _, record := range strings.Split(config, "\x00") {
+		key, value, _ := strings.Cut(record, "\n")
+		lower := strings.ToLower(key)
+		if !strings.HasPrefix(lower, "url.") || !strings.HasSuffix(lower, ".insteadof") && !strings.HasSuffix(lower, ".pushinsteadof") {
+			continue
+		}
+		if strings.HasPrefix(url, value) {
+			return fmt.Sprintf("Git configuration %s=%s rewrites %s, so a push would not reach the validated origin; remove the rule first", key, value, url)
+		}
+	}
+	return ""
 }
 
 // discardProtectedRefusal refuses the recorded base, origin's default
@@ -404,18 +467,17 @@ func discardProtectedRefusal(ctx context.Context, ports discardPorts, member dis
 // repository whose checkout it already removed.
 func discardGoneMemberState(ctx context.Context, ports discardPorts, home, task string, member discardMember, evidence *DiscardEvidence) error {
 	if member.Branch != "" {
-		local, err := ports.git(ctx, member.CanonicalDir, nil, "for-each-ref", "--format=%(objectname)", "refs/heads/"+member.Branch)
-		if err != nil {
-			return fmt.Errorf("read local branch %s: %w", member.Branch, err)
+		if evidence.LocalBranchSHA != "" && member.journal.BranchDeleted {
+			evidence.Refusal = fmt.Sprintf("local branch %s exists again at %s after an earlier run of this discard deleted it; whoever recreated it owns it, so delete it by hand if it should go, then rerun", member.Branch, evidence.LocalBranchSHA)
+			return nil
 		}
-		evidence.LocalBranchSHA = strings.TrimSpace(local)
 		if evidence.LocalBranchSHA != "" && evidence.LocalBranchSHA != member.HeadSHA {
 			evidence.Refusal = fmt.Sprintf("local branch %s moved from %s to %s after its checkout was removed", member.Branch, member.HeadSHA, evidence.LocalBranchSHA)
 			return nil
 		}
 	}
 	expected := member.journal.Claim
-	expected.Task = task
+	expected.Task, expected.Branch = task, member.Branch
 	claim, err := ports.terminal(home, member.WorktreeDir, expected, member.HeadSHA)
 	if err != nil {
 		evidence.Refusal = "the Work Log claim cannot be sealed: " + err.Error()
@@ -425,22 +487,56 @@ func discardGoneMemberState(ctx context.Context, ports discardPorts, home, task 
 	return nil
 }
 
+// discardLocalBranch reads exactly refs/heads/<branch>: its object, and the
+// ref it points to when it is symbolic. A missing branch reads as empty.
+func discardLocalBranch(ctx context.Context, ports discardPorts, canonical, branch string) (string, string, error) {
+	ref := "refs/heads/" + branch
+	listing, err := ports.git(ctx, canonical, nil, discardLocalBranchArgs(ref)...)
+	if err != nil {
+		return "", "", fmt.Errorf("read local branch %s: %w", branch, err)
+	}
+	object, symref := parseDiscardLocalBranch(listing, ref)
+	return object, symref, nil
+}
+
+func discardLocalBranchArgs(ref string) []string {
+	return []string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", ref}
+}
+
+// parseDiscardLocalBranch takes the exact ref's line of a for-each-ref
+// listing, never a ref nested under it.
+func parseDiscardLocalBranch(listing, ref string) (string, string) {
+	for _, line := range strings.Split(listing, "\n") {
+		if fields := strings.Split(line, "\x00"); len(fields) == 3 && fields[0] == ref {
+			return fields[1], fields[2]
+		}
+	}
+	return "", ""
+}
+
 func discardDirtyEvidence(ctx context.Context, ports discardPorts, worktree string, evidence *DiscardEvidence) error {
 	status, err := ports.git(ctx, worktree, nil, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
 	if err != nil {
 		return fmt.Errorf("list dirty files: %w", err)
 	}
-	dirty, ignored := discardStatusPaths(status)
+	dirty, ignored, entries := discardStatusPaths(status)
 	evidence.DirtyCount, evidence.IgnoredCount = len(dirty), len(ignored)
 	evidence.DirtyFiles = dirty[:min(len(dirty), discardNameCap)]
 	evidence.IgnoredFiles = ignored[:min(len(ignored), discardNameCap)]
+	digest, err := discardContentDigest(ctx, ports, worktree, entries)
+	if err != nil {
+		return err
+	}
+	evidence.ContentDigest = digest
 	return nil
 }
 
 // discardStatusPaths parses `git status --porcelain=v1 -z --ignored` into
-// dirty and ignored paths, dropping WB's own checkout metadata.
-func discardStatusPaths(status string) ([]string, []string) {
+// dirty and ignored paths, dropping WB's own checkout metadata, and returns
+// every record with its status code for the content digest.
+func discardStatusPaths(status string) ([]string, []string, []discardStatusEntry) {
 	var dirty, ignored []string
+	var entries []discardStatusEntry
 	records := strings.Split(status, "\x00")
 	for index := 0; index < len(records); index++ {
 		record := records[index]
@@ -455,13 +551,15 @@ func discardStatusPaths(status string) ([]string, []string) {
 		case retireSavedKnownLocalPath(strings.TrimSuffix(path, "/")):
 		case record[:2] == "!!":
 			ignored = append(ignored, path)
+			entries = append(entries, discardStatusEntry{code: record[:2], path: path})
 		default:
 			dirty = append(dirty, path)
+			entries = append(entries, discardStatusEntry{code: record[:2], path: path})
 		}
 	}
 	sort.Strings(dirty)
 	sort.Strings(ignored)
-	return dirty, ignored
+	return dirty, ignored, entries
 }
 
 // discardRemoteEvidence reads the remote branch at the bound URL and the
@@ -478,6 +576,11 @@ func discardRemoteEvidence(ctx context.Context, ports discardPorts, member disca
 		}
 	}
 	if evidence.RemoteSHA == "" {
+		return nil
+	}
+	if member.journal != nil && member.journal.RemoteDeleted {
+		// The lease cannot tell two generations of a ref at one SHA apart.
+		evidence.Refusal = fmt.Sprintf("origin/%s exists again at %s after an earlier run of this discard deleted it; whoever recreated it owns it, so delete it by hand if it should go, then rerun", member.Branch, evidence.RemoteSHA)
 		return nil
 	}
 	directory := member.WorktreeDir
@@ -586,8 +689,9 @@ func formatPullRequestNumbers(numbers []int) string {
 
 // discardWorkLogClaim proves a live checkout's Work Log claim can be sealed
 // "discarded" at its head: the claim corroborates against live Git, names
-// this task, and carries no conflicting terminal. A checkout older than the
-// Work Log has no claim to seal.
+// this task and the live branch, and carries no conflicting terminal. The
+// claim is what proves the branch is the task's, so a checkout without one
+// (older than the Work Log, or made by hand) refuses.
 // The projection read, terminal read and corroboration are parameters so each
 // refusal can be proved without forging Work Log state.
 func discardWorkLogClaim(
@@ -598,12 +702,12 @@ func discardWorkLogClaim(
 	return func(home string, entry ListResult) (discardClaim, error) {
 		projection, err := readProjection(entry.WorktreeDir)
 		if errors.Is(err, errWorkLogProjectionNotFound) {
-			return discardClaim{}, nil
+			return discardClaim{}, errors.New("the checkout has no Work Log claim, so nothing proves its branch is the task's; discard deletes only a claimed task branch")
 		}
 		if err != nil {
 			return discardClaim{}, err
 		}
-		claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID, Task: entry.Task}
+		claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID, Task: entry.Task, Branch: entry.Branch}
 		sealed, err := terminalState(home, entry.WorktreeDir, claim, entry.HeadSHA)
 		if err != nil || sealed.Sealed {
 			return sealed, err
@@ -615,11 +719,13 @@ func discardWorkLogClaim(
 	}
 }
 
-// discardTerminalState reads the claim and any terminal it already has. A
-// terminal other than "discarded" at the bound head conflicts.
+// discardTerminalState reads the claim and any terminal it already has. The
+// claim must name the task and, as its recorded creation branch, the branch
+// being deleted. A terminal other than "discarded" at the bound head
+// conflicts.
 func discardTerminalState(home, worktree string, claim discardClaim, head string) (discardClaim, error) {
 	if claim.ClaimID == "" {
-		return claim, nil
+		return claim, errors.New("no Work Log claim proves the branch is the task's")
 	}
 	runDir, _, err := openWorkLogRun(home, claim.EffortID, claim.RunID, false)
 	if err != nil {
@@ -635,6 +741,9 @@ func discardTerminalState(home, worktree string, claim discardClaim, head string
 	}
 	if recorded.Task != claim.Task {
 		return claim, fmt.Errorf("claim %s names task %q, not %q", claim.ClaimID, recorded.Task, claim.Task)
+	}
+	if recorded.Branch != claim.Branch {
+		return claim, fmt.Errorf("claim %s recorded branch %q at creation, but the checkout is on %q", claim.ClaimID, recorded.Branch, claim.Branch)
 	}
 	terminals, err := openPrivateChild(runDir, "terminals", false)
 	if errors.Is(err, os.ErrNotExist) {
