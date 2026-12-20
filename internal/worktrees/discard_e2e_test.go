@@ -1357,7 +1357,7 @@ func TestE2EDiscardRefusesACheckoutSwitchedToABranchItsClaimDoesNotRecord(t *tes
 	gitTest(t, lane.WorktreeDir, "checkout", "--quiet", "-b", "release")
 	gitTest(t, lane.WorktreeDir, "push", "--quiet", "origin", "release")
 	release := remoteHeadForTest(t, fixture.canonical, "release")
-	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-release"}); err == nil || !strings.Contains(err.Error(), "release") {
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-release"}); err == nil || !strings.Contains(err.Error(), `recorded branch "discard-release" at creation, but the checkout is on "release"`) {
 		t.Fatalf("dry run of a claimed checkout switched to release = %v", err)
 	}
 	if err := os.RemoveAll(filepath.Join(lane.WorktreeDir, ".wb-worklog")); err != nil {
