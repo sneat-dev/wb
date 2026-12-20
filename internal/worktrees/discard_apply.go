@@ -419,15 +419,27 @@ func discardRemoveCheckout(ops discardCheckoutOps) func(context.Context, *discar
 // when no checkout holds it and only as a plain ref: a symbolic ref refuses,
 // and --no-deref keeps the deletion from following one.
 func discardDeleteBranch(ctx context.Context, evidence DiscardEvidence) error {
+	return discardDeleteBranchWith(git)(ctx, evidence)
+}
+
+// discardDeleteBranchWith takes the Git read its checks use, so each failed
+// read can be proved.
+func discardDeleteBranchWith(read func(context.Context, string, ...string) (string, error)) func(context.Context, DiscardEvidence) error {
+	return func(ctx context.Context, evidence DiscardEvidence) error {
+		return discardDeleteCheckedBranch(ctx, read, evidence)
+	}
+}
+
+func discardDeleteCheckedBranch(ctx context.Context, read func(context.Context, string, ...string) (string, error), evidence DiscardEvidence) error {
 	ref := "refs/heads/" + evidence.Branch
-	listing, err := git(ctx, evidence.Canonical, discardLocalBranchArgs(ref)...)
+	listing, err := read(ctx, evidence.Canonical, discardLocalBranchArgs(ref)...)
 	if err != nil {
 		return err
 	}
 	if _, symref := parseDiscardLocalBranch(listing, ref); symref != "" {
 		return fmt.Errorf("%s became a symbolic ref to %s; refusing to delete it", ref, symref)
 	}
-	registry, err := git(ctx, evidence.Canonical, "worktree", "list", "--porcelain")
+	registry, err := read(ctx, evidence.Canonical, "worktree", "list", "--porcelain")
 	if err != nil {
 		return err
 	}

@@ -761,7 +761,19 @@ func TestDiscardMutationsRefuseWhatTheyCannotProve(t *testing.T) {
 	if err := discardDeleteRemote(context.Background(), bad); err == nil {
 		t.Fatal("deleted a remote under a malformed lease")
 	}
-	if err := discardDeleteBranch(context.Background(), evidence); err == nil {
+	for _, failing := range []string{"for-each-ref", "worktree"} {
+		read := func(_ context.Context, _ string, args ...string) (string, error) {
+			if args[0] == failing {
+				return "", errors.New("injected " + failing)
+			}
+			return "", nil
+		}
+		if err := discardDeleteBranchWith(read)(context.Background(), evidence); err == nil || !strings.Contains(err.Error(), "injected "+failing) {
+			t.Fatalf("delete after a failed %s read = %v", failing, err)
+		}
+	}
+	unread := func(context.Context, string, ...string) (string, error) { return "", nil }
+	if err := discardDeleteBranchWith(unread)(context.Background(), evidence); err == nil {
 		t.Fatal("deleted a branch in a missing clone")
 	}
 	if err := sealDiscardClaim(t.TempDir(), "lane", DiscardEvidence{}); err != nil {

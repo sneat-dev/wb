@@ -984,9 +984,9 @@ func TestE2EDiscardCheckoutRemovalStopsAtEachFailedStep(t *testing.T) {
 		"moved head": {func(_ *discardCheckoutOps, evidence *DiscardEvidence) {
 			evidence.HeadSHA = strings.Repeat("0", 40)
 		}, "dry-run again"},
-		"canonical": {func(_ *discardCheckoutOps, evidence *DiscardEvidence) {
-			evidence.Canonical = filepath.Join(t.TempDir(), "missing")
-		}, ""},
+		"canonical": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
+			ops.openCanonical = func(string) (*canonicalRepository, error) { return nil, failing }
+		}, "injected"},
 		"remove": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
 			ops.remove = func(context.Context, *canonicalRepository, *cleanupWorktreeHandle, string) error { return failing }
 		}, "injected"},

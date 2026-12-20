@@ -34,8 +34,6 @@ func discardContentDigest(ctx context.Context, ports discardPorts, worktree stri
 	identity := map[string]string{}
 	record := func(code, path string, info fs.FileInfo) error {
 		switch {
-		case info == nil:
-			lines = append(lines, code+"\x1f"+path+"\x1fabsent")
 		case info.Mode()&fs.ModeSymlink != 0:
 			target, err := ports.readlink(filepath.Join(worktree, path))
 			if err != nil {
@@ -54,9 +52,7 @@ func discardContentDigest(ctx context.Context, ports discardPorts, worktree stri
 		path := strings.TrimSuffix(entry.path, "/")
 		info, err := os.Lstat(filepath.Join(worktree, path))
 		if errors.Is(err, fs.ErrNotExist) {
-			if err := record(entry.code, path, nil); err != nil {
-				return "", err
-			}
+			lines = append(lines, entry.code+"\x1f"+path+"\x1fabsent")
 			continue
 		}
 		if err != nil {
