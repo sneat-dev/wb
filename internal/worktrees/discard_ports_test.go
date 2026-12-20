@@ -732,3 +732,110 @@ func TestDiscardMutationsRefuseWhatTheyCannotProve(t *testing.T) {
 		t.Fatal("read a terminal of a missing run")
 	}
 }
+
+func TestDiscardWorkLogClaimProvesTheClaimBeforeTrustingIt(t *testing.T) {
+	t.Parallel()
+	projection := workLogProjection{EffortID: "e", RunID: "r", ClaimID: "c"}
+	found := func(string) (workLogProjection, error) { return projection, nil }
+	open := func(_, _ string, claim discardClaim, _ string) (discardClaim, error) { return claim, nil }
+	agrees := func(string, string, string, workLogProjection) error { return nil }
+	failing := errors.New("boom")
+	for name, test := range map[string]struct {
+		read        func(string) (workLogProjection, error)
+		terminal    func(string, string, discardClaim, string) (discardClaim, error)
+		corroborate func(string, string, string, workLogProjection) error
+		want        discardClaim
+		wantErr     string
+	}{
+		"legacy checkout": {func(string) (workLogProjection, error) { return workLogProjection{}, errWorkLogProjectionNotFound }, open, agrees, discardClaim{}, ""},
+		"unreadable":      {func(string) (workLogProjection, error) { return workLogProjection{}, failing }, open, agrees, discardClaim{}, "boom"},
+		"conflicting terminal": {found, func(string, string, discardClaim, string) (discardClaim, error) {
+			return discardClaim{}, errors.New("already sealed landed")
+		}, agrees, discardClaim{}, "already sealed landed"},
+		"already sealed discarded": {found, func(_, _ string, claim discardClaim, _ string) (discardClaim, error) {
+			claim.Sealed = true
+			return claim, nil
+		}, func(string, string, string, workLogProjection) error { return failing }, discardClaim{EffortID: "e", RunID: "r", ClaimID: "c", Sealed: true}, ""},
+		"uncorroborated": {found, open, func(string, string, string, workLogProjection) error { return failing }, discardClaim{}, "boom"},
+		"healthy":        {found, open, agrees, discardClaim{EffortID: "e", RunID: "r", ClaimID: "c"}, ""},
+	} {
+		got, err := discardWorkLogClaim(test.read, test.terminal, test.corroborate)("/home", ListResult{WorktreeDir: "/w", HeadSHA: "h"})
+		if (test.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.wantErr)) || (err == nil && got != test.want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+func TestDiscardNamesAMissingTask(t *testing.T) {
+	t.Parallel()
+	if got := (&discardTaskNotFoundError{task: "lane"}).Error(); got != `WB worktree task "lane" was not found` {
+		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestDiscardLockIsCreatedOnFirstUseAndRefusedUnderAFile(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "worktrees")
+	lock, err := acquireDiscardLock(root, "lane")
+	if err != nil {
+		t.Fatalf("first lock = %v", err)
+	}
+	lock.release()
+	blocker := filepath.Join(t.TempDir(), "file")
+	writeDiscardFile(t, blocker, "x")
+	if _, err := acquireDiscardLock(filepath.Join(blocker, "worktrees"), "lane"); err == nil {
+		t.Fatal("locked a task under a file")
+	}
+}
+
+func TestDiscardInventoryKeepsOnlyTheTaskInStableOrder(t *testing.T) {
+	t.Parallel()
+	run := newFakeDiscard(t)
+	worktrees := filepath.Join(run.root, ".wb", "worktrees")
+	entry := func(task, worktree string) ListResult {
+		return ListResult{Task: task, Repository: "acme/app", CanonicalDir: filepath.Join(run.root, "acme", "app"), WorktreeDir: worktree,
+			WorktreesRoot: worktrees, Branch: "lane", Base: "main", HeadSHA: fakeDiscardHead}
+	}
+	second := filepath.Join(worktrees, "lane", "acme", "app-two")
+	run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) {
+		return ListOutcome{Results: []ListResult{entry("lane", second), entry("lane-two", "/x"), entry("lane", run.worktree)}}, nil
+	}
+	members, _, err := discardMembers(context.Background(), run.ports, wbhome.Resolution{Write: wbhome.Layout{Home: filepath.Join(run.root, ".wb"), WorktreesRoot: worktrees}}, run.root, "lane")
+	if err != nil || len(members) != 2 || members[0].WorktreeDir != run.worktree || members[1].WorktreeDir != second {
+		t.Fatalf("members = %+v, %v", members, err)
+	}
+}
+
+func TestDiscardAsksAboutPullRequestsFromTheCanonicalCloneOnceTheCheckoutIsGone(t *testing.T) {
+	t.Parallel()
+	run := newFakeDiscard(t)
+	run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) { return ListOutcome{}, nil }
+	canonical := filepath.Join(run.root, "acme", "app")
+	run.ports.journal = func(string, string) (*discardJournal, error) {
+		return &discardJournal{Members: []discardJournalMember{{Repository: "acme/app", Canonical: canonical,
+			WorktreesRoot: filepath.Join(run.root, ".wb", "worktrees"), Worktree: run.worktree, Branch: "lane", Base: "main", HeadSHA: fakeDiscardHead}}}, nil
+	}
+	run.git.overrides["worktree list"] = "worktree " + canonical + "\nbranch refs/heads/main\n"
+	run.git.overrides["for-each-ref"] = fakeDiscardHead + "\n"
+	var asked string
+	run.ports.openPRs = func(_ context.Context, directory, _, _ string) ([]int, error) { asked = directory; return nil, nil }
+	outcome, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)
+	if err != nil || outcome.Repositories[0].RemoteSHA != fakeDiscardRemote || asked != canonical {
+		t.Fatalf("dry run = %+v, %v (asked %s)", outcome, err, asked)
+	}
+}
+
+func TestDiscardRunsTheRemovalSeamAfterTheRemoteIsDeleted(t *testing.T) {
+	t.Parallel()
+	run := newFakeDiscard(t)
+	var order []string
+	options := DiscardOptions{Task: "lane", Apply: true, Plan: run.plan(t), beforeRemoval: func(repository string) {
+		order = append(order, strings.Join(*run.effects, ",")+" then remove "+repository)
+	}}
+	if _, err := discardWithPorts(context.Background(), options, run.ports); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 1 || order[0] != "remote then remove acme/app" {
+		t.Fatalf("order = %v", order)
+	}
+}

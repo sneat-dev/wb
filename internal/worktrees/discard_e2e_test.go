@@ -867,3 +867,179 @@ func TestE2EDiscardStopsAtEachFailedGitRead(t *testing.T) {
 	}
 	assertDiscardUntouched(t, fixture, lane, head)
 }
+
+// discardRunDirectory is the Work Log run directory of a planned claim.
+func discardRunDirectory(fixture *gitFixture, claim discardClaim) string {
+	return filepath.Join(fixture.home, "worklogs", claim.EffortID, "runs", claim.RunID)
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardReadsAnExistingTerminalOfTheClaim(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-terminal")
+	evidence := discardDryRun(t, noPullRequests(), fixture, "discard-terminal").Repositories[0]
+	claim, head := evidence.claim, evidence.HeadSHA
+	if claim.ClaimID == "" {
+		t.Fatal("positive control: the lane has no Work Log claim")
+	}
+	missing := claim
+	missing.ClaimID = "missing-claim"
+	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, missing, head); err == nil {
+		t.Fatal("read a claim that does not exist")
+	}
+	if _, err := discardTerminalState(fixture.home, "/elsewhere", claim, head); err == nil || !strings.Contains(err.Error(), "not this checkout") {
+		t.Fatalf("claim of another checkout = %v", err)
+	}
+	terminals := filepath.Join(discardRunDirectory(fixture, claim), "terminals")
+	writeDiscardFile(t, terminals, "not a directory")
+	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err == nil {
+		t.Fatal("read terminals from a file")
+	}
+	if err := os.Remove(terminals); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(terminals, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err != nil || got.Sealed {
+		t.Fatalf("no terminal yet = %+v, %v", got, err)
+	}
+	terminal := filepath.Join(terminals, claim.ClaimID+".json")
+	writeDiscardFile(t, terminal, "{")
+	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err == nil {
+		t.Fatal("decoded a broken terminal")
+	}
+	writeDiscardFile(t, terminal, `{"worktree_disposition":"landed","final_commit":"`+head+`"}`)
+	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err == nil || !strings.Contains(err.Error(), `already sealed "landed"`) {
+		t.Fatalf("landed terminal = %v", err)
+	}
+	writeDiscardFile(t, terminal, `{"worktree_disposition":"discarded","final_commit":"`+head+`"}`)
+	if got, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err != nil || !got.Sealed {
+		t.Fatalf("discarded terminal = %+v, %v", got, err)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardSealRefusesAClaimThatDoesNotMatchTheCheckout(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	discardLane(t, fixture, "discard-seal")
+	evidence := discardDryRun(t, noPullRequests(), fixture, "discard-seal").Repositories[0]
+	missing := evidence
+	missing.claim.ClaimID = "missing-claim"
+	if err := sealDiscardClaim(fixture.home, "discard-seal", missing); err == nil {
+		t.Fatal("sealed a claim that does not exist")
+	}
+	if err := sealDiscardClaim(fixture.home, "another-task", evidence); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("seal for another task = %v", err)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardCheckoutRemovalStopsAtEachFailedStep(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-removal")
+	evidence := discardDryRun(t, noPullRequests(), fixture, "discard-removal").Repositories[0]
+	lock, err := acquireDiscardLock(evidence.lockRoot, "discard-removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.release()
+	failing := errors.New("injected")
+	for name, test := range map[string]struct {
+		change func(*discardCheckoutOps, *DiscardEvidence)
+		want   string
+	}{
+		"validate": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
+			ops.validate = func(*cleanupWorktreeHandle) error { return failing }
+		}, "injected"},
+		"branch read": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
+			read := ops.read
+			ops.read = func(ctx context.Context, dir string, args ...string) (string, error) {
+				if args[0] == "branch" {
+					return "", failing
+				}
+				return read(ctx, dir, args...)
+			}
+		}, "injected"},
+		"head read": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
+			read := ops.read
+			ops.read = func(ctx context.Context, dir string, args ...string) (string, error) {
+				if args[0] == "rev-parse" {
+					return "", failing
+				}
+				return read(ctx, dir, args...)
+			}
+		}, "injected"},
+		"moved head": {func(_ *discardCheckoutOps, evidence *DiscardEvidence) {
+			evidence.HeadSHA = strings.Repeat("0", 40)
+		}, "dry-run again"},
+		"canonical": {func(_ *discardCheckoutOps, evidence *DiscardEvidence) {
+			evidence.Canonical = filepath.Join(t.TempDir(), "missing")
+		}, ""},
+		"remove": {func(ops *discardCheckoutOps, _ *DiscardEvidence) {
+			ops.remove = func(context.Context, *canonicalRepository, *cleanupWorktreeHandle, string) error { return failing }
+		}, "injected"},
+		"open": {func(_ *discardCheckoutOps, evidence *DiscardEvidence) {
+			evidence.entry.WorktreeDir = filepath.Join(filepath.Dir(evidence.entry.WorktreeDir), "missing")
+		}, ""},
+	} {
+		ops, changed := productionDiscardCheckoutOps(), evidence
+		test.change(&ops, &changed)
+		if err := discardRemoveCheckout(ops)(context.Background(), lock, changed); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+		if _, err := os.Stat(lane.WorktreeDir); err != nil {
+			t.Fatalf("%s removed the checkout: %v", name, err)
+		}
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardBranchAndRemoteDeletionRefuseWhatTheyCannotProve(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-refs")
+	evidence := discardDryRun(t, noPullRequests(), fixture, "discard-refs").Repositories[0]
+	if err := discardDeleteBranch(context.Background(), evidence); err == nil || !strings.Contains(err.Error(), "is checked out at") {
+		t.Fatalf("delete a branch a checkout holds = %v", err)
+	}
+	notARepository := evidence
+	notARepository.Canonical = t.TempDir()
+	if err := discardDeleteBranch(context.Background(), notARepository); err == nil {
+		t.Fatal("deleted a branch outside a repository")
+	}
+	unheld := evidence
+	unheld.Branch = "unheld-branch"
+	for key, value := range map[string]string{"ACTION": "worktree.retire", "BRANCH": "approved-elsewhere", "HEAD": evidence.HeadSHA, "REMOTE": evidence.RemoteSHA} {
+		t.Setenv("WB_COCKPIT_APPROVED_"+key, value)
+	}
+	if err := discardDeleteBranch(context.Background(), unheld); err == nil || !strings.Contains(err.Error(), "Cockpit approval changed") {
+		t.Fatalf("delete outside the Cockpit approval = %v", err)
+	}
+	if err := discardDeleteRemote(context.Background(), evidence); err == nil || !strings.Contains(err.Error(), "Cockpit approval changed") {
+		t.Fatalf("remote delete outside the Cockpit approval = %v", err)
+	}
+	assertDiscardUntouched(t, fixture, lane, evidence.RemoteSHA)
+}
+
+//nolint:paralleltest // sets TMPDIR for the process.
+func TestE2EDiscardScratchFailsWithoutATemporaryDirectory(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	if _, err := discardScratch(); err == nil {
+		t.Fatal("made a scratch directory under a missing TMPDIR")
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRecordFailsInAnUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 || filepath.Separator == '\\' {
+		t.Skip("directory permissions are not enforced here")
+	}
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
+	if err := discardWriteFile(directory, "a.json", []byte("1"), true); err == nil {
+		t.Fatal("wrote an append-only record into an unreadable directory")
+	}
+}

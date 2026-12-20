@@ -75,7 +75,7 @@ type discardMutations struct {
 
 func productionDiscardMutations() discardMutations {
 	return discardMutations{
-		pushTag: discardPushTag, deleteRemote: discardDeleteRemote, removeCheck: discardRemoveCheckout,
+		pushTag: discardPushTag, deleteRemote: discardDeleteRemote, removeCheck: discardRemoveCheckout(productionDiscardCheckoutOps()),
 		deleteBranch: discardDeleteBranch, seal: sealDiscardClaim,
 	}
 }
@@ -293,41 +293,63 @@ func discardDeleteRemote(ctx context.Context, evidence DiscardEvidence) error {
 		evidence.RemoteURL, ":refs/heads/"+evidence.Branch)
 }
 
+// discardCheckoutOps are the steps of a checkout removal after its held
+// descriptors are open. They are parameters so each failure can be proved.
+type discardCheckoutOps struct {
+	validate      func(*cleanupWorktreeHandle) error
+	read          func(ctx context.Context, dir string, args ...string) (string, error)
+	openCanonical func(string) (*canonicalRepository, error)
+	remove        func(ctx context.Context, canonical *canonicalRepository, worktree *cleanupWorktreeHandle, path string) error
+}
+
+func productionDiscardCheckoutOps() discardCheckoutOps {
+	return discardCheckoutOps{
+		validate:      func(worktree *cleanupWorktreeHandle) error { return worktree.validate() },
+		read:          git,
+		openCanonical: openCanonicalRepository,
+		remove: func(ctx context.Context, canonical *canonicalRepository, worktree *cleanupWorktreeHandle, path string) error {
+			return runSecureCleanupGitHelper(ctx, canonical, worktree.parent, worktree.worktree, worktree.parentPath, path,
+				"worktree", "remove", "--force", path)
+		},
+	}
+}
+
 // discardRemoveCheckout rechecks the checkout's branch and head against the
 // plan under held descriptors, then force-removes it, dirty files included.
-func discardRemoveCheckout(ctx context.Context, lock *discardLock, evidence DiscardEvidence) error {
-	worktree, err := openCleanupWorktree(lock.handle, CleanupResult{ListResult: evidence.entry})
-	if err != nil {
-		return err
+func discardRemoveCheckout(ops discardCheckoutOps) func(context.Context, *discardLock, DiscardEvidence) error {
+	return func(ctx context.Context, lock *discardLock, evidence DiscardEvidence) error {
+		worktree, err := openCleanupWorktree(lock.handle, CleanupResult{ListResult: evidence.entry})
+		if err != nil {
+			return err
+		}
+		defer worktree.close()
+		if err := ops.validate(worktree); err != nil {
+			return err
+		}
+		branch, err := ops.read(ctx, evidence.Worktree, "branch", "--show-current")
+		if err != nil {
+			return err
+		}
+		head, err := ops.read(ctx, evidence.Worktree, "rev-parse", "HEAD")
+		if err != nil {
+			return err
+		}
+		if branch != evidence.Branch || head != evidence.HeadSHA {
+			return fmt.Errorf("the checkout moved to %s at %s after the plan bound %s at %s; dry-run again", branch, head, evidence.Branch, evidence.HeadSHA)
+		}
+		canonical, err := ops.openCanonical(evidence.Canonical)
+		if err != nil {
+			return err
+		}
+		defer canonical.close()
+		if err := ops.remove(ctx, canonical, worktree, evidence.Worktree); err != nil {
+			return err
+		}
+		// Directories WB created only to hold this checkout are left empty;
+		// os.Remove takes nothing that is not.
+		_ = os.Remove(filepath.Dir(evidence.Worktree))
+		return nil
 	}
-	defer worktree.close()
-	if err := worktree.validate(); err != nil {
-		return err
-	}
-	branch, err := git(ctx, evidence.Worktree, "branch", "--show-current")
-	if err != nil {
-		return err
-	}
-	head, err := git(ctx, evidence.Worktree, "rev-parse", "HEAD")
-	if err != nil {
-		return err
-	}
-	if branch != evidence.Branch || head != evidence.HeadSHA {
-		return fmt.Errorf("the checkout moved to %s at %s after the plan bound %s at %s; dry-run again", branch, head, evidence.Branch, evidence.HeadSHA)
-	}
-	canonical, err := openCanonicalRepository(evidence.Canonical)
-	if err != nil {
-		return err
-	}
-	defer canonical.close()
-	if err := runSecureCleanupGitHelper(ctx, canonical, worktree.parent, worktree.worktree, worktree.parentPath, evidence.Worktree,
-		"worktree", "remove", "--force", evidence.Worktree); err != nil {
-		return err
-	}
-	// Directories WB created only to hold this checkout are left empty;
-	// os.Remove takes nothing that is not.
-	_ = os.Remove(filepath.Dir(evidence.Worktree))
-	return nil
 }
 
 // discardDeleteBranch deletes the local branch only at the bound head, and

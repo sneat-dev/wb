@@ -132,7 +132,7 @@ func discardEvidenceFixture() []worktrees.DiscardEvidence {
 		Repository: "acme/app", Worktree: "/w/app", Branch: "lane", Base: "main", HeadSHA: "abc", BaseSHA: "def",
 		UnmergedCommits: 2, Containment: "not contained", DirtyCount: 3, DirtyFiles: []string{"a.go", "b.go"},
 		IgnoredCount: 1, IgnoredFiles: []string{".env"}, RemoteURL: "/r/acme/app.git", RemoteSHA: "abc",
-		WorkLogClaim: "claim-1", LockNote: "a task lock is present", TagRef: "refs/tags/retired/20261220-lane-abc",
+		WorkLogClaim: "claim-1", LockNote: "a task lock is present", TagRef: "refs/tags/retired/20261220-lane-abc", OpenPullRequests: []int{4, 5},
 	}, {
 		Repository: "acme/lib", Worktree: "/w/lib", Base: "main", HeadSHA: "123", Containment: "unknown: origin/main does not exist",
 		TagRef: "refs/tags/retired/20261219-lane-123", TagPushed: true,
@@ -154,7 +154,7 @@ func TestRetireDiscardPrintsTheEvidenceAndPlanOfADryRun(t *testing.T) {
 		"would discard task lane (discarded by founder decision)\n",
 		"acme/app /w/app\n  branch lane at abc\n  commits not in origin/main (def): 2\n  squash containment in origin/main: not contained\n",
 		"  dirty files: 3 (a.go, b.go, and 1 more)\n  ignored files: 1 (.env)\n  remote: /r/acme/app.git\n",
-		"  remote branch: origin/lane at abc (deleted under an exact lease on this SHA)\n  open pull requests: none\n",
+		"  remote branch: origin/lane at abc (deleted under an exact lease on this SHA)\n  open pull requests: #4, #5\n",
 		"  Work Log claim: claim-1\n  note: a task lock is present\n  retired tag: refs/tags/retired/20261220-lane-abc (will push)\n",
 		"acme/lib /w/lib\n  branch (detached) at 123\n  squash containment in origin/main: unknown: origin/main does not exist\n  dirty files: 0\n  ignored files: 0\n  retired tag: refs/tags/retired/20261219-lane-123 (already pushed)\n",
 		"acme/gone /w/gone\n  branch lane at 789\n  checkout already removed by an interrupted discard; local branch: 789\n  squash containment in origin/main: contained\n  remote: /r/acme/gone.git\n  remote branch: origin/lane does not exist\n",

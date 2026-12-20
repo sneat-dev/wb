@@ -54,7 +54,7 @@ func productionDiscardPorts() discardPorts {
 	return discardPorts{
 		resolve: wbhome.Resolve, inventory: discardInventory, journal: readDiscardJournal,
 		completed: discardCompleted, scratch: discardScratch, removeAll: func(path string) { _ = os.RemoveAll(path) },
-		git: discardGit, openPRs: discardOpenPullRequests, workLog: discardWorkLogClaim,
+		git: discardGit, openPRs: discardOpenPullRequests, workLog: discardWorkLogClaim(readWorkLogProjectionForReadOnlyClaim, discardTerminalState, corroborateWorkLogProjection),
 		terminal: discardTerminalState, lockHeld: inspectLifecycleTaskLock, acquire: acquireDiscardLock,
 		mutate: productionDiscardMutations(), write: discardWriteFile,
 	}
@@ -583,23 +583,31 @@ func formatPullRequestNumbers(numbers []int) string {
 // "discarded" at its head: the claim corroborates against live Git, names
 // this task, and carries no conflicting terminal. A checkout older than the
 // Work Log has no claim to seal.
-func discardWorkLogClaim(home string, entry ListResult) (discardClaim, error) {
-	projection, err := readWorkLogProjectionForReadOnlyClaim(entry.WorktreeDir)
-	if errors.Is(err, errWorkLogProjectionNotFound) {
-		return discardClaim{}, nil
+// The projection read, terminal read and corroboration are parameters so each
+// refusal can be proved without forging Work Log state.
+func discardWorkLogClaim(
+	readProjection func(string) (workLogProjection, error),
+	terminalState func(string, string, discardClaim, string) (discardClaim, error),
+	corroborate func(string, string, string, workLogProjection) error,
+) func(string, ListResult) (discardClaim, error) {
+	return func(home string, entry ListResult) (discardClaim, error) {
+		projection, err := readProjection(entry.WorktreeDir)
+		if errors.Is(err, errWorkLogProjectionNotFound) {
+			return discardClaim{}, nil
+		}
+		if err != nil {
+			return discardClaim{}, err
+		}
+		claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID}
+		sealed, err := terminalState(home, entry.WorktreeDir, claim, entry.HeadSHA)
+		if err != nil || sealed.Sealed {
+			return sealed, err
+		}
+		if err := corroborate(home, entry.WorktreeDir, entry.HeadSHA, projection); err != nil {
+			return discardClaim{}, err
+		}
+		return claim, nil
 	}
-	if err != nil {
-		return discardClaim{}, err
-	}
-	claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID}
-	sealed, err := discardTerminalState(home, entry.WorktreeDir, claim, entry.HeadSHA)
-	if err != nil || sealed.Sealed {
-		return sealed, err
-	}
-	if err := corroborateWorkLogProjection(home, entry.WorktreeDir, entry.HeadSHA, projection); err != nil {
-		return discardClaim{}, err
-	}
-	return claim, nil
 }
 
 // discardTerminalState reads the claim and any terminal it already has. A
