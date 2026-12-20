@@ -95,17 +95,21 @@ must repeat its exact name; there is no bulk or filter form. Without --apply it
 is a read-only dry run that prints, per repository: head SHA, commits not in
 origin/<base>, squash containment ("contained", "not contained" or
 "unknown"), dirty and ignored files, the origin URL, the remote branch and its SHA, open pull
-requests and the Work Log claim, then a plan digest. --apply --plan <digest>
-recomputes that evidence under the task lock and refuses, deleting nothing, if
-it digests differently; it prints the evidence, deletes each remote branch
+requests and the Work Log claim, then a plan digest that binds every dirty and
+ignored path with its content, not only the names printed. --apply --plan
+<digest> recomputes that evidence under the task lock and refuses, deleting
+nothing, if it digests differently; it prints the evidence, deletes each remote branch
 under an exact lease on the planned SHA, force-removes each checkout with its
 dirty and ignored files, deletes each local branch at the planned head, and
 only then seals each Work Log claim "discarded" (founder-decision audit
-records keep the reason). Adopted checkouts, protected or default branches, an
-origin with more than one destination, open pull requests and another
+records keep the reason). Adopted or unclaimed checkouts, protected or default
+branches, an origin with more than one destination or rewritten by a
+url.*.insteadOf or pushInsteadOf rule, a symbolic branch ref, a checkout or
+repository nested inside the checkout, open pull requests and another
 machine's claim (read from the configured remote task store on --apply) refuse
 the whole task. Nothing is archived: --keep-tag first pushes
-refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head; the plan binds it.
+refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head; the plan binds it,
+not its date, which is the apply day.
 After an interruption, dry-run again and apply the new plan. It cannot be
 combined with another retirement mode.
 

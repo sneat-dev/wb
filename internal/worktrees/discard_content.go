@@ -37,7 +37,7 @@ func discardContentDigest(ctx context.Context, ports discardPorts, worktree stri
 		case info == nil:
 			lines = append(lines, code+"\x1f"+path+"\x1fabsent")
 		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(filepath.Join(worktree, path))
+			target, err := ports.readlink(filepath.Join(worktree, path))
 			if err != nil {
 				return fmt.Errorf("read the link %s: %w", path, err)
 			}
@@ -68,26 +68,16 @@ func discardContentDigest(ctx context.Context, ports discardPorts, worktree stri
 			}
 			continue
 		}
-		walkErr := filepath.WalkDir(filepath.Join(worktree, path), func(full string, child fs.DirEntry, err error) error {
+		prefix := filepath.Clean(worktree) + string(filepath.Separator)
+		walkErr := filepath.Walk(filepath.Join(worktree, path), func(full string, child fs.FileInfo, err error) error {
 			if err != nil {
 				return err
 			}
-			if child.IsDir() {
+			relative := filepath.ToSlash(strings.TrimPrefix(full, prefix))
+			if child.IsDir() || retireSavedKnownLocalPath(relative) {
 				return nil
 			}
-			relative, err := filepath.Rel(worktree, full)
-			if err != nil {
-				return err
-			}
-			relative = filepath.ToSlash(relative)
-			if retireSavedKnownLocalPath(relative) {
-				return nil
-			}
-			childInfo, err := child.Info()
-			if err != nil {
-				return err
-			}
-			return record(entry.code, relative, childInfo)
+			return record(entry.code, relative, child)
 		})
 		if walkErr != nil {
 			return "", fmt.Errorf("walk %s: %w", path, walkErr)

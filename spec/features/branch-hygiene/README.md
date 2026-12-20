@@ -294,9 +294,16 @@ removed afterwards. For every repository the task holds it MUST print:
 
 It MUST end with a plan digest: the first 16 hexadecimal characters of a
 SHA-256 over each repository's identity, checkout path, local branch and head,
-origin URL, remote ref and SHA, dirty and ignored counts, Work Log claim and
-retired tag. A plan made with `--keep-tag` therefore applies only with
-`--keep-tag`, and the printed apply command repeats it.
+origin URL, remote ref and SHA, the full sorted list of dirty and ignored
+paths with each one's content identity, the Work Log claim and the retired tag
+stem. The 20-name display cap MUST NOT cap this binding. Ignored and untracked
+directories are walked file by file; a regular file is identified by `git
+hash-object --no-filters` (no `-w`, so nothing is written and no clean filter
+runs), a symlink by its target, and staged blobs by the index's raw diff
+against HEAD. A plan made with `--keep-tag` therefore applies only with
+`--keep-tag`, and the printed apply command repeats it. The tag's date is not
+bound: it is the apply day, so a plan made before midnight UTC still applies
+after it.
 
 **Refusals.** Any of these MUST refuse the whole task (exit 1) before anything
 is deleted:
@@ -309,11 +316,24 @@ is deleted:
   `ls-remote --symref`), a protected branch name, or the canonical clone's
   current HEAD;
 - an origin whose fetch and push destinations are not the same single URL
-  identifying the recorded repository;
+  identifying the recorded repository, and, for a host-qualified canonical
+  clone, on its forge host;
+- a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` rule, in any
+  configuration scope Git reads for the canonical clone, whose prefix matches
+  that URL. Apply MUST repeat this check immediately before each push,
+  retired tags included;
+- a symbolic task branch ref;
+- another registered checkout, or any `.git` file or directory, inside the
+  checkout, since the forced removal is recursive. Apply MUST repeat this
+  check immediately before the removal;
+- a remote or local branch that exists again after this run's journal
+  recorded its deletion, even at the same SHA;
 - a branch another checkout holds, a `git worktree lock`, or a Git
   `index.lock`;
-- a Work Log claim that cannot be sealed `discarded`, including one that
-  names another task or checkout;
+- a checkout with no Work Log claim, or a claim that cannot be sealed
+  `discarded`, including one that names another task or checkout, or whose
+  recorded creation branch is not the live branch. Only that claim proves the
+  branch is the task's, so an unclaimed or legacy checkout is refused;
 - with `--apply`, a remote claim or checkout of the task held by another
   machine, or no configured remote task store to prove otherwise, the same
   check `--preserve` uses. The dry run does not read the remote store.
@@ -332,7 +352,8 @@ MUST:
 2. delete the remote branch with a force-with-lease on the planned SHA, so a
    remote that moved refuses;
 3. force-remove the checkout including its dirty and ignored files;
-4. delete the local branch only if it still points at the planned head.
+4. delete the local branch only if it still points at the planned head, with
+   `git update-ref --no-deref`, so a symbolic ref is never followed.
 
 Dirty bytes MUST NOT be captured and no archive repository is used. Only after
 every repository MUST it seal each Work Log claim with the `discarded`
@@ -343,8 +364,10 @@ apply. A failed release MUST be reported on stderr with exit 1.
 
 **Interruption.** A journal records each step. After an interruption the user
 MUST dry-run again and apply the new plan. The dry run shows a repository whose
-checkout is already gone with its remaining local branch. A task lock whose
-holder is proven dead MUST be reclaimed. A journaled repository whose
+checkout is already gone with its remaining local branch. A retry MUST keep
+the steps the interrupted run completed. A task lock MUST be reclaimed only
+when its metadata names the task and a PID proven dead; a malformed lock or a
+live or ambiguous owner refuses and leaves the lock as found. A journaled repository whose
 directory came back unregistered, or whose local branch moved, MUST refuse.
 A run that stopped after its last seal, before the completion record, MUST
 dry-run as only missing its completion record, and the apply of that plan
@@ -829,13 +852,27 @@ tracked, untracked and ignored files:
   two-repository task with an open pull request in one repository.
 - **Tags.** With `--keep-tag`,
   `refs/tags/retired/<yyyymmdd>-<task>-<sha12>` exists at the head after the
-  apply. A plan made without `--keep-tag` does not apply with it.
+  apply. A plan made without `--keep-tag` does not apply with it. A plan made
+  before midnight UTC applies after it, with the apply day's date.
+- **Bound evidence.** A dirty file swapped for one the dry run never showed,
+  a rewritten dirty file, a file added to an ignored directory, or a changed
+  symlink target makes the old plan exit 2 and delete nothing. A
+  `pushInsteadOf` rule rewriting the validated origin refuses the dry run, and
+  one added after it refuses at the push, leaving the mirror's branch. A
+  symbolic task branch ref refuses, and the deletion never follows one. A
+  checkout switched to `release`, claimed or not, refuses. A registered
+  checkout or a repository inside the checkout refuses, as does one planted
+  after preflight, at the removal. A remote recreated at the same SHA after its
+  journaled deletion refuses the old plan and a new one; once deleted by hand,
+  the retry keeps the steps already done. A reused task name is discarded
+  normally after a completed discard.
 - **Scope.** A two-repository task is discarded in both repositories. A
   sibling task whose name shares the prefix survives.
 - **Interruption.** A process killed between the remote deletion and the
   checkout removal leaves the checkout. A new dry run and apply finish the
   job. An apply interrupted after a checkout was removed is finished the same
-  way, as is one that stopped after its last seal. A lane that commits again
+  way, as is one that stopped after its last seal. A malformed lock or one
+  held by a live PID is refused and left byte-identical. A lane that commits again
   after a lease refusal is discarded at its new head by a new plan. Residue
   left behind, an unregistered directory or a moved local branch, refuses.
 

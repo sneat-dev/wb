@@ -53,6 +53,7 @@ type discardPorts struct {
 	acquire  func(string, string) (*discardLock, error)
 	mutate   discardMutations
 	write    func(string, string, []byte, bool) error
+	readlink func(string) (string, error)
 }
 
 func productionDiscardPorts() discardPorts {
@@ -61,7 +62,7 @@ func productionDiscardPorts() discardPorts {
 		completed: discardCompleted, scratch: discardScratch, removeAll: func(path string) { _ = os.RemoveAll(path) },
 		git: discardGit, openPRs: discardOpenPullRequests, workLog: discardWorkLogClaim(readWorkLogProjectionForReadOnlyClaim, discardTerminalState, corroborateWorkLogProjection),
 		terminal: discardTerminalState, lockHeld: inspectLifecycleTaskLock, acquire: acquireDiscardLock,
-		mutate: productionDiscardMutations(), write: discardWriteFile,
+		mutate: productionDiscardMutations(), write: discardWriteFile, readlink: os.Readlink,
 	}
 }
 

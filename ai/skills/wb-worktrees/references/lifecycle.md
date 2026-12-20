@@ -412,8 +412,9 @@ work by tree, dirty and ignored files, the origin URL, the remote branch SHA,
 open pull requests and the Work Log claim. It ends with a plan digest and the apply command to run (repeating
 `--keep-tag`, which the digest binds). `--apply --plan <digest>` binds the apply to that evidence. Under the task lock
 it recomputes the evidence and refuses (exit 2, nothing deleted) on any
-difference: a new commit, a moved remote, a new dirty file or a repository that
-joined the task. It then prints the evidence and writes append-only
+difference: a new commit, a moved remote, any dirty or ignored path or content
+change (every path and its `git hash-object` identity are bound, not only the
+20 printed names) or a repository that joined the task. It then prints the evidence and writes append-only
 founder-decision audit records (reason and actor) under WB home
 (`founder-discards/<task>/`). Per repository it checks open pull requests
 again, deletes the remote branch under a lease on the planned SHA,
@@ -423,17 +424,21 @@ event logs stay). It writes a completion record and
 `reports/worktree-discard/<task>/<time>.json`, and releases the remote claim
 generation it observed. A failed release exits 1. Nothing is archived unless
 `--keep-tag` pins each head as `refs/tags/retired/<yyyymmdd>-<task>-<sha12>`
-first.
+first; the date is the apply day and is not bound by the plan.
 
 Any of these refuses the whole task before anything is deleted: an open pull
 request, an adopted or primary checkout, a protected or default branch, an
-origin that is not exactly one URL naming the repository, a branch another
-checkout holds, a locked or busy checkout, a Work Log claim of another task, or
-another machine's claim. Like `--preserve`, `--apply` refuses when no remote
+origin that is not exactly one URL naming the repository (and its forge, for
+a host-qualified clone), a `url.*.insteadOf`/`pushInsteadOf` rule rewriting
+that URL (checked again before each push), a symbolic branch ref, a branch
+another checkout holds, a locked or busy checkout, another checkout or `.git`
+inside the checkout (checked again before removal), no Work Log claim or one
+of another task or another branch, a branch recreated after this run's journal
+recorded its deletion, or another machine's claim. Like `--preserve`, `--apply` refuses when no remote
 task store is configured. After an interruption, dry-run again and apply the
 new plan; a run that stopped after its last seal plans only its completion
-record. A task lock left by a dead
-process is reclaimed, and the dry run reports what is left. Only a completion
+record. A task lock is reclaimed only when its
+metadata names the task and a PID proven dead, and the dry run reports what is left. Only a completion
 record makes a rerun report the task as already discarded.
 
 Three races are documented, not guarded:

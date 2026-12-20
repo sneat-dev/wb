@@ -147,6 +147,7 @@ func newFakeDiscard(t *testing.T) *fakeDiscardRun {
 			deleteBranch: func(context.Context, DiscardEvidence) error { return record("branch") },
 			seal:         func(string, string, DiscardEvidence) error { return record("seal") },
 		},
+		readlink: os.Readlink,
 		write: func(directory, name string, content []byte, _ bool) error {
 			run.writes[filepath.Join(directory, name)] = content
 			return nil
@@ -954,5 +955,74 @@ func TestDiscardFinishesATaskWhoseRepositoriesAreAllSealed(t *testing.T) {
 	}
 	if _, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports); err == nil || err.Error() != "unreadable journal" {
 		t.Fatalf("unreadable journal = %v", err)
+	}
+}
+
+// Each new refusal of a live or journaled repository refuses the whole
+// plan; a finished or earlier generation's journal does not.
+func TestDiscardRefusesWhatTheEvidenceCannotBind(t *testing.T) {
+	t.Parallel()
+	live := func(recorded discardJournalMember) func(*fakeDiscardRun) {
+		return func(run *fakeDiscardRun) {
+			recorded.Repository, recorded.Worktree = "acme/app", run.worktree
+			run.ports.journal = func(string, string) (*discardJournal, error) {
+				return &discardJournal{Members: []discardJournalMember{recorded}}, nil
+			}
+		}
+	}
+	for name, test := range map[string]struct {
+		setup func(*fakeDiscardRun)
+		want  string
+	}{
+		"nested repository": {func(run *fakeDiscardRun) {
+			if err := os.MkdirAll(filepath.Join(run.worktree, "sub", ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "inside the checkout"},
+		"local branch read": {func(run *fakeDiscardRun) { run.git.failures["for-each-ref"] = true }, "read local branch"},
+		"symbolic ref": {func(run *fakeDiscardRun) {
+			run.git.overrides["for-each-ref"] = "refs/heads/lane\x00" + fakeDiscardHead + "\x00refs/heads/victim\n"
+		}, "symbolic ref to refs/heads/victim"},
+		"staged read":      {func(run *fakeDiscardRun) { run.git.failures["diff --cached"] = true }, "read the staged changes"},
+		"recreated remote": {live(discardJournalMember{RemoteDeleted: true, Claim: discardClaim{ClaimID: "c"}}), "exists again"},
+		"earlier claim":    {live(discardJournalMember{RemoteDeleted: true, Claim: discardClaim{ClaimID: "old"}}), ""},
+		"finished member":  {live(discardJournalMember{RemoteDeleted: true, Sealed: true, Claim: discardClaim{ClaimID: "c"}}), ""},
+		"recreated branch": {func(run *fakeDiscardRun) {
+			run.removeCheckout(t)
+			run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) { return ListOutcome{}, nil }
+			run.ports.journal = func(string, string) (*discardJournal, error) {
+				return &discardJournal{Members: []discardJournalMember{{Repository: "acme/app", Canonical: filepath.Join(run.root, "acme", "app"),
+					WorktreesRoot: filepath.Join(run.root, ".wb", "worktrees"), Worktree: run.worktree, Branch: "lane", Base: "main",
+					HeadSHA: fakeDiscardHead, Claim: discardClaim{ClaimID: "c"}, BranchDeleted: true}}}, nil
+			}
+			run.git.overrides["worktree list"] = "worktree " + run.root + "/acme/app\nbranch refs/heads/main\n"
+		}, "local branch lane exists again"},
+	} {
+		run := newFakeDiscard(t)
+		test.setup(run)
+		_, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)
+		if (test.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.want)) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+func TestDiscardApplyStopsWhenTheJournalCannotBeRead(t *testing.T) {
+	t.Parallel()
+	run := newFakeDiscard(t)
+	plan := run.plan(t)
+	reads := 0
+	run.ports.journal = func(string, string) (*discardJournal, error) {
+		if reads++; reads == 3 {
+			return nil, errors.New("journal unreadable")
+		}
+		return nil, nil
+	}
+	*run.effects = nil
+	if _, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane", Apply: true, Plan: plan}, run.ports); err == nil || !strings.Contains(err.Error(), "journal unreadable") {
+		t.Fatalf("apply = %v", err)
+	}
+	if got := strings.Join(*run.effects, ","); got != "release" {
+		t.Fatalf("effects = %s", got)
 	}
 }

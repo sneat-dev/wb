@@ -45,16 +45,22 @@ wb worktree retire my-task --discard --confirm my-task --keep-tag --plan <digest
 - `--discard` takes exactly one task, and `--confirm` must repeat its exact
   name. Any other retirement flag with it is a usage error (exit 2).
 - `--apply` needs the `--plan` digest the dry run printed. If the evidence
-  changed since then (a new commit, a moved remote, a new dirty file, a
-  repository that joined the task), apply deletes nothing and exits 2: dry-run
-  again.
+  changed since then (a new commit, a moved remote, any dirty or ignored file
+  added, removed or rewritten, a repository that joined the task), apply
+  deletes nothing and exits 2: dry-run again. Only 20 names print per
+  repository, but every path and its content are bound.
 - An open pull request, an adopted checkout, a protected or default branch, an
-  origin with more than one destination, or another machine's claim refuses
-  the whole task. Close the pull request first.
+  origin with more than one destination, a `url.*.insteadOf` or
+  `pushInsteadOf` rule rewriting it, a symbolic branch ref, a checkout with no
+  Work Log claim naming the task and its live branch, another checkout or
+  repository inside the checkout, or another machine's claim refuses the whole
+  task. Close the pull request first.
 - `--apply` checks the remote task store for another machine's claim, as
   `--preserve` does, and refuses when none is configured.
-- After an interrupted discard, dry-run again and apply the new plan. A plan
-  made with `--keep-tag` applies only with `--keep-tag`.
+- After an interrupted discard, dry-run again and apply the new plan. A branch
+  recreated after the interrupted run deleted it is refused; delete it by hand
+  if it should go. A plan made with `--keep-tag` applies only with
+  `--keep-tag`; the tag carries the apply day's date.
 - Not guarded: a file written into the checkout after the last check, a pull
   request opened after the last check before the push, and concurrent changes
   to another repository during a coordinated apply.

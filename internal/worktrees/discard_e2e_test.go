@@ -1053,6 +1053,27 @@ func TestE2EDiscardBranchAndRemoteDeletionRefuseWhatTheyCannotProve(t *testing.T
 		t.Fatalf("remote delete outside the Cockpit approval = %v", err)
 	}
 	assertDiscardUntouched(t, fixture, lane, evidence.RemoteSHA)
+	tagged := evidence
+	tagged.TagRef = "refs/tags/retired/20261220-discard-refs-" + shortSHA(evidence.HeadSHA)
+	outside := tagged
+	outside.Canonical = t.TempDir()
+	if err := discardPushTag(context.Background(), outside); err == nil {
+		t.Fatal("pushed a tag from outside a repository")
+	}
+	config := filepath.Join(fixture.canonical, ".git", "config")
+	original, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDiscardFile(t, config, string(original)+"[broken\n")
+	err = discardPushTag(context.Background(), tagged)
+	writeDiscardFile(t, config, string(original))
+	if err == nil || !strings.Contains(err.Error(), "read the Git configuration") {
+		t.Fatalf("push under an unreadable Git configuration = %v", err)
+	}
+	if got := gitTestOutput(t, fixture.canonical, "ls-remote", fixture.remote, tagged.TagRef); got != "" {
+		t.Fatalf("the tag was pushed: %s", got)
+	}
 }
 
 //nolint:paralleltest // sets TMPDIR for the process.
