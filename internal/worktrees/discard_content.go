@@ -182,10 +182,11 @@ func discardNestedRefusal(worktree string, checkouts []discardCheckout) (string,
 }
 
 // discardBareRepository applies Git's repository layout test to a
-// directory: a HEAD file beside objects/ and refs/ directories.
+// directory: a HEAD file beside objects/ and refs/ directories. HEAD may
+// be a symlink (core.preferSymlinkRefs), so a link counts as a HEAD file.
 func discardBareRepository(directory string) bool {
 	head, err := os.Lstat(filepath.Join(directory, "HEAD"))
-	if err != nil || !head.Mode().IsRegular() {
+	if err != nil || (!head.Mode().IsRegular() && head.Mode()&os.ModeSymlink == 0) {
 		return false
 	}
 	for _, name := range []string{"objects", "refs"} {

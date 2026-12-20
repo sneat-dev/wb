@@ -334,6 +334,18 @@ func TestDiscardNestedRefusalFindsBareAndCaseVariantRepositories(t *testing.T) {
 	if got, _ := discardNestedRefusal(bare, nil); !strings.Contains(got, filepath.Join(bare, "scratch", "backup.git")) {
 		t.Fatalf("a bare repository = %q", got)
 	}
+	linked := t.TempDir()
+	for _, directory := range []string{"keep.git/objects", "keep.git/refs/heads"} {
+		if err := os.MkdirAll(filepath.Join(linked, directory), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("refs/heads/main", filepath.Join(linked, "keep.git", "HEAD")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if got, _ := discardNestedRefusal(linked, nil); !strings.Contains(got, filepath.Join(linked, "keep.git")) {
+		t.Fatalf("a bare repository with a symlink HEAD = %q", got)
+	}
 	upper := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(upper, "vendor", ".GIT"), 0o755); err != nil {
 		t.Fatal(err)
