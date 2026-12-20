@@ -33,6 +33,7 @@ type fakeContainerDocker struct {
 	imageInspect     []byte
 	imageErr         error
 	contextName      string
+	contextHost      string
 	contextErr       error
 	daemonID         string
 	daemonErr        error
@@ -53,6 +54,9 @@ type fakeContainerDocker struct {
 	attachFactory func(ctx context.Context, readEnd *os.File) (containerAttachProcess, error)
 	attached      []string
 	lastAttach    *testAttachProcess
+
+	// contextDocument, when set, replaces the whole context inspect answer.
+	contextDocument []byte
 }
 
 func newFakeContainerDocker() *fakeContainerDocker {
@@ -73,9 +77,21 @@ func (fake *fakeContainerDocker) run(_ context.Context, args []string) ([]byte, 
 	fake.calls = append(fake.calls, append([]string(nil), args...))
 	switch args[0] {
 	case "context":
-		output, failure := fake.contextName, fake.contextErr
+		output, host, failure, document := fake.contextName, fake.contextHost, fake.contextErr, fake.contextDocument
 		fake.mutex.Unlock()
-		return []byte(output + "\n"), failure
+		if failure != nil {
+			return nil, failure
+		}
+		if document != nil {
+			return document, nil
+		}
+		if host == "" {
+			host = "unix:///var/run/" + output + ".sock"
+		}
+		if output == "badhost" {
+			host = "ssh://user@example.invalid"
+		}
+		return []byte(fmt.Sprintf(`[{"Name":%q,"Endpoints":{"docker":{"Host":%q}},"Storage":{}}]`, output, host)), nil
 	case "info":
 		hook := fake.onInfo
 		if hook != nil {
@@ -84,6 +100,9 @@ func (fake *fakeContainerDocker) run(_ context.Context, args []string) ([]byte, 
 			fake.mutex.Lock()
 		}
 		output, failure := fake.daemonID, fake.daemonErr
+		if len(args) > 2 && args[2] == "{{.Architecture}}" {
+			output = "aarch64"
+		}
 		fake.mutex.Unlock()
 		return []byte(output + "\n"), failure
 	case "image":
@@ -342,6 +361,9 @@ func testContainerRuntimeOptions(stateDir string, fake *fakeContainerDocker) Con
 		Lifetime: time.Hour,
 		stateDir: stateDir,
 		commands: fake.commands(),
+		// These runtime tests are about the container lifecycle; the receipt
+		// gate has its own tests, which clear this seam.
+		admission: func(context.Context, imageAdmissionFacts) error { return nil },
 		host: &containerHost{
 			dockerPath:  func() (string, error) { return "/test/docker", nil },
 			currentUser: func() (int, int) { return 501, 20 },
@@ -360,11 +382,20 @@ func testContainerRuntimeDocument(t *testing.T, containerID, name, runID, nonce,
 		status = "running"
 		pid = 4242
 	}
+	// The container reports the immutable image ID it was created from: the
+	// policy's own ID when it names one, else the ID the fake image resolves to.
+	image := testContainerRuntimeImageID
+	if strings.HasPrefix(policy.Image, "sha256:") {
+		image = policy.Image
+	}
 	raw, err := json.Marshal([]any{map[string]any{
-		"Id":   containerID,
-		"Name": "/" + name,
+		"Id":    containerID,
+		"Name":  "/" + name,
+		"Image": image,
 		"Config": map[string]any{
-			"User": "0:0",
+			"User":        "0:0",
+			"Env":         []string{"PATH=/usr/bin"},
+			"Healthcheck": map[string]any{"Test": []string{"NONE"}},
 			"Labels": map[string]string{
 				containerLabelRunID: runID,
 				containerLabelNonce: nonce,
@@ -663,7 +694,10 @@ func TestContainerRuntimeCreatesVerifiedContainedExecution(t *testing.T) {
 	}
 }
 
-func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T) {
+// The runtime asks the user's client once which context it uses and selects
+// that context by name from a private copy of its store entry, so a later
+// change to the user's contexts cannot redirect the worker command.
+func TestContainerRuntimeSelectsACopyOfTheResolvedDockerContextForItsLifetime(t *testing.T) {
 	t.Parallel()
 	policy := executionTestPolicy()
 	stateDir := testContainerSlotStateDir(t)
@@ -672,7 +706,8 @@ func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T
 	options := testContainerWorkspaceOptions(stateDir, newFakeContainerDocker(), workspace)
 	plan := testContainerWorkspacePlan(t, options, workspace)
 	fake := newContainerWorkspaceReadyFake(t, policy, plan)
-	fake.contextName = "pinned-profile"
+	store := t.TempDir()
+	fake.contextDocument = testContextStore(t, store, "pinned-profile", "unix:///var/run/pinned-profile.sock", false)
 	options.commands = fake.commands()
 	// Keep the host's own Docker variables out of this fixture so the resolved
 	// context is the only authority being proved.
@@ -691,14 +726,26 @@ func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T
 		t.Fatalf("context resolutions = %d, want exactly one", got)
 	}
 	// A context change elsewhere must not redirect the worker command: the
-	// pinned transport still names the context resolved at open.
-	fake.contextName = "switched-elsewhere"
+	// private copy still holds the context resolved at open.
+	fake.contextDocument = testContextStore(t, t.TempDir(), "switched-elsewhere", "unix:///var/run/elsewhere.sock", false)
+	_ = os.WriteFile(filepath.Join(store, "contexts", "meta", sha256Hex("pinned-profile"), "meta.json"), []byte(`{"Name":"pinned-profile","Endpoints":{"docker":{"Host":"unix:///var/run/elsewhere.sock"}}}`), 0o600)
 	command, err := runtime.WorkerCommand(context.Background(), Credential{}, []string{"/bin/true"})
 	if err != nil {
 		t.Fatalf("WorkerCommand: %v", err)
 	}
-	if got := environmentMap(command.Env)["DOCKER_CONTEXT"]; got != "pinned-profile" {
-		t.Fatalf("worker DOCKER_CONTEXT = %q, want the pinned %q", got, "pinned-profile")
+	environment := environmentMap(command.Env)
+	if got := environment["DOCKER_CONTEXT"]; got != "pinned-profile" {
+		t.Fatalf("worker DOCKER_CONTEXT = %q, want the context resolved at open", got)
+	}
+	if _, present := environment["DOCKER_HOST"]; present {
+		t.Fatalf("a named context's client must not also carry DOCKER_HOST: %#v", command.Env)
+	}
+	copied, err := os.ReadFile(filepath.Join(environment["DOCKER_CONFIG"], "contexts", "meta", sha256Hex("pinned-profile"), "meta.json"))
+	if err != nil || !strings.Contains(string(copied), "unix:///var/run/pinned-profile.sock") {
+		t.Fatalf("the private context copy = %q, %v; want the endpoint resolved at open", copied, err)
+	}
+	if !strings.Contains(environment["DOCKER_CONFIG"], dockerConfigDirPrefix) {
+		t.Fatalf("worker DOCKER_CONFIG = %q, want the private isolated directory", environment["DOCKER_CONFIG"])
 	}
 	if err := runtime.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -708,7 +755,11 @@ func TestContainerRuntimePinsTheResolvedDockerContextForItsLifetime(t *testing.T
 	}
 }
 
-func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *testing.T) {
+// Docker, not wb, decides which endpoint an explicit DOCKER_HOST selects: wb
+// asks the user's client once and pins the endpoint it reports (the default
+// context, for DOCKER_HOST), and passes the user's TLS settings through
+// unchanged for the Docker CLI to apply.
+func TestContainerRuntimePinsTheEndpointDockerReportsForAnExplicitDockerHost(t *testing.T) {
 	t.Parallel()
 	policy := executionTestPolicy()
 	stateDir := testContainerSlotStateDir(t)
@@ -717,12 +768,15 @@ func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *
 	options := testContainerWorkspaceOptions(stateDir, newFakeContainerDocker(), workspace)
 	plan := testContainerWorkspacePlan(t, options, workspace)
 	fake := newContainerWorkspaceReadyFake(t, policy, plan)
+	fake.contextName, fake.contextHost = "default", "tcp://docker.example:2376"
 	options.commands = fake.commands()
 	options.host.lookupEnv = func(name string) (string, bool) {
 		switch name {
 		case "DOCKER_HOST":
 			return "tcp://docker.example:2376", true
 		case "DOCKER_TLS_VERIFY":
+			return "1", true
+		case "DOCKER_TLS":
 			return "1", true
 		case "DOCKER_CERT_PATH":
 			return "/host/docker-certs", true
@@ -736,8 +790,8 @@ func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *
 	if err != nil {
 		t.Fatalf("OpenContainerRuntime: %v", err)
 	}
-	if got := fake.callCount("context"); got != 0 {
-		t.Fatalf("an explicit DOCKER_HOST must not be replaced by a resolved context: %d context probes", got)
+	if got := fake.callCount("context"); got != 1 {
+		t.Fatalf("the user's client must be asked once which endpoint DOCKER_HOST selects: %d context probes", got)
 	}
 	command, err := runtime.WorkerCommand(context.Background(), Credential{}, []string{"/bin/true"})
 	if err != nil {
@@ -746,6 +800,7 @@ func TestContainerRuntimeKeepsAnExplicitDockerHostTransportInsteadOfAContext(t *
 	environment := environmentMap(command.Env)
 	if environment["DOCKER_HOST"] != "tcp://docker.example:2376" ||
 		environment["DOCKER_TLS_VERIFY"] != "1" ||
+		environment["DOCKER_TLS"] != "1" ||
 		environment["DOCKER_CERT_PATH"] != "/host/docker-certs" {
 		t.Fatalf("explicit DockerHost transport and TLS settings were not preserved: %#v", command.Env)
 	}
@@ -764,8 +819,8 @@ func TestContainerRuntimeRefusesAnUnresolvableDockerContext(t *testing.T) {
 		"context command fails": func(fake *fakeContainerDocker) {
 			fake.contextErr = errors.New("docker context transport failed")
 		},
-		"invalid context name": func(fake *fakeContainerDocker) {
-			fake.contextName = "--host"
+		"unusable context endpoint": func(fake *fakeContainerDocker) {
+			fake.contextName = "badhost"
 		},
 	}
 	for name, configure := range cases {

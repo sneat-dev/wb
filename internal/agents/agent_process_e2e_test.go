@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,9 +24,6 @@ import (
 // ownedRunWithHarness persists a run for one harness and a scripted fake binary.
 func ownedRunWithHarness(t *testing.T, harnessName, script string, mutate func(*Record)) (Store, Record, string, OwnerDeps) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the deterministic fake harness is a POSIX shell script")
-	}
 	home := t.TempDir()
 	t.Setenv("WB_PROJECTS_ROOT", home)
 	t.Setenv("DEEPSEEK_API_KEY", "test-credential")

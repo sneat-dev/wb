@@ -18,7 +18,7 @@
 - **No new CLI flags.** The report is unconditional, so `persistentFlagSupport` in `cmd/wb/main.go` and `docs/cli-flag-matrix.md` are not touched.
 - **Every test that exercises the writer MUST set `t.Setenv("WB_HOME", t.TempDir())`.** Without it the test writes into the developer's real `~/.wb`.
 - Report filename is exactly `last-sync-issues.md`, directly under WB home.
-- Work happens in the worktree `/home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb` on branch `sync-issues-report`. The canonical clone at `~/projects/sneat-dev/wb` is `writable: false` — never edit or commit there.
+- Work happens in the worktree `/home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb` on branch `sync-issues-report`. The canonical clone at `~/projects/sneat-dev/wb` is `writable: false` — never edit or commit there.
 - Run `gofmt -l .` before every commit; it must print nothing.
 
 ## File Structure
@@ -64,7 +64,7 @@ import (
 func testMeta() RunMeta {
 	return RunMeta{
 		StartedAt:    time.Date(2026, 9, 1, 10, 15, 0, 0, time.UTC),
-		ProjectsRoot: "/home/ai/projects",
+		ProjectsRoot: "/home/user/projects",
 		Scanned:      214,
 	}
 }
@@ -74,7 +74,7 @@ func TestIssuesMarkdownCleanRunSaysNothingRequiresAttention(t *testing.T) {
 	for _, want := range []string{
 		"# WB sync issues",
 		"2026-09-01T10:15:00Z",
-		"/home/ai/projects",
+		"/home/user/projects",
 		"**Scanned:** 214 repositories",
 		"**Issues:** none",
 		"All repositories are in sync. Nothing requires attention.",
@@ -177,7 +177,7 @@ Expected: PASS (3 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 gofmt -l .
 git add internal/fleetsync/issues.go internal/fleetsync/issues_test.go
 git commit -m "feat(sync): render the issues report header and clean-run body"
@@ -204,7 +204,7 @@ Append to `internal/fleetsync/issues_test.go`:
 ```go
 func TestIssuesMarkdownRendersDivergedEntry(t *testing.T) {
 	results := []Result{{
-		Repo:   discover.Repo{Org: "sneat-co", Name: "competios", Path: "/home/ai/projects/sneat-co/competios"},
+		Repo:   discover.Repo{Org: "sneat-co", Name: "competios", Path: "/home/user/projects/sneat-co/competios"},
 		Status: Diverged,
 		Tracking: gitops.TrackingState{
 			Branch: "main", Upstream: "origin/main", Ahead: 2, Behind: 5, Configured: true,
@@ -214,11 +214,11 @@ func TestIssuesMarkdownRendersDivergedEntry(t *testing.T) {
 	for _, want := range []string{
 		"## Needs attention",
 		"### sneat-co/competios — diverged",
-		"**Clone:** `/home/ai/projects/sneat-co/competios`",
+		"**Clone:** `/home/user/projects/sneat-co/competios`",
 		"main is 2 ahead, 5 behind origin/main",
 		"not pulled",
 		"**Inspect**",
-		"git -C /home/ai/projects/sneat-co/competios log --oneline --left-right main...origin/main",
+		"git -C /home/user/projects/sneat-co/competios log --oneline --left-right main...origin/main",
 		"**Resolve**",
 		"wb worktree create",
 	} {
@@ -230,7 +230,7 @@ func TestIssuesMarkdownRendersDivergedEntry(t *testing.T) {
 
 func TestIssuesMarkdownRendersNoUpstreamEntry(t *testing.T) {
 	results := []Result{{
-		Repo:   discover.Repo{Org: "sneat-dev", Name: "wb", Path: "/home/ai/projects/sneat-dev/wb"},
+		Repo:   discover.Repo{Org: "sneat-dev", Name: "wb", Path: "/home/user/projects/sneat-dev/wb"},
 		Status: NoUpstream,
 		Tracking: gitops.TrackingState{
 			Branch: "fix/auth", Configured: true,
@@ -242,7 +242,7 @@ func TestIssuesMarkdownRendersNoUpstreamEntry(t *testing.T) {
 		"### sneat-dev/wb — no upstream",
 		"fix/auth tracks an upstream that no longer resolves",
 		"git push -u origin fix/auth",
-		"git -C /home/ai/projects/sneat-dev/wb log --oneline origin/main..HEAD",
+		"git -C /home/user/projects/sneat-dev/wb log --oneline origin/main..HEAD",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report missing %q\n---\n%s", want, got)
@@ -570,7 +570,7 @@ Expected: PASS (9 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 gofmt -l .
 git add internal/fleetsync/issues.go internal/fleetsync/issues_test.go
 git commit -m "feat(sync): render attention entries with inspection and resolution guidance"
@@ -781,7 +781,7 @@ Expected: PASS — the 12 `TestIssuesMarkdown*` tests plus every pre-existing `f
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 gofmt -l .
 git add internal/fleetsync/issues.go internal/fleetsync/issues_test.go
 git commit -m "feat(sync): report failed repositories and runs that never scanned"
@@ -833,7 +833,7 @@ func syncReportHome(t *testing.T) string {
 func syncReportMetaForTest() fleetsync.RunMeta {
 	return fleetsync.RunMeta{
 		StartedAt:    time.Date(2026, 9, 1, 10, 15, 0, 0, time.UTC),
-		ProjectsRoot: "/home/ai/projects",
+		ProjectsRoot: "/home/user/projects",
 		Scanned:      3,
 	}
 }
@@ -842,7 +842,7 @@ func TestWriteSyncIssuesReportWritesToWBHome(t *testing.T) {
 	home := syncReportHome(t)
 	var out, errOut bytes.Buffer
 
-	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/ai/projects", &out, &errOut)
+	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/user/projects", &out, &errOut)
 
 	path := filepath.Join(home, "last-sync-issues.md")
 	contents, err := os.ReadFile(path)
@@ -870,8 +870,8 @@ func TestWriteSyncIssuesReportOverwritesRatherThanAppends(t *testing.T) {
 		Status: fleetsync.Failed,
 		Err:    errors.New("boom"),
 	}}
-	writeSyncIssuesReport(syncReportMetaForTest(), results, "/home/ai/projects", &out, &errOut)
-	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/ai/projects", &out, &errOut)
+	writeSyncIssuesReport(syncReportMetaForTest(), results, "/home/user/projects", &out, &errOut)
+	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/user/projects", &out, &errOut)
 
 	contents, err := os.ReadFile(path)
 	if err != nil {
@@ -889,7 +889,7 @@ func TestWriteSyncIssuesReportLeavesNoTemporaryFile(t *testing.T) {
 	home := syncReportHome(t)
 	var out, errOut bytes.Buffer
 
-	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/ai/projects", &out, &errOut)
+	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/user/projects", &out, &errOut)
 
 	entries, err := os.ReadDir(home)
 	if err != nil {
@@ -910,7 +910,7 @@ func TestWriteSyncIssuesReportWarnsWithoutFailingWhenHomeIsUnwritable(t *testing
 	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
 	var out, errOut bytes.Buffer
 
-	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/ai/projects", &out, &errOut)
+	writeSyncIssuesReport(syncReportMetaForTest(), nil, "/home/user/projects", &out, &errOut)
 
 	if !strings.Contains(errOut.String(), "sync issues report not written") {
 		t.Errorf("failure not warned about: %q", errOut.String())
@@ -1006,7 +1006,7 @@ Expected: PASS (4 tests).
 - [ ] **Step 5: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 gofmt -l .
 git add cmd/wb/sync_report.go cmd/wb/sync_report_test.go
 git commit -m "feat(sync): write the issues report atomically under WB home"
@@ -1167,7 +1167,7 @@ There are exactly four, all in `cmd/wb/remote_test.go` — currently at lines 50
 Confirm the list before editing:
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 grep -rn "finishSync(" cmd/wb/ --include="*_test.go"
 ```
 
@@ -1189,7 +1189,7 @@ Expected: PASS. If any `cmd/wb` test now writes to a real home, it will show up 
 - [ ] **Step 7: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 gofmt -l .
 git add cmd/wb/sync.go cmd/wb/sync_report_test.go cmd/wb/remote_test.go
 git commit -m "feat(sync): write the issues report on every sync run"
@@ -1271,7 +1271,7 @@ report deliberately does not spell out a ready-to-paste rebase or reset.
 - [ ] **Step 5: Verify the manifest still validates**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 python3 -c "import json; json.load(open('ai/capabilities.json')); print('valid JSON')"
 go test ./cmd/wb/ -run TestCapabilit -v
 ```
@@ -1280,7 +1280,7 @@ Expected: `valid JSON`, then PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 git add ai/capabilities.json ai/skills/wb-fleet/references/sync.md
 git commit -m "docs(sync): advertise the issues report in the capability manifest and fleet skill"
 ```
@@ -1336,7 +1336,7 @@ Expected: the report exists, is stamped as a dry run, and its findings match the
 - [ ] **Step 8: Clean up and push**
 
 ```bash
-cd /home/ai/.wb/worktrees/sync-issues-report/sneat-dev/wb
+cd /home/user/.wb/worktrees/sync-issues-report/sneat-dev/wb
 rm -f profile.cov /tmp/wb-test
 git status --short
 git push -u origin sync-issues-report

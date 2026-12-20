@@ -76,7 +76,7 @@ function writableRoots(policy) {
 
 The `workspace-write` writable set is **hardcoded** to `{workspaceRoot, /tmp, os.tmpdir()}`. There is no documented configuration for additional writable roots. The same function feeds both the shell (Seatbelt) profile and the in-process filesystem fence.
 
-On the affected machine the session's workspace root is `/Users/alex/projects` — **which is also the projects root** (the directory holding all canonical clones). This coincidence is the crux of §2.2.
+On the affected machine the session's workspace root is `/Users/user/projects` — **which is also the projects root** (the directory holding all canonical clones). This coincidence is the crux of §2.2.
 
 ---
 
@@ -117,7 +117,7 @@ The same message records "~165 of them exist under `~/projects/.wb` at the momen
 - `touch ~/projects/.__probe` → allowed
 - `touch /tmp/.__probe` → allowed
 
-So a store at `$HOME/.wb` is unwritable; a store under `/Users/alex/projects` is writable but re-enters the scanned tree (P1).
+So a store at `$HOME/.wb` is unwritable; a store under `/Users/user/projects` is writable but re-enters the scanned tree (P1).
 
 **Why it matters.** This is the forcing constraint. Any architecture that does not address it will oscillate: move the store out to satisfy P1, break writes to satisfy P2, move it back, reintroduce P1. That oscillation was observed.
 
@@ -128,7 +128,7 @@ So a store at `$HOME/.wb` is unwritable; a store under `/Users/alex/projects` is
 1. `<checkout>/.git` (a file) → `gitdir: <canonical>/.git/worktrees/<id>`
 2. `<canonical>/.git/worktrees/<id>/gitdir` → `<checkout>/.git` (**absolute**)
 
-`[MEASURED]` sample registration: `gitdir: /Users/alex/projects/sneat-dev/wb/.git/worktrees/checkout33`
+`[MEASURED]` sample registration: `gitdir: /Users/user/projects/sneat-dev/wb/.git/worktrees/checkout33`
 
 **Mechanism.** Moving a checkout leaves (2) stale. Git then reports the worktree as `prunable` at the old path, and multi-worktree operations can misbehave. Repair is `git -C <new-checkout> worktree repair`, or `git -C <canonical> worktree repair <new-path>`; both were verified to work `[MEASURED]`.
 
@@ -152,11 +152,11 @@ So a store at `$HOME/.wb` is unwritable; a store under `/Users/alex/projects` is
 Registered hook shims then contain `[MEASURED]`:
 
 ```sh
-export WB_HOME='/Users/alex/.wb'
-export WB_HOME_MIGRATION_COMPAT='/Users/alex/.wb'
+export WB_HOME='/Users/user/.wb'
+export WB_HOME_MIGRATION_COMPAT='/Users/user/.wb'
 ```
 
-**Failure observed** `[MEASURED]`: while `~/.wb` was briefly a symlink to `~/projects/.wb`, a `wb hooks repair` run baked `WB_HOME='/Users/alex/projects/.wb'` into shims for 3 repositories (out of 361). Those shims then exported the wrong home on **every commit, checkout and push**, writing state into the projects tree. This was invisible until a filesystem mtime watch caught a directory being recreated.
+**Failure observed** `[MEASURED]`: while `~/.wb` was briefly a symlink to `~/projects/.wb`, a `wb hooks repair` run baked `WB_HOME='/Users/user/projects/.wb'` into shims for 3 repositories (out of 361). Those shims then exported the wrong home on **every commit, checkout and push**, writing state into the projects tree. This was invisible until a filesystem mtime watch caught a directory being recreated.
 
 **Why it matters.** Configuration that is *materialised* into many generated files cannot be changed centrally. A directory move becomes a fleet-wide regeneration problem with no inventory.
 
@@ -358,7 +358,7 @@ Five sub-decisions. They interact; a full answer must pick one option from each.
 - Breaks if `$HOME` is on a different volume from the clones (rename → copy).
 
 #### Option F — Central per-workspace store, sibling of the projects root
-*e.g. `/Users/alex/agent/{projects, wb-home/}` with the store at `/Users/alex/agent/wb-home/worktrees/…`*
+*e.g. `/Users/user/agent/{projects, wb-home/}` with the store at `/Users/user/agent/wb-home/worktrees/…`*
 
 **Pros**
 - **Solves P1 and P2 simultaneously**, which no other single option does: inside the sandbox's workspace root, outside the projects tree.
@@ -532,7 +532,7 @@ Score each candidate architecture 1–5 on each axis, and state the evidence use
 ## 7. Open questions (please treat as unknowns)
 
 1. Can the sandbox's `workspaceRoot` be set to a parent of the projects root in this deployment, and what is the containment cost? `[UNKNOWN]` — **partially obviated by Option F2**, which needs no widening, so this is no longer on the critical path.
-2. Is `/Users/alex/projects` fixed, or is the projects root itself configurable in practice? `[UNKNOWN]` — WB has `--projects-root`, but every harness, script and tool would need to agree. Option F2 depends only on it being choosable *once* (the workspace root must equal the projects home).
+2. Is `/Users/user/projects` fixed, or is the projects root itself configurable in practice? `[UNKNOWN]` — WB has `--projects-root`, but every harness, script and tool would need to agree. Option F2 depends only on it being choosable *once* (the workspace root must equal the projects home).
 3. How many tools in the wider environment (IDEs, backup, Spotlight, CI) actually walk these trees? Only `rg`/`find`/`grep`/`os.walk`/`tar`/`rsync`/`cp`/`du` were tested. `[UNKNOWN]`
 4. Is Git's relative-worktree mode viable when the store and canonical repo must be moved independently, as P2 forces? `[ASSUMED: no]`
 5. What is the real orphan/GC rate, and what is the cost of a wrong GC? `[UNKNOWN]`
@@ -554,21 +554,21 @@ Score each candidate architecture 1–5 on each axis, and state the evidence use
 | OS | macOS (Darwin), APFS |
 | Volume | `/dev/disk3s5` mounted at `/System/Volumes/Data` — clones and both homes on one filesystem |
 | git | `2.54.0 (Apple Git-157)` |
-| Projects root | `/Users/alex/projects` |
-| Sandbox workspace root | `/Users/alex/projects` (identical to projects root) |
+| Projects root | `/Users/user/projects` |
+| Sandbox workspace root | `/Users/user/projects` (identical to projects root) |
 | Sandbox mode observed | `workspace-write` (later `danger-full-access` for the revert) |
-| WB home after revert | `/Users/alex/.wb` — 59 GB, 214 worktrees (213 live + 1 quarantined artifact) |
-| Legacy projects-root home | `/Users/alex/projects/.wb` — now only `runtime/` (3.4 MB, daemon), `README.md`, `reviews/` |
+| WB home after revert | `/Users/user/.wb` — 59 GB, 214 worktrees (213 live + 1 quarantined artifact) |
+| Legacy projects-root home | `/Users/user/projects/.wb` — now only `runtime/` (3.4 MB, daemon), `README.md`, `reviews/` |
 
 ### 8.2 Reproduction commands
 
 ```sh
 # Fleet shape
-find /Users/alex/projects -maxdepth 3 -name .git -type d | grep -v '/\.wb/\|/\.claude/\|/\.worktrees/' | wc -l
-find /Users/alex/projects -maxdepth 4 -type d -name '.worktrees' | while read d; do find "$d" -maxdepth 3 -name .git -type f; done | wc -l
+find /Users/user/projects -maxdepth 3 -name .git -type d | grep -v '/\.wb/\|/\.claude/\|/\.worktrees/' | wc -l
+find /Users/user/projects -maxdepth 4 -type d -name '.worktrees' | while read d; do find "$d" -maxdepth 3 -name .git -type f; done | wc -l
 
 # Exclusion fossil record
-cat /Users/alex/projects/*/*/.git/info/exclude | grep -v '^#' | grep . | sort | uniq -c | sort -rn
+cat /Users/user/projects/*/*/.git/info/exclude | grep -v '^#' | grep . | sort | uniq -c | sort -rn
 
 # Dot-awareness probe
 P=/tmp/dotprobe; rm -rf $P; mkdir -p $P/plain/r $P/.hidden/r
@@ -585,10 +585,10 @@ find .worktrees -name .git | wc -l        # >0
 
 # Sandbox write set
 touch ~/.wb/.__probe; echo $?             # EPERM under workspace-write
-touch /Users/alex/projects/.__probe; echo $?   # 0
+touch /Users/user/projects/.__probe; echo $?   # 0
 
 # fchmod-on-read (P6)
-python3 -c "import os;fd=os.open('/Users/alex/.wb/worklogs',os.O_RDONLY|os.O_DIRECTORY);os.fchmod(fd,0o700)"
+python3 -c "import os;fd=os.open('/Users/user/.wb/worklogs',os.O_RDONLY|os.O_DIRECTORY);os.fchmod(fd,0o700)"
 
 # Worktree registration shape
 cat <canonical>/.git/worktrees/<id>/gitdir

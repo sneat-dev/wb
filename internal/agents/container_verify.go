@@ -29,9 +29,10 @@ const (
 // verifier trusts. Unknown fields are ignored on purpose: verifying identity
 // must not depend on whatever else a runtime version decides to report.
 type dockerImageInspect struct {
-	ID          string   `json:"Id"`
-	OS          string   `json:"Os"`
-	RepoDigests []string `json:"RepoDigests"`
+	ID           string   `json:"Id"`
+	OS           string   `json:"Os"`
+	Architecture string   `json:"Architecture"`
+	RepoDigests  []string `json:"RepoDigests"`
 }
 
 // VerifyContainerImage checks that the inspected image is exactly the immutable

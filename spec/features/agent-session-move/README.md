@@ -76,7 +76,7 @@ session_move:
       default_courier: ssh
       ssh:
         host: hetzner-vm1
-        wb_path: /home/ai/go/bin/wb
+        wb_path: /home/user/go/bin/wb
       synchestra:
         runner: hetzner-vm1
 ```

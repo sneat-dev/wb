@@ -106,7 +106,7 @@ JSON: each element becomes
 {
   "pid": 41231, "runtime": "claude-code", "...": "...", "state": "live",
   "efforts": ["wb-claims-e2e"],
-  "worktrees": ["/home/ai/.wb/worktrees/task-7/acme/x"],
+  "worktrees": ["/home/user/.wb/worktrees/task-7/acme/x"],
   "branches": ["agent/task-7", "agent/task-9"]
 }
 ```

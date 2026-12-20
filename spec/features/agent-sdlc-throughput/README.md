@@ -112,7 +112,7 @@ Sneat Go PR #1070 is the first measured consumer evidence for
 retained build and production smoke proof while omitting only work already
 covered by the reusable exact validation receipt.
 
-During this investigation the shared `/Users/alex/.local/bin/wb` changed from
+During this investigation the shared `/Users/user/.local/bin/wb` changed from
 the released `sneat-dev/wb` revision `6217a510` to feature-build revision
 `172a853c`. The replacement then warned that synchronized skills came from the
 other build. This is direct evidence that concurrent feature work can mutate a
