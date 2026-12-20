@@ -41,10 +41,16 @@ func (fake *fakeDiscardGit) run(_ context.Context, _ string, _ []string, args ..
 			return "", errors.New("injected " + match)
 		}
 	}
-	for match, output := range fake.overrides {
-		if strings.Contains(joined, match) {
-			return output, nil
+	// The longest matching override wins, so overlapping keys never depend
+	// on map order.
+	best, found := "", false
+	for match := range fake.overrides {
+		if strings.Contains(joined, match) && len(match) >= len(best) {
+			best, found = match, true
 		}
+	}
+	if found {
+		return fake.overrides[best], nil
 	}
 	switch {
 	case strings.HasPrefix(joined, "worktree list"):
@@ -235,7 +241,7 @@ func TestDiscardRefusesAPlanThatChangedUnderTheLock(t *testing.T) {
 	plan := run.plan(t)
 	acquire := run.ports.acquire
 	run.ports.acquire = func(root, task string) (*discardLock, error) {
-		run.git.overrides["refs/heads/lane"] = "4444444444444444444444444444444444444444\trefs/heads/lane\n"
+		run.git.overrides[fakeDiscardURL+" refs/heads/lane"] = "4444444444444444444444444444444444444444\trefs/heads/lane\n"
 		return acquire(root, task)
 	}
 	_, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane", Apply: true, Plan: plan}, run.ports)
@@ -426,7 +432,7 @@ func TestDiscardResumesAJournaledRepositoryWhoseCheckoutIsGone(t *testing.T) {
 	run.ports.journal = func(string, string) (*discardJournal, error) { return journal, nil }
 	run.git.overrides["worktree list"] = "worktree " + run.root + "/acme/app\nbranch refs/heads/main\n"
 	run.git.overrides["for-each-ref"] = fakeDiscardHead + "\n"
-	run.git.overrides["refs/heads/lane"] = ""
+	run.git.overrides[fakeDiscardURL+" refs/heads/lane"] = ""
 	outcome, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)
 	if err != nil || len(outcome.Repositories) != 1 || !outcome.Repositories[0].CheckoutGone || outcome.Repositories[0].LocalBranchSHA != fakeDiscardHead {
 		t.Fatalf("dry run = %+v, %v", outcome, err)
