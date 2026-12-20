@@ -88,6 +88,12 @@ There MUST be no flag, environment variable, or configuration key that disables
 preservation, and none may be added. `--preserve-dir` selects **where**;
 nothing selects **whether**.
 
+One founder ruling narrows this: unneeded work is deleted, not archived
+(founder, 2026-12-18). `wb worktree retire --discard`
+([branch-hygiene#req:founder-discard-retirement](../../branch-hygiene/README.md))
+is a named, per-task founder decision, not a flag on a cleanup, and it
+captures nothing unless `--keep-tag` pins each head.
+
 This is stated as strongly as
 [branch-hygiene#req:absorbed-is-report-only](../../branch-hygiene/README.md)
 and for the same reason: the moment an escape hatch exists, the run that most

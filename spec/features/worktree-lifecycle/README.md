@@ -580,6 +580,11 @@ captures MUST leave the worktree and every Git ref untouched. The public
 receipt MAY expose only bounded capture metadata (digest, size, and count),
 never source bytes or local paths.
 
+A founder discard (`wb worktree retire --discard`,
+[branch-hygiene#req:founder-discard-retirement](../branch-hygiene/README.md))
+is a separate transaction, not a discarded abort, and it captures nothing:
+unneeded work is deleted, not archived (founder, 2026-12-18).
+
 #### REQ: recycle-transaction
 
 `wb worktree rename --apply` MUST require `--remote`, fetch and pin the fresh

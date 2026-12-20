@@ -37,8 +37,11 @@ type ListOptions struct {
 	// ownershipOnly retains identity and ownership checks, omitting disposition
 	// evidence. Private so mutation callers cannot mistake it for cleanup proof.
 	ownershipOnly bool
-	ProjectsRoot  string
-	Task          string
+	// readOnly leaves terminal-artefact housekeeping undone, so a dry run
+	// that must not touch the filesystem can still read the inventory.
+	readOnly     bool
+	ProjectsRoot string
+	Task         string
 	// Tasks is an exact set of task names. Task remains for compatibility with
 	// callers that select one task; callers must not set both.
 	Tasks []string
@@ -1256,6 +1259,7 @@ func newListInventoryOp(ctx context.Context, options ListOptions) (*listInventor
 		explicitBase:       lw.options.ExplicitBase,
 		skipBase:           lw.options.SkipBaseContainment,
 		ownershipOnly:      lw.options.ownershipOnly,
+		readOnly:           lw.options.readOnly,
 	}
 	return lw, nil
 }
@@ -2418,7 +2422,9 @@ func (ll *layoutListing) walkTasks(taskEntries []os.DirEntry) {
 		// Sweep this task's terminal artefacts before the directory is read, so
 		// what they leave behind never reaches the inventory as backlog and
 		// never becomes an `info:` line. See purgeTerminalArtefacts.
-		ll.purged = append(ll.purged, purgeTerminalArtefacts(ll.layout.WorktreesRoot, taskEntry.Name())...)
+		if !ll.policy.readOnly {
+			ll.purged = append(ll.purged, purgeTerminalArtefacts(ll.layout.WorktreesRoot, taskEntry.Name())...)
+		}
 		_, lockErr := os.Stat(filepath.Join(taskRoot, ".lock"))
 		locked := lockErr == nil
 		if lockErr != nil && !vanishedDuringWalk(lockErr) {
@@ -3948,6 +3954,7 @@ type inspectPolicy struct {
 	// skipBase mirrors ListOptions.SkipBaseContainment.
 	skipBase      bool
 	ownershipOnly bool
+	readOnly      bool
 }
 
 func (policy inspectPolicy) clock() time.Time {

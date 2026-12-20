@@ -273,7 +273,6 @@ wb worktree rename
 wb worktree repair-missing-registration
 wb worktree rescue
 wb worktree restore
-wb worktree retire
 wb worktree set
 wb worktree summary
 wb worktree take-ownership

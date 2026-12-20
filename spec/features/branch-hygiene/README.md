@@ -252,6 +252,153 @@ selected only by `--scope`, so `--scope remote` is unambiguous where
 is not. Both leaves MUST be added to `persistentFlagSupport` for
 `projects-root` and `filter` in `cmd/wb/main.go`.
 
+#### REQ: founder-discard-retirement
+
+Founder, 2026-12-17 (sneat-dev/wb#1126): "WE probably should have force
+retire". Founder, 2026-12-18: unneeded work is deleted, not archived.
+
+`wb worktree retire <task> --discard --confirm <task>` MUST be the supported way
+to delete unmerged work the founder has decided to drop. It MUST take exactly
+one task, `--confirm` MUST repeat that exact task name, and it MUST have no
+bulk or `--filter` form. Each of the following MUST be a usage error (exit 2)
+that reads and deletes nothing:
+
+- a missing or mismatched `--confirm`, or a second task;
+- any `--filter`, including an empty one;
+- `--confirm`, `--keep-tag` or `--plan` given without `--discard`, flags
+  counted by presence, not value;
+- `--apply` without `--plan`, or `--plan` without `--apply`;
+- `--discard` combined with `--preserve`, `--saved`, `--contained-in`,
+  `--absorbed-by`, `--superseded-by`, `--remote`, `--base`, `--repo`,
+  `--older-than`, `--report-dir`, `--message`, `--allow-residue`,
+  `--peer-evidence`, `--require-host`, `--recover-stages`,
+  `--recover-terminal-lock`, `--merge-receipt`, `--resume-interrupted`,
+  `--parallel`, `--workers` or `--verbose`.
+
+**Dry run.** Without `--apply` it MUST write nothing: no task lock, no purge
+of WB state, no Git index refresh (status runs with `--no-optional-locks`), and
+no object or ref written to the canonical clone. Base objects are fetched into
+a private temporary object directory that borrows the clone's objects and is
+removed afterwards. For every repository the task holds it MUST print:
+
+- the repository, checkout and head SHA;
+- the number of head commits not in `origin/<base>`;
+- squash containment: `contained` when `git merge-tree --write-tree
+  origin/<base> <head>` yields `origin/<base>`'s own tree, `not contained`
+  otherwise, or `unknown` when `origin/<base>` does not exist (report-only,
+  never needed);
+- the counts of dirty and of ignored files, with at most 20 names each;
+- the origin URL, the remote branch and its SHA;
+- the open pull requests with the branch as head or base;
+- the Work Log claim.
+
+It MUST end with a plan digest: the first 16 hexadecimal characters of a
+SHA-256 over each repository's identity, checkout path, local branch and head,
+origin URL, remote ref and SHA, the full sorted list of dirty and ignored
+paths with each one's content identity, the Work Log claim and the retired tag
+stem. The 20-name display cap MUST NOT cap this binding. Ignored and untracked
+directories are walked file by file; a regular file is identified by `git
+hash-object --no-filters` (no `-w`, so nothing is written and no clean filter
+runs), a symlink by its target, and staged blobs by the index's raw diff
+against HEAD. Each path is bound to its kind and identity as length-prefixed
+fields, so no byte in a file name can detach it from its hash. A plan made
+with `--keep-tag` therefore applies only with
+`--keep-tag`, and the printed apply command repeats it. The tag's date is not
+bound: it is the apply day, so a plan made before midnight UTC still applies
+after it.
+
+**Refusals.** Any of these MUST refuse the whole task (exit 1) before anything
+is deleted:
+
+- an open pull request (the user is told to close it first);
+- a reservation with no checkout, a checkout adopted from outside WB, the
+  canonical clone or primary worktree, or a checkout not under
+  `<worktrees-root>/<task>/`;
+- a branch that is the recorded base, origin's default branch (read from
+  `ls-remote --symref`), a protected branch name, or the canonical clone's
+  current HEAD;
+- an origin whose fetch and push destinations are not the same single URL
+  identifying the recorded repository, and, for a host-qualified canonical
+  clone, on its forge host;
+- a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` rule, in any
+  configuration scope Git reads for the canonical clone, whose prefix matches
+  that URL, or a configured remote whose name is that URL or contains `:` or
+  `/` (Git resolves a push argument naming a remote through its pushurl).
+  Apply MUST repeat this check immediately before each push, retired tags
+  included;
+- a symbolic task branch ref;
+- another registered checkout, any `.git` file or directory (matched
+  case-insensitively), or a bare repository (a `HEAD` file beside `objects/`
+  and `refs/` directories) inside the checkout, since the forced removal is
+  recursive. Apply MUST repeat this
+  check immediately before the removal;
+- a remote or local branch that exists again after this run's journal
+  recorded its deletion, even at the same SHA;
+- a branch another checkout holds, a `git worktree lock`, or a Git
+  `index.lock`;
+- a checkout with no Work Log claim, or a claim that cannot be sealed
+  `discarded`, including one that names another task or checkout, or whose
+  recorded creation branch is not the live branch. Only that claim proves the
+  branch is the task's, so an unclaimed or legacy checkout is refused;
+- with `--apply`, a remote claim or checkout of the task held by another
+  machine, or no configured remote task store to prove otherwise, the same
+  check `--preserve` uses. The dry run does not read the remote store.
+
+**Apply.** `--apply --plan <digest>` MUST take the task lock and recompute the
+evidence. If it digests differently from `--plan`, it MUST exit 2 and delete
+nothing, telling the user to dry-run again. A repository that joined the task
+changes the digest. It MUST then print the evidence and write one append-only
+founder-decision audit record per repository under
+`<wb-home>/founder-discards/<task>/audit/<owner>/<repo>/`, naming the reason
+"discarded by founder decision", the plan, the evidence, and the actor
+(session, agent, model, runtime and machine). Per repository, in order, it
+MUST:
+
+1. check open pull requests again immediately before the push;
+2. delete the remote branch with a force-with-lease on the planned SHA, so a
+   remote that moved refuses;
+3. force-remove the checkout including its dirty and ignored files;
+4. delete the local branch only if it still points at the planned head, with
+   `git update-ref --no-deref`, so a symbolic ref is never followed.
+
+Dirty bytes MUST NOT be captured and no archive repository is used. Only after
+every repository MUST it seal each Work Log claim with the `discarded`
+disposition, keeping its event logs. It then writes a completion record and a
+report under `<wb-home>/reports/worktree-discard/<task>/`, and releases the
+task's remote claim only if it is still the generation observed before the
+apply. A failed release MUST be reported on stderr with exit 1.
+
+**Interruption.** A journal records each step. After an interruption the user
+MUST dry-run again and apply the new plan. The dry run shows a repository whose
+checkout is already gone with its remaining local branch. A retry MUST keep
+the steps the interrupted run completed. A task lock MUST be reclaimed only
+when its metadata names the task and a PID proven dead; a malformed lock or a
+live or ambiguous owner refuses and leaves the lock as found. A journaled repository whose
+directory came back unregistered, or whose local branch moved, MUST refuse.
+A run that stopped after its last seal, before the completion record, MUST
+dry-run as only missing its completion record, and the apply of that plan
+writes the record and releases the claim. Only the completion record makes a
+rerun report the task as already discarded (exit 0).
+
+**Tags.** No tag is pushed by default. `--keep-tag` MUST push
+`refs/tags/retired/<yyyymmdd>-<task>-<sha12>` at each head before anything is
+deleted. A resumed discard MUST reuse a tag an earlier run already pushed for
+the same head instead of pushing a second one. The agent guard MUST read every
+Cobra boolean spelling of `--apply`, with the last occurrence winning.
+
+**Documented races, not guarded.** Three races are left open:
+
+- a file written into a checkout between the final check and its removal is
+  deleted with it;
+- a pull request opened after the last check before the push is left open
+  against a deleted branch;
+- external changes to the repositories of a coordinated task while the apply
+  runs. The lease and exact-ref deletion still refuse a branch that moved.
+
+A coordinated task MUST be discarded in every repository it holds, with
+evidence per repository. The root `wb worktree retire` without `--discard` and
+`wb clean` are unchanged: neither ever deletes unmerged work.
+
 #### REQ: read-only-list
 
 `wb branch list` MUST be read-only in every configuration. It MUST NOT create,
@@ -676,6 +823,67 @@ deleted, using force-with-lease against its observed SHA. When pull-request
 evidence is unavailable, then no remote branch is deleted, the missing evidence
 is reported, and local deletion under `--scope all` still proceeds. Hosted
 pull-request metadata MAY be supplied by a deterministic test double.
+
+### AC: founder-discard-deletes-unmerged-work-on-evidence
+
+**Requirements:** branch-hygiene#req:founder-discard-retirement
+
+Given real bare remotes and a task whose branch carries commits that never
+landed, pushed to its origin branch, plus one unpushed commit and dirty
+tracked, untracked and ignored files:
+
+- **Dry run.** `wb worktree retire <task> --discard --confirm <task>` prints the
+  head SHA, the unmerged commit count, the dirty and ignored file names, the
+  origin URL, the remote branch SHA, no open pull requests, `not contained`
+  and a plan digest. Every file under the canonical clone's `.git`, the
+  checkout and WB home is byte-identical before and after.
+- **Apply.** With `--plan <digest> --apply`, the checkout with its dirty files,
+  the local branch and the remote branch are gone. The remote was deleted
+  under a lease on its own planned SHA although the local head was ahead of
+  it. The Work Log terminal is sealed `discarded` with no dirty capture, and
+  the audit record (with the actor), the completion record and the report
+  exist. A rerun reports the task as already discarded.
+- **Plan binding.** `--apply` with no plan or a wrong one exits 2 and deletes
+  nothing. A push to the remote branch, or a new local commit, after the dry
+  run makes the apply exit 2 and delete nothing. A remote that moves after
+  preflight refuses under the lease. The old plan is then refused, and a new
+  dry run shows the new SHA and its plan finishes. A repository that joins
+  the task after the dry run refuses the apply.
+- **Refusals.** A mismatched `--confirm` and each incompatible flag exit 2 and
+  delete nothing. An open pull request refuses with exit 1 and deletes
+  nothing, as does one opened between preflight and the push. Each of these
+  refuses the whole task: an adopted external checkout, a branch another
+  checkout holds, a locked or busy checkout, an origin with a separate push
+  URL or naming another repository, a protected or default branch, and a
+  two-repository task with an open pull request in one repository.
+- **Tags.** With `--keep-tag`,
+  `refs/tags/retired/<yyyymmdd>-<task>-<sha12>` exists at the head after the
+  apply. A plan made without `--keep-tag` does not apply with it. A plan made
+  before midnight UTC applies after it, with the apply day's date.
+- **Bound evidence.** A dirty file swapped for one the dry run never showed,
+  a rewritten dirty file, a file added to an ignored directory, or a changed
+  symlink target makes the old plan exit 2 and delete nothing. A
+  `pushInsteadOf` rule rewriting the validated origin, or a remote named after
+  that URL with its own pushurl, refuses the dry run, and one added after it
+  refuses at the push, leaving the mirror's branch. A file name holding a unit
+  separator or a newline stays bound to its content. A
+  symbolic task branch ref refuses, and the deletion never follows one. A
+  checkout switched to `release`, claimed or not, refuses. A registered
+  checkout or a repository inside the checkout refuses, including a bare
+  repository and a `.GIT` directory, as does one planted after preflight, at
+  the removal. A remote recreated at the same SHA after its
+  journaled deletion refuses the old plan and a new one; once deleted by hand,
+  the retry keeps the steps already done. A reused task name is discarded
+  normally after a completed discard.
+- **Scope.** A two-repository task is discarded in both repositories. A
+  sibling task whose name shares the prefix survives.
+- **Interruption.** A process killed between the remote deletion and the
+  checkout removal leaves the checkout. A new dry run and apply finish the
+  job. An apply interrupted after a checkout was removed is finished the same
+  way, as is one that stopped after its last seal. A malformed lock or one
+  held by a live PID is refused and left byte-identical. A lane that commits again
+  after a lease refusal is discarded at its new head by a new plan. Residue
+  left behind, an unregistered directory or a moved local branch, refuses.
 
 ### AC: sweeps-report-progress-before-they-finish
 

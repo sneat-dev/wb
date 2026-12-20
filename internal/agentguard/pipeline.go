@@ -1,6 +1,7 @@
 package agentguard
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -121,7 +122,7 @@ func MaskedPipelineVerbPaths() [][]string {
 var valueFlags = setOf(
 	"--absorbed-by", "--actor", "--add", "--agent", "--agent-id", "--agent-runtime", "--approved-by",
 	"--base", "--body", "--body-file", "--branch", "--branch-prefix", "--brief-file", "--candidate-commit-file", "--changed", "--check-interval",
-	"--check-timeout", "--checks", "--claim", "--closed-pr", "--cli", "--closes", "--config", "--contained-in", "--context-file",
+	"--check-timeout", "--checks", "--claim", "--closed-pr", "--cli", "--closes", "--config", "--confirm", "--contained-in", "--context-file",
 	"--defer-direct-ci-pr", "--derived-path", "--description", "--disposition", "--effort", "--exclude",
 	"--expected-candidate", "--expected-current-source", "--expected-current-target",
 	"--expected-historical-refresh-source", "--expected-immutable-claim-sha256",
@@ -131,7 +132,7 @@ var valueFlags = setOf(
 	"--initiator", "--keep-commits", "--lane-reason", "--library", "--manifest", "--match",
 	"--max-waves", "--merge-method", "--merge-receipt", "--message", "--mode", "--model", "--module-ref",
 	"--new-worktree", "--note", "--older-than", "--on-failure", "--org", "--original-prompt-file",
-	"--only", "--override-secret", "--parallel", "--peer-evidence", "--pid", "--poll-interval", "--preserve",
+	"--only", "--override-secret", "--parallel", "--peer-evidence", "--pid", "--plan", "--poll-interval", "--preserve",
 	"--prepare-timeout", "--profile", "--projects-root", "--provider", "--reason", "--rebatch-receipt", "--rebatch-published-target-sha", "--ref", "--replacement", "--retention",
 	"--refresh-after", "--regex", "--release-poll", "--remaining", "--repo", "--report-dir",
 	"--require-host", "--residue-depth", "--retry", "--review-comment",
@@ -219,11 +220,11 @@ func statefulWBVerb(words []string) (verbMatch, bool) {
 	for index := 1; index < len(words); index++ {
 		word := words[index]
 		switch {
-		case word == "--help" || word == "-h" || word == "--dry-run" || word == "--apply=false" ||
+		case word == "--help" || word == "-h" || word == "--dry-run" ||
 			scopedFlagApplies(scopedReadOnlyFlags, path, word):
 			readOnly = true
-		case word == "--apply" || word == "--apply=true":
-			apply = true
+		case word == "--apply" || strings.HasPrefix(word, "--apply="):
+			apply = applyFlagValue(word)
 		case word == "--format=json":
 			asJSON = true
 		case MaskedPipelineValueFlag(path, word):
@@ -250,6 +251,20 @@ func statefulWBVerb(words []string) (verbMatch, bool) {
 		return verbMatch{statefulVerb: verb, Program: "wb", JSON: asJSON}, true
 	}
 	return verbMatch{}, false
+}
+
+// applyFlagValue reads --apply the way Cobra does: the bare flag is true,
+// and --apply=<v> takes any strconv.ParseBool spelling (1, t, TRUE, ...).
+// The last occurrence wins because each one overwrites the previous value.
+// A value Cobra would reject fails the command before it changes anything,
+// but it is read as true so the policy never treats it as a dry run.
+func applyFlagValue(word string) bool {
+	_, value, found := strings.Cut(word, "=")
+	if !found {
+		return true
+	}
+	parsed, err := strconv.ParseBool(value)
+	return err != nil || parsed
 }
 
 // watchedVerb reports the watched verb that words (a stripped command,
