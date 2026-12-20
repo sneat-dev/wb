@@ -1,4 +1,4 @@
-import { FleetFormatError, FleetRequestError, ReadmeRequestError } from './fleet-client'
+import { FleetFormatError, FleetRequestError, REQUEST_TIMEOUT_MS, ReadmeRequestError } from './fleet-client'
 import { readAgentSessionStats, readBranches, readDiscoveredAgents, readMachineMetrics, readReadme, readRepoInsights, readSpecsContext } from './lazy-client'
 
 function respond(status: number, body: unknown): Response {
@@ -70,29 +70,47 @@ describe('the lazy reads', () => {
 
   // cockpit-views#ac:metrics-poll-only-while-visible
   it('cancels a metrics read when the caller\'s signal aborts, and still times out without one', async () => {
-    const seen: AbortSignal[] = []
-    const fetcher = vi.fn((_url: unknown, init?: RequestInit) => {
-      seen.push(init?.signal as AbortSignal)
-      return new Promise<Response>((_resolve, reject) => {
-        if (init?.signal?.aborted) reject(init.signal.reason)
-        else init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
-      })
+    // The request timeouts are stand-ins this test fires itself. A real AbortSignal.timeout would stay armed
+    // after the test and, ten seconds later, reject the read left pending below with nothing to handle it:
+    // Vitest's vmThreads pool runs later spec files on the same worker, so that rejection fails whichever file
+    // is running then.
+    const timeouts: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const deadline = new AbortController()
+      timeouts.push(deadline)
+      return deadline.signal
     })
-    const controller = new AbortController()
-    const read = readMachineMetrics(fetcher as unknown as typeof fetch, 'm1', controller.signal)
-    await vi.waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0].aborted).toBe(false)
-    controller.abort(new DOMException('stopped', 'AbortError'))
-    await expect(read).rejects.toMatchObject({ name: 'AbortError' })
-    expect(seen[0].aborted).toBe(true)
-    // Already aborted before the call: nothing is sent to a live connection.
-    const already = AbortSignal.abort()
-    await expect(readMachineMetrics(fetcher as unknown as typeof fetch, 'm1', already)).rejects.toMatchObject({ name: 'AbortError' })
-    // Without a signal the request still carries its own timeout signal.
-    void readMachineMetrics(fetcher as unknown as typeof fetch, 'm1')
-    await vi.waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2]).toBeInstanceOf(AbortSignal)
-    expect(seen[2].aborted).toBe(false)
+    try {
+      const seen: AbortSignal[] = []
+      const fetcher = vi.fn((_url: unknown, init?: RequestInit) => {
+        seen.push(init?.signal as AbortSignal)
+        return new Promise<Response>((_resolve, reject) => {
+          if (init?.signal?.aborted) reject(init.signal.reason)
+          else init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        })
+      })
+      const controller = new AbortController()
+      const read = readMachineMetrics(fetcher as unknown as typeof fetch, 'm1', controller.signal)
+      await vi.waitFor(() => expect(seen).toHaveLength(1))
+      expect(seen[0].aborted).toBe(false)
+      controller.abort(new DOMException('stopped', 'AbortError'))
+      await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+      expect(seen[0].aborted).toBe(true)
+      // Already aborted before the call: nothing is sent to a live connection.
+      const already = AbortSignal.abort()
+      await expect(readMachineMetrics(fetcher as unknown as typeof fetch, 'm1', already)).rejects.toMatchObject({ name: 'AbortError' })
+      // Without a signal the request still carries its own timeout signal, and fails when that timeout fires.
+      const timed = readMachineMetrics(fetcher as unknown as typeof fetch, 'm1')
+      await vi.waitFor(() => expect(seen).toHaveLength(3))
+      expect(timeout).toHaveBeenCalledTimes(3)
+      expect(timeout).toHaveBeenLastCalledWith(REQUEST_TIMEOUT_MS)
+      expect(seen[2]).toBe(timeouts[2].signal)
+      expect(seen[2].aborted).toBe(false)
+      timeouts[2].abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+      await expect(timed).rejects.toMatchObject({ name: 'TimeoutError' })
+    } finally {
+      timeout.mockRestore()
+    }
   })
 
   it('fails a metrics read on an error status or a body with no samples', async () => {

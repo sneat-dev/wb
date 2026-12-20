@@ -192,7 +192,11 @@ esac
 		if err := persistWorktreeMergeReceipt(completed); err != nil {
 			t.Fatal(err)
 		}
-		defer os.WriteFile(receipt.ReceiptPath, original, 0600)
+		defer func() {
+			if err := os.WriteFile(receipt.ReceiptPath, original, 0600); err != nil {
+				t.Error(err)
+			}
+		}()
 		if _, err := AdoptLegacyIntegration(t.Context(), o); err == nil || !strings.Contains(err.Error(), "unsupported prepared receipt") {
 			t.Fatal("completed receipt adopted", err)
 		}
@@ -337,11 +341,19 @@ esac
 		if err := os.Rename(directory, backup); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Rename(backup, directory)
+		defer func() {
+			if err := os.Rename(backup, directory); err != nil {
+				t.Error(err)
+			}
+		}()
 		if err := os.WriteFile(directory, []byte("not a lock directory"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Remove(directory)
+		defer func() {
+			if err := os.Remove(directory); err != nil {
+				t.Error(err)
+			}
+		}()
 		if _, err := AdoptLegacyIntegration(t.Context(), o); err == nil {
 			t.Fatal("invalid lock path accepted")
 		}
@@ -378,9 +390,13 @@ esac
 				bad.actor.Session = "foreign"
 			case "dirty":
 				writeEngineFile(t, filepath.Join(receipt.Candidate.Worktree, "dirty.txt"), "dirty\n")
-				defer os.Remove(filepath.Join(receipt.Candidate.Worktree, "dirty.txt"))
+				defer func() {
+					if err := os.Remove(filepath.Join(receipt.Candidate.Worktree, "dirty.txt")); err != nil {
+						t.Error(err)
+					}
+				}()
 			case "nonancestor":
-				bad.PromoteOptions.run = preparedHostedRunner{Runner: runner.New(), origin: "https://github.com/acme/app.git", failArgs: "rev-list --first-parent " + head}
+				bad.run = preparedHostedRunner{Runner: runner.New(), origin: "https://github.com/acme/app.git", failArgs: "rev-list --first-parent " + head}
 			case "wrong PR head":
 				t.Setenv("WB_TEST_PREPARED_HEAD", receipt.TargetSHA)
 			case "closed PR":
@@ -388,14 +404,18 @@ esac
 			case "no strict policy":
 				t.Setenv("WB_TEST_PREPARED_POLICY", `{"strict":false,"contexts":["CI"],"checks":[]}`)
 			case "unknown remote":
-				bad.PromoteOptions.run = preparedHostedRunner{Runner: runner.New(), origin: "https://foreign.example/acme/app"}
+				bad.run = preparedHostedRunner{Runner: runner.New(), origin: "https://foreign.example/acme/app"}
 			case "git error":
-				bad.PromoteOptions.run = preparedHostedRunner{Runner: runner.New(), origin: "https://github.com/acme/app.git", failArgs: "rev-parse HEAD"}
+				bad.run = preparedHostedRunner{Runner: runner.New(), origin: "https://github.com/acme/app.git", failArgs: "rev-parse HEAD"}
 			case "tampered receipt":
 				if err := os.WriteFile(receipt.ReceiptPath, []byte(`{}`), 0600); err != nil {
 					t.Fatal(err)
 				}
-				defer os.WriteFile(receipt.ReceiptPath, original, 0600)
+				defer func() {
+					if err := os.WriteFile(receipt.ReceiptPath, original, 0600); err != nil {
+						t.Error(err)
+					}
+				}()
 			}
 			if _, err := AdoptLegacyIntegration(t.Context(), bad); err == nil {
 				t.Fatal("accepted", fault)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
@@ -142,14 +143,10 @@ exit "${WB_TEST_EXIT:-0}"
 	if err != nil || len(repaired.Report.Findings) != 0 {
 		t.Fatalf("repair result = %#v, error = %v", repaired, err)
 	}
-	mustWrite(t, toolLog, "")
-	command := exec.Command(prePush, "origin")
-	command.Env = hookEnvironment(map[string]string{"WB_EXECUTABLE": fakeWB, "WB_TEST_EXIT": "0"})
-	if output, runErr := command.CombinedOutput(); runErr != nil {
-		t.Fatalf("run repaired hook: %v\n%s", runErr, output)
-	}
-	if got, want := readLogLines(t, toolLog), []string{"user-pre", "wb|hooks|run|pre-push|--|origin", "user-post"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("repaired hook execution = %v, want %v", got, want)
+	// Repair leaves the hook byte for byte as the subtests above ran it, user
+	// sections included, so its behaviour is the behaviour proven there.
+	if repairedHook, readErr := os.ReadFile(prePush); readErr != nil || string(repairedHook) != withUserSections {
+		t.Fatalf("repaired hook = %q (err %v), want the hook the subtests ran:\n%s", repairedHook, readErr, withUserSections)
 	}
 }
 
@@ -340,10 +337,13 @@ esac
 	return repo, toolLog
 }
 
+// mustWriteExecutable writes a fake executable through
+// testenv.WriteExecutableFile: writing it in place and then chmod-ing it let
+// a parallel test's fork inherit the open write fd, so exec failed with
+// "text file busy" (golang/go#22315).
 func mustWriteExecutable(t *testing.T, path, content string) {
 	t.Helper()
-	mustWrite(t, path, content)
-	if err := os.Chmod(path, 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(path, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
