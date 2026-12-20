@@ -95,9 +95,13 @@ func TestImageBuildWaitsForAnotherBuildOnTheSameEngine(t *testing.T) {
 		t.Fatal("a build ran while another build held the engine's lock")
 	case <-time.After(200 * time.Millisecond):
 	}
-	// The other build finished: its image of this recipe now exists.
-	held := engine.add(newGoodImage(goodID("a"), "arm64"))
+	// The other build finished: its image of this recipe now exists. The
+	// image is complete before the engine holds it: the waiting build is
+	// ordered after this only by the kernel file lock, which the race
+	// detector cannot see, so nothing may change it after add.
+	held := newGoodImage(goodID("a"), "arm64")
 	held.labels = recipeLabels()
+	engine.add(held)
 	unlock()
 	got := <-done
 	if got.err != nil || !slices.Equal(got.result.Findings, []string{"build.exists"}) || len(engine.buildArgs) != 0 {
