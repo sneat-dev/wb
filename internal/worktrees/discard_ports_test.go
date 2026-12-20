@@ -234,3 +234,10 @@ func TestDiscardOpenPullRequestsReadsHeadAndBasePullRequests(t *testing.T) {
 		}
 	}
 }
+
+func writeDiscardFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

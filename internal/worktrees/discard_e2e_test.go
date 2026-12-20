@@ -1,3 +1,5 @@
+//go:build e2e
+
 package worktrees
 
 import (
@@ -49,14 +51,8 @@ func discardLane(t *testing.T, fixture *gitFixture, task string) CreateResult {
 	return lane
 }
 
-func writeDiscardFile(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestDiscardDryRunPrintsTheEvidenceAndDeletesNothing(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardDryRunPrintsTheEvidenceAndDeletesNothing(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-plan")
 	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "README.md"), "edited")
@@ -82,7 +78,8 @@ func TestDiscardDryRunPrintsTheEvidenceAndDeletesNothing(t *testing.T) {
 	}
 }
 
-func TestDiscardReportsAnAlreadyLandedSquashAsContained(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardReportsAnAlreadyLandedSquashAsContained(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-squashed")
 	for _, name := range []string{"one.txt", "two.txt"} {
@@ -101,7 +98,8 @@ func TestDiscardReportsAnAlreadyLandedSquashAsContained(t *testing.T) {
 	}
 }
 
-func TestDiscardRefusesAnOpenPullRequestAndDeletesNothing(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesAnOpenPullRequestAndDeletesNothing(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-open-pr")
 	ctx := discardGitHub(`[{"number":7,"state":"open"}]`, `[{"number":9,"state":"open","base":{"ref":"`+lane.Branch+`"}}]`)
@@ -130,7 +128,8 @@ func joinInts(values []int) string {
 	return strings.Join(labels, ",")
 }
 
-func TestDiscardApplyDeletesADirtyCheckoutBothBranchesAndSealsTheClaim(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardApplyDeletesADirtyCheckoutBothBranchesAndSealsTheClaim(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-dirty")
 	pushed := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
@@ -200,7 +199,8 @@ func discardTerminal(t *testing.T, fixture *gitFixture, task string) map[string]
 	return terminal
 }
 
-func TestDiscardLeaseRefusesARemoteThatMovedBeforeThePush(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardLeaseRefusesARemoteThatMovedBeforeThePush(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-lease")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
@@ -232,7 +232,8 @@ func TestDiscardLeaseRefusesARemoteThatMovedBeforeThePush(t *testing.T) {
 	}
 }
 
-func TestDiscardRefusesARemoteThatMovedAfterItsEvidencePrinted(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesARemoteThatMovedAfterItsEvidencePrinted(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-moved")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
@@ -260,7 +261,8 @@ func TestDiscardRefusesARemoteThatMovedAfterItsEvidencePrinted(t *testing.T) {
 
 var retiredTagPattern = regexp.MustCompile(`^refs/tags/retired/20261220-discard-tag-[0-9a-f]{12}$`)
 
-func TestDiscardKeepTagPushesARetiredTagAtTheHeadBeforeDeleting(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardKeepTagPushesARetiredTagAtTheHeadBeforeDeleting(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-tag")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
@@ -283,7 +285,8 @@ func TestDiscardKeepTagPushesARetiredTagAtTheHeadBeforeDeleting(t *testing.T) {
 	}
 }
 
-func TestDiscardKeepTagReusesATagAnInterruptedRunPushedOnAnotherDay(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardKeepTagReusesATagAnInterruptedRunPushedOnAnotherDay(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-retag")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
@@ -323,7 +326,8 @@ func discardTwoRepositoryTask(t *testing.T, task string) (*gitFixture, []CreateR
 	return fixture, created, storage
 }
 
-func TestDiscardDeletesACoordinatedTaskInEveryRepository(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardDeletesACoordinatedTaskInEveryRepository(t *testing.T) {
 	fixture, created, storage := discardTwoRepositoryTask(t, "discard-pair")
 	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pair", Apply: true})
 	if err != nil || !outcome.Applied || len(outcome.Repositories) != 2 {
@@ -344,7 +348,8 @@ func TestDiscardDeletesACoordinatedTaskInEveryRepository(t *testing.T) {
 	}
 }
 
-func TestDiscardRefusesTheWholeCoordinatedTaskWhenOneRepositoryRefuses(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesTheWholeCoordinatedTaskWhenOneRepositoryRefuses(t *testing.T) {
 	fixture, created, _ := discardTwoRepositoryTask(t, "discard-pair-refused")
 	ports := productionDiscardPorts()
 	ports.openPRs = func(_ context.Context, _, repository, _ string) ([]int, error) {
@@ -365,7 +370,8 @@ func TestDiscardRefusesTheWholeCoordinatedTaskWhenOneRepositoryRefuses(t *testin
 	}
 }
 
-func TestDiscardResumesAnInterruptedApplyAndThenReportsItDone(t *testing.T) {
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardResumesAnInterruptedApplyAndThenReportsItDone(t *testing.T) {
 	fixture := newGitFixture(t)
 	lane := discardLane(t, fixture, "discard-resume")
 	injected := errors.New("interrupted after the checkout was removed")
