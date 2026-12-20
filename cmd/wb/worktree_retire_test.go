@@ -304,3 +304,41 @@ func TestWorktreeRetireDiscardOfAnUnknownTaskFails(t *testing.T) {
 		t.Fatalf("run(%q) = %d, stderr %q", args, code, stderr.String())
 	}
 }
+
+// TestWorktreeRetireDiscardApplyReleasesTheRemoteClaim proves the cmd/wb
+// wiring hands a finished discard to the claim release, which never turns a
+// leak into a failure while exitNonZeroOnReleaseLeak is off.
+//
+//nolint:paralleltest // swaps the package-level discard engine and claim release.
+func TestWorktreeRetireDiscardApplyReleasesTheRemoteClaim(t *testing.T) {
+	previousEngine, previousRelease := discardWorktreeTask, releaseRemoteClaim
+	t.Cleanup(func() { discardWorktreeTask, releaseRemoteClaim = previousEngine, previousRelease })
+	var requested worktrees.DiscardOptions
+	discardWorktreeTask = func(_ context.Context, options worktrees.DiscardOptions) (worktrees.DiscardOutcome, error) {
+		requested = options
+		return worktrees.DiscardOutcome{Task: options.Task, Reason: worktrees.DiscardReason, Applied: true}, nil
+	}
+	var released []string
+	releaseRemoteClaim = func(_, task string, out io.Writer) autoReleaseResult {
+		released = append(released, task)
+		_, _ = io.WriteString(out, "remote claim: released "+task+"\n")
+		return autoReleaseResult{Outcome: "failed"}
+	}
+	var stdout, stderr bytes.Buffer
+	command := newWorktreeRetireCmd(&invocation{projectsRoot: t.TempDir()})
+	command.SetOut(&stdout)
+	command.SetErr(&stderr)
+	command.SetArgs([]string{"lane", "--discard", "--confirm", "lane", "--apply"})
+	if err := command.Execute(); err != nil {
+		t.Fatalf("discard apply: %v\nstdout %q\nstderr %q", err, stdout.String(), stderr.String())
+	}
+	if requested.Task != "lane" || !requested.Apply {
+		t.Fatalf("engine options = %+v, want task lane with apply", requested)
+	}
+	if len(released) != 1 || released[0] != "lane" {
+		t.Fatalf("released = %q, want one release of lane", released)
+	}
+	if !strings.Contains(stdout.String(), "lane") {
+		t.Fatalf("stdout %q does not name the discarded task", stdout.String())
+	}
+}

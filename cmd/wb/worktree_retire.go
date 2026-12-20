@@ -12,6 +12,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// discardWorktreeTask is the founder-discard engine behind `wb worktree retire
+// --discard`. It is a variable so the claim-release wiring can be asserted
+// without Git.
+var discardWorktreeTask = worktrees.Discard
+
 func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 	command := cmdworktree.NewRetire(newCLIRuntime(inv), cmdworktree.RetireDependencies{
 		Run: func(ctx context.Context, options worktrees.CleanupOptions) (worktrees.CleanupOutcome, error) {
@@ -29,8 +34,9 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 			result := releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet))
 			return exitNonZeroOnReleaseLeak && result.Leaked()
 		},
-		Discard: cmdworktree.DiscardDependencies{Run: worktrees.Discard, Admit: requireMutationAdmission, Release: func(command *cobra.Command, root, task string) bool {
-			return exitNonZeroOnReleaseLeak && releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet)).Leaked()
+		Discard: cmdworktree.DiscardDependencies{Run: discardWorktreeTask, Admit: requireMutationAdmission, Release: func(command *cobra.Command, root, task string) bool {
+			result := releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet))
+			return exitNonZeroOnReleaseLeak && result.Leaked()
 		}},
 		Resolve: worktrees.ResolveRetireName,
 		Branch:  worktrees.BranchCleanup,
