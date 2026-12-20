@@ -2,53 +2,73 @@ package worktrees
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/sneat-dev/wb/internal/filewrite"
-	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/wbhome"
-	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
 
 // Founder discard is the supported way to delete unmerged work the founder
-// has decided to drop (`wb worktree retire <task> --discard`). It prints the
-// evidence it widens past, then reuses the audited discarded-abort
-// transaction: a sealed "discarded" Work Log, the durable cleanup backlog, an
-// exact-lease remote delete and a forced checkout removal. Nothing is archived
-// unless --keep-tag asks for a retired/* pin (founder, 2026-12-18).
+// has decided to drop (`wb worktree retire <task> --discard`). A dry run
+// prints the evidence and a plan digest over it; --apply must name that
+// digest, recomputes the evidence under the task lock and refuses on any
+// difference, so it can only delete what the founder was shown. It then
+// deletes each remote branch under an exact lease, removes each checkout
+// and local branch, and seals each Work Log claim "discarded" last. Nothing
+// is archived unless --keep-tag asks for a retired/* pin (founder,
+// 2026-12-18).
 
 // DiscardReason is recorded with every founder discard.
 const DiscardReason = "discarded by founder decision"
 
-// discardDirtyNameCap bounds the dirty file names one repository prints.
-const discardDirtyNameCap = 20
+// discardNameCap bounds the dirty and ignored file names one repository
+// prints.
+const discardNameCap = 20
+
+// DiscardActor names who ran an applied discard; it is recorded in every
+// audit record and in the report.
+type DiscardActor struct {
+	Session string `json:"session,omitempty"`
+	AgentID string `json:"agent_id,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
+	Machine string `json:"machine,omitempty"`
+}
 
 // DiscardOptions selects one task to discard in every repository it holds.
 type DiscardOptions struct {
 	ProjectsRoot string
 	Task         string
 	Apply        bool
+	// Plan is the digest a dry run printed. Apply refuses without it and
+	// refuses when the evidence it recomputes digests differently.
+	Plan string
 	// KeepTag pushes refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head
 	// before anything is deleted.
 	KeepTag bool
+	Actor   DiscardActor
 	Now     func() time.Time
-	// afterWorktreeRemoval and beforeRemoteDelete are test-only interruption
-	// and race seams passed through to the discarded transaction.
-	afterWorktreeRemoval func(string) error
-	beforeRemoteDelete   func(string)
+	// Announce receives the bound evidence after every check passed and
+	// before the first mutation. An error stops the discard with nothing
+	// deleted.
+	Announce func(DiscardOutcome) error
+	// underLock marks the recheck this invocation runs under its own task
+	// lock, whose presence is then no news.
+	underLock bool
+	// Test-only seams around the per-repository mutations.
+	beforeRemoteDelete func(string)
+	afterRemoteDelete  func(string) error
+	beforeRemoval      func(string)
 }
 
-// DiscardEvidence is what a discard widens past in one repository.
+// DiscardEvidence is what a discard deletes, or deleted, in one repository.
 type DiscardEvidence struct {
 	Repository string `json:"repository"`
 	Canonical  string `json:"canonical"`
@@ -56,44 +76,64 @@ type DiscardEvidence struct {
 	Branch     string `json:"branch,omitempty"`
 	Base       string `json:"base"`
 	HeadSHA    string `json:"head_sha"`
-	// BaseSHA is the freshly fetched origin/<base>; empty when origin has no
-	// such branch.
-	BaseSHA string `json:"base_sha,omitempty"`
-	// UnmergedCommits counts head commits not in origin/<base>.
-	UnmergedCommits int `json:"unmerged_commits"`
+	// CheckoutGone marks a repository whose checkout an interrupted apply
+	// already removed; LocalBranchSHA is then what its local branch holds.
+	CheckoutGone   bool   `json:"checkout_gone,omitempty"`
+	LocalBranchSHA string `json:"local_branch_sha,omitempty"`
+	RemoteURL      string `json:"remote_url,omitempty"`
+	// BaseSHA is origin/<base> as origin serves it now; empty when origin
+	// has no such branch.
+	BaseSHA         string `json:"base_sha,omitempty"`
+	UnmergedCommits int    `json:"unmerged_commits"`
 	// Containment is "contained" when merging the head into origin/<base>
 	// adds nothing (a squash that carried the work landed), "not contained"
-	// otherwise, or "unknown: ..." when origin/<base> is missing.
-	Containment string `json:"containment,omitempty"`
-	DirtyCount  int    `json:"dirty_count"`
-	// DirtyFiles names at most discardDirtyNameCap dirty tracked or
-	// untracked paths.
+	// otherwise, or "unknown: ..." when origin/<base> cannot be read.
+	Containment      string   `json:"containment,omitempty"`
+	DirtyCount       int      `json:"dirty_count"`
 	DirtyFiles       []string `json:"dirty_files,omitempty"`
+	IgnoredCount     int      `json:"ignored_count"`
+	IgnoredFiles     []string `json:"ignored_files,omitempty"`
 	RemoteSHA        string   `json:"remote_sha,omitempty"`
 	OpenPullRequests []int    `json:"open_pull_requests,omitempty"`
-	TagRef           string   `json:"tag_ref,omitempty"`
-	TagPushed        bool     `json:"tag_pushed,omitempty"`
-	// Resuming marks a repository whose checkout an interrupted discard
-	// already removed; only its durable cleanup backlog remains.
-	Resuming      bool   `json:"resuming,omitempty"`
+	// WorkLogClaim is the Work Log claim the discard seals; empty for a
+	// checkout older than the Work Log.
+	WorkLogClaim string `json:"work_log_claim,omitempty"`
+	// LockNote reports an interrupted run's task lock, which apply reclaims
+	// only after proving its process is dead.
+	LockNote      string `json:"lock_note,omitempty"`
+	TagRef        string `json:"tag_ref,omitempty"`
+	TagPushed     bool   `json:"tag_pushed,omitempty"`
 	Refusal       string `json:"refusal,omitempty"`
 	AuditPath     string `json:"audit_path,omitempty"`
-	Applied       bool   `json:"applied"`
+	RemoteDeleted bool   `json:"remote_deleted"`
 	WorktreeGone  bool   `json:"worktree_gone"`
 	BranchDeleted bool   `json:"branch_deleted"`
-	RemoteDeleted bool   `json:"remote_deleted"`
+	Sealed        bool   `json:"sealed"`
+
+	// Bound identities the apply acts on; not printed.
+	worktreesRoot string
+	lockRoot      string
+	claim         discardClaim
+	entry         ListResult
 }
 
 // DiscardOutcome is the plan, or the result, of one founder discard.
 type DiscardOutcome struct {
-	Task    string `json:"task"`
-	Reason  string `json:"reason"`
+	Task   string `json:"task"`
+	Reason string `json:"reason"`
+	// Plan digests the evidence; --apply must repeat it.
+	Plan    string `json:"plan,omitempty"`
 	Applied bool   `json:"applied"`
-	// AlreadyDiscarded reports a task with nothing left to remove whose
-	// founder-discard audit records exist: an earlier run finished it.
+	// Completed says this invocation finished the discard in every
+	// repository and wrote its completion record.
+	Completed bool `json:"completed,omitempty"`
+	// AlreadyDiscarded reports a task with nothing left whose completion
+	// record an earlier run wrote after every repository finished.
 	AlreadyDiscarded bool              `json:"already_discarded,omitempty"`
+	Actor            *DiscardActor     `json:"actor,omitempty"`
 	Repositories     []DiscardEvidence `json:"repositories"`
 	ReportPath       string            `json:"report_path,omitempty"`
+	CompletionPath   string            `json:"completion_path,omitempty"`
 }
 
 // DiscardRefusedError lists every repository refusal. Nothing was deleted.
@@ -106,39 +146,28 @@ func (e *DiscardRefusedError) Error() string {
 	return fmt.Sprintf("task %s cannot be discarded, so nothing was deleted: %s", e.Task, strings.Join(e.Refusals, "; "))
 }
 
-// discardAudit is the durable founder-decision record written before the
-// first deletion in one repository.
-type discardAudit struct {
-	Task       string          `json:"task"`
-	Reason     string          `json:"reason"`
-	Evidence   DiscardEvidence `json:"evidence"`
-	RecordedAt time.Time       `json:"recorded_at"`
+// DiscardPlanError reports an apply whose --plan is missing or no longer
+// digests the evidence. Nothing was deleted; a fresh dry run prints the
+// current evidence and plan.
+type DiscardPlanError struct {
+	Task string
+	Want string
+	Got  string
 }
 
-type discardPorts struct {
-	home          func(string) (string, error)
-	abort         func(context.Context, AbortOptions) ([]AbortResult, error)
-	remoteHead    func(context.Context, string, string) (string, error)
-	openPRs       func(context.Context, string, string, string) ([]int, error)
-	fetchBase     func(context.Context, string, string) (string, error)
-	git           func(context.Context, string, ...string) (string, error)
-	gitRaw        func(context.Context, string, ...string) (string, error)
-	pushTag       func(context.Context, string, string, string) error
-	writeFile     func(string, string, []byte) error
-	readDir       func(string) ([]os.DirEntry, error)
-	missingTarget func(error) bool
-}
-
-func productionDiscardPorts() discardPorts {
-	return discardPorts{
-		home: wbhome.Root,
-		abort: func(ctx context.Context, options AbortOptions) ([]AbortResult, error) {
-			return abortWithPorts(ctx, options, productionAbortPorts())
-		},
-		remoteHead: remoteBranchHead, openPRs: discardOpenPullRequests, fetchBase: fetchRemoteTargetHead,
-		git: git, gitRaw: retireGitRaw, pushTag: discardPushTag, writeFile: discardWriteFile,
-		readDir: os.ReadDir, missingTarget: isMissingRemoteTargetError,
+func (e *DiscardPlanError) Error() string {
+	if e.Want == "" {
+		return fmt.Sprintf("discarding task %s needs --plan with the digest its dry run printed; nothing was deleted", e.Task)
 	}
+	return fmt.Sprintf("the evidence for task %s changed since the dry run (plan %s, now %s); nothing was deleted: dry-run again and review the new evidence", e.Task, e.Want, e.Got)
+}
+
+// discardTaskNotFoundError reports a task nothing is left of and no
+// completion record covers.
+type discardTaskNotFoundError struct{ task string }
+
+func (e *discardTaskNotFoundError) Error() string {
+	return fmt.Sprintf("WB worktree task %q was not found", e.task)
 }
 
 // Discard plans, or with Apply performs, a founder discard of one task.
@@ -154,286 +183,133 @@ func discardWithPorts(ctx context.Context, options DiscardOptions, ports discard
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	home, err := ports.home(options.ProjectsRoot)
+	if options.Apply && options.Plan == "" {
+		return outcome, &DiscardPlanError{Task: options.Task}
+	}
+	resolution, err := ports.resolve(options.ProjectsRoot)
 	if err != nil {
 		return outcome, err
 	}
-	founder := &founderDiscard{remoteHeads: map[string]string{}, beforeRemoteDelete: options.beforeRemoteDelete}
-	abortOptions := AbortOptions{
-		ProjectsRoot: options.ProjectsRoot, Task: options.Task, Base: "main",
-		Disposition: AbortDiscarded, All: true, DeleteRemote: true,
-		founder: founder, afterAbortWorktreeRemoval: options.afterWorktreeRemoval,
-	}
-	plan, err := ports.abort(ctx, abortOptions)
-	var notFound *abortTaskNotFoundError
-	if errors.As(err, &notFound) {
-		// Nothing is left to remove. A founder-discard audit record proves an
-		// earlier run finished the job; re-running is then a no-op success.
-		if entries, readErr := ports.readDir(discardAuditDir(home, options.Task)); readErr == nil && len(entries) != 0 {
-			outcome.AlreadyDiscarded = true
-			return outcome, nil
-		}
+	home := resolution.Write.Home
+	planned, err := discardPlan(ctx, ports, resolution, options)
+	outcome.Repositories = planned.Repositories
+	outcome.Plan = planned.Plan
+	outcome.AlreadyDiscarded = planned.AlreadyDiscarded
+	if err != nil || outcome.AlreadyDiscarded || !options.Apply {
 		return outcome, err
 	}
+	if options.Plan != outcome.Plan {
+		return outcome, &DiscardPlanError{Task: options.Task, Want: options.Plan, Got: outcome.Plan}
+	}
+	task, err := ports.acquire(outcome.Repositories[0].lockRoot, options.Task)
+	if err != nil {
+		return outcome, fmt.Errorf("lock task %s: %w", options.Task, err)
+	}
+	defer task.release()
+	// Coordinated preflight under the lock: the evidence is recomputed and
+	// must digest exactly as the plan the founder saw.
+	locked := options
+	locked.underLock = true
+	bound, err := discardPlan(ctx, ports, resolution, locked)
+	outcome.Repositories = bound.Repositories
+	if err != nil {
+		return outcome, err
+	}
+	if bound.AlreadyDiscarded || bound.Plan != options.Plan {
+		return outcome, &DiscardPlanError{Task: options.Task, Want: options.Plan, Got: bound.Plan}
+	}
+	actor := options.Actor
+	outcome.Actor = &actor
+	if options.Announce != nil {
+		if err := options.Announce(outcome); err != nil {
+			return outcome, err
+		}
+	}
+	return outcome, applyDiscard(ctx, ports, home, task, options, &outcome)
+}
+
+// discardPlan inventories the task read-only, gathers every repository's
+// evidence and digests it. Any refusal refuses the whole task.
+func discardPlan(ctx context.Context, ports discardPorts, resolution wbhome.Resolution, options DiscardOptions) (DiscardOutcome, error) {
+	outcome := DiscardOutcome{Task: options.Task, Reason: DiscardReason, Repositories: []DiscardEvidence{}}
+	home := resolution.Write.Home
+	members, diagnostics, err := discardMembers(ctx, ports, resolution, options.ProjectsRoot, options.Task)
 	if err != nil {
 		return outcome, err
 	}
 	var refusals []string
-	for _, result := range plan {
-		evidence, err := gatherDiscardEvidence(ctx, ports, options, result)
+	for _, diagnostic := range diagnostics {
+		refusals = append(refusals, diagnostic.Path+": "+diagnostic.Message)
+	}
+	if len(members) == 0 && len(refusals) == 0 {
+		if ports.completed(home, options.Task) {
+			outcome.AlreadyDiscarded = true
+			return outcome, nil
+		}
+		return outcome, &discardTaskNotFoundError{task: options.Task}
+	}
+	scratch, err := ports.scratch()
+	if err != nil {
+		return outcome, fmt.Errorf("create a private object directory for the evidence: %w", err)
+	}
+	defer ports.removeAll(scratch)
+	for _, member := range members {
+		evidence, err := gatherDiscardEvidence(ctx, ports, home, scratch, options, member)
 		if err != nil {
-			return outcome, fmt.Errorf("gather discard evidence for %s: %w", result.Repository, err)
+			return outcome, fmt.Errorf("gather discard evidence for %s: %w", member.Repository, err)
 		}
 		outcome.Repositories = append(outcome.Repositories, evidence)
 		if evidence.Refusal != "" {
 			refusals = append(refusals, evidence.Repository+": "+evidence.Refusal)
 		}
-		founder.remoteHeads[evidence.Repository] = evidence.RemoteSHA
 	}
 	if len(refusals) != 0 {
 		return outcome, &DiscardRefusedError{Task: options.Task, Refusals: refusals}
 	}
-	if !options.Apply {
-		return outcome, nil
-	}
-	now := options.Now().UTC()
-	for index := range outcome.Repositories {
-		evidence := &outcome.Repositories[index]
-		if evidence.Resuming {
-			continue
-		}
-		if err := writeDiscardAudit(ports, home, options.Task, evidence, now); err != nil {
-			return outcome, err
-		}
-		if evidence.TagRef != "" && !evidence.TagPushed {
-			if err := ports.pushTag(ctx, evidence.Canonical, evidence.TagRef, evidence.HeadSHA); err != nil {
-				return outcome, fmt.Errorf("push %s for %s: %w", evidence.TagRef, evidence.Repository, err)
-			}
-			evidence.TagPushed = true
-		}
-	}
-	abortOptions.Apply = true
-	results, applyErr := ports.abort(ctx, abortOptions)
-	mergeDiscardResults(&outcome, results)
-	if applyErr != nil {
-		return outcome, applyErr
-	}
-	outcome.Applied = true
-	return outcome, writeDiscardReport(ports, home, &outcome, now)
+	outcome.Plan = discardDigest(outcome.Repositories)
+	return outcome, nil
 }
 
-// gatherDiscardEvidence reads, without mutating anything, what discarding
-// one repository's checkout would delete.
-func gatherDiscardEvidence(ctx context.Context, ports discardPorts, options DiscardOptions, result AbortResult) (DiscardEvidence, error) {
-	evidence := DiscardEvidence{
-		Repository: result.Repository, Canonical: result.CanonicalDir, Worktree: result.WorktreeDir,
-		Branch: result.Branch, Base: result.Base, HeadSHA: result.HeadSHA,
-	}
-	if result.BacklogID != "" {
-		evidence.Resuming, evidence.WorktreeGone = true, true
-		return evidence, nil
-	}
-	if !result.Eligible {
-		evidence.Refusal = result.Reason
-		return evidence, nil
-	}
-	if result.Branch != "" {
-		remote, err := ports.remoteHead(ctx, result.CanonicalDir, result.Branch)
-		if err != nil {
-			return evidence, fmt.Errorf("inspect origin/%s: %w", result.Branch, err)
+// discardDigest binds a plan to exactly what apply may act on: each
+// repository's identity, checkout, local branch and head, remote push URL,
+// remote ref and SHA, dirty and ignored counts, and Work Log claim. A
+// repository that joins or leaves the task changes it too.
+func discardDigest(repositories []DiscardEvidence) string {
+	lines := make([]string, 0, len(repositories))
+	for _, evidence := range repositories {
+		remoteRef := ""
+		if evidence.Branch != "" {
+			remoteRef = "refs/heads/" + evidence.Branch
 		}
-		evidence.RemoteSHA = remote
-		pulls, err := ports.openPRs(ctx, result.WorktreeDir, result.Repository, result.Branch)
-		if err != nil {
-			return evidence, fmt.Errorf("inspect open pull requests: %w", err)
-		}
-		evidence.OpenPullRequests = pulls
-		if len(pulls) != 0 {
-			evidence.Refusal = fmt.Sprintf("branch %s has open pull request(s) %s; close them first, then rerun", result.Branch, formatPullRequestNumbers(pulls))
-		}
+		lines = append(lines, strings.Join([]string{
+			evidence.Repository, evidence.Worktree, evidence.Branch, evidence.HeadSHA,
+			strconv.FormatBool(evidence.CheckoutGone), evidence.LocalBranchSHA,
+			evidence.RemoteURL, remoteRef, evidence.RemoteSHA,
+			strconv.Itoa(evidence.DirtyCount), strconv.Itoa(evidence.IgnoredCount), evidence.WorkLogClaim,
+		}, "\x1f"))
 	}
-	base, err := ports.fetchBase(ctx, result.CanonicalDir, result.Base)
-	switch {
-	case err != nil && ports.missingTarget(err):
-		evidence.Containment = "unknown: origin/" + result.Base + " does not exist"
-	case err != nil:
-		return evidence, fmt.Errorf("fetch origin/%s: %w", result.Base, err)
-	default:
-		evidence.BaseSHA = base
-		count, err := ports.git(ctx, result.CanonicalDir, "rev-list", "--count", base+".."+result.HeadSHA)
-		if err != nil {
-			return evidence, fmt.Errorf("count commits not in origin/%s: %w", result.Base, err)
-		}
-		evidence.UnmergedCommits, _ = strconv.Atoi(count)
-		evidence.Containment = discardContainment(ctx, ports, result.CanonicalDir, base, result.HeadSHA)
-	}
-	status, err := ports.gitRaw(ctx, result.WorktreeDir, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	if err != nil {
-		return evidence, fmt.Errorf("list dirty files: %w", err)
-	}
-	dirty := discardDirtyPaths(status)
-	evidence.DirtyCount = len(dirty)
-	evidence.DirtyFiles = dirty[:min(len(dirty), discardDirtyNameCap)]
-	if options.KeepTag {
-		if err := planDiscardTag(ctx, ports, options, &evidence); err != nil {
-			return evidence, err
-		}
-	}
-	return evidence, nil
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
-// discardContainment proves squash containment by tree: merging the head
-// into origin/<base> must produce origin/<base>'s own tree. A conflicted or
-// failed merge proves nothing, so it reports "not contained".
-func discardContainment(ctx context.Context, ports discardPorts, canonical, base, head string) string {
-	merged, mergeErr := ports.git(ctx, canonical, "merge-tree", "--write-tree", "--no-messages", base, head)
-	target, targetErr := ports.git(ctx, canonical, "rev-parse", base+"^{tree}")
-	if mergeErr == nil && targetErr == nil && merged == target {
-		return "contained"
-	}
-	return "not contained"
+// discardLock is the held task lock.
+type discardLock struct {
+	handle  *cleanupTaskHandle
+	release func()
 }
 
-// discardDirtyPaths parses `git status --porcelain=v1 -z` and drops WB's own
-// checkout metadata.
-func discardDirtyPaths(status string) []string {
-	var paths []string
-	records := strings.Split(status, "\x00")
-	for index := 0; index < len(records); index++ {
-		record := records[index]
-		if len(record) < 4 {
-			continue
-		}
-		if record[0] == 'R' || record[0] == 'C' {
-			index++ // the next record is the rename or copy source
-		}
-		if path := record[3:]; !retireSavedKnownLocalPath(path) {
-			paths = append(paths, path)
-		}
+func acquireDiscardLock(lockRoot, task string) (*discardLock, error) {
+	// A proven-dead interrupted run's lock is reclaimed; a live one refuses.
+	handle, err := acquireCleanupTaskAtReclaimingInterrupted(lockRoot, task, true)
+	if errors.Is(err, os.ErrNotExist) {
+		handle, err = acquireCleanupTaskAtOrCreate(lockRoot, task)
 	}
-	sort.Strings(paths)
-	return paths
-}
-
-var retiredTagDatePattern = regexp.MustCompile(`^[0-9]{8}$`)
-
-// planDiscardTag names the retired/* pin. A pin an interrupted run already
-// pushed for this exact head is reused, so a resume on a later day does not
-// push a second one.
-func planDiscardTag(ctx context.Context, ports discardPorts, options DiscardOptions, evidence *DiscardEvidence) error {
-	listing, err := ports.git(ctx, evidence.Canonical, "ls-remote", "origin", "refs/tags/retired/*")
-	if err != nil {
-		return fmt.Errorf("list retired tags on origin: %w", err)
-	}
-	suffix := "-" + options.Task + "-" + shortSHA(evidence.HeadSHA)
-	for _, line := range strings.Split(listing, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 || fields[0] != evidence.HeadSHA {
-			continue
-		}
-		stem := strings.TrimPrefix(fields[1], "refs/tags/retired/")
-		if strings.HasSuffix(stem, suffix) && retiredTagDatePattern.MatchString(strings.TrimSuffix(stem, suffix)) {
-			evidence.TagRef, evidence.TagPushed = fields[1], true
-			return nil
-		}
-	}
-	evidence.TagRef = "refs/tags/" + worktreeretire.SavedRetiredRef(options.Now(), options.Task, evidence.HeadSHA)
-	return nil
-}
-
-func formatPullRequestNumbers(numbers []int) string {
-	labels := make([]string, len(numbers))
-	for index, number := range numbers {
-		labels[index] = "#" + strconv.Itoa(number)
-	}
-	return strings.Join(labels, ", ")
-}
-
-func mergeDiscardResults(outcome *DiscardOutcome, results []AbortResult) {
-	for _, result := range results {
-		for index := range outcome.Repositories {
-			evidence := &outcome.Repositories[index]
-			if evidence.Repository != result.Repository || evidence.Worktree != result.WorktreeDir {
-				continue
-			}
-			evidence.Applied = result.Applied
-			evidence.WorktreeGone = evidence.WorktreeGone || result.WorktreeGone
-			evidence.BranchDeleted = result.BranchDeleted
-			evidence.RemoteDeleted = result.RemoteDeleted
-		}
-	}
-}
-
-func discardAuditDir(home, task string) string {
-	return filepath.Join(home, "founder-discards", task)
-}
-
-func writeDiscardAudit(ports discardPorts, home, task string, evidence *DiscardEvidence, now time.Time) error {
-	directory := discardAuditDir(home, task)
-	name := strings.ReplaceAll(evidence.Repository, "/", "-") + "-" + evidence.HeadSHA + ".json"
-	evidence.AuditPath = filepath.Join(directory, name)
-	// The record holds only strings, integers, booleans and a timestamp:
-	// encoding it cannot fail.
-	content, _ := json.MarshalIndent(discardAudit{Task: task, Reason: DiscardReason, Evidence: *evidence, RecordedAt: now}, "", "  ")
-	if err := ports.writeFile(directory, name, append(content, '\n')); err != nil {
-		return fmt.Errorf("record founder discard for %s: %w", evidence.Repository, err)
-	}
-	return nil
-}
-
-func writeDiscardReport(ports discardPorts, home string, outcome *DiscardOutcome, now time.Time) error {
-	directory := filepath.Join(home, "reports", "worktree-discard", outcome.Task)
-	name := now.Format("20060102T150405.000000000Z") + ".json"
-	outcome.ReportPath = filepath.Join(directory, name)
-	content, _ := json.MarshalIndent(outcome, "", "  ")
-	if err := ports.writeFile(directory, name, append(content, '\n')); err != nil {
-		return fmt.Errorf("write discard report: %w", err)
-	}
-	return nil
-}
-
-func discardWriteFile(directory, name string, content []byte) error {
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	return filewrite.WriteBytesAtomic(directory, name, content, 0o600)
-}
-
-// discardPushTag pins the head under a tag that must not exist yet.
-func discardPushTag(ctx context.Context, canonicalDir, ref, sha string) error {
-	canonical, err := openCanonicalRepository(canonicalDir)
-	if err != nil {
-		return err
-	}
-	defer canonical.close()
-	return runSecureCleanupGitHelper(ctx, canonical, nil, nil, "", "", "push", "--force-with-lease="+ref+":", "origin", sha+":"+ref)
-}
-
-// discardOpenPullRequests lists open pull requests with the branch as their
-// head, then one with it as their base: either would be orphaned.
-func discardOpenPullRequests(ctx context.Context, worktree, repository, branch string) ([]int, error) {
-	owner, _, _ := strings.Cut(repository, "/")
-	query := url.Values{"head": []string{owner + ":" + branch}, "state": []string{"open"}}.Encode()
-	response := githubobserver.Execute(ctx, worktree, "api", "--paginate", "repos/"+repository+"/pulls?"+query)
-	if response.Err != nil {
-		return nil, fmt.Errorf("query open pull requests with head %s: %w", branch, response.Err)
-	}
-	var pulls []githubPullRequest
-	if err := json.Unmarshal(response.Stdout, &pulls); err != nil {
-		return nil, fmt.Errorf("decode open pull requests with head %s: %w", branch, err)
-	}
-	var numbers []int
-	for _, pull := range pulls {
-		if strings.EqualFold(pull.State, "open") {
-			numbers = append(numbers, pull.Number)
-		}
-	}
-	based, err := openPullRequestUsingBranchAsBase(ctx, worktree, repository, branch)
 	if err != nil {
 		return nil, err
 	}
-	if based != nil {
-		numbers = append(numbers, based.Number)
-	}
-	return numbers, nil
+	return &discardLock{handle: handle, release: func() {
+		_ = handle.lock.release()
+		handle.close()
+	}}, nil
 }

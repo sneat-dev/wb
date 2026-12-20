@@ -4,12 +4,18 @@ package worktrees
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +37,37 @@ func discardGitHub(head, base string) context.Context {
 
 func noPullRequests() context.Context { return discardGitHub("[]", "[]") }
 
+// relocateDiscardRemote moves a fixture's bare remote to a path that names
+// owner/repository, which the discard's origin identity check requires.
+func relocateDiscardRemote(t *testing.T, fixture *gitFixture, canonical, repository string) string {
+	t.Helper()
+	target := filepath.Join(filepath.Dir(fixture.remote), "remotes", repository+".git")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitTest(t, filepath.Dir(target), "clone", "--bare", "--quiet", fixture.remote, target)
+	gitTest(t, canonical, "remote", "set-url", "origin", target)
+	return target
+}
+
+// advanceDiscardMain pushes a commit to origin/main from another clone, so
+// the canonical clone lacks it and the evidence must fetch it.
+func advanceDiscardMain(t *testing.T, fixture *gitFixture) {
+	t.Helper()
+	other := filepath.Join(t.TempDir(), "other")
+	gitTest(t, filepath.Dir(other), "clone", "--quiet", fixture.remote, other)
+	configureGitUser(t, other)
+	gitTest(t, other, "commit", "--allow-empty", "-m", "main moves elsewhere")
+	gitTest(t, other, "push", "origin", "main")
+}
+
+func newDiscardFixture(t *testing.T) *gitFixture {
+	t.Helper()
+	fixture := newGitFixture(t)
+	fixture.remote = relocateDiscardRemote(t, fixture, fixture.canonical, "acme/app")
+	return fixture
+}
+
 // discardLane creates a one-repository task with two commits pushed to its
 // own origin branch.
 func discardLane(t *testing.T, fixture *gitFixture, task string) CreateResult {
@@ -51,128 +88,79 @@ func discardLane(t *testing.T, fixture *gitFixture, task string) CreateResult {
 	return lane
 }
 
-//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardDryRunPrintsTheEvidenceAndDeletesNothing(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-plan")
-	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "README.md"), "edited")
-	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "scratch.txt"), "untracked")
-	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+func discardCommit(t *testing.T, worktree, name string) string {
+	t.Helper()
+	writeDiscardFile(t, filepath.Join(worktree, name), name)
+	gitTest(t, worktree, "add", name)
+	gitTest(t, worktree, "commit", "-m", "add "+name)
+	return gitTestOutput(t, worktree, "rev-parse", "HEAD")
+}
 
-	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-plan"})
-	if err != nil || outcome.Applied || len(outcome.Repositories) != 1 {
+func discardDryRun(t *testing.T, ctx context.Context, fixture *gitFixture, task string) DiscardOutcome {
+	t.Helper()
+	outcome, err := Discard(ctx, DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: task})
+	if err != nil || outcome.Applied || outcome.Plan == "" {
 		t.Fatalf("dry run = %+v, %v", outcome, err)
 	}
-	evidence := outcome.Repositories[0]
-	if evidence.HeadSHA != head || evidence.RemoteSHA != head || evidence.UnmergedCommits != 2 ||
-		evidence.Containment != "not contained" || evidence.BaseSHA == "" || evidence.DirtyCount != 2 ||
-		strings.Join(evidence.DirtyFiles, ",") != "README.md,scratch.txt" || len(evidence.OpenPullRequests) != 0 ||
-		evidence.TagRef != "" || outcome.Reason != DiscardReason {
-		t.Fatalf("evidence = %+v", evidence)
-	}
-	if _, err := os.Stat(lane.WorktreeDir); err != nil {
-		t.Fatalf("dry run removed the checkout: %v", err)
-	}
-	if remoteHeadForTest(t, fixture.canonical, lane.Branch) != head {
-		t.Fatal("dry run changed the remote branch")
-	}
+	return outcome
 }
 
-//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardReportsAnAlreadyLandedSquashAsContained(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-squashed")
-	for _, name := range []string{"one.txt", "two.txt"} {
-		writeDiscardFile(t, filepath.Join(fixture.canonical, name), name)
+func discardApply(ctx context.Context, fixture *gitFixture, task, plan string, adjust ...func(*DiscardOptions)) (DiscardOutcome, error) {
+	options := DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: task, Apply: true, Plan: plan,
+		Actor: DiscardActor{Session: "wbs-test", Model: "test-model", Runtime: "test-runtime", Machine: "test-host"}}
+	for _, change := range adjust {
+		change(&options)
 	}
-	gitTest(t, fixture.canonical, "add", "one.txt", "two.txt")
-	gitTest(t, fixture.canonical, "commit", "-m", "squash of the lane")
-	gitTest(t, fixture.canonical, "push", "origin", "main")
-
-	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-squashed"})
-	if err != nil || outcome.Repositories[0].Containment != "contained" || outcome.Repositories[0].UnmergedCommits != 2 {
-		t.Fatalf("squash containment = %+v, %v", outcome, err)
-	}
-	if lane.Branch == "" {
-		t.Fatal("lane has no branch")
-	}
+	return Discard(ctx, options)
 }
 
-//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardRefusesAnOpenPullRequestAndDeletesNothing(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-open-pr")
-	ctx := discardGitHub(`[{"number":7,"state":"open"}]`, `[{"number":9,"state":"open","base":{"ref":"`+lane.Branch+`"}}]`)
-
-	outcome, err := Discard(ctx, DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-open-pr", Apply: true})
-	var refused *DiscardRefusedError
-	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "open pull request(s) #7, #9; close them first") {
-		t.Fatalf("open pull request refusal = %v", err)
+// snapshotDiscardState hashes every file under the given roots, so a test
+// can prove a dry run wrote nothing.
+func snapshotDiscardState(t *testing.T, roots ...string) map[string]string {
+	t.Helper()
+	snapshot := map[string]string{}
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				snapshot[path] = "dir " + info.Mode().String()
+				return nil
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(content)
+			snapshot[path] = info.Mode().String() + " " + hex.EncodeToString(sum[:])
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if outcome.Applied || strings.Join([]string{"7", "9"}, ",") != joinInts(outcome.Repositories[0].OpenPullRequests) {
-		t.Fatalf("refused outcome = %+v", outcome)
-	}
-	if _, err := os.Stat(lane.WorktreeDir); err != nil {
-		t.Fatalf("refused discard removed the checkout: %v", err)
-	}
-	if remoteHeadForTest(t, fixture.canonical, lane.Branch) == "" {
-		t.Fatal("refused discard deleted the remote branch")
-	}
+	return snapshot
 }
 
-func joinInts(values []int) string {
-	labels := make([]string, len(values))
-	for index, value := range values {
-		labels[index] = strings.TrimPrefix(formatPullRequestNumbers([]int{value}), "#")
+func diffDiscardSnapshots(before, after map[string]string) []string {
+	var changes []string
+	for path, value := range before {
+		if after[path] != value {
+			changes = append(changes, "changed or removed "+path)
+		}
 	}
-	return strings.Join(labels, ",")
-}
-
-//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardApplyDeletesADirtyCheckoutBothBranchesAndSealsTheClaim(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-dirty")
-	pushed := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
-	// An unpushed commit puts the local head past origin: the remote is
-	// deleted under a lease on its own SHA, not the local head.
-	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "three.txt"), "three")
-	gitTest(t, lane.WorktreeDir, "add", "three.txt")
-	gitTest(t, lane.WorktreeDir, "commit", "-m", "unpushed")
-	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "README.md"), "dirty tracked")
-	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "wip.txt"), "dirty untracked")
-	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-
-	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-dirty", Apply: true, Now: func() time.Time { return now }})
-	if err != nil || !outcome.Applied || len(outcome.Repositories) != 1 {
-		t.Fatalf("apply = %+v, %v", outcome, err)
+	for path := range after {
+		if _, found := before[path]; !found {
+			changes = append(changes, "added "+path)
+		}
 	}
-	evidence := outcome.Repositories[0]
-	if evidence.RemoteSHA != pushed || !evidence.Applied || !evidence.WorktreeGone || !evidence.BranchDeleted || !evidence.RemoteDeleted || evidence.DirtyCount != 2 {
-		t.Fatalf("applied evidence = %+v", evidence)
-	}
-	if _, err := os.Stat(lane.WorktreeDir); !os.IsNotExist(err) {
-		t.Fatalf("dirty checkout survived: %v", err)
-	}
-	if exists, err := localBranchExists(context.Background(), fixture.canonical, lane.Branch); err != nil || exists {
-		t.Fatalf("local branch exists=%t err=%v", exists, err)
-	}
-	if head := remoteHeadForTest(t, fixture.canonical, lane.Branch); head != "" {
-		t.Fatalf("remote branch survived at %s", head)
-	}
-	var audit discardAudit
-	readDiscardJSON(t, evidence.AuditPath, &audit)
-	if audit.Reason != DiscardReason || audit.Task != "discard-dirty" || audit.Evidence.HeadSHA != evidence.HeadSHA || !audit.RecordedAt.Equal(now) {
-		t.Fatalf("audit = %+v", audit)
-	}
-	var report DiscardOutcome
-	readDiscardJSON(t, outcome.ReportPath, &report)
-	if !report.Applied || !strings.HasPrefix(filepath.Base(outcome.ReportPath), "20261220T090000") {
-		t.Fatalf("report %s = %+v", outcome.ReportPath, report)
-	}
-	terminal := discardTerminal(t, fixture, "discard-dirty")
-	if terminal["worktree_disposition"] != "discarded" || terminal["final_commit"] != evidence.HeadSHA || terminal["dirty_capture"] != nil {
-		t.Fatalf("sealed terminal = %v", terminal)
-	}
+	sort.Strings(changes)
+	return changes
 }
 
 func readDiscardJSON(t *testing.T, path string, value any) {
@@ -186,132 +174,345 @@ func readDiscardJSON(t *testing.T, path string, value any) {
 	}
 }
 
-// discardTerminal reads the one sealed terminal of the task's Work Log run;
-// the run directory and its event logs stay in place.
-func discardTerminal(t *testing.T, fixture *gitFixture, task string) map[string]any {
+// discardTerminals reads the task's sealed Work Log terminals; the run
+// directory and its event logs stay in place.
+func discardTerminals(t *testing.T, fixture *gitFixture, task string) []map[string]any {
 	t.Helper()
-	runs, err := filepath.Glob(filepath.Join(fixture.home, "worklogs", task, "runs", "*", "terminals", "*.json"))
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("terminals = %v, %v", runs, err)
+	paths, err := filepath.Glob(filepath.Join(fixture.home, "worklogs", task, "runs", "*", "terminals", "*.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	var terminal map[string]any
-	readDiscardJSON(t, runs[0], &terminal)
-	return terminal
+	terminals := make([]map[string]any, 0, len(paths))
+	for _, path := range paths {
+		var terminal map[string]any
+		readDiscardJSON(t, path, &terminal)
+		terminals = append(terminals, terminal)
+	}
+	return terminals
+}
+
+func assertDiscardUntouched(t *testing.T, fixture *gitFixture, lane CreateResult, remote string) {
+	t.Helper()
+	if _, err := os.Stat(lane.WorktreeDir); err != nil {
+		t.Fatalf("the checkout was removed: %v", err)
+	}
+	if got := remoteHeadForTest(t, fixture.canonical, lane.Branch); got != remote {
+		t.Fatalf("origin/%s = %q, want %q", lane.Branch, got, remote)
+	}
+	if exists, err := localBranchExists(context.Background(), fixture.canonical, lane.Branch); err != nil || !exists {
+		t.Fatalf("local branch exists=%t err=%v", exists, err)
+	}
+	for _, terminal := range discardTerminals(t, fixture, "*") {
+		if terminal["worktree"] == lane.WorktreeDir {
+			t.Fatalf("the claim was sealed: %v", terminal)
+		}
+	}
 }
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardLeaseRefusesARemoteThatMovedBeforeThePush(t *testing.T) {
-	fixture := newGitFixture(t)
+func TestE2EDiscardDryRunPrintsTheEvidenceAndWritesNothing(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-plan")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, ".gitignore"), "*.env\n")
+	gitTest(t, lane.WorktreeDir, "add", ".gitignore")
+	gitTest(t, lane.WorktreeDir, "commit", "-m", "ignore env files")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "README.md"), "edited")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "scratch.txt"), "untracked")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "local.env"), "SECRET=1")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	pushed := remoteHeadForTest(t, fixture.canonical, lane.Branch)
+	// Push main ahead so the base fetch has objects to bring in.
+	advanceDiscardMain(t, fixture)
+	roots := []string{filepath.Join(fixture.canonical, ".git"), lane.WorktreeDir, fixture.home}
+	before := snapshotDiscardState(t, roots...)
+
+	outcome := discardDryRun(t, noPullRequests(), fixture, "discard-plan")
+	for _, keepTag := range []bool{true} {
+		if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-plan", KeepTag: keepTag}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if changes := diffDiscardSnapshots(before, snapshotDiscardState(t, roots...)); len(changes) != 0 {
+		t.Fatalf("the dry run wrote to the canonical clone, checkout or WB state:\n%s", strings.Join(changes, "\n"))
+	}
+	evidence := outcome.Repositories[0]
+	if evidence.HeadSHA != head || evidence.RemoteSHA != pushed || evidence.UnmergedCommits != 3 ||
+		evidence.Containment != "not contained" || evidence.BaseSHA == "" || evidence.DirtyCount != 2 ||
+		strings.Join(evidence.DirtyFiles, ",") != "README.md,scratch.txt" || evidence.IgnoredCount != 1 ||
+		strings.Join(evidence.IgnoredFiles, ",") != "local.env" || evidence.RemoteURL != fixture.remote ||
+		evidence.WorkLogClaim == "" || len(evidence.OpenPullRequests) != 0 || evidence.TagRef != "" || outcome.Reason != DiscardReason {
+		t.Fatalf("evidence = %+v", evidence)
+	}
+	if again := discardDryRun(t, noPullRequests(), fixture, "discard-plan"); again.Plan != outcome.Plan {
+		t.Fatalf("an unchanged task digests differently: %s then %s", outcome.Plan, again.Plan)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardApplyNeedsTheDryRunPlan(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-unplanned")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	for _, plan := range []string{"", "0000000000000000"} {
+		_, err := discardApply(noPullRequests(), fixture, "discard-unplanned", plan)
+		var planErr *DiscardPlanError
+		if !errors.As(err, &planErr) || planErr.Want != plan {
+			t.Fatalf("apply with plan %q = %v", plan, err)
+		}
+	}
+	assertDiscardUntouched(t, fixture, lane, head)
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardApplyDeletesADirtyCheckoutBothBranchesAndSealsTheClaimLast(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-dirty")
+	pushed := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	// An unpushed commit puts the local head past origin: the remote is
+	// deleted under a lease on its own SHA, not the local head.
+	head := discardCommit(t, lane.WorktreeDir, "three.txt")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "README.md"), "dirty tracked")
+	writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "wip.txt"), "dirty untracked")
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-dirty")
+	announced := false
+
+	outcome, err := discardApply(noPullRequests(), fixture, "discard-dirty", plan.Plan, func(options *DiscardOptions) {
+		options.Now = func() time.Time { return now }
+		options.Announce = func(bound DiscardOutcome) error {
+			// The evidence is announced before anything is deleted.
+			if _, statErr := os.Stat(lane.WorktreeDir); statErr != nil || remoteHeadForTest(t, fixture.canonical, lane.Branch) != pushed {
+				t.Errorf("something was deleted before the announcement: %v", statErr)
+			}
+			announced = bound.Repositories[0].RemoteSHA == pushed
+			return nil
+		}
+	})
+	if err != nil || !outcome.Applied || !outcome.Completed || len(outcome.Repositories) != 1 || !announced {
+		t.Fatalf("apply = %+v, %v (announced %t)", outcome, err, announced)
+	}
+	evidence := outcome.Repositories[0]
+	if evidence.RemoteSHA != pushed || evidence.HeadSHA != head || !evidence.RemoteDeleted || !evidence.WorktreeGone ||
+		!evidence.BranchDeleted || !evidence.Sealed || evidence.DirtyCount != 2 {
+		t.Fatalf("applied evidence = %+v", evidence)
+	}
+	if _, err := os.Stat(lane.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("dirty checkout survived: %v", err)
+	}
+	if exists, err := localBranchExists(context.Background(), fixture.canonical, lane.Branch); err != nil || exists {
+		t.Fatalf("local branch exists=%t err=%v", exists, err)
+	}
+	if remote := remoteHeadForTest(t, fixture.canonical, lane.Branch); remote != "" {
+		t.Fatalf("remote branch survived at %s", remote)
+	}
+	if want := filepath.Join(fixture.home, "founder-discards", "discard-dirty", "audit", "acme", "app"); filepath.Dir(evidence.AuditPath) != want {
+		t.Fatalf("audit path %s is not under %s", evidence.AuditPath, want)
+	}
+	var audit discardAudit
+	readDiscardJSON(t, evidence.AuditPath, &audit)
+	if audit.Reason != DiscardReason || audit.Task != "discard-dirty" || audit.Plan != plan.Plan || audit.Evidence.HeadSHA != head ||
+		audit.Actor.Machine != "test-host" || audit.Actor.Session != "wbs-test" || !audit.RecordedAt.Equal(now) {
+		t.Fatalf("audit = %+v", audit)
+	}
+	var completion DiscardOutcome
+	readDiscardJSON(t, outcome.CompletionPath, &completion)
+	if !completion.Completed || completion.Actor == nil || completion.Actor.Model != "test-model" {
+		t.Fatalf("completion %s = %+v", outcome.CompletionPath, completion)
+	}
+	var report DiscardOutcome
+	readDiscardJSON(t, outcome.ReportPath, &report)
+	if !report.Applied || !strings.HasPrefix(filepath.Base(outcome.ReportPath), "20261220T090000") {
+		t.Fatalf("report %s = %+v", outcome.ReportPath, report)
+	}
+	terminals := discardTerminals(t, fixture, "discard-dirty")
+	if len(terminals) != 1 || terminals[0]["worktree_disposition"] != "discarded" || terminals[0]["final_commit"] != head || terminals[0]["dirty_capture"] != nil {
+		t.Fatalf("sealed terminals = %v", terminals)
+	}
+	rerun, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-dirty"})
+	if err != nil || !rerun.AlreadyDiscarded {
+		t.Fatalf("rerun = %+v, %v", rerun, err)
+	}
+	if again, err := discardApply(noPullRequests(), fixture, "discard-dirty", plan.Plan); err != nil || !again.AlreadyDiscarded || again.Completed {
+		t.Fatalf("apply rerun = %+v, %v", again, err)
+	}
+}
+
+// Opus probe P1: the dry run printed one remote SHA; someone pushed and the
+// lane committed again before the separate apply invocation.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesAnApplyWhoseEvidenceMovedAfterTheDryRun(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-moved")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-moved")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	moved := gitTestOutput(t, fixture.canonical, "commit-tree", head+"^{tree}", "-p", head, "-m", "pushed after the dry run")
+	gitTest(t, fixture.canonical, "push", "origin", moved+":refs/heads/"+lane.Branch)
+	discardCommit(t, lane.WorktreeDir, "late.txt")
+
+	_, err := discardApply(noPullRequests(), fixture, "discard-moved", plan.Plan)
+	var planErr *DiscardPlanError
+	if !errors.As(err, &planErr) || planErr.Want != plan.Plan || planErr.Got == plan.Plan || !strings.Contains(err.Error(), "dry-run again") {
+		t.Fatalf("apply = %v", err)
+	}
+	assertDiscardUntouched(t, fixture, lane, moved)
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardLeaseRefusesARemoteThatMovesAfterPreflightAndNeedsANewDryRun(t *testing.T) {
+	fixture := newDiscardFixture(t)
 	lane := discardLane(t, fixture, "discard-lease")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
-	moved := gitTestOutput(t, fixture.canonical, "commit-tree", head+"^{tree}", "-p", head, "-m", "moved")
+	moved := gitTestOutput(t, fixture.canonical, "commit-tree", head+"^{tree}", "-p", head, "-m", "moved during apply")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-lease")
 
-	_, err := Discard(noPullRequests(), DiscardOptions{
-		ProjectsRoot: fixture.projectsRoot, Task: "discard-lease", Apply: true,
-		beforeRemoteDelete: func(string) {
+	_, err := discardApply(noPullRequests(), fixture, "discard-lease", plan.Plan, func(options *DiscardOptions) {
+		options.beforeRemoteDelete = func(string) {
 			gitTest(t, fixture.canonical, "push", "origin", moved+":refs/heads/"+lane.Branch)
-		},
+		}
 	})
-	if err == nil || !strings.Contains(err.Error(), "delete discarded remote branch") {
-		t.Fatalf("moved remote error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "under its lease on "+head) {
+		t.Fatalf("apply = %v, want a lease refusal on %s", err, head)
 	}
-	if got := remoteHeadForTest(t, fixture.canonical, lane.Branch); got != moved {
-		t.Fatalf("moved remote = %s, want %s", got, moved)
+	assertDiscardUntouched(t, fixture, lane, moved)
+	// The old plan no longer applies; only a new dry run can authorize the
+	// moved remote.
+	var planErr *DiscardPlanError
+	if _, err := discardApply(noPullRequests(), fixture, "discard-lease", plan.Plan); !errors.As(err, &planErr) {
+		t.Fatalf("rerun with the old plan = %v", err)
 	}
-	if _, err := os.Stat(lane.WorktreeDir); err != nil {
-		t.Fatalf("lease refusal removed the checkout: %v", err)
+	fresh := discardDryRun(t, noPullRequests(), fixture, "discard-lease")
+	if fresh.Repositories[0].RemoteSHA != moved {
+		t.Fatalf("new dry run shows %s, want %s", fresh.Repositories[0].RemoteSHA, moved)
 	}
-	// Rerunning prints the moved SHA as the new evidence and finishes the job
-	// under a lease on it.
-	rerun, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-lease", Apply: true})
-	if err != nil || !rerun.Applied || rerun.Repositories[0].RemoteSHA != moved || !rerun.Repositories[0].RemoteDeleted {
-		t.Fatalf("rerun after the lease refusal = %+v, %v", rerun, err)
+	if outcome, err := discardApply(noPullRequests(), fixture, "discard-lease", fresh.Plan); err != nil || !outcome.Completed {
+		t.Fatalf("apply of the new plan = %+v, %v", outcome, err)
 	}
-	if got := remoteHeadForTest(t, fixture.canonical, lane.Branch); got != "" {
-		t.Fatalf("remote survived the rerun at %s", got)
+	if remote := remoteHeadForTest(t, fixture.canonical, lane.Branch); remote != "" {
+		t.Fatalf("remote survived at %s", remote)
 	}
 }
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardRefusesARemoteThatMovedAfterItsEvidencePrinted(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-moved")
+func TestE2EDiscardRefusesAnOpenPullRequestAndDeletesNothing(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-pr")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
-	moved := gitTestOutput(t, fixture.canonical, "commit-tree", head+"^{tree}", "-p", head, "-m", "moved")
-	ports := productionDiscardPorts()
-	abort := ports.abort
-	ports.abort = func(ctx context.Context, options AbortOptions) ([]AbortResult, error) {
-		if options.Apply {
-			gitTest(t, fixture.canonical, "push", "origin", moved+":refs/heads/"+lane.Branch)
-		}
-		return abort(ctx, options)
-	}
+	ctx := discardGitHub(`[{"number":7,"state":"open"}]`, `[{"number":9,"state":"open","base":{"ref":"`+lane.Branch+`"}}]`)
 
-	_, err := discardWithPorts(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-moved", Apply: true}, ports)
-	if err == nil || !strings.Contains(err.Error(), "the SHA printed as evidence") {
-		t.Fatalf("moved remote error = %v", err)
+	outcome, err := Discard(ctx, DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pr"})
+	var refused *DiscardRefusedError
+	if !errors.As(err, &refused) || len(outcome.Repositories) != 1 || !strings.Contains(outcome.Repositories[0].Refusal, "close them first") {
+		t.Fatalf("dry run = %+v, %v", outcome, err)
 	}
-	if _, err := os.Stat(lane.WorktreeDir); err != nil {
-		t.Fatalf("refusal removed the checkout: %v", err)
+	if got := formatPullRequestNumbers(outcome.Repositories[0].OpenPullRequests); got != "#7, #9" {
+		t.Fatalf("open pull requests = %s", got)
 	}
-	if projection, err := readWorkLogProjection(lane.WorktreeDir); err != nil || projection.Lifecycle != "active" {
-		t.Fatalf("refusal sealed the claim: %+v, %v", projection, err)
+	assertDiscardUntouched(t, fixture, lane, head)
+}
+
+// A pull request opened after preflight is caught by the check that runs
+// again immediately before the push.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRechecksPullRequestsImmediatelyBeforeThePush(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-late-pr")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-late-pr")
+	var opened atomic.Bool
+	ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{
+		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+			if opened.Load() && strings.Contains(strings.Join(args, " "), "head=") {
+				return githubobserver.CommandResponse{Stdout: []byte(`[{"number":11,"state":"open"}]`)}
+			}
+			return githubobserver.CommandResponse{Stdout: []byte("[]")}
+		},
+	})
+
+	_, err := discardApply(ctx, fixture, "discard-late-pr", plan.Plan, func(options *DiscardOptions) {
+		options.Announce = func(DiscardOutcome) error { opened.Store(true); return nil }
+	})
+	var refused *DiscardRefusedError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "#11") {
+		t.Fatalf("apply = %v", err)
+	}
+	assertDiscardUntouched(t, fixture, lane, head)
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardReportsAnAlreadyLandedSquashAsContained(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-squashed")
+	gitTest(t, fixture.canonical, "merge", "--squash", lane.Branch)
+	gitTest(t, fixture.canonical, "commit", "-m", "squash the lane")
+	gitTest(t, fixture.canonical, "push", "origin", "main")
+
+	outcome := discardDryRun(t, noPullRequests(), fixture, "discard-squashed")
+	if evidence := outcome.Repositories[0]; evidence.Containment != "contained" || evidence.UnmergedCommits != 2 {
+		t.Fatalf("evidence = %+v", evidence)
 	}
 }
 
-var retiredTagPattern = regexp.MustCompile(`^refs/tags/retired/20261220-discard-tag-[0-9a-f]{12}$`)
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardReportsAMissingBaseAsUnknownContainment(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	discardLane(t, fixture, "discard-baseless")
+	gitTest(t, fixture.canonical, "push", "origin", "main:refs/heads/trunk")
+	gitTest(t, fixture.remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	gitTest(t, fixture.canonical, "push", "origin", ":refs/heads/main")
+
+	outcome := discardDryRun(t, noPullRequests(), fixture, "discard-baseless")
+	if evidence := outcome.Repositories[0]; evidence.Containment != "unknown: origin/main does not exist" || evidence.BaseSHA != "" {
+		t.Fatalf("evidence = %+v", evidence)
+	}
+}
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
 func TestE2EDiscardKeepTagPushesARetiredTagAtTheHeadBeforeDeleting(t *testing.T) {
-	fixture := newGitFixture(t)
+	fixture := newDiscardFixture(t)
 	lane := discardLane(t, fixture, "discard-tag")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
-	now := func() time.Time { return time.Date(2026, 12, 20, 23, 0, 0, 0, time.UTC) }
-
+	now := func() time.Time { return time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) }
 	plan, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-tag", KeepTag: true, Now: now})
-	if err != nil || !retiredTagPattern.MatchString(plan.Repositories[0].TagRef) || plan.Repositories[0].TagPushed {
-		t.Fatalf("tag plan = %+v, %v", plan, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-tag", KeepTag: true, Apply: true, Now: now})
-	if err != nil || !outcome.Repositories[0].TagPushed || outcome.Repositories[0].TagRef != plan.Repositories[0].TagRef {
-		t.Fatalf("tag apply = %+v, %v", outcome, err)
+	outcome, err := discardApply(noPullRequests(), fixture, "discard-tag", plan.Plan, func(options *DiscardOptions) {
+		options.KeepTag, options.Now = true, now
+	})
+	ref := "refs/tags/retired/20261220-discard-tag-" + head[:12]
+	if err != nil || outcome.Repositories[0].TagRef != ref || !outcome.Repositories[0].TagPushed {
+		t.Fatalf("apply = %+v, %v", outcome, err)
 	}
-	tagged := gitTestOutput(t, fixture.canonical, "ls-remote", "origin", outcome.Repositories[0].TagRef)
-	if !strings.HasPrefix(tagged, head+"\t") {
-		t.Fatalf("retired tag = %q, want %s", tagged, head)
-	}
-	if remoteHeadForTest(t, fixture.canonical, lane.Branch) != "" {
-		t.Fatal("remote branch survived")
+	if tagged := gitTestOutput(t, fixture.remote, "rev-parse", ref); tagged != head {
+		t.Fatalf("%s = %s, want %s", ref, tagged, head)
 	}
 }
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
 func TestE2EDiscardKeepTagReusesATagAnInterruptedRunPushedOnAnotherDay(t *testing.T) {
-	fixture := newGitFixture(t)
+	fixture := newDiscardFixture(t)
 	lane := discardLane(t, fixture, "discard-retag")
 	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
-	earlier := "refs/tags/retired/20261219-discard-retag-" + shortSHA(head)
+	earlier := "refs/tags/retired/20261219-discard-retag-" + head[:12]
 	gitTest(t, fixture.canonical, "push", "origin", head+":"+earlier)
-	// Neither a tag of another head nor one with a malformed date is reused.
-	gitTest(t, fixture.canonical, "push", "origin", head+"^:refs/tags/retired/20261218-discard-retag-"+shortSHA(head))
-	gitTest(t, fixture.canonical, "push", "origin", head+":refs/tags/retired/yesterday-discard-retag-"+shortSHA(head))
 
-	plan, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-retag", KeepTag: true})
-	if err != nil || plan.Repositories[0].TagRef != earlier || !plan.Repositories[0].TagPushed {
-		t.Fatalf("reused tag plan = %+v, %v", plan, err)
-	}
-	if lane.Branch == "" {
-		t.Fatal("lane has no branch")
+	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-retag", KeepTag: true})
+	if err != nil || outcome.Repositories[0].TagRef != earlier || !outcome.Repositories[0].TagPushed {
+		t.Fatalf("dry run = %+v, %v", outcome, err)
 	}
 }
 
 // discardTwoRepositoryTask creates one task across acme/app and acme/storage.
-func discardTwoRepositoryTask(t *testing.T, task string) (*gitFixture, []CreateResult, string) {
+func discardTwoRepositoryTask(t *testing.T, task string) (*gitFixture, []CreateResult) {
 	t.Helper()
-	fixture := newGitFixture(t)
+	fixture := newDiscardFixture(t)
 	storage := filepath.Join(fixture.projectsRoot, "acme", "storage")
 	gitTest(t, filepath.Dir(storage), "clone", fixture.remote, storage)
 	configureGitUser(t, storage)
+	relocateDiscardRemote(t, fixture, storage, "acme/storage")
 	created, err := Create(context.Background(), []string{"acme/app", "acme/storage"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: task, WorkLog: WorkLogOptions{Model: "unknown"},
 	})
@@ -319,91 +520,350 @@ func discardTwoRepositoryTask(t *testing.T, task string) (*gitFixture, []CreateR
 		t.Fatalf("create = %+v, %v", created, err)
 	}
 	for _, lane := range created {
-		writeDiscardFile(t, filepath.Join(lane.WorktreeDir, "lane.txt"), lane.Repository)
-		gitTest(t, lane.WorktreeDir, "add", "lane.txt")
-		gitTest(t, lane.WorktreeDir, "commit", "-m", "lane work")
+		discardCommit(t, lane.WorktreeDir, "lane.txt")
+		gitTest(t, lane.WorktreeDir, "push", "-u", "origin", lane.Branch)
 	}
-	return fixture, created, storage
+	return fixture, created
 }
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
 func TestE2EDiscardDeletesACoordinatedTaskInEveryRepository(t *testing.T) {
-	fixture, created, storage := discardTwoRepositoryTask(t, "discard-pair")
-	outcome, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pair", Apply: true})
-	if err != nil || !outcome.Applied || len(outcome.Repositories) != 2 {
-		t.Fatalf("coordinated apply = %+v, %v", outcome, err)
+	fixture, lanes := discardTwoRepositoryTask(t, "discard-both")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-both")
+	outcome, err := discardApply(noPullRequests(), fixture, "discard-both", plan.Plan)
+	if err != nil || !outcome.Completed || len(outcome.Repositories) != 2 {
+		t.Fatalf("apply = %+v, %v", outcome, err)
 	}
-	for index, lane := range created {
-		evidence := outcome.Repositories[index]
-		if !evidence.Applied || evidence.UnmergedCommits != 1 || evidence.AuditPath == "" {
-			t.Fatalf("%s evidence = %+v", lane.Repository, evidence)
+	for _, lane := range lanes {
+		if _, err := os.Stat(lane.WorktreeDir); !os.IsNotExist(err) {
+			t.Fatalf("%s checkout survived: %v", lane.Repository, err)
 		}
-		canonical := fixture.canonical
-		if lane.Repository == "acme/storage" {
-			canonical = storage
-		}
-		if exists, err := localBranchExists(context.Background(), canonical, lane.Branch); err != nil || exists {
-			t.Fatalf("%s branch exists=%t err=%v", lane.Repository, exists, err)
-		}
+	}
+	if terminals := discardTerminals(t, fixture, "discard-both"); len(terminals) != 2 {
+		t.Fatalf("terminals = %v", terminals)
 	}
 }
 
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
 func TestE2EDiscardRefusesTheWholeCoordinatedTaskWhenOneRepositoryRefuses(t *testing.T) {
-	fixture, created, _ := discardTwoRepositoryTask(t, "discard-pair-refused")
-	ports := productionDiscardPorts()
-	ports.openPRs = func(_ context.Context, _, repository, _ string) ([]int, error) {
-		if repository == "acme/storage" {
-			return []int{12}, nil
-		}
-		return nil, nil
-	}
-	outcome, err := discardWithPorts(context.Background(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pair-refused", Apply: true}, ports)
+	fixture, lanes := discardTwoRepositoryTask(t, "discard-one-pr")
+	ctx := githubobserver.WithReader(context.Background(), githubobserver.Reader{
+		Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "acme/storage") && strings.Contains(joined, "head=") {
+				return githubobserver.CommandResponse{Stdout: []byte(`[{"number":3,"state":"open"}]`)}
+			}
+			return githubobserver.CommandResponse{Stdout: []byte("[]")}
+		},
+	})
+	_, err := Discard(ctx, DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-one-pr"})
 	var refused *DiscardRefusedError
-	if !errors.As(err, &refused) || len(refused.Refusals) != 1 || !strings.HasPrefix(refused.Refusals[0], "acme/storage: ") || outcome.Applied {
-		t.Fatalf("partial refusal = %+v, %v", outcome, err)
+	if !errors.As(err, &refused) || len(refused.Refusals) != 1 || !strings.HasPrefix(refused.Refusals[0], "acme/storage:") {
+		t.Fatalf("dry run = %v", err)
 	}
-	for _, lane := range created {
+	for _, lane := range lanes {
 		if _, err := os.Stat(lane.WorktreeDir); err != nil {
-			t.Fatalf("%s was removed although the task was refused: %v", lane.Repository, err)
+			t.Fatalf("%s checkout was removed: %v", lane.Repository, err)
 		}
 	}
 }
 
+// A repository that joins the task between the dry run and the apply
+// changes the digest, so it is never deleted unseen.
+//
 //nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
-func TestE2EDiscardResumesAnInterruptedApplyAndThenReportsItDone(t *testing.T) {
-	fixture := newGitFixture(t)
-	lane := discardLane(t, fixture, "discard-resume")
-	injected := errors.New("interrupted after the checkout was removed")
-	first, err := Discard(noPullRequests(), DiscardOptions{
-		ProjectsRoot: fixture.projectsRoot, Task: "discard-resume", Apply: true,
-		afterWorktreeRemoval: func(string) error { return injected },
-	})
-	if !errors.Is(err, injected) || first.Applied || !first.Repositories[0].WorktreeGone || first.Repositories[0].BranchDeleted {
-		t.Fatalf("interrupted apply = %+v, %v", first, err)
-	}
-	if exists, err := localBranchExists(context.Background(), fixture.canonical, lane.Branch); err != nil || !exists {
-		t.Fatalf("interrupted branch exists=%t err=%v", exists, err)
+func TestE2EDiscardRefusesARepositoryThatJoinedAfterTheDryRun(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-joined")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-joined")
+	storage := filepath.Join(fixture.projectsRoot, "acme", "storage")
+	gitTest(t, filepath.Dir(storage), "clone", fixture.remote, storage)
+	configureGitUser(t, storage)
+	relocateDiscardRemote(t, fixture, storage, "acme/storage")
+	if _, err := Create(context.Background(), []string{"acme/storage"}, CreateOptions{
+		ProjectsRoot: fixture.projectsRoot, Operation: "discard-joined", WorkLog: WorkLogOptions{Model: "unknown"},
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	plan, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-resume"})
-	if err != nil || !plan.Repositories[0].Resuming {
-		t.Fatalf("resume plan = %+v, %v", plan, err)
+	_, err := discardApply(noPullRequests(), fixture, "discard-joined", plan.Plan)
+	var planErr *DiscardPlanError
+	if !errors.As(err, &planErr) {
+		t.Fatalf("apply = %v", err)
 	}
-	resumed, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-resume", Apply: true})
-	if err != nil || !resumed.Applied || !resumed.Repositories[0].Applied || !resumed.Repositories[0].BranchDeleted {
-		t.Fatalf("resumed apply = %+v, %v", resumed, err)
+	assertDiscardUntouched(t, fixture, lane, head)
+}
+
+// Opus probe P3: a sibling task whose name shares a prefix survives.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardLeavesASiblingTaskWithASharedPrefix(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "pfx")
+	sibling := discardLane(t, fixture, "pfx-two")
+	siblingHead := gitTestOutput(t, sibling.WorktreeDir, "rev-parse", "HEAD")
+	plan := discardDryRun(t, noPullRequests(), fixture, "pfx")
+	if outcome, err := discardApply(noPullRequests(), fixture, "pfx", plan.Plan); err != nil || len(outcome.Repositories) != 1 {
+		t.Fatalf("apply = %+v, %v", outcome, err)
+	}
+	assertDiscardUntouched(t, fixture, sibling, siblingHead)
+	if remoteHeadForTest(t, fixture.canonical, lane.Branch) != "" {
+		t.Fatal("positive control: the discarded remote survived")
+	}
+}
+
+// Opus probe P4: an adopted external checkout on a long-lived branch is
+// refused outright.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesAnAdoptedExternalCheckout(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	gitTest(t, fixture.canonical, "switch", "-c", "release")
+	gitTest(t, fixture.canonical, "push", "-u", "origin", "release")
+	gitTest(t, fixture.canonical, "switch", "main")
+	external := filepath.Join(filepath.Dir(fixture.projectsRoot), "ext-release")
+	gitTest(t, fixture.canonical, "worktree", "add", external, "release")
+	results, err := Adopt(context.Background(), AdoptOptions{ProjectsRoot: fixture.projectsRoot, Path: external, Apply: true})
+	if err != nil || len(results) != 1 || results[0].Task == "" {
+		t.Fatalf("adopt = %+v, %v", results, err)
+	}
+	head := remoteHeadForTest(t, fixture.canonical, "release")
+
+	_, err = Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: results[0].Task})
+	var refused *DiscardRefusedError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "adopted from outside WB") {
+		t.Fatalf("dry run = %v", err)
+	}
+	if got := remoteHeadForTest(t, fixture.canonical, "release"); got != head {
+		t.Fatalf("origin/release = %q, want %q", got, head)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesABranchAnotherCheckoutHolds(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-shared")
+	gitTest(t, fixture.canonical, "worktree", "add", "--force", filepath.Join(filepath.Dir(fixture.projectsRoot), "other"), lane.Branch)
+
+	_, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-shared"})
+	if err == nil || !strings.Contains(err.Error(), "is also checked out at") {
+		t.Fatalf("dry run = %v", err)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesAnOriginWithASeparatePushDestination(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	discardLane(t, fixture, "discard-pushurl")
+	gitTest(t, fixture.canonical, "config", "remote.origin.pushurl", filepath.Join(filepath.Dir(fixture.remote), "mirror", "app.git"))
+
+	_, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pushurl"})
+	if err == nil || !strings.Contains(err.Error(), "a discard needs one destination") {
+		t.Fatalf("dry run = %v", err)
+	}
+	gitTest(t, fixture.canonical, "config", "--unset", "remote.origin.pushurl")
+	gitTest(t, fixture.canonical, "remote", "set-url", "origin", filepath.Join(filepath.Dir(fixture.remote), "..", "remote.git"))
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-pushurl"}); err == nil || !strings.Contains(err.Error(), "does not identify acme/app") {
+		t.Fatalf("dry run against a foreign origin = %v", err)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesALockedOrBusyCheckout(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-locked")
+	gitTest(t, fixture.canonical, "worktree", "lock", lane.WorktreeDir)
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-locked"}); err == nil || !strings.Contains(err.Error(), "git worktree lock") {
+		t.Fatalf("dry run of a locked checkout = %v", err)
+	}
+	gitTest(t, fixture.canonical, "worktree", "unlock", lane.WorktreeDir)
+	writeDiscardFile(t, filepath.Join(gitAdminDirectoryFor(lane.WorktreeDir), "index.lock"), "")
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-locked"}); err == nil || !strings.Contains(err.Error(), "index.lock") {
+		t.Fatalf("dry run of a busy checkout = %v", err)
+	}
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardOfAnUnknownTaskFails(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	var notFound *discardTaskNotFoundError
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "never-created"}); !errors.As(err, &notFound) {
+		t.Fatalf("dry run = %v", err)
+	}
+}
+
+// An apply interrupted after a checkout was removed leaves only its journal;
+// the rerun's dry run shows what is left and its plan finishes the job.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardResumesAfterTheCheckoutWasRemoved(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-resume")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-resume")
+	ports := productionDiscardPorts()
+	interrupted := ports
+	interrupted.mutate.deleteBranch = func(context.Context, DiscardEvidence) error { return errors.New("interrupted") }
+	options := DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-resume", Apply: true, Plan: plan.Plan}
+	if _, err := discardWithPorts(noPullRequests(), options, interrupted); err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("interrupted apply = %v", err)
+	}
+	if _, err := os.Stat(lane.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("the checkout survived the interrupted apply: %v", err)
+	}
+
+	resumed := discardDryRun(t, noPullRequests(), fixture, "discard-resume")
+	evidence := resumed.Repositories[0]
+	if !evidence.CheckoutGone || evidence.LocalBranchSHA != head || evidence.RemoteSHA != "" {
+		t.Fatalf("resumed evidence = %+v", evidence)
+	}
+	options.Plan = resumed.Plan
+	if outcome, err := discardWithPorts(noPullRequests(), options, ports); err != nil || !outcome.Completed {
+		t.Fatalf("resumed apply = %+v, %v", outcome, err)
 	}
 	if exists, err := localBranchExists(context.Background(), fixture.canonical, lane.Branch); err != nil || exists {
-		t.Fatalf("resumed branch exists=%t err=%v", exists, err)
+		t.Fatalf("local branch exists=%t err=%v", exists, err)
+	}
+	if terminals := discardTerminals(t, fixture, "discard-resume"); len(terminals) != 1 || terminals[0]["worktree_disposition"] != "discarded" {
+		t.Fatalf("terminals = %v", terminals)
+	}
+}
+
+// A journaled repository whose local branch moved after its checkout was
+// removed, or whose directory came back unregistered, refuses.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardResumeRefusesAMovedBranchOrAnUnregisteredDirectory(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-residue")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-residue")
+	interrupted := productionDiscardPorts()
+	interrupted.mutate.deleteBranch = func(context.Context, DiscardEvidence) error { return errors.New("interrupted") }
+	if _, err := discardWithPorts(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-residue", Apply: true, Plan: plan.Plan}, interrupted); err == nil {
+		t.Fatal("the interrupted apply finished")
+	}
+	if err := os.MkdirAll(lane.WorktreeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-residue"}); err == nil || !strings.Contains(err.Error(), "no longer registers it") {
+		t.Fatalf("dry run over residue = %v", err)
+	}
+	if err := os.Remove(lane.WorktreeDir); err != nil {
+		t.Fatal(err)
+	}
+	moved := gitTestOutput(t, fixture.canonical, "commit-tree", head+"^{tree}", "-p", head, "-m", "moved")
+	gitTest(t, fixture.canonical, "update-ref", "refs/heads/"+lane.Branch, moved)
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-residue"}); err == nil || !strings.Contains(err.Error(), "moved from") {
+		t.Fatalf("dry run over a moved branch = %v", err)
+	}
+}
+
+// TestE2EDiscardHelperProcessAppliesUntilKilled is the child the kill test
+// runs: it applies a plan and blocks after the remote deletion until killed.
+//
+//nolint:paralleltest // runs only as the kill test's child process.
+func TestE2EDiscardHelperProcessAppliesUntilKilled(t *testing.T) {
+	marker := os.Getenv("WB_DISCARD_KILL_MARKER")
+	if marker == "" {
+		t.Skip("runs only as the child of TestE2EDiscardRecoversFromAProcessKilledBetweenThePushAndTheRemoval")
+	}
+	_, err := discardApply(noPullRequests(), &gitFixture{projectsRoot: os.Getenv("WB_DISCARD_KILL_ROOT")}, os.Getenv("WB_DISCARD_KILL_TASK"), os.Getenv("WB_DISCARD_KILL_PLAN"), func(options *DiscardOptions) {
+		options.afterRemoteDelete = func(string) error {
+			if err := os.WriteFile(marker, []byte("pushed"), 0o600); err != nil {
+				return err
+			}
+			time.Sleep(time.Hour)
+			return nil
+		}
+	})
+	t.Fatalf("the helper was not killed: %v", err)
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRecoversFromAProcessKilledBetweenThePushAndTheRemoval(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-killed")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-killed")
+	marker := filepath.Join(t.TempDir(), "pushed")
+	child := exec.Command(os.Args[0], "-test.run=^TestE2EDiscardHelperProcessAppliesUntilKilled$", "-test.v")
+	child.Env = append(os.Environ(), "WB_DISCARD_KILL_MARKER="+marker, "WB_DISCARD_KILL_ROOT="+fixture.projectsRoot,
+		"WB_DISCARD_KILL_TASK=discard-killed", "WB_DISCARD_KILL_PLAN="+plan.Plan)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = child.Process.Kill()
+			t.Fatal("the child never reached the remote deletion")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+	if remote := remoteHeadForTest(t, fixture.canonical, lane.Branch); remote != "" {
+		t.Fatalf("the remote survived the push: %s", remote)
+	}
+	if _, err := os.Stat(lane.WorktreeDir); err != nil {
+		t.Fatalf("the checkout went before the kill: %v", err)
 	}
 
-	again, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-resume", Apply: true})
-	if err != nil || !again.AlreadyDiscarded || again.Applied {
-		t.Fatalf("rerun after completion = %+v, %v", again, err)
+	resumed := discardDryRun(t, noPullRequests(), fixture, "discard-killed")
+	if evidence := resumed.Repositories[0]; evidence.RemoteSHA != "" || evidence.LockNote == "" {
+		t.Fatalf("evidence after the kill = %+v", evidence)
 	}
-	_, err = Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "never-created"})
-	if err == nil || err.Error() != `WB worktree task "never-created" was not found` {
-		t.Fatalf("unknown task error = %v", err)
+	outcome, err := discardApply(noPullRequests(), fixture, "discard-killed", resumed.Plan)
+	if err != nil || !outcome.Completed {
+		t.Fatalf("apply after the kill = %+v, %v", outcome, err)
 	}
+	if _, err := os.Stat(lane.WorktreeDir); !os.IsNotExist(err) {
+		t.Fatalf("the checkout survived: %v", err)
+	}
+}
+
+// discardFailingGit fails the first Git read whose arguments contain match.
+func discardFailingGit(base discardPorts, match string) discardPorts {
+	inner := base.git
+	base.git = func(ctx context.Context, dir string, environment []string, args ...string) (string, error) {
+		if strings.Contains(strings.Join(args, " "), match) {
+			return "", fmt.Errorf("injected failure of %s", match)
+		}
+		return inner(ctx, dir, environment, args...)
+	}
+	return base
+}
+
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardStopsAtEachFailedGitRead(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-reads")
+	head := gitTestOutput(t, lane.WorktreeDir, "rev-parse", "HEAD")
+	advanceDiscardMain(t, fixture)
+	for _, test := range []struct{ match, want string }{
+		{"worktree list", "list the canonical clone's checkouts"},
+		{"--get-regexp", "origin is not configured"},
+		{"get-url --all origin", "read origin"},
+		{"--symref", "read origin's default branch"},
+		{"status --porcelain", "list dirty files"},
+		{"ls-remote " + fixture.remote + " refs/heads/" + lane.Branch, "inspect origin/"},
+		{"ls-remote " + fixture.remote + " refs/heads/main", "read origin/main"},
+		{"--git-common-dir", "locate the canonical clone's objects"},
+		{"fetch", "fetch origin/main"},
+		{"rev-list", "count commits not in origin/main"},
+		{"refs/tags/retired", "list retired tags on origin"},
+	} {
+		ports := discardFailingGit(productionDiscardPorts(), test.match)
+		_, err := discardWithPorts(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-reads", KeepTag: true}, ports)
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("failed %q: %v, want %q", test.match, err, test.want)
+		}
+	}
+	assertDiscardUntouched(t, fixture, lane, head)
 }

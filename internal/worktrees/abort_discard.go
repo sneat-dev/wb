@@ -158,11 +158,7 @@ func preflightAbortRepositoryWithPorts(
 		if err != nil {
 			return ListResult{}, "", nil, false, fmt.Errorf("inspect remote branch before discarding %s: %w", refreshed.Repository, err)
 		}
-		if options.founder != nil {
-			if printed := options.founder.remoteHeads[refreshed.Repository]; remoteHead != printed {
-				return ListResult{}, "", nil, false, fmt.Errorf("refuse to discard %s: origin/%s moved from %q, the SHA printed as evidence, to %q; rerun to see the new evidence", refreshed.Repository, refreshed.Branch, printed, remoteHead)
-			}
-		} else if remoteHead != "" && remoteHead != refreshed.HeadSHA {
+		if remoteHead != "" && remoteHead != refreshed.HeadSHA {
 			return ListResult{}, "", nil, false, fmt.Errorf("refuse to discard %s: origin/%s is %s, expected exact local head %s", refreshed.Repository, refreshed.Branch, remoteHead, refreshed.HeadSHA)
 		}
 	}
@@ -171,7 +167,7 @@ func preflightAbortRepositoryWithPorts(
 		return ListResult{}, "", nil, false, fmt.Errorf("preflight aborted Work Log for %s: %w", refreshed.Repository, err)
 	}
 	var dirty *DirtyWorktreeEvidence
-	if options.Disposition == AbortDiscarded && options.founder == nil {
+	if options.Disposition == AbortDiscarded {
 		evidence, err := ports.dirtyEvidence(ctx, refreshed.WorktreeDir)
 		if err != nil {
 			return ListResult{}, "", nil, false, fmt.Errorf("capture dirty worktree evidence for %s: %w", refreshed.Repository, err)
@@ -182,32 +178,6 @@ func preflightAbortRepositoryWithPorts(
 		}
 	}
 	return refreshed, remoteHead, dirty, recovery, nil
-}
-
-// captureAbortDirtyBytes retains a dirty checkout's exact bytes in the private
-// Work Log before discard. A founder discard deletes them instead.
-func captureAbortDirtyBytes(ctx context.Context, options AbortOptions, home string, refreshed ListResult, result *AbortResult, ports abortMemberPorts) error {
-	if options.founder != nil {
-		result.DirtyCapture = nil
-		return nil
-	}
-	observed, captureErr := ports.dirtyEvidence(ctx, refreshed.WorktreeDir)
-	if captureErr != nil {
-		return fmt.Errorf("inspect dirty worktree for %s before discard: %w", result.Repository, captureErr)
-	}
-	if result.DirtyCapture != nil && !dirtyCaptureMatches(*result.DirtyCapture, observed) {
-		return dirtyCaptureChangedError(*result.DirtyCapture, observed)
-	}
-	if !refreshed.Clean {
-		dirty, captureErr := ports.captureDirty(ctx, home, refreshed.WorktreeDir, result.DirtyCapture)
-		if captureErr != nil {
-			return fmt.Errorf("capture dirty worktree for %s before discard: %w", result.Repository, captureErr)
-		}
-		result.DirtyCapture = dirty
-	} else {
-		result.DirtyCapture = nil
-	}
-	return nil
 }
 
 func applyDiscardedAbortWithPorts(
@@ -251,7 +221,7 @@ func applyDiscardedAbortWithPorts(
 			return fmt.Errorf("recheck remote branch before discarding %s: %w", refreshed.Repository, err)
 		}
 	}
-	if remoteHead != result.RemoteHeadSHA || (options.founder == nil && remoteHead != "" && remoteHead != refreshed.HeadSHA) {
+	if remoteHead != result.RemoteHeadSHA || (remoteHead != "" && remoteHead != refreshed.HeadSHA) {
 		return fmt.Errorf("abort safety changed for %s: remote branch moved from %q to %q", refreshed.Repository, result.RemoteHeadSHA, remoteHead)
 	}
 	canonical, err := ports.openCanonical(refreshed.CanonicalDir)
@@ -262,8 +232,21 @@ func applyDiscardedAbortWithPorts(
 	if err := ports.validateCanonical(canonical); err != nil {
 		return err
 	}
-	if err := captureAbortDirtyBytes(ctx, options, home, refreshed, result, ports); err != nil {
-		return err
+	observed, captureErr := ports.dirtyEvidence(ctx, refreshed.WorktreeDir)
+	if captureErr != nil {
+		return fmt.Errorf("inspect dirty worktree for %s before discard: %w", result.Repository, captureErr)
+	}
+	if result.DirtyCapture != nil && !dirtyCaptureMatches(*result.DirtyCapture, observed) {
+		return dirtyCaptureChangedError(*result.DirtyCapture, observed)
+	}
+	if !refreshed.Clean {
+		dirty, captureErr := ports.captureDirty(ctx, home, refreshed.WorktreeDir, result.DirtyCapture)
+		if captureErr != nil {
+			return fmt.Errorf("capture dirty worktree for %s before discard: %w", result.Repository, captureErr)
+		}
+		result.DirtyCapture = dirty
+	} else {
+		result.DirtyCapture = nil
 	}
 	if result.WorkLogRecoveryPlanned {
 		if err := ports.recoverLegacy(home, options, refreshed); err != nil {
@@ -287,8 +270,6 @@ func applyDiscardedAbortWithPorts(
 	if err := ports.sealDiscarded(home, refreshed.WorktreeDir, refreshed.HeadSHA, result.DirtyCapture); err != nil {
 		return fmt.Errorf("seal discarded work log for %s: %w", refreshed.Repository, err)
 	}
-	// The backlog leases a resumed remote deletion on the SHA observed here.
-	refreshed.RemoteHeadSHA = remoteHead
 	backlogRecord := ports.newBacklog(projectsRoot, refreshed, string(AbortDiscarded))
 	if err := ports.persistBacklog(home, &backlogRecord, lifecycleStageSealed); err != nil {
 		return err
@@ -301,13 +282,10 @@ func applyDiscardedAbortWithPorts(
 		if err := ports.validateWorktree(worktree); err != nil {
 			return err
 		}
-		if options.founder != nil && options.founder.beforeRemoteDelete != nil {
-			options.founder.beforeRemoteDelete(refreshed.Repository)
-		}
-		if err := invokeCleanupExactRefDelete(cleanupRemoteRef, refreshed.Branch, remoteHead, func(args ...string) error {
+		if err := invokeCleanupExactRefDelete(cleanupRemoteRef, refreshed.Branch, refreshed.HeadSHA, func(args ...string) error {
 			return ports.worktreeGit(ctx, canonical, worktree, refreshed.WorktreeDir, args...)
 		}); err != nil {
-			return fmt.Errorf("delete discarded remote branch %s at %s: %w", refreshed.Branch, remoteHead, err)
+			return fmt.Errorf("delete discarded remote branch %s at %s: %w", refreshed.Branch, refreshed.HeadSHA, err)
 		}
 		result.RemoteDeleted = true
 		if err := ports.persistBacklog(home, &backlogRecord, lifecycleStageRemoteRetired); err != nil {

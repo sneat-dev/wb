@@ -59,7 +59,7 @@ type PreserveDependencies struct {
 
 // NewRetire constructs `wb worktree retire`, the per-item transaction.
 func NewRetire(runtime shared.Runtime, deps RetireDependencies) *cobra.Command {
-	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn, confirm string
+	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn, confirm, plan string
 	var saved, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue, discard, keepTag bool
 	var peerEvidence, requireHosts []string
 	var olderThan time.Duration
@@ -92,19 +92,21 @@ time with --filter.
 --discard --confirm <task> deletes unmerged work the founder decided to drop,
 in every repository the task holds. It takes exactly one task, and --confirm
 must repeat its exact name; there is no bulk or filter form. Without --apply it
-prints the evidence it would widen past, per repository: head SHA, commits not
-in origin/<base>, dirty tracked and untracked files, the remote branch and its
-SHA, open pull requests, and whether origin/<base> already contains the work
-by tree (squash containment, "contained" or "not contained"). An open pull
-request, a lifecycle lock or any other refusal in one repository refuses the
-whole task. --apply then writes a founder-decision audit record, seals the
-Work Log as discarded ("discarded by founder decision"; event logs are kept),
-deletes the remote branch under an exact lease on the printed SHA (a moved
-remote refuses), force-removes the checkout with its dirty files, deletes the
-local branch, releases the remote claim and writes a report. Nothing is
-archived: --keep-tag first pushes refs/tags/retired/<yyyymmdd>-<task>-<sha12>
-at each head. Rerun the same command to finish an interrupted discard. It
-cannot be combined with another retirement mode.
+is a read-only dry run that prints, per repository: head SHA, commits not in
+origin/<base>, squash containment ("contained", "not contained" or
+"unknown"), dirty and ignored files, the origin URL, the remote branch and its SHA, open pull
+requests and the Work Log claim, then a plan digest. --apply --plan <digest>
+recomputes that evidence under the task lock and refuses, deleting nothing, if
+it digests differently; it prints the evidence, deletes each remote branch
+under an exact lease on the planned SHA, force-removes each checkout with its
+dirty and ignored files, deletes each local branch at the planned head, and
+only then seals each Work Log claim "discarded" (founder-decision audit
+records keep the reason). Adopted checkouts, protected or default branches, an
+origin with more than one destination, open pull requests and another
+machine's claim refuse the whole task. Nothing is archived: --keep-tag first
+pushes refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head. After an
+interruption, dry-run again and apply the new plan. It cannot be combined with
+another retirement mode.
 
 --saved retires only the LOCAL checkout and branch of work already saved on
 origin: the remote branch and its pull requests stay, so an open pull request
@@ -261,7 +263,8 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			return nil
 		},
 		RunE: func(command *cobra.Command, args []string) error {
-			if request := (discardRequest{discard: discard, keepTag: keepTag, apply: apply, jsonShortcut: jsonShortcut, confirm: confirm, format: format}); discardRequested(command, request) {
+			if discardRequested(command) {
+				request := discardRequest{discard: discard, keepTag: keepTag, apply: apply, jsonShortcut: jsonShortcut, confirm: confirm, plan: plan, format: format}
 				return runDiscard(command, runtime, deps.Discard, args, request)
 			}
 			// A blank --repo must not silently widen bare-branch retirement to the fleet.
@@ -533,6 +536,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 	command.Flags().BoolVar(&discard, "discard", false, "delete one task's unmerged work the founder decided to drop: checkout, local and remote branch; needs --confirm <task>")
 	command.Flags().StringVar(&confirm, "confirm", "", "with --discard: repeat the exact task name")
 	command.Flags().BoolVar(&keepTag, "keep-tag", false, "with --discard: first push refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head")
+	command.Flags().StringVar(&plan, "plan", "", "with --discard --apply: the plan digest the dry run printed; apply refuses if the evidence changed")
 	command.Flags().StringVar(&repository, "repo", "", "exact owner/name for a bare branch that no checkout holds")
 	command.Flags().BoolVar(&jsonShortcut, "json", false, "shorthand for --format=json")
 	command.Flags().BoolVar(&allowResidue, "allow-residue", false, "also retire a landed checkout holding local commits past the landed head, discarding them")

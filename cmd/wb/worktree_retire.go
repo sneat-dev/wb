@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdworktree"
 
@@ -16,6 +17,13 @@ import (
 // --discard`. It is a variable so the claim-release wiring can be asserted
 // without Git.
 var discardWorktreeTask = worktrees.Discard
+
+// discardOwnershipCheck is the cross-machine ownership preflight a discard
+// shares with --preserve. It is a variable so the wiring can be asserted
+// without a remote task store.
+var discardOwnershipCheck = func(ctx context.Context, root, task string) error {
+	return retireCheckRemoteOwnership(ctx, defaultRemoteDeps(), root, task)
+}
 
 func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 	command := cmdworktree.NewRetire(newCLIRuntime(inv), cmdworktree.RetireDependencies{
@@ -34,10 +42,18 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 			result := releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet))
 			return exitNonZeroOnReleaseLeak && result.Leaked()
 		},
-		Discard: cmdworktree.DiscardDependencies{Run: discardWorktreeTask, Admit: requireMutationAdmission, Release: func(command *cobra.Command, root, task string) bool {
-			result := releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet))
-			return exitNonZeroOnReleaseLeak && result.Leaked()
-		}},
+		Discard: cmdworktree.DiscardDependencies{
+			Run: discardWorktreeTask, Admit: requireMutationAdmission, Machine: cmdworktree.DefaultDiscardMachine,
+			CheckOwnership: func(ctx context.Context, root, task string) (string, error) {
+				if err := discardOwnershipCheck(ctx, root, task); err != nil {
+					return "", err
+				}
+				return readDiscardClaimGeneration(ctx, root, task)
+			},
+			Release: func(command *cobra.Command, root, task, generation string) error {
+				return releaseDiscardedClaim(command.Context(), root, task, generation, outcomeClaimWriter(command, inv.quiet))
+			},
+		},
 		Resolve: worktrees.ResolveRetireName,
 		Branch:  worktrees.BranchCleanup,
 		Preserve: cmdworktree.PreserveDependencies{Run: worktrees.Retire, Admit: requireMutationAdmission, CheckOwnership: func(ctx context.Context, root, task string) error {
@@ -55,6 +71,50 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 
 // Retirement requires a fresh remote store read. A missing configuration or
 // unreadable snapshot cannot prove that another machine has released the task.
+// readDiscardClaimGeneration names the task's remote claim generation: its
+// holder and claim time, or "" when no claim exists. It is a variable so the
+// release binding can be asserted without a remote store.
+var readDiscardClaimGeneration = func(ctx context.Context, root, task string) (string, error) {
+	return discardClaimGeneration(ctx, defaultRemoteDeps(), root, task)
+}
+
+func discardClaimGeneration(ctx context.Context, deps remoteDeps, root, task string) (string, error) {
+	_, provider, err := loadRemote(deps, root)
+	if err != nil {
+		return "", fmt.Errorf("load remote task claims: %w", err)
+	}
+	status, err := remotestate.ReadStatus(ctx, provider)
+	if err != nil {
+		return "", fmt.Errorf("read remote task claims: %w", err)
+	}
+	for _, claim := range status.Claims {
+		if claim.Claim.Task == task {
+			return claim.Claim.Holder() + "@" + claim.Claim.ClaimedAt.UTC().Format(time.RFC3339Nano), nil
+		}
+	}
+	return "", nil
+}
+
+// releaseDiscardedClaim releases the claim a completed discard observed
+// before it began, and only that generation: a claim taken since is left
+// alone and reported. A failed release is an error, never swallowed.
+func releaseDiscardedClaim(ctx context.Context, root, task, generation string, out io.Writer) error {
+	current, err := readDiscardClaimGeneration(ctx, root, task)
+	if err != nil {
+		return err
+	}
+	switch {
+	case current == "":
+		return nil
+	case current != generation:
+		return fmt.Errorf("the claim changed while the discard ran (observed %q, now %q), so it was left in place", generation, current)
+	}
+	if result := releaseRemoteClaim(root, task, out); result.Leaked() || result.Outcome == "skipped" {
+		return fmt.Errorf("release %s: %s", result.Outcome, result.Detail)
+	}
+	return nil
+}
+
 func retireCheckRemoteOwnership(ctx context.Context, deps remoteDeps, root, task string) error {
 	cfg, provider, err := loadRemote(deps, root)
 	if err != nil {

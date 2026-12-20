@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/remotestate"
 	"github.com/sneat-dev/wb/internal/testenv"
@@ -305,40 +306,125 @@ func TestWorktreeRetireDiscardOfAnUnknownTaskFails(t *testing.T) {
 	}
 }
 
-// TestWorktreeRetireDiscardApplyReleasesTheRemoteClaim proves the cmd/wb
-// wiring hands a finished discard to the claim release, which never turns a
-// leak into a failure while exitNonZeroOnReleaseLeak is off.
+// swapDiscardWiring replaces the discard engine, ownership check, claim
+// generation read and claim release for one test.
+func swapDiscardWiring(t *testing.T) {
+	t.Helper()
+	engine, ownership, generation, release := discardWorktreeTask, discardOwnershipCheck, readDiscardClaimGeneration, releaseRemoteClaim
+	t.Cleanup(func() {
+		discardWorktreeTask, discardOwnershipCheck, readDiscardClaimGeneration, releaseRemoteClaim = engine, ownership, generation, release
+	})
+}
+
+// TestWorktreeRetireDiscardApplyReleasesTheObservedRemoteClaim proves the
+// cmd/wb wiring checks cross-machine ownership before the engine runs and
+// releases the claim generation it observed once the discard completes.
 //
 //nolint:paralleltest // swaps the package-level discard engine and claim release.
-func TestWorktreeRetireDiscardApplyReleasesTheRemoteClaim(t *testing.T) {
-	previousEngine, previousRelease := discardWorktreeTask, releaseRemoteClaim
-	t.Cleanup(func() { discardWorktreeTask, releaseRemoteClaim = previousEngine, previousRelease })
+func TestWorktreeRetireDiscardApplyReleasesTheObservedRemoteClaim(t *testing.T) {
+	swapDiscardWiring(t)
+	var steps []string
+	discardOwnershipCheck = func(context.Context, string, string) error { steps = append(steps, "ownership"); return nil }
+	readDiscardClaimGeneration = func(context.Context, string, string) (string, error) { return "alice/laptop@t1", nil }
 	var requested worktrees.DiscardOptions
 	discardWorktreeTask = func(_ context.Context, options worktrees.DiscardOptions) (worktrees.DiscardOutcome, error) {
 		requested = options
-		return worktrees.DiscardOutcome{Task: options.Task, Reason: worktrees.DiscardReason, Applied: true}, nil
+		steps = append(steps, "discard")
+		return worktrees.DiscardOutcome{Task: options.Task, Reason: worktrees.DiscardReason, Applied: true, Completed: true}, nil
 	}
-	var released []string
 	releaseRemoteClaim = func(_, task string, out io.Writer) autoReleaseResult {
-		released = append(released, task)
-		_, _ = io.WriteString(out, "remote claim: released "+task+"\n")
-		return autoReleaseResult{Outcome: "failed"}
+		steps = append(steps, "release "+task)
+		return autoReleaseResult{Outcome: "released"}
 	}
 	var stdout, stderr bytes.Buffer
 	command := newWorktreeRetireCmd(&invocation{projectsRoot: t.TempDir()})
 	command.SetOut(&stdout)
 	command.SetErr(&stderr)
-	command.SetArgs([]string{"lane", "--discard", "--confirm", "lane", "--apply"})
+	command.SetArgs([]string{"lane", "--discard", "--confirm", "lane", "--plan", "p", "--apply"})
 	if err := command.Execute(); err != nil {
 		t.Fatalf("discard apply: %v\nstdout %q\nstderr %q", err, stdout.String(), stderr.String())
 	}
-	if requested.Task != "lane" || !requested.Apply {
-		t.Fatalf("engine options = %+v, want task lane with apply", requested)
+	if requested.Task != "lane" || !requested.Apply || requested.Plan != "p" || requested.Actor.Machine == "" {
+		t.Fatalf("engine options = %+v", requested)
 	}
-	if len(released) != 1 || released[0] != "lane" {
-		t.Fatalf("released = %q, want one release of lane", released)
+	if got := strings.Join(steps, ","); got != "ownership,discard,release lane" {
+		t.Fatalf("steps = %s", got)
 	}
-	if !strings.Contains(stdout.String(), "lane") {
-		t.Fatalf("stdout %q does not name the discarded task", stdout.String())
+}
+
+//nolint:paralleltest // swaps the package-level discard engine and claim release.
+func TestWorktreeRetireDiscardApplyRefusesAClaimHeldElsewhereBeforeDeleting(t *testing.T) {
+	swapDiscardWiring(t)
+	discardOwnershipCheck = func(context.Context, string, string) error {
+		return errors.New("task lane has competing remote claim held by bob/vm")
+	}
+	discardWorktreeTask = func(context.Context, worktrees.DiscardOptions) (worktrees.DiscardOutcome, error) {
+		t.Fatal("the engine ran despite a competing claim")
+		return worktrees.DiscardOutcome{}, nil
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"worktree", "retire", "lane", "--discard", "--confirm", "lane", "--plan", "p", "--apply", "--projects-root", t.TempDir()}
+	if code := run(args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "competing remote claim") {
+		t.Fatalf("run = %d, stderr %q", code, stderr.String())
+	}
+}
+
+//nolint:paralleltest // swaps the package-level claim generation read and release.
+func TestReleaseDiscardedClaimReleasesOnlyTheObservedGeneration(t *testing.T) {
+	swapDiscardWiring(t)
+	for _, test := range []struct {
+		name, current, observed string
+		readErr                 error
+		outcome                 string
+		want                    string
+		released                bool
+	}{
+		{name: "no claim left", current: "", observed: "a@1"},
+		{name: "same generation", current: "a@1", observed: "a@1", outcome: "released", released: true},
+		{name: "claim taken since", current: "b@2", observed: "a@1", want: "the claim changed while the discard ran"},
+		{name: "unreadable store", readErr: errors.New("offline"), want: "offline"},
+		{name: "leaked release", current: "a@1", observed: "a@1", outcome: "failed", want: "release failed", released: true},
+		{name: "skipped release", current: "a@1", observed: "a@1", outcome: "skipped", want: "release skipped", released: true},
+	} {
+		readDiscardClaimGeneration = func(context.Context, string, string) (string, error) { return test.current, test.readErr }
+		released := false
+		releaseRemoteClaim = func(string, string, io.Writer) autoReleaseResult {
+			released = true
+			return autoReleaseResult{Outcome: test.outcome}
+		}
+		err := releaseDiscardedClaim(context.Background(), "/p", "lane", test.observed, io.Discard)
+		if (test.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), test.want)) || released != test.released {
+			t.Errorf("%s: err = %v, released %t", test.name, err, released)
+		}
+	}
+}
+
+func TestDiscardClaimGenerationNamesTheTaskClaim(t *testing.T) {
+	t.Parallel()
+	config := filepath.Join(t.TempDir(), "wb.yaml")
+	if err := os.WriteFile(config, []byte("remote:\n  repo: team/wb-state\n  machine: laptop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claimedAt := time.Date(2026, 12, 20, 9, 0, 0, 5, time.UTC)
+	provider := &retireStatusProvider{slowStatusProvider: &slowStatusProvider{}, status: remotestate.StatusSnapshot{Claims: []remotestate.ClaimEntry{
+		{Claim: remotestate.Claim{Task: "other", Login: "bob", Machine: "vm"}},
+		{Claim: remotestate.Claim{Task: "lane", Login: "alice", Machine: "laptop", ClaimedAt: claimedAt}},
+	}}}
+	deps := remoteDeps{configPath: config, login: func() (string, error) { return "alice", nil },
+		open: func(remotestate.Config, string) (remotestate.Provider, error) { return provider, nil }}
+	want := remotestate.Claim{Login: "alice", Machine: "laptop"}.Holder() + "@2026-12-20T09:00:00.000000005Z"
+	if got, err := discardClaimGeneration(context.Background(), deps, "/p", "lane"); err != nil || got != want {
+		t.Fatalf("generation = %q, %v; want %q", got, err, want)
+	}
+	if got, err := discardClaimGeneration(context.Background(), deps, "/p", "unclaimed"); err != nil || got != "" {
+		t.Fatalf("unclaimed = %q, %v", got, err)
+	}
+	provider.err = errors.New("offline")
+	if _, err := discardClaimGeneration(context.Background(), deps, "/p", "lane"); err == nil || !strings.Contains(err.Error(), "read remote task claims") {
+		t.Fatalf("offline = %v", err)
+	}
+	deps.configPath = filepath.Join(t.TempDir(), "missing.yaml")
+	if _, err := discardClaimGeneration(context.Background(), deps, "/p", "lane"); err == nil || !strings.Contains(err.Error(), "load remote task claims") {
+		t.Fatalf("missing config = %v", err)
 	}
 }

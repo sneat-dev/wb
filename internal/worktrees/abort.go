@@ -79,31 +79,6 @@ type AbortOptions struct {
 	// beforeOrphanSeal is a test-only race seam after the read-only plan and
 	// claim lock acquisition but before every absence predicate is reread.
 	beforeOrphanSeal func()
-	// founder carries a `wb worktree retire --discard` decision. Only Discard
-	// sets it; see founderDiscard.
-	founder *founderDiscard
-}
-
-// founderDiscard is the narrow widening a founder's discard decision makes to
-// the discarded path: the remote branch may stand anywhere (it is deleted
-// under an exact lease on the SHA printed as evidence, not on the local
-// head), and dirty bytes are deleted rather than captured, because unneeded
-// work is deleted, not archived (founder, 2026-12-18).
-type founderDiscard struct {
-	// remoteHeads is the origin branch SHA the evidence printed, per
-	// repository. A remote that moved since refuses.
-	remoteHeads map[string]string
-	// beforeRemoteDelete is a test-only seam between the final remote
-	// observation and the leased push.
-	beforeRemoteDelete func(repository string)
-}
-
-// abortTaskNotFoundError is the absence of any live checkout, cleanup backlog
-// or reservation for the task.
-type abortTaskNotFoundError struct{ task string }
-
-func (e *abortTaskNotFoundError) Error() string {
-	return fmt.Sprintf("WB worktree task %q was not found", e.task)
 }
 
 // abortResultLayout restores the provenance needed to choose the one logical
@@ -280,7 +255,7 @@ func abortWithPorts(ctx context.Context, options AbortOptions, ports abortPorts)
 				return reservationResults, nil
 			}
 		}
-		return nil, &abortTaskNotFoundError{task: task}
+		return nil, fmt.Errorf("WB worktree task %q was not found", task)
 	}
 	if options.Apply && options.Disposition == AbortDiscarded && !options.DeleteRemote {
 		return nil, fmt.Errorf("discarded abort requires remote branch retirement; rerun with --remote")
@@ -351,7 +326,7 @@ func abortWithPorts(ctx context.Context, options AbortOptions, ports abortPorts)
 	}
 	if !options.Apply {
 		for i := range results {
-			if results[i].Excluded || results[i].Locked || options.Disposition != AbortDiscarded || results[i].BacklogID != "" {
+			if results[i].Excluded || results[i].Locked || options.Disposition != AbortDiscarded {
 				continue
 			}
 			if results[i].Eligible {
@@ -362,10 +337,6 @@ func abortWithPorts(ctx context.Context, options AbortOptions, ports abortPorts)
 					continue
 				}
 				results[i].WorkLogRecoveryPlanned = recovery
-			}
-			if options.founder != nil {
-				// A founder discard deletes dirty bytes; it never captures them.
-				continue
 			}
 			evidence, captureErr := ports.dirtyEvidence(ctx, results[i].WorktreeDir)
 			if captureErr != nil {

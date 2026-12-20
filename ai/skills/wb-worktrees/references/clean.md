@@ -186,8 +186,8 @@ wb worktree retire <task> --apply --remote         # retire worktrees and branch
 wb worktree retire batch5 --apply --remote         # a branch name resolves to its task
 wb worktree retire <branch> --repo owner/name      # a bare branch no checkout holds
 wb worktree retire <task> --preserve branch --apply  # work that never landed
-wb worktree retire <task> --discard --confirm <task>          # dropped work: evidence only
-wb worktree retire <task> --discard --confirm <task> --apply  # delete it
+wb worktree retire <task> --discard --confirm <task>          # dropped work: evidence and plan
+wb worktree retire <task> --discard --confirm <task> --plan <digest> --apply  # delete it
 ```
 
 A name that is not a task is resolved as a branch: the task whose checkout has
@@ -209,14 +209,19 @@ and landing checks do not accept this preservation-only exception. See
 
 `--discard --confirm <task>` deletes unmerged work the founder decided to drop,
 in every repository of the task, with no archive. `--confirm` repeats the exact
-task name; there is no bulk or filter form. The dry run prints the evidence it
-widens past: head SHA, commits not in `origin/<base>`, dirty files, the remote
-branch SHA, open pull requests (one refuses: close it first), and squash
-containment by tree. `--apply` force-removes the checkout with its dirty files,
-deletes the local branch and the remote branch under an exact lease on the
-printed SHA, seals the Work Log as discarded and releases the claim.
-`--keep-tag` first pins each head under `refs/tags/retired/`. Rerun the same
-command to finish an interrupted discard.
+task name; there is no bulk or filter form. The dry run writes nothing. It
+prints the evidence: head SHA, commits not in `origin/<base>`, squash
+containment by tree, dirty and ignored files, the origin URL, the remote branch
+SHA, open pull requests and the Work Log claim. It ends with a plan digest.
+`--apply --plan <digest>` recomputes that evidence under the task lock and
+refuses (exit 2, nothing deleted) if anything changed. It then deletes each
+remote branch under a lease on the planned SHA, force-removes the checkout and
+deletes the local branch at the planned head, and only then seals the Work Log
+as discarded. An open pull request, an adopted checkout, a protected or default
+branch, an origin with more than one destination or another machine's claim
+refuses the whole task. `--keep-tag` first pins each head under
+`refs/tags/retired/`. After an interruption, dry-run again and apply the new
+plan.
 
 ## Trap 1: cleanup only sees WB-managed tasks
 

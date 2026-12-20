@@ -405,20 +405,42 @@ unavailable retirement repository cause refusal.
 
 ## Discard unmerged work the founder dropped
 
-`wb worktree retire <task> --discard --confirm <task>` prints, per repository,
-what discarding would delete: head SHA, commits not in `origin/<base>`, dirty
-files, the remote branch SHA, open pull requests and whether `origin/<base>`
-already contains the work by tree. Adding `--apply` writes a founder-decision
-audit record under WB home (`founder-discards/<task>/`), seals the Work Log as
-`discarded` (the event logs stay), deletes the remote branch under an exact
-lease on the printed SHA, force-removes the checkout and deletes the local
-branch, in every repository of a coordinated task, then releases the remote
-claim and writes `reports/worktree-discard/<task>/<time>.json`. Nothing is
-archived unless `--keep-tag` pins each head as
-`refs/tags/retired/<yyyymmdd>-<task>-<sha12>` first. An open pull request, a
-lifecycle lock or a remote that moved refuses the whole task. Rerun the same
-command to resume an interrupted discard; a rerun after completion reports the
-task as already discarded.
+`wb worktree retire <task> --discard --confirm <task>` is a dry run that writes
+nothing. Per repository it prints what discarding would delete: head SHA,
+commits not in `origin/<base>`, whether `origin/<base>` already contains the
+work by tree, dirty and ignored files, the origin URL, the remote branch SHA,
+open pull requests and the Work Log claim. It ends with a plan digest.
+`--apply --plan <digest>` binds the apply to that evidence. Under the task lock
+it recomputes the evidence and refuses (exit 2, nothing deleted) on any
+difference: a new commit, a moved remote, a new dirty file or a repository that
+joined the task. It then prints the evidence and writes append-only
+founder-decision audit records (reason and actor) under WB home
+(`founder-discards/<task>/`). Per repository it checks open pull requests
+again, deletes the remote branch under a lease on the planned SHA,
+force-removes the checkout and deletes the local branch at the planned head.
+Only after every repository does it seal each Work Log claim `discarded` (the
+event logs stay). It writes a completion record and
+`reports/worktree-discard/<task>/<time>.json`, and releases the remote claim
+generation it observed. A failed release exits 1. Nothing is archived unless
+`--keep-tag` pins each head as `refs/tags/retired/<yyyymmdd>-<task>-<sha12>`
+first.
+
+Any of these refuses the whole task before anything is deleted: an open pull
+request, an adopted or primary checkout, a protected or default branch, an
+origin that is not exactly one URL naming the repository, a branch another
+checkout holds, a locked or busy checkout, or another machine's claim. After an
+interruption, dry-run again and apply the new plan. A task lock left by a dead
+process is reclaimed, and the dry run reports what is left. Only a completion
+record makes a rerun report the task as already discarded.
+
+Three races are documented, not guarded:
+
+- a file written into the checkout between the last check and its removal is
+  deleted with it;
+- a pull request opened after the last check before the push is left open
+  against a deleted branch;
+- concurrent external changes to another repository of a coordinated task
+  during the apply. The lease and exact-ref checks still refuse a moved branch.
 
 ## Planned coordination surfaces (not commands)
 

@@ -582,12 +582,8 @@ never source bytes or local paths.
 
 A founder discard (`wb worktree retire --discard`,
 [branch-hygiene#req:founder-discard-retirement](../branch-hygiene/README.md))
-is the one discarded path that captures nothing: unneeded work is deleted, not
-archived (founder, 2026-12-18). It also accepts a remote source ref that
-differs from the local head, deleting it under an exact lease on the SHA its
-evidence printed instead of the local head. A dry run reports a durable
-backlog record whose checkout is already gone as resumable, without inspecting
-the missing checkout.
+is a separate transaction, not a discarded abort, and it captures nothing:
+unneeded work is deleted, not archived (founder, 2026-12-18).
 
 #### REQ: recycle-transaction
 
