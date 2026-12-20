@@ -154,8 +154,12 @@ func (run *fakeDiscardRun) plan(t *testing.T) string {
 func TestDiscardAppliesInOrderAndSealsOnlyAfterEveryDeletion(t *testing.T) {
 	t.Parallel()
 	run := newFakeDiscard(t)
-	options := DiscardOptions{Task: "lane", Apply: true, Plan: run.plan(t), KeepTag: true,
+	options := DiscardOptions{Task: "lane", Apply: true, Plan: run.planWithTag(t), KeepTag: true,
 		Now: func() time.Time { return time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC) }}
+	if _, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane", Apply: true, Plan: run.plan(t), KeepTag: true}, run.ports); err == nil {
+		t.Fatal("a plan made without --keep-tag applied with it")
+	}
+	*run.effects = nil
 	outcome, err := discardWithPorts(context.Background(), options, run.ports)
 	if err != nil || !outcome.Completed {
 		t.Fatalf("apply = %+v, %v", outcome, err)
@@ -182,6 +186,7 @@ func TestDiscardDigestBindsEveryListedField(t *testing.T) {
 		"ignored": func(e *DiscardEvidence) { e.IgnoredCount = 1 }, "claim": func(e *DiscardEvidence) { e.WorkLogClaim = "c2" },
 		"gone": func(e *DiscardEvidence) { e.CheckoutGone = true }, "local": func(e *DiscardEvidence) { e.LocalBranchSHA = "l" },
 		"branch": func(e *DiscardEvidence) { e.Branch = "" }, "worktree": func(e *DiscardEvidence) { e.Worktree = "/x" },
+		"tag": func(e *DiscardEvidence) { e.TagRef = "refs/tags/retired/x" },
 	} {
 		changed := base
 		change(&changed)
@@ -869,5 +874,46 @@ func TestDiscardOpenPullRequestsFailsClosedOnAnUnreadableAnswer(t *testing.T) {
 	numbers, err := discardOpenPullRequests(answer(githubobserver.CommandResponse{Stdout: []byte(`[{"number":7,"state":"open"},{"number":8,"state":"closed"}]`)}, empty), "/w", "acme/app", "lane")
 	if err != nil || len(numbers) != 1 || numbers[0] != 7 {
 		t.Fatalf("open pull requests = %v, %v", numbers, err)
+	}
+}
+
+func TestDiscardFinishesATaskWhoseRepositoriesAreAllSealed(t *testing.T) {
+	t.Parallel()
+	run := newFakeDiscard(t)
+	run.ports.inventory = func(context.Context, string, string) (ListOutcome, error) { return ListOutcome{}, nil }
+	journals := []*discardJournal{{Members: []discardJournalMember{{Repository: "acme/app", Worktree: run.worktree, LockRoot: "/locks", Sealed: true}}}}
+	run.ports.journal = func(string, string) (*discardJournal, error) { return journals[0], nil }
+	var lockedAt string
+	acquire := run.ports.acquire
+	run.ports.acquire = func(root, task string) (*discardLock, error) { lockedAt = root; return acquire(root, task) }
+	planned, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports)
+	if err != nil || !planned.Finishing || planned.Plan != discardDigest(nil) {
+		t.Fatalf("dry run = %+v, %v", planned, err)
+	}
+	outcome, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane", Apply: true, Plan: planned.Plan}, run.ports)
+	if err != nil || !outcome.Completed || lockedAt != "/locks" || strings.Join(*run.effects, ",") != "release" {
+		t.Fatalf("apply = %+v, %v (locked at %q, effects %v)", outcome, err, lockedAt, *run.effects)
+	}
+	for name := range run.writes {
+		if filepath.Base(name) == "journal.json" {
+			t.Fatalf("the finishing run rewrote the journal at %s", name)
+		}
+	}
+	journals[0] = &discardJournal{}
+	var notFound *discardTaskNotFoundError
+	if _, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports); !errors.As(err, &notFound) {
+		t.Fatalf("empty journal = %v", err)
+	}
+	// The first read (the inventory's) succeeds; the finishing check's fails.
+	reads := 0
+	run.ports.journal = func(string, string) (*discardJournal, error) {
+		reads++
+		if reads > 1 {
+			return nil, errors.New("unreadable journal")
+		}
+		return nil, nil
+	}
+	if _, err := discardWithPorts(context.Background(), DiscardOptions{Task: "lane"}, run.ports); err == nil || err.Error() != "unreadable journal" {
+		t.Fatalf("unreadable journal = %v", err)
 	}
 }

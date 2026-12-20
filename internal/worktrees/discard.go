@@ -134,6 +134,11 @@ type DiscardOutcome struct {
 	Repositories     []DiscardEvidence `json:"repositories"`
 	ReportPath       string            `json:"report_path,omitempty"`
 	CompletionPath   string            `json:"completion_path,omitempty"`
+	// Finishing reports a task whose every repository an interrupted run
+	// already discarded and sealed; only its completion record is missing.
+	Finishing bool `json:"finishing,omitempty"`
+	// lockRoot locates the task lock when no repository is left to name it.
+	lockRoot string
 }
 
 // DiscardRefusedError lists every repository refusal. Nothing was deleted.
@@ -195,13 +200,18 @@ func discardWithPorts(ctx context.Context, options DiscardOptions, ports discard
 	outcome.Repositories = planned.Repositories
 	outcome.Plan = planned.Plan
 	outcome.AlreadyDiscarded = planned.AlreadyDiscarded
+	outcome.Finishing = planned.Finishing
 	if err != nil || outcome.AlreadyDiscarded || !options.Apply {
 		return outcome, err
 	}
 	if options.Plan != outcome.Plan {
 		return outcome, &DiscardPlanError{Task: options.Task, Want: options.Plan, Got: outcome.Plan}
 	}
-	task, err := ports.acquire(outcome.Repositories[0].lockRoot, options.Task)
+	lockRoot := planned.lockRoot
+	if len(outcome.Repositories) != 0 {
+		lockRoot = outcome.Repositories[0].lockRoot
+	}
+	task, err := ports.acquire(lockRoot, options.Task)
 	if err != nil {
 		return outcome, fmt.Errorf("lock task %s: %w", options.Task, err)
 	}
@@ -246,7 +256,18 @@ func discardPlan(ctx context.Context, ports discardPorts, resolution wbhome.Reso
 			outcome.AlreadyDiscarded = true
 			return outcome, nil
 		}
-		return outcome, &discardTaskNotFoundError{task: options.Task}
+		// Every journaled repository is sealed but the completion record was
+		// never written: the run stopped after its last seal.
+		journal, err := ports.journal(home, options.Task)
+		if err != nil {
+			return outcome, err
+		}
+		if journal == nil || len(journal.Members) == 0 {
+			return outcome, &discardTaskNotFoundError{task: options.Task}
+		}
+		outcome.Finishing, outcome.lockRoot = true, journal.Members[0].LockRoot
+		outcome.Plan = discardDigest(nil)
+		return outcome, nil
 	}
 	scratch, err := ports.scratch()
 	if err != nil {
@@ -272,7 +293,8 @@ func discardPlan(ctx context.Context, ports discardPorts, resolution wbhome.Reso
 
 // discardDigest binds a plan to exactly what apply may act on: each
 // repository's identity, checkout, local branch and head, remote push URL,
-// remote ref and SHA, dirty and ignored counts, and Work Log claim. A
+// remote ref and SHA, dirty and ignored counts, Work Log claim and retired
+// tag, so a plan made with --keep-tag binds an apply to push it. A
 // repository that joins or leaves the task changes it too.
 func discardDigest(repositories []DiscardEvidence) string {
 	lines := make([]string, 0, len(repositories))
@@ -286,6 +308,7 @@ func discardDigest(repositories []DiscardEvidence) string {
 			strconv.FormatBool(evidence.CheckoutGone), evidence.LocalBranchSHA,
 			evidence.RemoteURL, remoteRef, evidence.RemoteSHA,
 			strconv.Itoa(evidence.DirtyCount), strconv.Itoa(evidence.IgnoredCount), evidence.WorkLogClaim,
+			evidence.TagRef,
 		}, "\x1f"))
 	}
 	sort.Strings(lines)

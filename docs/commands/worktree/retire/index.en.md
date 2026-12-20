@@ -51,7 +51,10 @@ wb worktree retire my-task --discard --confirm my-task --keep-tag --plan <digest
 - An open pull request, an adopted checkout, a protected or default branch, an
   origin with more than one destination, or another machine's claim refuses
   the whole task. Close the pull request first.
-- After an interrupted discard, dry-run again and apply the new plan.
+- `--apply` checks the remote task store for another machine's claim, as
+  `--preserve` does, and refuses when none is configured.
+- After an interrupted discard, dry-run again and apply the new plan. A plan
+  made with `--keep-tag` applies only with `--keep-tag`.
 - Not guarded: a file written into the checkout after the last check, a pull
   request opened after the last check before the push, and concurrent changes
   to another repository during a coordinated apply.

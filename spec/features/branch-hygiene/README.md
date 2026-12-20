@@ -292,9 +292,11 @@ removed afterwards. For every repository the task holds it MUST print:
 - the open pull requests with the branch as head or base;
 - the Work Log claim.
 
-It MUST end with a plan digest: a SHA-256 over each repository's identity,
-checkout path, local branch and head, origin URL, remote ref and SHA, dirty and
-ignored counts, and Work Log claim.
+It MUST end with a plan digest: the first 16 hexadecimal characters of a
+SHA-256 over each repository's identity, checkout path, local branch and head,
+origin URL, remote ref and SHA, dirty and ignored counts, Work Log claim and
+retired tag. A plan made with `--keep-tag` therefore applies only with
+`--keep-tag`, and the printed apply command repeats it.
 
 **Refusals.** Any of these MUST refuse the whole task (exit 1) before anything
 is deleted:
@@ -310,9 +312,11 @@ is deleted:
   identifying the recorded repository;
 - a branch another checkout holds, a `git worktree lock`, or a Git
   `index.lock`;
-- a Work Log claim that cannot be sealed `discarded`;
+- a Work Log claim that cannot be sealed `discarded`, including one that
+  names another task or checkout;
 - with `--apply`, a remote claim or checkout of the task held by another
-  machine, the same check `--preserve` uses.
+  machine, or no configured remote task store to prove otherwise, the same
+  check `--preserve` uses. The dry run does not read the remote store.
 
 **Apply.** `--apply --plan <digest>` MUST take the task lock and recompute the
 evidence. If it digests differently from `--plan`, it MUST exit 2 and delete
@@ -342,8 +346,10 @@ MUST dry-run again and apply the new plan. The dry run shows a repository whose
 checkout is already gone with its remaining local branch. A task lock whose
 holder is proven dead MUST be reclaimed. A journaled repository whose
 directory came back unregistered, or whose local branch moved, MUST refuse.
-Only the completion record makes a rerun report the task as already discarded
-(exit 0).
+A run that stopped after its last seal, before the completion record, MUST
+dry-run as only missing its completion record, and the apply of that plan
+writes the record and releases the claim. Only the completion record makes a
+rerun report the task as already discarded (exit 0).
 
 **Tags.** No tag is pushed by default. `--keep-tag` MUST push
 `refs/tags/retired/<yyyymmdd>-<task>-<sha12>` at each head before anything is
@@ -823,14 +829,15 @@ tracked, untracked and ignored files:
   two-repository task with an open pull request in one repository.
 - **Tags.** With `--keep-tag`,
   `refs/tags/retired/<yyyymmdd>-<task>-<sha12>` exists at the head after the
-  apply.
+  apply. A plan made without `--keep-tag` does not apply with it.
 - **Scope.** A two-repository task is discarded in both repositories. A
   sibling task whose name shares the prefix survives.
 - **Interruption.** A process killed between the remote deletion and the
   checkout removal leaves the checkout. A new dry run and apply finish the
   job. An apply interrupted after a checkout was removed is finished the same
-  way. Residue left behind, an unregistered directory or a moved local
-  branch, refuses.
+  way, as is one that stopped after its last seal. A lane that commits again
+  after a lease refusal is discarded at its new head by a new plan. Residue
+  left behind, an unregistered directory or a moved local branch, refuses.
 
 ### AC: sweeps-report-progress-before-they-finish
 

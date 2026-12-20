@@ -125,7 +125,7 @@ func runDiscard(command *cobra.Command, runtime shared.Runtime, deps DiscardDepe
 		}
 	}
 	outcome, runErr := deps.Run(command.Context(), options)
-	if err := printDiscard(command, outcome, request.apply, format, runErr); err != nil {
+	if err := printDiscard(command, outcome, request, format, runErr); err != nil {
 		return err
 	}
 	var refused *worktrees.DiscardRefusedError
@@ -146,7 +146,8 @@ func runDiscard(command *cobra.Command, runtime shared.Runtime, deps DiscardDepe
 	return nil
 }
 
-func printDiscard(command *cobra.Command, outcome worktrees.DiscardOutcome, apply bool, format string, runErr error) error {
+func printDiscard(command *cobra.Command, outcome worktrees.DiscardOutcome, request discardRequest, format string, runErr error) error {
+	apply := request.apply
 	if format == "json" {
 		encoder := json.NewEncoder(command.OutOrStdout())
 		encoder.SetIndent("", "  ")
@@ -162,7 +163,16 @@ func printDiscard(command *cobra.Command, outcome worktrees.DiscardOutcome, appl
 		if err := printDiscardPlan(command, outcome, "would discard"); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(command.OutOrStdout(), "plan: %s\nto discard, run: wb worktree retire %s --discard --confirm %s --plan %s --apply\n", outcome.Plan, outcome.Task, outcome.Task, outcome.Plan)
+		if outcome.Finishing {
+			if _, err := fmt.Fprintln(command.OutOrStdout(), "every repository was already discarded and sealed; only the completion record is missing"); err != nil {
+				return err
+			}
+		}
+		keepTag := ""
+		if request.keepTag {
+			keepTag = " --keep-tag"
+		}
+		_, err := fmt.Fprintf(command.OutOrStdout(), "plan: %s\nto discard, run: wb worktree retire %s --discard --confirm %s%s --plan %s --apply\n", outcome.Plan, outcome.Task, outcome.Task, keepTag, outcome.Plan)
 		return err
 	case len(outcome.Repositories) != 0:
 		// A refusal prints the evidence that refused it; nothing was deleted.

@@ -158,7 +158,7 @@ func TestRetireDiscardPrintsTheEvidenceAndPlanOfADryRun(t *testing.T) {
 		"  Work Log claim: claim-1\n  note: a task lock is present\n  retired tag: refs/tags/retired/20261220-lane-abc (will push)\n",
 		"acme/lib /w/lib\n  branch (detached) at 123\n  squash containment in origin/main: unknown: origin/main does not exist\n  dirty files: 0\n  ignored files: 0\n  retired tag: refs/tags/retired/20261219-lane-123 (already pushed)\n",
 		"acme/gone /w/gone\n  branch lane at 789\n  checkout already removed by an interrupted discard; local branch: 789\n  squash containment in origin/main: contained\n  remote: /r/acme/gone.git\n  remote branch: origin/lane does not exist\n",
-		"plan: feedc0de\nto discard, run: wb worktree retire lane --discard --confirm lane --plan feedc0de --apply\n",
+		"plan: feedc0de\nto discard, run: wb worktree retire lane --discard --confirm lane --keep-tag --plan feedc0de --apply\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry run output lacks %q:\n%s", want, out)
@@ -284,4 +284,33 @@ func TestDefaultDiscardMachineNamesThisHost(t *testing.T) {
 	if name, err := DefaultDiscardMachine(); err != nil || name == "" {
 		t.Fatalf("machine = %q, %v", name, err)
 	}
+}
+
+func TestRetireDiscardDryRunSaysWhenOnlyTheCompletionRecordIsMissing(t *testing.T) {
+	t.Parallel()
+	var call discardCall
+	outcome := worktrees.DiscardOutcome{Task: "lane", Reason: worktrees.DiscardReason, Plan: "e3b0c442", Finishing: true}
+	out, err := runDiscardCLI(t, discardRuntime(""), discardDeps(&call, outcome, nil), "lane", "--discard", "--confirm", "lane")
+	want := "every repository was already discarded and sealed; only the completion record is missing\nplan: e3b0c442\nto discard, run: wb worktree retire lane --discard --confirm lane --plan e3b0c442 --apply\n"
+	if err != nil || !strings.HasSuffix(out, want) {
+		t.Fatalf("dry run = %q, %v", out, err)
+	}
+	command := NewRetire(discardRuntime(""), discardDeps(&call, outcome, nil))
+	command.SetArgs([]string{"lane", "--discard", "--confirm", "lane"})
+	command.SetOut(&lineFailingWriter{fail: "every repository"})
+	command.SetErr(io.Discard)
+	command.SilenceErrors, command.SilenceUsage = true, true
+	if err := command.Execute(); err == nil {
+		t.Fatal("a failed write of the finishing line was ignored")
+	}
+}
+
+// lineFailingWriter fails only the write that contains fail.
+type lineFailingWriter struct{ fail string }
+
+func (writer *lineFailingWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), writer.fail) {
+		return 0, errors.New("closed")
+	}
+	return len(p), nil
 }

@@ -382,12 +382,18 @@ func TestE2EDiscardLeaseRefusesARemoteThatMovesAfterPreflightAndNeedsANewDryRun(
 	if _, err := discardApply(noPullRequests(), fixture, "discard-lease", plan.Plan); !errors.As(err, &planErr) {
 		t.Fatalf("rerun with the old plan = %v", err)
 	}
+	// Opus probe P2: nothing was sealed, so a lane that commits again after
+	// the refusal is discarded at its new head by a new plan.
+	newHead := discardCommit(t, lane.WorktreeDir, "after-refusal.txt")
 	fresh := discardDryRun(t, noPullRequests(), fixture, "discard-lease")
-	if fresh.Repositories[0].RemoteSHA != moved {
-		t.Fatalf("new dry run shows %s, want %s", fresh.Repositories[0].RemoteSHA, moved)
+	if fresh.Repositories[0].RemoteSHA != moved || fresh.Repositories[0].HeadSHA != newHead {
+		t.Fatalf("new dry run = %+v, want remote %s and head %s", fresh.Repositories[0], moved, newHead)
 	}
 	if outcome, err := discardApply(noPullRequests(), fixture, "discard-lease", fresh.Plan); err != nil || !outcome.Completed {
 		t.Fatalf("apply of the new plan = %+v, %v", outcome, err)
+	}
+	if terminals := discardTerminals(t, fixture, "discard-lease"); len(terminals) != 1 || terminals[0]["final_commit"] != newHead {
+		t.Fatalf("terminals = %v, want one sealed at %s", terminals, newHead)
 	}
 	if remote := remoteHeadForTest(t, fixture.canonical, lane.Branch); remote != "" {
 		t.Fatalf("remote survived at %s", remote)
@@ -890,6 +896,11 @@ func TestE2EDiscardReadsAnExistingTerminalOfTheClaim(t *testing.T) {
 	if _, err := discardTerminalState(fixture.home, "/elsewhere", claim, head); err == nil || !strings.Contains(err.Error(), "not this checkout") {
 		t.Fatalf("claim of another checkout = %v", err)
 	}
+	otherTask := claim
+	otherTask.Task = "another-task"
+	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, otherTask, head); err == nil || !strings.Contains(err.Error(), `names task "discard-terminal"`) {
+		t.Fatalf("claim of another task = %v", err)
+	}
 	terminals := filepath.Join(discardRunDirectory(fixture, claim), "terminals")
 	writeDiscardFile(t, terminals, "not a directory")
 	if _, err := discardTerminalState(fixture.home, lane.WorktreeDir, claim, head); err == nil {
@@ -1041,5 +1052,46 @@ func TestE2EDiscardRecordFailsInAnUnreadableDirectory(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
 	if err := discardWriteFile(directory, "a.json", []byte("1"), true); err == nil {
 		t.Fatal("wrote an append-only record into an unreadable directory")
+	}
+}
+
+// An apply that stops after its last seal, before the completion record,
+// is finished by a dry run and an apply of its finishing plan.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardFinishesARunThatStoppedAfterItsLastSeal(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-unfinished")
+	plan := discardDryRun(t, noPullRequests(), fixture, "discard-unfinished")
+	stopped := productionDiscardPorts()
+	write := stopped.write
+	stopped.write = func(directory, name string, content []byte, exclusive bool) error {
+		if strings.HasPrefix(name, "completed-") {
+			return errors.New("interrupted")
+		}
+		return write(directory, name, content, exclusive)
+	}
+	options := DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-unfinished", Apply: true, Plan: plan.Plan}
+	if _, err := discardWithPorts(noPullRequests(), options, stopped); err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("interrupted apply = %v", err)
+	}
+	if terminals := discardTerminals(t, fixture, "discard-unfinished"); len(terminals) != 1 {
+		t.Fatalf("positive control: the claim was not sealed: %v", terminals)
+	}
+	finishing := discardDryRun(t, noPullRequests(), fixture, "discard-unfinished")
+	if !finishing.Finishing || len(finishing.Repositories) != 0 {
+		t.Fatalf("dry run after the last seal = %+v", finishing)
+	}
+	outcome, err := discardApply(noPullRequests(), fixture, "discard-unfinished", finishing.Plan)
+	if err != nil || !outcome.Completed || outcome.CompletionPath == "" {
+		t.Fatalf("finishing apply = %+v, %v", outcome, err)
+	}
+	var journal discardJournal
+	readDiscardJSON(t, filepath.Join(fixture.home, "founder-discards", "discard-unfinished", "journal.json"), &journal)
+	if len(journal.Members) != 1 || journal.Members[0].Worktree != lane.WorktreeDir || !journal.Members[0].Sealed {
+		t.Fatalf("the finishing run rewrote the journal: %+v", journal)
+	}
+	if rerun, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-unfinished"}); err != nil || !rerun.AlreadyDiscarded {
+		t.Fatalf("rerun = %+v, %v", rerun, err)
 	}
 }

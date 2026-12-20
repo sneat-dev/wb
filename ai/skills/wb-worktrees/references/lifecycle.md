@@ -409,8 +409,8 @@ unavailable retirement repository cause refusal.
 nothing. Per repository it prints what discarding would delete: head SHA,
 commits not in `origin/<base>`, whether `origin/<base>` already contains the
 work by tree, dirty and ignored files, the origin URL, the remote branch SHA,
-open pull requests and the Work Log claim. It ends with a plan digest.
-`--apply --plan <digest>` binds the apply to that evidence. Under the task lock
+open pull requests and the Work Log claim. It ends with a plan digest and the apply command to run (repeating
+`--keep-tag`, which the digest binds). `--apply --plan <digest>` binds the apply to that evidence. Under the task lock
 it recomputes the evidence and refuses (exit 2, nothing deleted) on any
 difference: a new commit, a moved remote, a new dirty file or a repository that
 joined the task. It then prints the evidence and writes append-only
@@ -428,8 +428,11 @@ first.
 Any of these refuses the whole task before anything is deleted: an open pull
 request, an adopted or primary checkout, a protected or default branch, an
 origin that is not exactly one URL naming the repository, a branch another
-checkout holds, a locked or busy checkout, or another machine's claim. After an
-interruption, dry-run again and apply the new plan. A task lock left by a dead
+checkout holds, a locked or busy checkout, a Work Log claim of another task, or
+another machine's claim. Like `--preserve`, `--apply` refuses when no remote
+task store is configured. After an interruption, dry-run again and apply the
+new plan; a run that stopped after its last seal plans only its completion
+record. A task lock left by a dead
 process is reclaimed, and the dry run reports what is left. Only a completion
 record makes a rerun report the task as already discarded.
 

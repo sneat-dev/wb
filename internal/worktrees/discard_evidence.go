@@ -27,6 +27,9 @@ type discardClaim struct {
 	EffortID string `json:"effort_id"`
 	RunID    string `json:"run_id"`
 	ClaimID  string `json:"claim_id"`
+	// Task is the task the claim must name; a claim of another task refuses
+	// before anything is deleted.
+	Task string `json:"task,omitempty"`
 	// Sealed says a terminal "discarded" record at the bound head already
 	// exists, so only an interrupted earlier apply is being finished.
 	Sealed bool `json:"sealed,omitempty"`
@@ -189,7 +192,7 @@ func gatherDiscardEvidence(ctx context.Context, ports discardPorts, home, scratc
 		return evidence, err
 	}
 	if member.gone {
-		if err := discardGoneMemberState(ctx, ports, home, member, &evidence); err != nil || evidence.Refusal != "" {
+		if err := discardGoneMemberState(ctx, ports, home, options.Task, member, &evidence); err != nil || evidence.Refusal != "" {
 			return evidence, err
 		}
 	} else {
@@ -399,7 +402,7 @@ func discardProtectedRefusal(ctx context.Context, ports discardPorts, member dis
 
 // discardGoneMemberState reads what an interrupted apply left of a
 // repository whose checkout it already removed.
-func discardGoneMemberState(ctx context.Context, ports discardPorts, home string, member discardMember, evidence *DiscardEvidence) error {
+func discardGoneMemberState(ctx context.Context, ports discardPorts, home, task string, member discardMember, evidence *DiscardEvidence) error {
 	if member.Branch != "" {
 		local, err := ports.git(ctx, member.CanonicalDir, nil, "for-each-ref", "--format=%(objectname)", "refs/heads/"+member.Branch)
 		if err != nil {
@@ -411,7 +414,9 @@ func discardGoneMemberState(ctx context.Context, ports discardPorts, home string
 			return nil
 		}
 	}
-	claim, err := ports.terminal(home, member.WorktreeDir, member.journal.Claim, member.HeadSHA)
+	expected := member.journal.Claim
+	expected.Task = task
+	claim, err := ports.terminal(home, member.WorktreeDir, expected, member.HeadSHA)
 	if err != nil {
 		evidence.Refusal = "the Work Log claim cannot be sealed: " + err.Error()
 		return nil
@@ -598,7 +603,7 @@ func discardWorkLogClaim(
 		if err != nil {
 			return discardClaim{}, err
 		}
-		claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID}
+		claim := discardClaim{EffortID: projection.EffortID, RunID: projection.RunID, ClaimID: projection.ClaimID, Task: entry.Task}
 		sealed, err := terminalState(home, entry.WorktreeDir, claim, entry.HeadSHA)
 		if err != nil || sealed.Sealed {
 			return sealed, err
@@ -627,6 +632,9 @@ func discardTerminalState(home, worktree string, claim discardClaim, head string
 	}
 	if filepath.Clean(recorded.Worktree) != filepath.Clean(worktree) {
 		return claim, fmt.Errorf("claim %s belongs to %s, not this checkout", claim.ClaimID, recorded.Worktree)
+	}
+	if recorded.Task != claim.Task {
+		return claim, fmt.Errorf("claim %s names task %q, not %q", claim.ClaimID, recorded.Task, claim.Task)
 	}
 	terminals, err := openPrivateChild(runDir, "terminals", false)
 	if errors.Is(err, os.ErrNotExist) {

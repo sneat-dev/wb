@@ -219,7 +219,7 @@ remote branch under a lease on the planned SHA, force-removes the checkout and
 deletes the local branch at the planned head, and only then seals the Work Log
 as discarded. An open pull request, an adopted checkout, a protected or default
 branch, an origin with more than one destination or another machine's claim
-refuses the whole task. `--keep-tag` first pins each head under
+refuses the whole task, and `--apply` needs a configured remote task store. `--keep-tag` first pins each head under
 `refs/tags/retired/`. After an interruption, dry-run again and apply the new
 plan.
 

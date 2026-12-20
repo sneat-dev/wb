@@ -162,8 +162,12 @@ func applyDiscard(ctx context.Context, ports discardPorts, home string, lock *di
 		}
 		return nil
 	}
-	if err := saveJournal(); err != nil {
-		return err
+	// A finishing run keeps the journal of the run whose repositories it
+	// already discarded; it only writes the completion record.
+	if !outcome.Finishing {
+		if err := saveJournal(); err != nil {
+			return err
+		}
 	}
 	for index := range outcome.Repositories {
 		evidence := &outcome.Repositories[index]

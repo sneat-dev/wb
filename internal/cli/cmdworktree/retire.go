@@ -103,10 +103,11 @@ dirty and ignored files, deletes each local branch at the planned head, and
 only then seals each Work Log claim "discarded" (founder-decision audit
 records keep the reason). Adopted checkouts, protected or default branches, an
 origin with more than one destination, open pull requests and another
-machine's claim refuse the whole task. Nothing is archived: --keep-tag first
-pushes refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head. After an
-interruption, dry-run again and apply the new plan. It cannot be combined with
-another retirement mode.
+machine's claim (read from the configured remote task store on --apply) refuse
+the whole task. Nothing is archived: --keep-tag first pushes
+refs/tags/retired/<yyyymmdd>-<task>-<sha12> at each head; the plan binds it.
+After an interruption, dry-run again and apply the new plan. It cannot be
+combined with another retirement mode.
 
 --saved retires only the LOCAL checkout and branch of work already saved on
 origin: the remote branch and its pull requests stay, so an open pull request
