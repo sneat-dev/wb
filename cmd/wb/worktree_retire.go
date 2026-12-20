@@ -69,8 +69,6 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 	return command
 }
 
-// Retirement requires a fresh remote store read. A missing configuration or
-// unreadable snapshot cannot prove that another machine has released the task.
 // readDiscardClaimGeneration names the task's remote claim generation: its
 // holder and claim time, or "" when no claim exists. It is a variable so the
 // release binding can be asserted without a remote store.
@@ -115,6 +113,8 @@ func releaseDiscardedClaim(ctx context.Context, root, task, generation string, o
 	return nil
 }
 
+// Retirement requires a fresh remote store read. A missing configuration or
+// unreadable snapshot cannot prove that another machine has released the task.
 func retireCheckRemoteOwnership(ctx context.Context, deps remoteDeps, root, task string) error {
 	cfg, provider, err := loadRemote(deps, root)
 	if err != nil {

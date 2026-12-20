@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
@@ -837,5 +838,36 @@ func TestDiscardRunsTheRemovalSeamAfterTheRemoteIsDeleted(t *testing.T) {
 	}
 	if len(order) != 1 || order[0] != "remote then remove acme/app" {
 		t.Fatalf("order = %v", order)
+	}
+}
+
+func TestDiscardOpenPullRequestsFailsClosedOnAnUnreadableAnswer(t *testing.T) {
+	t.Parallel()
+	answer := func(head, base githubobserver.CommandResponse) context.Context {
+		return githubobserver.WithReader(context.Background(), githubobserver.Reader{
+			Execute: func(_ context.Context, _ string, args ...string) githubobserver.CommandResponse {
+				if strings.Contains(strings.Join(args, " "), "head=") {
+					return head
+				}
+				return base
+			},
+		})
+	}
+	empty := githubobserver.CommandResponse{Stdout: []byte("[]")}
+	for name, test := range map[string]struct {
+		ctx  context.Context
+		want string
+	}{
+		"head query":  {answer(githubobserver.CommandResponse{Err: errors.New("offline")}, empty), "query open pull requests with head lane"},
+		"head decode": {answer(githubobserver.CommandResponse{Stdout: []byte("{")}, empty), "decode open pull requests with head lane"},
+		"base query":  {answer(empty, githubobserver.CommandResponse{Err: errors.New("offline")}), "query open pull requests with base lane"},
+	} {
+		if _, err := discardOpenPullRequests(test.ctx, "/w", "acme/app", "lane"); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+	numbers, err := discardOpenPullRequests(answer(githubobserver.CommandResponse{Stdout: []byte(`[{"number":7,"state":"open"},{"number":8,"state":"closed"}]`)}, empty), "/w", "acme/app", "lane")
+	if err != nil || len(numbers) != 1 || numbers[0] != 7 {
+		t.Fatalf("open pull requests = %v, %v", numbers, err)
 	}
 }

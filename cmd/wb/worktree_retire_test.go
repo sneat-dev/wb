@@ -428,3 +428,19 @@ func TestDiscardClaimGenerationNamesTheTaskClaim(t *testing.T) {
 		t.Fatalf("missing config = %v", err)
 	}
 }
+
+// TestDiscardRemoteSeamsReadTheConfiguredStore proves the default ownership
+// check and claim generation read both go to the configured remote store:
+// with no configuration, each refuses.
+//
+//nolint:paralleltest // sets XDG_CONFIG_HOME for the process.
+func TestDiscardRemoteSeamsReadTheConfiguredStore(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	if err := discardOwnershipCheck(context.Background(), root, "lane"); err == nil || !strings.Contains(err.Error(), "load remote task ownership") {
+		t.Fatalf("ownership check = %v", err)
+	}
+	if _, err := readDiscardClaimGeneration(context.Background(), root, "lane"); err == nil || !strings.Contains(err.Error(), "load remote task claims") {
+		t.Fatalf("claim generation = %v", err)
+	}
+}
