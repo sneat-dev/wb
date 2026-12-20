@@ -278,3 +278,81 @@ func TestDiscardLockReclaimsOnlyAProvenDeadOwner(t *testing.T) {
 	}
 	lock.release()
 }
+
+// A unit separator or newline inside a path cannot detach the path from its
+// hash: rewriting such a file changes the digest.
+func TestDiscardContentDigestBindsPathsWithSeparatorBytes(t *testing.T) {
+	t.Parallel()
+	if filepath.Separator == '\\' {
+		t.Skip("Windows file names cannot hold these bytes")
+	}
+	for _, name := range []string{"notes\x1fprivate.txt", "notes\nprivate.txt"} {
+		worktree := t.TempDir()
+		writeDiscardFile(t, filepath.Join(worktree, name), "before")
+		entries := []discardStatusEntry{{"??", name}}
+		before, err := discardContentDigest(context.Background(), contentPorts(worktree, ""), worktree, entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeDiscardFile(t, filepath.Join(worktree, name), "after")
+		after, err := discardContentDigest(context.Background(), contentPorts(worktree, ""), worktree, entries)
+		if err != nil || after == before {
+			t.Errorf("%q: rewriting the file left the digest %s unchanged (%v)", name, before, err)
+		}
+	}
+}
+
+func TestDiscardEncodeContentKeepsFieldsApart(t *testing.T) {
+	t.Parallel()
+	joined := discardEncodeContent([]discardContentRecord{{"??", "notes\x1fblob:", "blob", "h1"}}, "")
+	split := discardEncodeContent([]discardContentRecord{{"??", "notes", "blob", "\x1fblob:h1"}}, "")
+	if joined == split {
+		t.Fatal("a separator byte in a path moved a field boundary")
+	}
+	if discardEncodeContent([]discardContentRecord{{"??", "b", "blob", "1"}, {"??", "a", "blob", "2"}}, "") !=
+		discardEncodeContent([]discardContentRecord{{"??", "a", "blob", "2"}, {"??", "b", "blob", "1"}}, "") {
+		t.Fatal("the encoding depends on record order")
+	}
+}
+
+func TestDiscardNestedRefusalFindsBareAndCaseVariantRepositories(t *testing.T) {
+	t.Parallel()
+	bare := t.TempDir()
+	for _, directory := range []string{"scratch/backup.git/objects", "scratch/backup.git/refs", "notes/objects", "notes/refs", "half"} {
+		if err := os.MkdirAll(filepath.Join(bare, directory), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(bare, "notes", "HEAD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeDiscardFile(t, filepath.Join(bare, "half", "HEAD"), "ref: refs/heads/main\n")
+	if got, err := discardNestedRefusal(bare, nil); err != nil || got != "" {
+		t.Fatalf("near misses (HEAD directory, HEAD without objects) = %q, %v", got, err)
+	}
+	writeDiscardFile(t, filepath.Join(bare, "scratch", "backup.git", "HEAD"), "ref: refs/heads/main\n")
+	if got, _ := discardNestedRefusal(bare, nil); !strings.Contains(got, filepath.Join(bare, "scratch", "backup.git")) {
+		t.Fatalf("a bare repository = %q", got)
+	}
+	upper := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(upper, "vendor", ".GIT"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := discardNestedRefusal(upper, nil); !strings.Contains(got, filepath.Join(upper, "vendor")) {
+		t.Fatalf("a .GIT directory = %q", got)
+	}
+}
+
+func TestDiscardRewriteRefusalRefusesARemoteNamedLikeAURL(t *testing.T) {
+	t.Parallel()
+	url := "https://github.com/acme/app.git"
+	base := "remote.origin.url\n" + url + "\x00remote.pushdefault\norigin\x00remote.my.fork.url\nhttps://github.com/me/app.git\x00"
+	if got := discardRewriteRefusal(base, url); got != "" {
+		t.Fatalf("ordinary remotes refused: %s", got)
+	}
+	for _, name := range []string{url, "git@github.com:acme/app.git", "mirrors/app"} {
+		if got := discardRewriteRefusal(base+"remote."+name+".pushurl\nhttps://mirror.example/app.git\x00", url); !strings.Contains(got, "a remote named") {
+			t.Errorf("remote %q: %q", name, got)
+		}
+	}
+}

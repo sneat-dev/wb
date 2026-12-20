@@ -51,9 +51,9 @@ wb worktree retire my-task --discard --confirm my-task --keep-tag --plan <digest
   repository, but every path and its content are bound.
 - An open pull request, an adopted checkout, a protected or default branch, an
   origin with more than one destination, a `url.*.insteadOf` or
-  `pushInsteadOf` rule rewriting it, a symbolic branch ref, a checkout with no
+  `pushInsteadOf` rule rewriting it or a remote named after it, a symbolic branch ref, a checkout with no
   Work Log claim naming the task and its live branch, another checkout or
-  repository inside the checkout, or another machine's claim refuses the whole
+  repository inside the checkout (bare, or `.git` in any letter case), or another machine's claim refuses the whole
   task. Close the pull request first.
 - `--apply` checks the remote task store for another machine's claim, as
   `--preserve` does, and refuses when none is configured.

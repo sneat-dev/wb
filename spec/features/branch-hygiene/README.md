@@ -300,7 +300,9 @@ stem. The 20-name display cap MUST NOT cap this binding. Ignored and untracked
 directories are walked file by file; a regular file is identified by `git
 hash-object --no-filters` (no `-w`, so nothing is written and no clean filter
 runs), a symlink by its target, and staged blobs by the index's raw diff
-against HEAD. A plan made with `--keep-tag` therefore applies only with
+against HEAD. Each path is bound to its kind and identity as length-prefixed
+fields, so no byte in a file name can detach it from its hash. A plan made
+with `--keep-tag` therefore applies only with
 `--keep-tag`, and the printed apply command repeats it. The tag's date is not
 bound: it is the apply day, so a plan made before midnight UTC still applies
 after it.
@@ -320,11 +322,15 @@ is deleted:
   clone, on its forge host;
 - a `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` rule, in any
   configuration scope Git reads for the canonical clone, whose prefix matches
-  that URL. Apply MUST repeat this check immediately before each push,
-  retired tags included;
+  that URL, or a configured remote whose name is that URL or contains `:` or
+  `/` (Git resolves a push argument naming a remote through its pushurl).
+  Apply MUST repeat this check immediately before each push, retired tags
+  included;
 - a symbolic task branch ref;
-- another registered checkout, or any `.git` file or directory, inside the
-  checkout, since the forced removal is recursive. Apply MUST repeat this
+- another registered checkout, any `.git` file or directory (matched
+  case-insensitively), or a bare repository (a `HEAD` file beside `objects/`
+  and `refs/` directories) inside the checkout, since the forced removal is
+  recursive. Apply MUST repeat this
   check immediately before the removal;
 - a remote or local branch that exists again after this run's journal
   recorded its deletion, even at the same SHA;
@@ -857,12 +863,15 @@ tracked, untracked and ignored files:
 - **Bound evidence.** A dirty file swapped for one the dry run never showed,
   a rewritten dirty file, a file added to an ignored directory, or a changed
   symlink target makes the old plan exit 2 and delete nothing. A
-  `pushInsteadOf` rule rewriting the validated origin refuses the dry run, and
-  one added after it refuses at the push, leaving the mirror's branch. A
+  `pushInsteadOf` rule rewriting the validated origin, or a remote named after
+  that URL with its own pushurl, refuses the dry run, and one added after it
+  refuses at the push, leaving the mirror's branch. A file name holding a unit
+  separator or a newline stays bound to its content. A
   symbolic task branch ref refuses, and the deletion never follows one. A
   checkout switched to `release`, claimed or not, refuses. A registered
-  checkout or a repository inside the checkout refuses, as does one planted
-  after preflight, at the removal. A remote recreated at the same SHA after its
+  checkout or a repository inside the checkout refuses, including a bare
+  repository and a `.GIT` directory, as does one planted after preflight, at
+  the removal. A remote recreated at the same SHA after its
   journaled deletion refuses the old plan and a new one; once deleted by hand,
   the retry keeps the steps already done. A reused task name is discarded
   normally after a completed discard.

@@ -420,13 +420,23 @@ func discardOriginURL(ctx context.Context, ports discardPorts, projectsRoot, can
 	return effective[1], nil
 }
 
-// discardRewriteRefusal names a url.<base>.insteadOf or pushInsteadOf rule,
-// in any configuration scope Git reads, whose prefix matches the validated
-// URL: Git would then push the literal URL somewhere else.
+// discardRewriteRefusal names configuration, in any scope Git reads, under
+// which a push of the validated literal URL would go elsewhere: a
+// url.<base>.insteadOf or pushInsteadOf rule whose prefix matches it, or a
+// remote whose name is that URL or looks like one (contains ':' or '/'),
+// since Git resolves a push argument naming a configured remote through
+// that remote's own pushurl.
 func discardRewriteRefusal(config, url string) string {
 	for _, record := range strings.Split(config, "\x00") {
 		key, value, _ := strings.Cut(record, "\n")
 		lower := strings.ToLower(key)
+		if strings.HasPrefix(lower, "remote.") && strings.Count(key, ".") >= 2 {
+			name := key[len("remote."):strings.LastIndex(key, ".")]
+			if name == url || strings.ContainsAny(name, ":/") {
+				return fmt.Sprintf("Git configuration defines a remote named %q, which Git would use instead of the literal URL %s; rename or remove that remote first", name, url)
+			}
+			continue
+		}
 		if !strings.HasPrefix(lower, "url.") || !strings.HasSuffix(lower, ".insteadof") && !strings.HasSuffix(lower, ".pushinsteadof") {
 			continue
 		}

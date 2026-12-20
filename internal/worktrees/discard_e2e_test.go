@@ -1412,3 +1412,96 @@ func TestE2EDiscardRefusesANestedCheckoutOrRepository(t *testing.T) {
 		t.Fatalf("the planted repository was deleted: %v", err)
 	}
 }
+
+// A remote named after the validated URL, with its own pushurl, redirects a
+// push of that literal URL. Origin is a file:// URL here, because Git
+// refuses a remote name that starts with "/". The probe proves Git would
+// select the mirror's transport with every transport disabled; the dry run
+// refuses, and a remote added after it refuses at the push, leaving the
+// mirror's branch.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesARemoteNamedAfterTheValidatedURL(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-named-url")
+	remote := remoteHeadForTest(t, fixture.canonical, lane.Branch)
+	origin := "file://" + filepath.ToSlash(fixture.remote)
+	gitTest(t, fixture.canonical, "remote", "set-url", "origin", origin)
+	key := "remote." + origin + ".pushurl"
+	probe := func() string {
+		command := exec.Command("git", "-C", fixture.canonical, "-c", "protocol.allow=never", "push", "--dry-run", origin, ":refs/heads/"+lane.Branch)
+		output, _ := command.CombinedOutput()
+		return string(output)
+	}
+	if got := probe(); !strings.Contains(got, "transport 'file' not allowed") {
+		t.Fatalf("positive control: the literal URL push selects %q", got)
+	}
+	gitTest(t, fixture.canonical, "config", key, "https://mirror.invalid/acme/app.git")
+	if got := probe(); !strings.Contains(got, "transport 'https' not allowed") {
+		t.Fatalf("the remote named after the URL did not redirect the push: %q", got)
+	}
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-named-url"}); err == nil || !strings.Contains(err.Error(), "a remote named") {
+		t.Fatalf("dry run under a remote named after the URL = %v", err)
+	}
+	gitTest(t, fixture.canonical, "config", "--unset", key)
+	mirror := filepath.Join(t.TempDir(), "mirror.git")
+	gitTest(t, filepath.Dir(mirror), "clone", "--bare", "--quiet", fixture.remote, mirror)
+	dry := discardDryRun(t, noPullRequests(), fixture, "discard-named-url")
+	_, err := discardApply(noPullRequests(), fixture, "discard-named-url", dry.Plan, func(options *DiscardOptions) {
+		options.beforeRemoteDelete = func(string) { gitTest(t, fixture.canonical, "config", key, mirror) }
+	})
+	if err == nil || !strings.Contains(err.Error(), "a remote named") {
+		t.Fatalf("apply after a remote named after the URL appeared = %v", err)
+	}
+	assertDiscardUntouched(t, fixture, lane, remote)
+	if got := gitTestOutput(t, mirror, "rev-parse", "refs/heads/"+lane.Branch); got != remote {
+		t.Fatalf("the mirror's branch = %s, want %s", got, remote)
+	}
+}
+
+// File names holding a unit separator or a newline stay bound to their
+// content: rewriting one after the dry run refuses the old plan.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardBindsDirtyFilesWithSeparatorBytesInTheirNames(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Windows file names cannot hold these bytes")
+	}
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-odd-names")
+	remote := remoteHeadForTest(t, fixture.canonical, lane.Branch)
+	for _, name := range []string{"notes\x1fprivate.txt", "notes\nprivate.txt"} {
+		path := filepath.Join(lane.WorktreeDir, name)
+		writeDiscardFile(t, path, "shown")
+		dry := discardDryRun(t, noPullRequests(), fixture, "discard-odd-names")
+		writeDiscardFile(t, path, "rewritten after the dry run")
+		discardExpectPlanRefused(t, fixture, lane, "discard-odd-names", dry.Plan, remote)
+	}
+}
+
+// A bare repository or a case-variant .GIT directory inside the checkout
+// refuses: the forced removal would delete it.
+//
+//nolint:paralleltest // native Git fixtures configure process-wide Git and WB environment.
+func TestE2EDiscardRefusesABareOrCaseVariantRepositoryInsideTheCheckout(t *testing.T) {
+	fixture := newDiscardFixture(t)
+	lane := discardLane(t, fixture, "discard-bare")
+	backup := filepath.Join(lane.WorktreeDir, "scratch", "backup.git")
+	gitTest(t, lane.WorktreeDir, "init", "--quiet", "--bare", backup)
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-bare"}); err == nil || !strings.Contains(err.Error(), backup+" is another Git checkout or repository") {
+		t.Fatalf("dry run over a bare repository = %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(lane.WorktreeDir, "scratch")); err != nil {
+		t.Fatal(err)
+	}
+	upper := filepath.Join(lane.WorktreeDir, "vendor", ".GIT")
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Discard(noPullRequests(), DiscardOptions{ProjectsRoot: fixture.projectsRoot, Task: "discard-bare"}); err == nil || !strings.Contains(err.Error(), "inside the checkout") {
+		t.Fatalf("dry run over a .GIT directory = %v", err)
+	}
+	if _, err := os.Stat(upper); err != nil {
+		t.Fatalf("the .GIT directory was deleted: %v", err)
+	}
+}
