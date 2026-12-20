@@ -1083,9 +1083,12 @@ func TestGovernedCommandStopsAHungCheckAndItsDescendants(t *testing.T) {
 	mustWriteExecutable(t, executable, "#!/bin/sh\n/bin/sh -c 'sleep 30 & echo $! > \""+pidFile+"\"; wait' &\nsleep 30\n")
 	var stdout syncBuffer
 	started := time.Now()
-	_, err := governedCommandWithGrace(executable, "", 500*time.Millisecond, 100*time.Millisecond, &stdout, &stdout, dir, nil, "golangci-lint", "run")
+	// The deadline must leave the script time to start its grandchild and
+	// record its pid: under a loaded CI host 500 ms was sometimes not enough,
+	// so the pid file did not exist yet when the check was stopped.
+	_, err := governedCommandWithGrace(executable, "", 2*time.Second, 100*time.Millisecond, &stdout, &stdout, dir, nil, "golangci-lint", "run")
 	elapsed := time.Since(started)
-	if err == nil || !errors.Is(err, errCheckTimedOut) || elapsed > 5*time.Second {
+	if err == nil || !errors.Is(err, errCheckTimedOut) || elapsed > 8*time.Second {
 		t.Fatalf("err %v after %s", err, elapsed)
 	}
 	content, readErr := os.ReadFile(pidFile)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/wbhome"
 )
 
@@ -340,10 +341,13 @@ esac
 	return repo, toolLog
 }
 
+// mustWriteExecutable writes a fake executable through
+// testenv.WriteExecutableFile: writing it in place and then chmod-ing it let
+// a parallel test's fork inherit the open write fd, so exec failed with
+// "text file busy" (golang/go#22315).
 func mustWriteExecutable(t *testing.T, path, content string) {
 	t.Helper()
-	mustWrite(t, path, content)
-	if err := os.Chmod(path, 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(path, []byte(content), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
