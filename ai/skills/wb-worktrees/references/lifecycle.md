@@ -403,6 +403,23 @@ the local checkout and branch. Rerun the same command to resume an interrupted
 apply. Open pull requests, competing ownership, changed refs, and a public or
 unavailable retirement repository cause refusal.
 
+## Discard unmerged work the founder dropped
+
+`wb worktree retire <task> --discard --confirm <task>` prints, per repository,
+what discarding would delete: head SHA, commits not in `origin/<base>`, dirty
+files, the remote branch SHA, open pull requests and whether `origin/<base>`
+already contains the work by tree. Adding `--apply` writes a founder-decision
+audit record under WB home (`founder-discards/<task>/`), seals the Work Log as
+`discarded` (the event logs stay), deletes the remote branch under an exact
+lease on the printed SHA, force-removes the checkout and deletes the local
+branch, in every repository of a coordinated task, then releases the remote
+claim and writes `reports/worktree-discard/<task>/<time>.json`. Nothing is
+archived unless `--keep-tag` pins each head as
+`refs/tags/retired/<yyyymmdd>-<task>-<sha12>` first. An open pull request, a
+lifecycle lock or a remote that moved refuses the whole task. Rerun the same
+command to resume an interrupted discard; a rerun after completion reports the
+task as already discarded.
+
 ## Planned coordination surfaces (not commands)
 
 Portable merger-agent adapters, plan-overlap and migration-scope detection,

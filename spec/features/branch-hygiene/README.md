@@ -252,6 +252,60 @@ selected only by `--scope`, so `--scope remote` is unambiguous where
 is not. Both leaves MUST be added to `persistentFlagSupport` for
 `projects-root` and `filter` in `cmd/wb/main.go`.
 
+#### REQ: founder-discard-retirement
+
+Founder, 2026-12-17 (sneat-dev/wb#1126): "WE probably should have force
+retire". Founder, 2026-12-18: unneeded work is deleted, not archived.
+
+`wb worktree retire <task> --discard --confirm <task>` MUST be the supported way
+to delete unmerged work the founder has decided to drop. It MUST take exactly
+one task, `--confirm` MUST repeat that exact task name, and it MUST have no
+bulk or `--filter` form. A missing or mismatched `--confirm`, a second task,
+`--filter`, `--confirm` or `--keep-tag` without `--discard`, or `--discard`
+combined with `--preserve`, `--saved`, `--contained-in`, `--absorbed-by`,
+`--superseded-by`, `--remote`, `--base`, `--repo`, `--older-than`,
+`--report-dir`, `--message`, `--allow-residue`, `--peer-evidence`,
+`--require-host`, `--recover-stages`, `--recover-terminal-lock`,
+`--merge-receipt`, `--resume-interrupted`, `--parallel` or `--verbose` MUST be
+a usage error (exit 2) that reads and deletes nothing.
+
+Without `--apply` it MUST be a dry run that mutates nothing beyond the fetch
+of `origin/<base>`, and it MUST print, for every repository the task holds:
+the repository, the head SHA, the number of head commits not in the freshly
+fetched `origin/<base>`, the count of dirty tracked and untracked files with
+at most 20 of their names, the remote branch and its SHA, the open pull
+requests with the branch as head or base, and squash containment: `contained`
+when `git merge-tree --write-tree origin/<base> <head>` yields
+`origin/<base>`'s own tree, `not contained` otherwise, or `unknown` when
+`origin/<base>` does not exist. Containment is report-only and never needed.
+A repository with an open pull request, a lifecycle lock, a malformed
+candidate, or any other discarded-abort refusal MUST refuse the whole task
+(exit 1) with the reason, telling the user to close an open pull request
+first.
+
+With `--apply` it MUST repeat every refusal check for every repository before
+the first deletion. It MUST then, per repository: write a founder-decision
+audit record under `<wb-home>/founder-discards/<task>/` naming the reason
+"discarded by founder decision" and the printed evidence; seal the Work Log
+claim with the `discarded` disposition, keeping its event logs; delete the
+remote branch with an exact force-with-lease on the SHA it printed, so a remote
+that moved after that observation refuses; force-remove the checkout including
+its dirty files; and delete the exact local branch ref. Dirty bytes MUST NOT be
+captured and no archive repository is used, so no capture size limit can block
+a discard. After every repository it MUST release the task's remote claim and
+write a report under `<wb-home>/reports/worktree-discard/<task>/`. It reuses
+the discarded-abort durable cleanup backlog: re-running the same command after
+an interruption MUST finish the job, and re-running it after completion MUST
+report the task as already discarded and exit 0.
+
+No tag is pushed by default. `--keep-tag` MUST push
+`refs/tags/retired/<yyyymmdd>-<task>-<sha12>` at each head before anything is
+deleted; a resumed discard MUST reuse a tag an earlier run already pushed for
+the same head instead of pushing a second one. A coordinated task MUST be
+discarded in every repository it holds, with evidence per repository. The root
+`wb worktree retire` without `--discard` and `wb clean` are unchanged: neither
+ever deletes unmerged work.
+
 #### REQ: read-only-list
 
 `wb branch list` MUST be read-only in every configuration. It MUST NOT create,
@@ -676,6 +730,29 @@ deleted, using force-with-lease against its observed SHA. When pull-request
 evidence is unavailable, then no remote branch is deleted, the missing evidence
 is reported, and local deletion under `--scope all` still proceeds. Hosted
 pull-request metadata MAY be supplied by a deterministic test double.
+
+### AC: founder-discard-deletes-unmerged-work-on-evidence
+
+**Requirements:** branch-hygiene#req:founder-discard-retirement
+
+Given real bare remotes and a task whose branch carries commits that never
+landed, pushed to its origin branch, plus one unpushed commit and dirty tracked
+and untracked files, when `wb worktree retire <task> --discard --confirm <task>`
+runs, then it prints the head SHA, the unmerged commit count, the dirty file
+names, the remote branch SHA, no open pull requests and `not contained`, and
+nothing changes. When `--apply` is added, then the checkout with its dirty
+files, the local branch and the remote branch are gone; the remote was deleted
+under a lease on its own printed SHA although the local head was ahead of it;
+the Work Log terminal is sealed `discarded` with no dirty capture; and the
+founder-decision audit record and the report exist. A mismatched `--confirm`
+and each incompatible flag exit 2 and delete nothing. An open pull request
+refuses with exit 1 and deletes nothing. A remote advanced after its SHA was
+printed refuses, deletes nothing remote, and a rerun prints the new SHA and
+finishes. With `--keep-tag`, `refs/tags/retired/<yyyymmdd>-<task>-<sha12>`
+exists at the head after the apply. A two-repository task is discarded in both
+repositories, and is refused entirely when one repository has an open pull
+request. An apply interrupted after a checkout was removed is finished by the
+same command, and a later rerun reports the task as already discarded.
 
 ### AC: sweeps-report-progress-before-they-finish
 

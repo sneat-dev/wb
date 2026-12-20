@@ -29,6 +29,9 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 			result := releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet))
 			return exitNonZeroOnReleaseLeak && result.Leaked()
 		},
+		Discard: cmdworktree.DiscardDependencies{Run: worktrees.Discard, Admit: requireMutationAdmission, Release: func(command *cobra.Command, root, task string) bool {
+			return exitNonZeroOnReleaseLeak && releaseRemoteClaim(root, task, outcomeClaimWriter(command, inv.quiet)).Leaked()
+		}},
 		Resolve: worktrees.ResolveRetireName,
 		Branch:  worktrees.BranchCleanup,
 		Preserve: cmdworktree.PreserveDependencies{Run: worktrees.Retire, Admit: requireMutationAdmission, CheckOwnership: func(ctx context.Context, root, task string) error {
@@ -39,7 +42,7 @@ func newWorktreeRetireCmd(inv *invocation) *cobra.Command {
 		}},
 	})
 	addMutationAdmissionFlags(command)
-	setDiscoveryTerms(command, "retire one task branch finished landed merged remove worktree delete branch preserve unlanded abandon")
+	setDiscoveryTerms(command, "retire one task branch finished landed merged remove worktree delete branch preserve unlanded abandon discard drop unmerged force")
 	markQuietVerb(command)
 	return command
 }

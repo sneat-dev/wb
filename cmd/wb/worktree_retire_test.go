@@ -274,3 +274,33 @@ func TestRetireReleaseClaimOnlyAfterLastTaskWorktree(t *testing.T) {
 		})
 	}
 }
+
+// TestWorktreeRetireDiscardUsageErrorsExitTwo drives --discard through the
+// real CLI dispatch: a confirm that does not repeat the task, and a flag of
+// another retirement mode, are usage errors that read nothing.
+func TestWorktreeRetireDiscardUsageErrorsExitTwo(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"worktree", "retire", "lane", "--discard", "--confirm", "other", "--projects-root", root},
+		{"worktree", "retire", "lane", "--discard", "--confirm", "lane", "--saved", "--projects-root", root},
+		{"worktree", "retire", "lane", "--keep-tag", "--projects-root", root},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+			t.Fatalf("run(%q) = %d, stdout %q stderr %q; want exit 2", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// TestWorktreeRetireDiscardOfAnUnknownTaskFails reaches worktrees.Discard
+// through the CLI wiring on an empty projects root.
+func TestWorktreeRetireDiscardOfAnUnknownTaskFails(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	args := []string{"worktree", "retire", "lane", "--discard", "--confirm", "lane", "--projects-root", root}
+	if code := run(args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), `WB worktree task "lane" was not found`) {
+		t.Fatalf("run(%q) = %d, stderr %q", args, code, stderr.String())
+	}
+}
