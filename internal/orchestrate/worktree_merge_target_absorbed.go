@@ -355,11 +355,12 @@ func worktreeMergeTargetAbsorbedReason(receipt WorktreeMergeReceipt, targetSHA s
 // landing commit. A receipt with no sources or an unrecorded source head
 // cannot be proved absorbed.
 func worktreeMergeTargetAbsorptionCommits(receipt WorktreeMergeReceipt) ([]string, bool) {
-	if len(receipt.Sources) == 0 {
+	roots := worktreeMergeContentRoots(receipt)
+	if len(roots) == 0 {
 		return nil, false
 	}
 	var commits []string
-	for _, source := range receipt.Sources {
+	for _, source := range roots {
 		sha := strings.TrimSpace(source.SHA)
 		if sha == "" {
 			return nil, false

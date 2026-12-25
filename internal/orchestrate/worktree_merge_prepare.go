@@ -17,6 +17,14 @@ const (
 	prepareForwardRepair
 )
 
+// prepareRestartsReceipt reports whether prepare with the same exact sources
+// replaces this receipt by a fresh attempt. The attempt continues in the old
+// candidate worktree when that still exists. When only its branch is left,
+// setAsideLostCandidateBranch keeps the commits under another name.
+func prepareRestartsReceipt(receipt WorktreeMergeReceipt) bool {
+	return receipt.Status == WorktreeMergeConflict
+}
+
 // choosePrepareContinuation is evaluated independently before and after lane
 // exclusivity. Refresh always precedes repair; callers retain temporal reads
 // and their distinct refusal diagnostics and never clear an earlier repair.
@@ -105,10 +113,16 @@ func newPreparingWorktreeMergeReceipt(input preparingReceiptInput) WorktreeMerge
 				LandingSHA: prior.LandingSHA, PullRequest: prior.PullRequest, Checks: prior.Checks, Failure: prior.Failure,
 			})
 		} else {
-			receipt.PullRequest = prior.PullRequest
-			receipt.PublishedCandidateSHA = prior.PublishedCandidateSHA
-			if receipt.PullRequest != "" && receipt.PublishedCandidateSHA == "" {
-				receipt.PublishedCandidateSHA = prior.Candidate.SHA
+			// Without a pull request, canRefreshWorktreeMergeReceipt admitted this
+			// refresh only because the candidate branch is absent from the remote.
+			// An earlier push is then no publication any more, and recording it
+			// would leave a receipt that no published or unpublished verb owns.
+			if prior.PullRequest != "" {
+				receipt.PullRequest = prior.PullRequest
+				receipt.PublishedCandidateSHA = prior.PublishedCandidateSHA
+				if receipt.PublishedCandidateSHA == "" {
+					receipt.PublishedCandidateSHA = prior.Candidate.SHA
+				}
 			}
 			// A refresh of an already published candidate keeps the exact
 			// candidate identity the prior receipt recorded (Q), which may be a

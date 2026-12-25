@@ -131,6 +131,26 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			return receipt, fmt.Errorf("inspect missing-cleanup acknowledgement %s: %w", ackPath, statErr)
 		}
 	}
+	if pushedWithoutPullRequest(receipt) {
+		// Someone may have opened, merged or closed a pull request for the
+		// pushed branch since. Record it before anything is pushed or opened.
+		found, findErr := findPushedWorktreeMergePullRequest(ctx, receipt)
+		if findErr != nil {
+			return failWorktreeMergeReceiptWithSave(receipt, receipt.Status, findErr, save)
+		}
+		if found.URL != "" {
+			receipt.PullRequest = found.URL
+			receipt.UpdatedAt = time.Now().UTC()
+			if found.Refused {
+				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf(
+					"pull request %s for the pushed candidate was closed without merging, so WB opens no other; to publish the work again on purpose, run `wb worktree merge prepare` with the same sources; to give it up, remove remote branch %s, then run `wb worktree merge acknowledge-retired-publication %s --apply --actor <who> --reason <why>`",
+					found.URL, receipt.Candidate.Branch, receipt.ReceiptPath), save)
+			}
+			if err := save(receipt); err != nil {
+				return receipt, err
+			}
+		}
+	}
 	if receipt.PullRequest != "" && receipt.LandingSHA == "" {
 		// Persist approved landing intent before remote-only recovery. If the
 		// recovery succeeds, the recursive pass continues through the ordinary
@@ -268,7 +288,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		reportWorktreeMergeProgress(options.Progress, "validate_candidate", progress.Completed, string(receipt.Validation.Status))
 	}
-	if receipt.Phase == WorktreeMergePhasePrepare && receipt.Status == WorktreeMergeValidationFailed && receipt.Candidate.SHA != "" {
+	if (receipt.Phase == WorktreeMergePhasePrepare || receipt.Phase == WorktreeMergePhaseRevert) &&
+		receipt.Status == WorktreeMergeValidationFailed && receipt.Candidate.SHA != "" {
 		// A prepare/validation_failed receipt must never reach publish without
 		// proving the exact candidate SHA again. Earlier code only re-ran
 		// validation for a "preparing" receipt; a receipt that had already
@@ -374,7 +395,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			reportWorktreeMergeProgress(options.Progress, "recover_candidate", progress.Completed, shortMergeRevision(receipt.Candidate.SHA))
 		}
 	}
-	if receipt.PullRequest != "" && receipt.LandingSHA == "" {
+	if (receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "") && receipt.LandingSHA == "" {
 		advanced, advanceErr := advancePublishedWorktreeMergeCandidate(ctx, options.resolveGit(), options.resolveRunner(), &receipt)
 		if advanceErr != nil {
 			if githubobserver.IsTransientGitHubFailure(advanceErr) {
@@ -519,7 +540,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
 	}
 	reportWorktreeMergeProgress(options.Progress, "refresh_target", progress.Completed, receipt.Target+"@"+shortMergeRevision(remoteTarget))
-	alreadyContained, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, receipt.Sources, receipt.RebatchedCandidates, remoteTarget)
+	alreadyContained, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, worktreeMergeContentRoots(receipt), receipt.RebatchedCandidates, remoteTarget)
 	if containedErr != nil {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, containedErr, save)
 	}
@@ -534,7 +555,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
 	}
 	if !containsTarget {
-		if receipt.PullRequest != "" {
+		// A pushed branch is never rewritten, whether or not its pull request
+		// was opened yet.
+		if receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "" {
 			reportWorktreeMergeProgress(options.Progress, "refresh_published_candidate", progress.Started, receipt.Target+"@"+shortMergeRevision(remoteTarget))
 			if err := refreshPublishedWorktreeMergeCandidateTarget(ctx, &receipt, remoteTarget, options.Timeout, options.Retry); err != nil {
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
@@ -599,7 +622,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			}
 		}
 	}
-	alreadyContainedAfterRebase, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, receipt.Sources, receipt.RebatchedCandidates, remoteTarget)
+	alreadyContainedAfterRebase, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, worktreeMergeContentRoots(receipt), receipt.RebatchedCandidates, remoteTarget)
 	if containedErr != nil {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, containedErr, save)
 	}
@@ -646,7 +669,11 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 	decision := plan.Route
 	reportWorktreeMergeProgress(options.Progress, "resolve_route", progress.Completed, string(decision.Route)+": "+decision.Reason)
 	receipt.Phase, receipt.Route = WorktreeMergePhaseLand, decision
-	if receipt.PreviousTargetSHA == "" {
+	// The candidate contains remoteTarget here, so this attempt lands on top of
+	// it. An earlier attempt's target would put other people's commits into the
+	// landing range. A target that already is the candidate is the landing
+	// itself, not what came before it.
+	if receipt.PreviousTargetSHA == "" || remoteTarget != receipt.Candidate.SHA {
 		receipt.PreviousTargetSHA = remoteTarget
 	}
 	receipt.Cleanup = receipt.Cleanup || options.Cleanup
@@ -680,7 +707,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		// this exact SHA. It must not fire on a route THIS call resolved as
 		// direct — that includes a resume that flips from a prior PR-route
 		// deferral to `--route direct` (scenario g), which must validate.
-		publishedAtCurrentSHA := decision.Route == WorktreeMergeRoutePullRequest &&
+		// Without a pull request, no such checks ran.
+		publishedAtCurrentSHA := decision.Route == WorktreeMergeRoutePullRequest && receipt.PullRequest != "" &&
 			receipt.PublishedCandidateSHA != "" && receipt.PublishedCandidateSHA == receipt.Candidate.SHA
 		if needsRevalidation && !publishedAtCurrentSHA {
 			if err := applyWorktreeMergeValidationLimits(&receipt, options, save); err != nil {
@@ -802,9 +830,15 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		remoteRef := "refs/heads/" + receipt.Target
 		reportWorktreeMergeProgress(options.Progress, "pre_push_gate", progress.Started, remoteRef)
+		earlier := receipt.PushGate
 		receipt.PushGate, err = runWorktreeMergePrePushGate(ctx, receipt.Candidate.Worktree, receipt.Candidate.SHA, remoteRef, options.Timeout, options.Retry)
 		if err != nil {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
+		}
+		if receipt.PushGate.PreviousRemoteSHA == receipt.Candidate.SHA && earlier != nil && earlier.RemoteRef == remoteRef && earlier.LocalSHA == receipt.Candidate.SHA {
+			// An earlier attempt pushed this candidate. Its gate says what the
+			// target was before; this one only sees the landing.
+			receipt.PushGate = earlier
 		}
 		if err := save(receipt); err != nil {
 			return receipt, err
@@ -826,8 +860,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if unpublishedPrePushRetry && receipt.PushGate.PreviousRemoteSHA != strings.Repeat("0", 40) {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("unpublished retry candidate ref %s appeared before push: %s", receipt.Candidate.Branch, receipt.PushGate.PreviousRemoteSHA), save)
 		}
-		if receipt.PullRequest != "" && receipt.PublishedCandidateSHA != "" && receipt.PushGate.PreviousRemoteSHA != receipt.PublishedCandidateSHA {
-			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("published candidate ref %s moved from recorded predecessor %s to %s", receipt.Candidate.Branch, receipt.PublishedCandidateSHA, receipt.PushGate.PreviousRemoteSHA), save)
+		if published := pushedWorktreeMergeCandidate(receipt); published != "" && receipt.PushGate.PreviousRemoteSHA != published {
+			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("published candidate ref %s moved from recorded predecessor %s to %s", receipt.Candidate.Branch, published, receipt.PushGate.PreviousRemoteSHA), save)
 		}
 		if err := save(receipt); err != nil {
 			return receipt, err
@@ -944,7 +978,11 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		failed, failure := failWorktreeMergeReceiptWithSave(receipt, status, postErr, save)
 		if status == WorktreeMergePostTargetCIFailed && strings.TrimSpace(options.OnFailure) == "revert" {
-			_, _ = PrepareWorktreeMergeRevert(ctx, options.ProjectsRoot, failed.ReceiptPath, options.Timeout, options.Retry)
+			// The receipt keeps the landing and its failed checks; only the
+			// returned error carries what stopped the revert.
+			if _, revertErr := PrepareWorktreeMergeRevert(ctx, options.ProjectsRoot, failed.ReceiptPath, options.Timeout, options.Retry); revertErr != nil {
+				failure = fmt.Errorf("%w; --on-failure revert prepared nothing: %w", failure, revertErr)
+			}
 		}
 		return failed, failure
 	}

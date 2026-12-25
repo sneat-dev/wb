@@ -176,3 +176,35 @@ func TestStrandedTreeComparisonPreservesReadOrderAndEmptyFailureResult(t *testin
 		})
 	}
 }
+
+func TestAServerMergeIsRecordedOnlyWithItsProvedStart(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, landing, head, kind, previous, commit, compare, want, refusal string
+	}{
+		{name: "fast-forward", landing: "candidate", want: "target"},
+		{name: "fast-forward after an earlier attempt", landing: "candidate", previous: "earlier", want: "earlier"},
+		{name: "merge of the candidate", landing: "merge", kind: "ancestor", commit: `{"parents":[{"sha":"before"},{"sha":"candidate"}]}`, want: "before"},
+		{name: "merge of a later head", landing: "merge", head: "later", kind: "ancestor", commit: `{"parents":[{"sha":"before"},{"sha":"later"}]}`, want: "before"},
+		{name: "merge of another head", landing: "merge", head: "later", kind: "ancestor", commit: `{"parents":[{"sha":"before"},{"sha":"candidate"}]}`, refusal: "it has 2 parents and is no merge of head later"},
+		{name: "squash", landing: "squash", kind: "tree-identical", commit: `{"parents":[{"sha":"before"}]}`, compare: "ahead", want: "before"},
+		{name: "last of several rebased commits", landing: "rebased", kind: "tree-identical", commit: `{"parents":[{"sha":"before"}]}`, compare: "diverged", refusal: "its parent before is not in the candidate"},
+		{name: "unknown ancestry", landing: "squash", kind: "tree-identical", commit: `{"parents":[{"sha":"before"}]}`, compare: "unheard-of", refusal: "unsupported status"},
+		{name: "unreadable commit", landing: "squash", kind: "tree-identical", commit: "{", refusal: "decode commit parents"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := githubobserver.WithReader(t.Context(), githubobserver.Reader{Get: func(_ context.Context, req githubobserver.GetRequest) (githubobserver.Response, error) {
+				if strings.Contains(req.Endpoint, "/compare/") {
+					return githubobserver.Response{Body: []byte(`{"status":"` + test.compare + `","base_commit":{"sha":"before"},"merge_base_commit":{"sha":"before"}}`)}, nil
+				}
+				return githubobserver.Response{Body: []byte(test.commit)}, nil
+			}})
+			receipt := WorktreeMergeReceipt{Repository: "acme/app", TargetSHA: "target", PreviousTargetSHA: test.previous, Candidate: WorktreeMergeCandidate{SHA: "candidate"}}
+			got, err := targetBeforeServerMerge(ctx, receipt, test.landing, test.head, test.kind)
+			if got != test.want || (err != nil) != (test.refusal != "") || err != nil && !strings.Contains(err.Error(), test.refusal) {
+				t.Fatalf("got %q, %v; want %q, %q", got, err, test.want, test.refusal)
+			}
+		})
+	}
+}

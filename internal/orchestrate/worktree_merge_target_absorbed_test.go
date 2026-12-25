@@ -59,6 +59,15 @@ func TestTargetAbsorptionEligibilityAndRecordedCommits(t *testing.T) {
 	if !ok || strings.Join(commits, ",") != "a,b,c,d" {
 		t.Errorf("commits = %v, %t; want sorted unique a,b,c,d", commits, ok)
 	}
+	reverted, ok := worktreeMergeTargetAbsorptionCommits(WorktreeMergeReceipt{
+		RevertOf: &WorktreeMergeRevertReceipt{CandidateSHA: "a"}, Candidate: WorktreeMergeCandidate{SHA: "c"},
+	})
+	if !ok || strings.Join(reverted, ",") != "c" {
+		t.Errorf("revert commits = %v, %t; want its own candidate c", reverted, ok)
+	}
+	if _, ok := worktreeMergeTargetAbsorptionCommits(WorktreeMergeReceipt{RevertOf: &WorktreeMergeRevertReceipt{CandidateSHA: "a"}}); ok {
+		t.Error("a revert without a candidate yielded commits")
+	}
 }
 
 // descendantCIReceipt is the 2026-12-06 sneat-sites shape: landed by PR, its

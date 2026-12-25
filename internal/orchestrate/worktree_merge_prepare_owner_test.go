@@ -48,7 +48,7 @@ func TestPreparingReceiptConstructionPreservesDistinctRefreshAndRepairHistory(t 
 		ValidationTimeouts: worktreeMergeValidationTimeouts(11*time.Second, 12*time.Second),
 	}
 	before := prior
-	for _, mode := range []string{"published", "publication fallback", "unpublished", "forward repair"} {
+	for _, mode := range []string{"published", "publication fallback", "unpublished", "pushed without a pull request", "forward repair"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			previous := prior
@@ -58,6 +58,9 @@ func TestPreparingReceiptConstructionPreservesDistinctRefreshAndRepairHistory(t 
 			if mode == "unpublished" {
 				previous.PullRequest = ""
 				previous.PublishedCandidateSHA = ""
+			}
+			if mode == "pushed without a pull request" {
+				previous.PullRequest = ""
 			}
 			input := preparingReceiptInput{candidate: worktrees.CreateResult{WorktreeDir: "/next", Branch: "wb/next", BaseSHA: "next-base"}, prior: &previous, forwardRepair: mode == "forward repair", now: now, operation: "next", lane: "lane", repository: "acme/app", target: "main", receiptPath: "/next.json"}
 			receipt := newPreparingWorktreeMergeReceipt(input)
@@ -77,6 +80,10 @@ func TestPreparingReceiptConstructionPreservesDistinctRefreshAndRepairHistory(t 
 				if previous.PullRequest != "" && expectedPublished == "" {
 					expectedPublished = previous.Candidate.SHA
 				}
+				if previous.PullRequest == "" {
+					// The refresh was admitted because the pushed branch is gone.
+					expectedPublished = ""
+				}
 				// A refresh of an already published candidate preserves the
 				// prior recorded candidate identity (here "old-candidate")
 				// rather than replacing it with the published predecessor, and
@@ -84,7 +91,7 @@ func TestPreparingReceiptConstructionPreservesDistinctRefreshAndRepairHistory(t 
 				// recorded. An unpublished refresh keeps the empty preparation
 				// snapshot its own empty-SHA recovery contract expects.
 				expectedCandidate := expectedPublished
-				if previous.PublishedCandidateSHA != "" {
+				if expectedPublished != "" {
 					expectedCandidate = previous.Candidate.SHA
 				}
 				if receipt.PullRequest != previous.PullRequest || receipt.PublishedCandidateSHA != expectedPublished || receipt.Candidate.SHA != expectedCandidate || receipt.PreviousTargetSHA != previous.PreviousTargetSHA || len(receipt.ForwardRepairs) != 0 {

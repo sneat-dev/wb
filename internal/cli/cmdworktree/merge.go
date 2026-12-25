@@ -611,13 +611,19 @@ func newWorktreeMergeRevertCmd(inv *mergeInvocation) *cobra.Command {
 			campaign := newWorktreeMergeProgress(inv, command, flags)
 			progress.Report(campaign.Reporter(), progress.Event{Operation: "worktree_merge", Phase: "prepare_revert", State: progress.Started, Detail: args[0]})
 			receipt, err := inv.operations.PrepareWorktreeMergeRevert(command.Context(), inv.runtime.Flags().ProjectsRoot, args[0], flags.timeout, flags.retry)
-			if err == nil {
+			prepared := err == nil
+			if prepared {
 				receipt, err = inv.operations.LandWorktreeMerge(command.Context(), landMergeOptions(inv, flags, receipt.ReceiptPath, campaign.Reporter(), admission, command.ErrOrStderr()))
 			}
 			finishWorktreeMergeProgress(campaign, receipt, err)
 			inv.bindings.ReleaseLane(inv.runtime.Flags().ProjectsRoot, receipt)
 			if writeErr := writeWorktreeMergeReceipt(command.OutOrStdout(), flags.format, receipt); writeErr != nil && err == nil {
 				return writeErr
+			}
+			if !prepared {
+				// The receipt still names the landing that was to be reversed.
+				// Reporting that landing as unfinished would hide the refusal.
+				return err
 			}
 			return landedIncompleteExit(inv.runtime, receipt, err)
 		},

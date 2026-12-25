@@ -341,6 +341,76 @@ Given an exact landing receipt whose post-target checks fail, `merge revert`
 creates a new candidate that reverses the before/after target tree without
 resetting or force-pushing. A conflict refuses with all evidence preserved.
 
+A revert that conflicts, or whose candidate fails validation, leaves the landing
+receipt unchanged and names the command that removes its worktree, so the revert
+can run again and the landing keeps every other recovery. The same holds for the
+automatic revert of `--on-failure revert`, whose failure is reported together
+with the failed checks. An unpublished revert that stopped later resumes from
+its exact candidate, or `merge revert` prepares a new one from the landing the
+receipt recorded.
+
+A revert reverses the recorded range from the previous target to the landing.
+`merge revert` and `--on-failure revert` refuse, and change nothing, when that
+range may hold commits that are not from this landing. This happens when the
+target moved while the candidate landed, or when someone else landed a candidate
+that had taken in a later target. A later target that WB or the operator merged
+into the candidate before WB landed it is not in the range: every landing
+attempt records the target that it starts from.
+
+One such range is not detected. When the operator merged a later target into the
+candidate by hand and someone else then pushed that candidate straight to the
+target, no receipt field records the later target, and the prepared revert also
+removes the commits it brought in. The operator must read its diff.
+
+### AC: every-receipt-state-has-a-way-out
+
+Given any phase and status that WB persists in a merge receipt, WB's tests name
+for each loss below either a supported command that accepts the receipt or a
+known gap. The losses are: nothing lost, candidate worktree gone, source
+worktree gone, source advanced, pushed branch moved or deleted, pull request
+closed unmerged, target advanced, target advanced with a conflicting edit, and
+work already in the target. A new status with neither fails the tests. In
+particular:
+
+- when the candidate branch was pushed but its pull request could not be
+  opened, `merge resume` finds or opens the pull request without rewriting the
+  branch. If the branch moved or was deleted since, resume pushes nothing. If
+  someone merged a pull request that holds that head, resume records the
+  landing. If someone closed one for that head, resume records it and opens no
+  other. `merge prepare` with the same sources is then the deliberate way to
+  publish the work again;
+- resume and prepare refuse when GitHub does not answer. They also refuse, and
+  name the pull request, when an open or merged one on the branch is for another
+  head and none that is open or merged is for the recorded head. A closed,
+  unmerged one for another head decides nothing;
+- when that source has since advanced, the operator opens the pull request,
+  `merge resume` records it, and `merge prepare` integrates the new commits;
+- when the candidate directory was deleted without WB, `merge prepare` or
+  `merge revert` starts a new candidate from the current target and keeps the
+  old commits on a branch named `<candidate-branch>-lost-<time>`. If the
+  candidate branch is still on the remote, the command refuses. It names the
+  open pull request or the unrecorded remote commit that stands in the way, and
+  otherwise the command that removes exactly the recorded commit;
+- when someone else merged the pull request and the candidate worktree is gone,
+  resume records the merge commit and the target before it. When GitHub does
+  not prove both, as for a rebase of several commits, it records no landing and
+  names `acknowledge-stranded-landing`;
+- a recorded landing SHA is final: `merge resume` continues after the landing
+  even if a later step recorded a conflict, and `merge revert` can reverse it
+  when its range holds nothing else.
+
+Two losses have no way out yet, and the tests list them as known gaps:
+
+- **Source worktree gone.** A `land` conflict, unpublished or pushed without a
+  pull request, whose source worktree is gone and whose work is not in the
+  target keeps its lane. `acknowledge-unpublished-conflict` requires every
+  source checkout.
+- **Conflicting edit under a prepared revert.** Run `merge revert`, let the
+  target change the same lines, then run `merge resume`: it records a conflict.
+  Removing the candidate and running `merge revert` again conflicts with the
+  same edit. The lane stays held until the target changes so that the revert
+  applies.
+
 ### AC: landed-target-ci-failure-accepts-an-audited-forward-repair
 
 Given a post-target CI failure and the same clean source advanced by descendant
