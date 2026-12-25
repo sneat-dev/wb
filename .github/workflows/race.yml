@@ -43,6 +43,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       - name: go test -race (internal/orchestrate)
         run: |
           set -euo pipefail
@@ -64,6 +66,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       - name: go test -race (internal/worktrees)
         run: |
           set -euo pipefail
@@ -87,6 +91,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       - name: go test -race (all packages except internal/orchestrate and internal/worktrees)
         run: |
           set -euo pipefail

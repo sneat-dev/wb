@@ -40,7 +40,7 @@ class ArchivePolicyTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.cache = self.root / '.wb-worklog/linux-dependency-cache'
         self.cache.mkdir(parents=True, mode=0o700)
         self.cache_fd = os.open(self.cache, os.O_RDONLY | os.O_DIRECTORY)

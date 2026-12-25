@@ -68,6 +68,8 @@ func TestSkipSyncIgnoresGlobalConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	// Set by the machine, it would be the file this test writes to.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")

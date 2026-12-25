@@ -6,9 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/envguard"
 )
 
 // These tests exercise the ambient-state isolation described in
@@ -204,30 +207,34 @@ func TestFailedCheckDetailCarriesAmbientInputsBlock(t *testing.T) {
 	}
 }
 
+// Not through Verify: a go.work above the machine's temporary directory would
+// be observed there, and rightly so.
 func TestFailedCheckDetailOmitsAmbientInputsBlockWhenNoneObserved(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("test shell helper is POSIX-only")
+	t.Parallel()
+	if detail := withAmbientInputs("boom", envguard.AmbientInputs{}); detail != "boom" {
+		t.Fatalf("detail = %q, want it unchanged when no ambient input was observed", detail)
 	}
+}
+
+// Paths a subprocess reports must compare equal to the directory WB gave it,
+// also below a symlink, as every temporary directory on macOS is.
+func TestCommandsReportPathsAsTheirCallerSpeltThem(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
-	t.Setenv("GOWORK", "")
-	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
-	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "physical"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-
-	repository := filepath.Join(root, "repo")
-	writeQualityFile(t, filepath.Join(repository, "go.mod"), "module example.test/clean\n\ngo 1.26\n")
-
-	envLog := filepath.Join(root, "go-env.log")
-	fakeGoDumpingEnv(t, root, envLog, 1, "boom")
-
-	report := Verify(context.Background(), "example/clean", repository, []Check{CheckBuild})
-	if report.Status != StatusFailed || len(report.Results) != 1 {
-		t.Fatalf("report = %+v", report)
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("physical", link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
 	}
-	detail := report.Results[0].Detail
-	if strings.Contains(detail, "ambient inputs:") {
-		t.Fatalf("detail = %q, want no ambient inputs block when none was observed", detail)
+	if !slices.Contains(commandEnv(link, "go", nil), "PWD="+link) {
+		t.Fatalf("no PWD for %s", link)
+	}
+	for _, entry := range commandEnv("relative", "git", nil) {
+		if entry == "PWD=relative" {
+			t.Fatal("PWD must be absolute")
+		}
 	}
 }
 

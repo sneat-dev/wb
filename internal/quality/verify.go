@@ -572,9 +572,7 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 				entry.Deadcode = parseDeadcodeFailureEvidence(output)
 			}
 		}
-		if ambient := envguard.Inspect(os.Environ(), os.TempDir(), dir); !ambient.Empty() {
-			entry.Detail = strings.TrimRight(entry.Detail, "\n") + "\n" + ambient.String()
-		}
+		entry.Detail = withAmbientInputs(entry.Detail, envguard.Inspect(os.Environ(), os.TempDir(), dir))
 		reportQualityProgress(options, Progress{
 			Language: language, Module: module, Check: check, Command: entry.Command,
 			State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
@@ -587,6 +585,14 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
 	})
 	return entry
+}
+
+// withAmbientInputs appends the ambient state that was observed, if any.
+func withAmbientInputs(detail string, ambient envguard.AmbientInputs) string {
+	if ambient.Empty() {
+		return detail
+	}
+	return strings.TrimRight(detail, "\n") + "\n" + ambient.String()
 }
 
 func runShardedVerification(ctx context.Context, options RunOptions, module string) (string, int, error) {
@@ -779,6 +785,11 @@ func runWithEnv(ctx context.Context, env []string, dir, name string, args ...str
 // "GOWORK=off" a caller already composed) and always wins over both the
 // ambient environment and the automatic Go override.
 //
+// PWD names dir as the caller spelled it, which os/exec does only when no
+// environment is given. Without it a subprocess reports physical paths, and
+// comparing those with dir fails wherever dir is below a symlink, as every
+// temporary directory on macOS is.
+//
 // See internal/envguard for why this cannot be plain
 // append(os.Environ(), env...): a duplicate key appended at the end does not
 // override an ambient entry earlier in the slice for most subprocesses'
@@ -787,6 +798,9 @@ func commandEnv(dir, name string, env []string) []string {
 	overrides := env
 	if name == "go" {
 		overrides = append(append([]string(nil), envguard.GoEnvOverrides(dir)...), env...)
+	}
+	if filepath.IsAbs(dir) {
+		overrides = append([]string{"PWD=" + dir}, overrides...)
 	}
 	return envguard.SanitizeEnv(os.Environ(), overrides...)
 }
