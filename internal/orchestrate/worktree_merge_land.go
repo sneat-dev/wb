@@ -143,7 +143,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			receipt.UpdatedAt = time.Now().UTC()
 			if found.Refused {
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf(
-					"pull request %s for the pushed candidate was closed without merging; WB does not open another; run `wb worktree merge acknowledge-retired-publication %s`", found.URL, receipt.ReceiptPath), save)
+					"pull request %s for the pushed candidate was closed without merging, so WB opens no other; to publish the work again on purpose, run `wb worktree merge prepare` with the same sources; to give it up, remove remote branch %s, then run `wb worktree merge acknowledge-retired-publication %s --apply --actor <who> --reason <why>`",
+					found.URL, receipt.Candidate.Branch, receipt.ReceiptPath), save)
 			}
 			if err := save(receipt); err != nil {
 				return receipt, err

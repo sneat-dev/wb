@@ -2471,6 +2471,9 @@ case "$*" in
     printf '{"number":41,"state":"open","draft":false,"title":"candidate","head":{"ref":"candidate","sha":"%s","repo":{"full_name":"acme/app"}},"base":{"ref":"main","sha":""}}\n' "$WB_TEST_CANDIDATE_SHA" ;;
   *'/check-runs?per_page=100 --include'|*'/check-runs?per_page=100') printf '%s\n' '{"total_count":0,"check_runs":[]}' ;;
   *'/status?per_page=100 --include'|*'/status?per_page=100') printf '%s\n' '{"total_count":0,"statuses":[]}' ;;
+  'api repos/acme/app/git/commits/'*) printf '{"tree":{"sha":"%s"}}\n' "$(git --git-dir="$WB_TEST_REMOTE" rev-parse "${2##*/}^{tree}")" ;;
+  'api repos/acme/app/commits/'*)
+    printf '{"parents":[%s]}\n' "$(git --git-dir="$WB_TEST_REMOTE" show -s --format=%P "${2##*/}" | sed 's/[0-9a-f][0-9a-f]*/{"sha":"&"}/g; s/ /,/g')" ;;
   'api repos/acme/app/git/ref/heads/main --include'|'api repos/acme/app/git/ref/heads/main') printf '{"object":{"sha":"%s"}}\n' "$(git --git-dir="$WB_TEST_REMOTE" rev-parse refs/heads/main)" ;;
   'api repos/acme/app/compare/'*'...'* )
     pair="${2#*compare/}"

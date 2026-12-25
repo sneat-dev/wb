@@ -3,6 +3,7 @@
 package orchestrate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/progress"
 	"github.com/sneat-dev/wb/internal/testenv"
 	"github.com/sneat-dev/wb/internal/worktrees"
@@ -562,15 +564,32 @@ func TestE2EResumeRecordsThePullRequestSomeoneElseSettled(t *testing.T) {
 		}
 		return string(log)
 	}
+	//nolint:paralleltest // pushedForRecovery calls t.Setenv.
+	t.Run("closed, then published again on purpose", func(t *testing.T) {
+		fixture, options, pushed, allow := pushedForRecovery(t)
+		allow()
+		requestPullRequestJSON(t, pushed, "closed", "")
+		if stopped, err := resumeForRecovery(t, fixture.githubDir, pushed.ReceiptPath, WorktreeMergeRoutePullRequest); err == nil || !strings.Contains(err.Error(), "to publish the work again on purpose, run `wb worktree merge prepare`") || stopped.PullRequest == "" {
+			t.Fatalf("resume with a closed pull request = %+v, %v", stopped, err)
+		}
+		if again, err := PrepareWorktreeMerge(t.Context(), options); err != nil || again.Status != WorktreeMergePrepared || again.PullRequest != "" {
+			t.Fatalf("prepare again on purpose = %+v, %v", again, err)
+		}
+		published, err := resumeForRecovery(t, fixture.githubDir, pushed.ReceiptPath, WorktreeMergeRoutePullRequest)
+		if err != nil || published.Status != WorktreeMergePublished || !strings.Contains(pullRequestLog(t), "pr create") {
+			t.Fatalf("publish again on purpose = %+v, %v", published, err)
+		}
+	})
+	//nolint:paralleltest // pushedForRecovery calls t.Setenv.
 	t.Run("closed", func(t *testing.T) {
 		fixture, options, pushed, allow := pushedForRecovery(t)
 		allow()
 		requestPullRequestJSON(t, pushed, "closed", "")
-		if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), "already covers the pushed candidate") {
+		if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), "was closed without merging; run") {
 			t.Fatalf("prepare forgot a closed pull request: %v", err)
 		}
 		advanceSource(t, pushed.Sources[0].Worktree)
-		if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), "already covers the pushed candidate") {
+		if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), "was closed without merging; run") {
 			t.Fatalf("prepare with an advanced source forgot a closed pull request: %v", err)
 		}
 		stopped, err := resumeForRecovery(t, fixture.githubDir, pushed.ReceiptPath, WorktreeMergeRoutePullRequest)
@@ -630,6 +649,7 @@ func TestE2EResumeRecordsThePullRequestSomeoneElseSettled(t *testing.T) {
 			t.Fatal("resume went on without a recorded pull request")
 		}
 	})
+	//nolint:paralleltest // pushedForRecovery calls t.Setenv.
 	t.Run("opened by hand after the source advanced", func(t *testing.T) {
 		fixture, options, pushed, _ := pushedForRecovery(t)
 		advanceSource(t, pushed.Sources[0].Worktree)
@@ -665,9 +685,33 @@ func requireCommitsSetAside(t *testing.T, fixture engineFixture, branch, head st
 	}
 }
 
+// loseCandidate removes a candidate the way how names, then moves the target,
+// so that a fresh candidate starts from another commit than the lost one.
+func loseCandidate(t *testing.T, fixture engineFixture, receipt WorktreeMergeReceipt, how string) {
+	t.Helper()
+	if how == "wb worktree abort" {
+		if _, err := worktrees.Abort(t.Context(), worktrees.AbortOptions{
+			ProjectsRoot: fixture.githubDir, Task: receipt.Candidate.Task, Base: "main", Disposition: worktrees.AbortDiscarded, Apply: true, DeleteRemote: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		loseCheckout(t, fixture, receipt.Candidate.Worktree, how)
+	}
+	moveTarget(t, fixture, "moved.txt")
+}
+
+func moveTarget(t *testing.T, fixture engineFixture, name string) {
+	t.Helper()
+	writeEngineFile(t, filepath.Join(fixture.canonical, name), "someone else\n")
+	runEngineGit(t, fixture.canonical, "add", name)
+	runEngineGit(t, fixture.canonical, "commit", "-m", "someone else's work")
+	runEngineGit(t, fixture.canonical, "push", "origin", "HEAD:refs/heads/main")
+}
+
 //nolint:paralleltest // Native merge journeys install process-wide GH/PATH fixtures.
-func TestE2EACandidateDeletedOutsideWBCanBePreparedAgain(t *testing.T) {
-	for _, how := range []string{"git worktree remove", "rm -rf"} {
+func TestE2EALostCandidateCanBePreparedAgainOnANewerTarget(t *testing.T) {
+	for _, how := range []string{"git worktree remove", "rm -rf", "wb worktree abort"} {
 		for _, phase := range []WorktreeMergePhase{WorktreeMergePhasePrepare, WorktreeMergePhaseLand} {
 			t.Run(fmt.Sprintf("%s %s", how, phase), func(t *testing.T) {
 				fixture := newExplicitRootEngineFixture(t)
@@ -685,36 +729,163 @@ func TestE2EACandidateDeletedOutsideWBCanBePreparedAgain(t *testing.T) {
 				if err := persistWorktreeMergeReceipt(receipt); err != nil {
 					t.Fatal(err)
 				}
-				loseCheckout(t, fixture, receipt.Candidate.Worktree, how)
+				loseCandidate(t, fixture, receipt, how)
 				if stopped, err := resumeForRecovery(t, fixture.githubDir, receipt.ReceiptPath, WorktreeMergeRouteAuto); err == nil || stopped.Status != WorktreeMergeConflict {
 					t.Fatalf("resume without a candidate = %+v, %v", stopped, err)
 				}
 				again, err := PrepareWorktreeMerge(t.Context(), options)
-				if err != nil || again.Status != WorktreeMergePrepared {
+				if err != nil || again.Status != WorktreeMergePrepared || again.TargetSHA == receipt.TargetSHA {
 					t.Fatalf("prepare again = %+v, %v", again, err)
 				}
 				if same, err := PrepareWorktreeMerge(t.Context(), options); err != nil || same.Candidate != again.Candidate || !same.UpdatedAt.Equal(again.UpdatedAt) {
 					t.Fatalf("a third prepare = %+v, %v; want the receipt of the second", same, err)
 				}
-				requireCommitsSetAside(t, fixture, receipt.Candidate.Branch, receipt.Candidate.SHA)
+				if how != "wb worktree abort" {
+					requireCommitsSetAside(t, fixture, receipt.Candidate.Branch, receipt.Candidate.SHA)
+				}
 				if landed, err := resumeForRecovery(t, fixture.githubDir, receipt.ReceiptPath, WorktreeMergeRouteAuto); err != nil || landed.Status != WorktreeMergeLanded {
 					t.Fatalf("land the new candidate = %+v, %v", landed, err)
 				}
 			})
 		}
+		//nolint:paralleltest // pushedForRecovery calls t.Setenv.
 		t.Run(how+" pushed", func(t *testing.T) {
 			fixture, options, pushed, _ := pushedForRecovery(t)
-			loseCheckout(t, fixture, pushed.Candidate.Worktree, how)
-			remove := "push origin --delete " + pushed.Candidate.Branch
-			if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), remove) {
-				t.Fatalf("prepare over a pushed branch = %v; want the command that removes it", err)
+			loseCandidate(t, fixture, pushed, how)
+			if how != "wb worktree abort" {
+				remove := "push --force-with-lease=" + pushed.Candidate.Branch + ":" + pushed.PublishedCandidateSHA + " origin :" + pushed.Candidate.Branch
+				if _, err := PrepareWorktreeMerge(t.Context(), options); err == nil || !strings.Contains(err.Error(), remove) {
+					t.Fatalf("prepare over a pushed branch = %v; want the command that removes it", err)
+				}
+				runEngineGit(t, fixture.canonical, strings.Fields(remove)...)
 			}
-			runEngineGit(t, fixture.canonical, strings.Fields(remove)...)
-			if again, err := PrepareWorktreeMerge(t.Context(), options); err != nil || again.Status != WorktreeMergePrepared || again.PublishedCandidateSHA != "" {
+			again, err := PrepareWorktreeMerge(t.Context(), options)
+			if err != nil || again.Status != WorktreeMergePrepared || again.PublishedCandidateSHA != "" || again.TargetSHA == pushed.TargetSHA {
 				t.Fatalf("prepare again = %+v, %v", again, err)
 			}
-			requireCommitsSetAside(t, fixture, pushed.Candidate.Branch, pushed.Candidate.SHA)
+			if how != "wb worktree abort" {
+				requireCommitsSetAside(t, fixture, pushed.Candidate.Branch, pushed.Candidate.SHA)
+			}
 		})
+	}
+}
+
+// An interruption can leave a candidate worktree without a receipt, and even
+// without the pointer from the worktree to its Work Log claim.
+//
+//nolint:paralleltest // Native merge journeys install process-wide GH/PATH fixtures.
+func TestE2EAnInterruptedPrepareTakesOverItsCandidate(t *testing.T) {
+	for _, lost := range []string{"receipt", "receipt and claim pointer"} {
+		t.Run(lost, func(t *testing.T) {
+			fixture := newExplicitRootEngineFixture(t)
+			installWorktreeMergeDirectGH(t)
+			t.Setenv("WB_TEST_REMOTE", fixture.repository.CloneURL)
+			source := createMergeSource(t, fixture, "cut-source", "feature/cut", "cut.txt", "cut\n")
+			options := WorktreeMergePrepareOptions{
+				ProjectsRoot: fixture.githubDir, Sources: []string{source.WorktreeDir}, Target: "main", Model: "test-model", AgentRuntime: "test",
+			}
+			receipt, err := PrepareWorktreeMerge(t.Context(), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runEngineGit(t, receipt.Candidate.Worktree, "reset", "--hard", receipt.TargetSHA)
+			if err := os.Remove(receipt.ReceiptPath); err != nil {
+				t.Fatal(err)
+			}
+			if lost != "receipt" {
+				if err := os.Remove(filepath.Join(receipt.Candidate.Worktree, ".wb-worklog", "recovery.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			moveTarget(t, fixture, "moved.txt")
+			again, err := PrepareWorktreeMerge(t.Context(), options)
+			if err != nil || again.Status != WorktreeMergePrepared || again.Candidate.Worktree != receipt.Candidate.Worktree {
+				t.Fatalf("prepare after the interruption = %+v, %v", again, err)
+			}
+			landed, err := LandWorktreeMerge(t.Context(), WorktreeMergeLandOptions{
+				ProjectsRoot: fixture.githubDir, Receipt: again.ReceiptPath, Route: WorktreeMergeRouteAuto, Cleanup: true,
+				Timeout: 5 * time.Second, CheckPollInterval: time.Millisecond,
+			})
+			if err != nil || landed.Status != WorktreeMergeComplete {
+				t.Fatalf("land and clean up = %+v, %v", landed, err)
+			}
+		})
+	}
+}
+
+// Someone else merges the pushed candidate, and later work lands after it.
+//
+//nolint:paralleltest // Native merge journeys install process-wide GH/PATH fixtures.
+func TestE2ERevertNeverRemovesOtherPeoplesCommits(t *testing.T) {
+	for _, merge := range []string{"merge commit", "squash merge", "unproved merge"} {
+		for _, checkout := range []string{"candidate kept", "candidate gone"} {
+			t.Run(merge+" "+checkout, func(t *testing.T) {
+				fixture, _, pushed, allow := pushedForRecovery(t)
+				allow()
+				if merge != "squash merge" {
+					moveTarget(t, fixture, "before.txt")
+				}
+				before := strings.TrimSpace(runEngineGit(t, fixture.canonical, "rev-parse", "HEAD"))
+				if merge == "merge commit" {
+					runEngineGit(t, fixture.canonical, "merge", "--no-ff", "-m", "merge pull request", pushed.Candidate.SHA)
+				} else {
+					runEngineGit(t, fixture.canonical, "merge", "--squash", pushed.Candidate.SHA)
+					if merge == "unproved merge" {
+						runEngineGit(t, fixture.canonical, "rm", "-f", "before.txt") // the candidate's tree on another parent
+					}
+					runEngineGit(t, fixture.canonical, "commit", "-m", "squash pull request")
+				}
+				landing := strings.TrimSpace(runEngineGit(t, fixture.canonical, "rev-parse", "HEAD"))
+				moveTarget(t, fixture, "after.txt")
+				requestPullRequestJSON(t, pushed, "closed", "2026-09-01T00:00:00Z")
+				t.Setenv("WB_TEST_MERGE_COMMIT", landing)
+				if err := os.WriteFile(os.Getenv("WB_TEST_GH_LOG")+".state", []byte("MERGED"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if checkout == "candidate gone" {
+					loseCheckout(t, fixture, pushed.Candidate.Worktree, "git worktree remove")
+				}
+				// The fixture's target has no checks, so only the recorded landing counts.
+				landed, landErr := resumeForRecovery(t, fixture.githubDir, pushed.ReceiptPath, WorktreeMergeRoutePullRequest)
+				if checkout == "candidate gone" && merge == "unproved merge" {
+					if landErr == nil || !strings.Contains(landErr.Error(), "acknowledge-stranded-landing") || landed.LandingSHA != "" {
+						t.Fatalf("resume of a merge that proves no range = %+v, %v", landed, landErr)
+					}
+					if _, err := AcknowledgeStrandedPullRequestLanding(t.Context(), WorktreeMergeStrandedLandingAcknowledgementOptions{ProjectsRoot: fixture.githubDir, Receipt: pushed.ReceiptPath, Apply: true, Actor: "test", Reason: "merged by hand"}); err != nil {
+						t.Fatalf("the named way out refused: %v", err)
+					}
+					return
+				}
+				if landed.LandingSHA == "" {
+					t.Fatalf("resume recorded no landing: %+v, %v", landed, landErr)
+				}
+				stored, err := os.ReadFile(pushed.ReceiptPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reverted, err := PrepareWorktreeMergeRevert(t.Context(), fixture.githubDir, pushed.ReceiptPath, 5*time.Second, 0)
+				if checkout == "candidate kept" {
+					// Resume recorded the target head, which holds the later work.
+					after, readErr := os.ReadFile(pushed.ReceiptPath)
+					if err == nil || !strings.Contains(err.Error(), "may hold commits that are not from this landing") || readErr != nil || string(after) != string(stored) {
+						t.Fatalf("revert of a range with other people's commits = %+v, %v", reverted, err)
+					}
+					return
+				}
+				if landed.LandingSHA != landing || landed.PreviousTargetSHA != before {
+					t.Fatalf("recorded %s..%s; want %s..%s", landed.PreviousTargetSHA, landed.LandingSHA, before, landing)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(filepath.Join(reverted.Candidate.Worktree, "after.txt")); err != nil {
+					t.Fatalf("the revert removed other people's work: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(reverted.Candidate.Worktree, "pushed.txt")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the revert kept the landed work: %v", err)
+				}
+			})
+		}
 	}
 }
 
@@ -733,6 +904,13 @@ func TestE2EARevertDeletedOutsideWBCanBePreparedAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			loseCheckout(t, f.engine, receipt.Candidate.Worktree, how)
+			// The receipt recorded no push, so a branch on the remote is not known to be WB's.
+			runEngineGit(t, f.engine.canonical, "push", "origin", receipt.Candidate.Branch)
+			nobody := githubobserver.WithReader(t.Context(), githubobserver.Reader{Read: func(context.Context, string, ...string) ([]byte, error) { return []byte("[]"), nil }})
+			if _, err := PrepareWorktreeMergeRevert(nobody, f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0); err == nil || !strings.Contains(err.Error(), "recorded no push of that commit") {
+				t.Fatalf("revert over an unrecorded remote branch = %v", err)
+			}
+			runEngineGit(t, f.engine.canonical, "push", "origin", ":"+receipt.Candidate.Branch)
 			if again, err := PrepareWorktreeMergeRevert(t.Context(), f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0); err != nil || again.Status != WorktreeMergePrepared {
 				t.Fatalf("revert again = %+v, %v", again, err)
 			}
@@ -791,6 +969,7 @@ func TestE2EAConflictingTargetLeavesAWayOut(t *testing.T) {
 		})
 	}
 	for _, opened := range []bool{false, true} {
+		//nolint:paralleltest // pushedForRecovery calls t.Setenv.
 		t.Run(fmt.Sprintf("pushed, pull request %t", opened), func(t *testing.T) {
 			fixture, _, pushed, allow := pushedForRecovery(t)
 			allow()
@@ -835,7 +1014,7 @@ func TestE2EARevertPushedWithoutAPullRequestCanBeResumedOrPreparedAgain(t *testi
 			allow()
 			if change == "closed" {
 				requestPullRequestJSON(t, pushed, "closed", "")
-				if _, err := PrepareWorktreeMergeRevert(t.Context(), f.engine.githubDir, pushed.ReceiptPath, 5*time.Second, 0); err == nil || !strings.Contains(err.Error(), "already covers the pushed candidate") {
+				if _, err := PrepareWorktreeMergeRevert(t.Context(), f.engine.githubDir, pushed.ReceiptPath, 5*time.Second, 0); err == nil || !strings.Contains(err.Error(), "was closed without merging; run") {
 					t.Fatalf("revert forgot a closed pull request: %v", err)
 				}
 				return
@@ -960,6 +1139,60 @@ func TestE2EAnAdvancedSourceLeavesAnUnpublishedReceiptAWayOut(t *testing.T) {
 			refreshed, err := PrepareWorktreeMerge(t.Context(), options)
 			if err != nil || refreshed.Status != WorktreeMergePrepared || refreshed.Sources[0].SHA != advanced {
 				t.Fatalf("prepare with an advanced source = %+v, %v", refreshed, err)
+			}
+		})
+	}
+}
+
+func TestE2ERevertRefusesALandingRangeItCannotProve(t *testing.T) {
+	t.Parallel()
+	const missing = "1111111111111111111111111111111111111111"
+	for _, test := range []struct {
+		name, want string
+		change     func(t *testing.T, f revertHistoryFixture, receipt *WorktreeMergeReceipt)
+	}{
+		{"landing unreadable", "the landing cannot be read", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.LandingSHA = missing
+		}},
+		{"landing without a tree", "the landing cannot be read", func(t *testing.T, f revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			broken := "tree " + missing + "\nparent " + receipt.PreviousTargetSHA + "\nauthor T <t@example.test> 1 +0000\ncommitter T <t@example.test> 1 +0000\n\nbroken\n"
+			path := filepath.Join(t.TempDir(), "commit")
+			if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			receipt.LandingSHA = strings.TrimSpace(runEngineGit(t, f.engine.canonical, "hash-object", "-t", "commit", "-w", "--literally", path))
+		}},
+		{"candidate unreadable", "the candidate cannot be read", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.Candidate.SHA = missing
+		}},
+		{"other content", "its content is not the candidate's", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.Candidate.SHA = receipt.PreviousTargetSHA
+		}},
+		{"target taken in later", "the candidate took in target", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.TargetSHA = receipt.LandingSHA
+		}},
+		{"target refreshed later", "the candidate took in target", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.TargetSHA = receipt.PreviousTargetSHA
+			receipt.TargetRefreshes = []WorktreeMergeTargetRefresh{{NewTargetSHA: receipt.LandingSHA}}
+		}},
+		{"remote unreadable", "fetch exact remote target main", func(t *testing.T, f revertHistoryFixture, _ *WorktreeMergeReceipt) {
+			runEngineGit(t, f.engine.canonical, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRevertHistoryFixture(t, "range", false)
+			receipt := f.receipt
+			test.change(t, f, &receipt)
+			if err := persistWorktreeMergeReceipt(receipt); err != nil {
+				t.Fatal(err)
+			}
+			got, err := PrepareWorktreeMergeRevert(t.Context(), f.engine.githubDir, receipt.ReceiptPath, 5*time.Second, 0)
+			if err == nil || !strings.Contains(err.Error(), test.want) || got.Phase != receipt.Phase {
+				t.Fatalf("revert = %+v, %v; want %q", got, err, test.want)
+			}
+			if left := runEngineGit(t, f.engine.canonical, "branch", "--list", "wb/revert/*"); left != "" {
+				t.Fatalf("the refused revert left %s", left)
 			}
 		})
 	}

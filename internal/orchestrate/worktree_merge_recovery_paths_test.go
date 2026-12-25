@@ -105,7 +105,7 @@ func resumeRecords(row, proof string) recoveryExit {
 
 var (
 	restartPrepare = recoveryExit{
-		verb: "prepare", proof: "TestE2EACandidateDeletedOutsideWBCanBePreparedAgain",
+		verb: "prepare", proof: "TestE2EALostCandidateCanBePreparedAgainOnANewerTarget",
 		gate: func(_ *testing.T, receipt WorktreeMergeReceipt) error {
 			if !prepareRestartsReceipt(receipt) {
 				return errors.New("prepare does not restart this receipt")

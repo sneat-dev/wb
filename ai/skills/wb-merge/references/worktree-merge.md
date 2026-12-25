@@ -136,8 +136,8 @@ target identities; `revert` creates and lands a forward inverse candidate and
 never resets or force-pushes shared history.
 
 A revert that cannot be prepared, also one started by `--on-failure revert`,
-leaves the receipt unchanged: it still records the landing. The error names the
-worktree that was left behind. Remove that worktree before you try again:
+leaves the receipt unchanged: it still records the landing. If a worktree was
+left behind, the error names it. Remove that worktree before you try again:
 
 ```sh
 wb worktree abort revert-<receipt-id> --disposition discarded --remote --apply
@@ -146,17 +146,29 @@ wb worktree abort revert-<receipt-id> --disposition discarded --remote --apply
 If the revert conflicts, running it again gives the same conflict until the
 target changes. Prefer a forward repair (see below) then.
 
+A revert is refused, and nothing changes, when the recorded landing may hold
+commits from someone else, for example because the target moved while the
+candidate landed. Revert your own commits by hand on a new branch then.
+
 When the candidate branch was pushed but no pull request was opened, run
 `merge resume`: it opens the pull request, or records the one that someone
 opened, merged or closed for that head. It never opens another one after a
 person closed the first, and it pushes nothing when the branch was moved or
-deleted since. To publish such a candidate again on purpose, run `merge prepare`
-with the same sources. If a source advanced meanwhile, open the pull request
-yourself, run `merge resume` to record it, then `merge prepare`.
+deleted since. When the only pull request on the branch is for another head, or
+GitHub does not answer, it changes nothing and says what it found. If a source
+advanced meanwhile, open the pull request yourself, run `merge resume` to record
+it, then `merge prepare`.
 
-When a candidate directory was deleted without WB, run `merge prepare` with the
-same sources, or `merge revert` for a revert. WB starts again and keeps the old
-commits on a local branch named `<candidate-branch>-lost-<time>`.
+After `merge resume` recorded a closed pull request, `merge prepare` with the
+same sources publishes the work again. Do that only when that is the intention.
+To give the work up, remove the remote branch, then run
+`merge acknowledge-retired-publication`.
+
+When a candidate worktree was deleted without WB, run `merge prepare` with the
+same sources, or `merge revert` for a revert. WB starts a new candidate from the
+current target and keeps the old commits on a local branch named
+`<candidate-branch>-lost-<time>`. While the candidate branch is still on the
+remote, WB refuses and says what to settle or remove first.
 
 Resuming a `prepare/validation_failed` (or interrupted `prepare/preparing`)
 receipt re-runs candidate validation for the exact candidate SHA before doing

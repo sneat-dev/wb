@@ -162,6 +162,9 @@ func TestE2EStrandedRecoveryUsesNativeRemoteProofAndPreservesFailedPersistence(t
 								destinationFault = true
 							}
 						}
+					case "repos/" + r.Repository + "/commits/" + req.Head:
+						parent := strings.TrimSpace(runEngineGit(t, f.repository.CloneURL, "rev-parse", req.Head+"^"))
+						body = []byte(fmt.Sprintf(`{"parents":[{"sha":%q}]}`, parent))
 					case "repos/" + r.Repository + "/git/commits/" + req.Target:
 						if req.Head != "" {
 							t.Fatalf("native tree request=%+v", req)

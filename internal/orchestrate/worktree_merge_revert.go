@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/filewrite"
@@ -52,9 +53,12 @@ func prepareWorktreeMergeRevertWithRunner(ctx context.Context, projectsRoot, inp
 	if err := requireNoPushedWorktreeMergePullRequest(ctx, receipt); err != nil {
 		return receipt, err
 	}
+	if err := requireRevertOfThisLandingOnly(ctx, defaultRunner, projectsRoot, receipt, *revertOf); err != nil {
+		return receipt, err
+	}
 	task := "revert-" + receipt.ID
 	branch := "wb/revert/" + receipt.ID
-	if _, err := setAsideLostCandidateBranch(ctx, defaultRunner, projectsRoot, receipt.Repository, branch, timeout, retry); err != nil {
+	if _, err := setAsideLostCandidateBranch(ctx, defaultRunner, projectsRoot, receipt.Repository, branch, pushedWorktreeMergeCandidate(receipt), timeout, retry); err != nil {
 		return receipt, err
 	}
 	prompt, err := writeWorktreeMergePromptInjected(receipt.Repository, receipt.Target, receipt.Sources, inj)
@@ -167,6 +171,62 @@ func forwardRevertIdentity(receipt WorktreeMergeReceipt) (*WorktreeMergeRevertRe
 		LandingSHA:        receipt.LandingSHA,
 		CandidateSHA:      receipt.Candidate.SHA,
 	}, nil
+}
+
+// requireRevertOfThisLandingOnly refuses a recorded landing range that may hold
+// commits from anyone else. The recorded landing is often the target head WB
+// observed, which can be later than its own merge, and reversing that range
+// would delete the other commits too. A range is this landing's alone when the
+// landing is a merge of exactly the candidate into the previous target, or has
+// the candidate's own content on top of it, and when no later target was
+// merged into the candidate.
+func requireRevertOfThisLandingOnly(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, landed WorktreeMergeRevertReceipt) error {
+	refuse := func(reason string, err error) error {
+		if err != nil {
+			reason += ": " + err.Error()
+		}
+		return fmt.Errorf("the recorded landing %s..%s may hold commits that are not from this landing (%s); WB reverted nothing; revert your own commits by hand on a new branch",
+			landed.PreviousTargetSHA, landed.LandingSHA, reason)
+	}
+	canonical, err := worktrees.CanonicalRepositoryPath(projectsRoot, receipt.Repository)
+	if err != nil {
+		return err
+	}
+	if _, err := fetchExactMergeTargetWithRunner(ctx, run, canonical, receipt.Target); err != nil {
+		return err
+	}
+	parents, _, err := runCommand(ctx, run, 0, 0, canonical, "git", "rev-list", "--parents", "--max-count=1", landed.LandingSHA)
+	if err != nil {
+		return refuse("the landing cannot be read", err)
+	}
+	if strings.TrimSpace(parents) != landed.LandingSHA+" "+landed.PreviousTargetSHA+" "+landed.CandidateSHA {
+		landing, err := mergeTreeRevision(ctx, run, canonical, landed.LandingSHA)
+		if err != nil {
+			return refuse("the landing cannot be read", err)
+		}
+		candidate, err := mergeTreeRevision(ctx, run, canonical, landed.CandidateSHA)
+		if err != nil {
+			return refuse("the candidate cannot be read", err)
+		}
+		onPrevious, err := isMergeAncestorWithRunner(ctx, run, canonical, landed.PreviousTargetSHA, landed.CandidateSHA)
+		if err != nil || !onPrevious || landing != candidate {
+			return refuse("its content is not the candidate's", err)
+		}
+	}
+	// A stopped revert has its own target in TargetSHA.
+	var merged []string
+	if !isForwardRevertReceipt(receipt) && receipt.TargetSHA != "" {
+		merged = append(merged, receipt.TargetSHA)
+	}
+	for _, refresh := range receipt.TargetRefreshes {
+		merged = append(merged, refresh.NewTargetSHA)
+	}
+	for _, target := range merged {
+		if before, err := isMergeAncestorWithRunner(ctx, run, canonical, target, landed.PreviousTargetSHA); err != nil || !before {
+			return refuse("the candidate took in target "+target+" later", err)
+		}
+	}
+	return nil
 }
 
 // unpreparedForwardRevert names what a failed revert left behind. The receipt

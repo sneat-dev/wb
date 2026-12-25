@@ -163,6 +163,7 @@ func TestE2EEveryWorkLogConflictHasAWayOut(t *testing.T) {
 			t.Errorf("no code writes Work Log conflict %q", value)
 		}
 		for index, journey := range ways {
+			//nolint:paralleltest // newGitFixture calls t.Setenv.
 			t.Run(value+" "+strconv.Itoa(index), func(t *testing.T) {
 				fixture := newGitFixture(t)
 				created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
