@@ -211,7 +211,7 @@ func TestFailedCheckDetailCarriesAmbientInputsBlock(t *testing.T) {
 // be observed there, and rightly so.
 func TestFailedCheckDetailOmitsAmbientInputsBlockWhenNoneObserved(t *testing.T) {
 	t.Parallel()
-	if detail := withAmbientInputs("boom\n", envguard.AmbientInputs{}); detail != "boom\n" {
+	if detail := withAmbientInputs("boom", envguard.AmbientInputs{}); detail != "boom" {
 		t.Fatalf("detail = %q, want it unchanged when no ambient input was observed", detail)
 	}
 }

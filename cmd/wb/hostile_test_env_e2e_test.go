@@ -16,7 +16,9 @@ func hostileTestEnv(t *testing.T, args ...string) (exported map[string]string, b
 	root := t.TempDir()
 	envFile, pathFile := filepath.Join(root, "env"), filepath.Join(root, "path")
 	command := exec.Command(filepath.Join("..", "..", ".github", "scripts", "hostile-test-env.sh"), args...)
-	command.Env = append(os.Environ(), "RUNNER_TEMP="+root, "GITHUB_ENV="+envFile, "GITHUB_PATH="+pathFile, "HOME="+root)
+	command.Env = append(os.Environ(), "RUNNER_TEMP="+root, "GITHUB_ENV="+envFile, "GITHUB_PATH="+pathFile, "HOME="+root,
+		// The script includes this file; an identity in it would survive.
+		"GIT_CONFIG_GLOBAL="+os.DevNull)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("hostile-test-env.sh: %v\n%s", err, output)
 	}
@@ -55,10 +57,16 @@ func TestE2EHostileTestEnvironmentBreaksTestsThatTrustTheMachine(t *testing.T) {
 		t.Errorf("time zone = %q, %v", zone, err)
 	}
 	if resolved, err := filepath.EvalSymlinks(exported["TMPDIR"]); err != nil || resolved == exported["TMPDIR"] {
-		t.Errorf("TMPDIR %q must be a symlink, resolves to %q, %v", exported["TMPDIR"], resolved, err)
+		t.Errorf("TMPDIR %q must be below a symlink, resolves to %q, %v", exported["TMPDIR"], resolved, err)
 	}
-	if _, err := os.Stat(filepath.Join(exported["TMPDIR"], "go.work")); err != nil {
-		t.Errorf("no stray go.work above temporary modules: %v", err)
+	if info, err := os.Lstat(exported["TMPDIR"]); err != nil || !info.IsDir() {
+		t.Errorf("TMPDIR itself must be a directory, as on macOS: %v, %v", info, err)
+	}
+	if output, err := run("sh", "-c", `cd "$TMPDIR" && go env GOWORK`); err != nil || filepath.Base(output) != "go.work" {
+		t.Errorf("go.work of a temporary module = %q, %v", output, err)
+	}
+	if output, err := run("git", "ls-remote", "--get-url", "git@github.com:acme/app.git"); err != nil || output != "https://hostile.invalid/acme/app.git" {
+		t.Errorf("SSH address of a GitHub repository = %q, %v", output, err)
 	}
 	if output, err := run("sh", "-c", "git init -q . && git commit -q --allow-empty -m x"); err == nil || !strings.Contains(output, "auto-detection is disabled") {
 		t.Errorf("a commit without its own identity must fail: %v\n%s", err, output)

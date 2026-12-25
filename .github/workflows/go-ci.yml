@@ -61,6 +61,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       - name: Test the Go contracts over non-Go files
         run: >-
           go test ./cmd/wb -count=1

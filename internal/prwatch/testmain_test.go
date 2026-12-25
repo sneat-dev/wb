@@ -20,6 +20,7 @@ func TestMain(m *testing.M) {
 			os.Exit(helper(os.Args[2:]))
 		}
 	}
+	testenv.IsolateProcess()
 	testenv.GitAutoMaintenanceOffProcess()
 	os.Exit(m.Run())
 }

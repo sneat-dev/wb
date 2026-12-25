@@ -21,7 +21,5 @@ func TestMain(m *testing.M) {
 	}
 	testenv.IsolateProcess()
 	testenv.GitAutoMaintenanceOffProcess()
-	// A developer's url.insteadOf would rewrite the remotes these tests read back.
-	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Exit(m.Run())
 }

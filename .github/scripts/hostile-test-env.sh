@@ -10,14 +10,14 @@
 # --agent also exports an operating agent's WB_AGENT_* identity. It is for jobs
 # that run `go test` directly; `wb coverage` strips those from its tests.
 #
-# Same settings as hostile_test_environment in strongo/cicd's workflow.yml.
+# Based on hostile_test_environment in strongo/cicd's workflow.yml.
 set -euo pipefail
 
 # Short names: a Unix socket path below TMPDIR has at most 107 characters.
 root="${RUNNER_TEMP:?}/h"
 rm -rf "$root"
-mkdir -p "$root/p" "$root/bin"
-# macOS reaches its temporary directory through a symlink; Linux does not.
+mkdir -p "$root/p/d" "$root/bin"
+# As on macOS: a real directory, reached through a symlink above it.
 ln -s p "$root/t"
 # A module created below a stray go.work needs GOWORK=off to build.
 printf 'go 1.21\n' > "$root/p/go.work"
@@ -36,7 +36,7 @@ chmod 755 "$root/bin/wb"
 
 {
   echo "TZ=Pacific/Kiritimati"
-  echo "TMPDIR=$root/t"
+  echo "TMPDIR=$root/t/d"
   echo "GIT_CONFIG_GLOBAL=$root/gitconfig"
   if [ "${1:-}" = "--agent" ]; then
     echo "WB_AGENT_ID=hostile-session"

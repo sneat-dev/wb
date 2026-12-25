@@ -79,8 +79,8 @@ func TestTailCovInspectSkipsBlankDirectoryArguments(t *testing.T) {
 	want := tailCovWriteFile(t, root, "go.work", "go 1.27\n")
 
 	inputs := Inspect([]string{"PATH=/bin"}, "", "   ", root)
-	if len(inputs.GoWorkAncestors) != 1 || inputs.GoWorkAncestors[0] != want {
-		t.Fatalf("GoWorkAncestors = %v, want exactly [%s]", inputs.GoWorkAncestors, want)
+	if goWorkBelow(inputs.GoWorkAncestors, outer) != nil || len(goWorkBelow(inputs.GoWorkAncestors, root)) != 1 {
+		t.Fatalf("GoWorkAncestors = %v, want [%s] and none below %s", inputs.GoWorkAncestors, want, outer)
 	}
 }
 

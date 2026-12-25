@@ -1,54 +1,60 @@
 package main
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
 
-func TestEveryLinuxTestJobRunsInTheHostileEnvironment(t *testing.T) {
+// Every job that runs Go tests on Linux or macOS prepares the hostile
+// environment first. The script does not run on Windows.
+func TestEveryGoTestJobRunsInTheHostileEnvironment(t *testing.T) {
 	t.Parallel()
-	for file, jobs := range map[string]map[string]string{
-		"go-ci.yml":            {"coverage": "", "race": " --agent", "e2e": " --agent"},
-		"nightly-coverage.yml": {"coverage": ""},
-	} {
-		raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", file))
+	files, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.y*ml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var workflow struct {
 			Jobs map[string]struct {
-				Steps []struct {
+				RunsOn any `yaml:"runs-on"`
+				Steps  []struct {
 					Run string `yaml:"run"`
 				} `yaml:"steps"`
 			} `yaml:"jobs"`
 		}
 		if err := yaml.Unmarshal(raw, &workflow); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", file, err)
 		}
-		for name, flag := range jobs {
-			job, exists := workflow.Jobs[name]
-			if !exists {
-				t.Errorf("%s has no job %s; it has %v", file, name, slices.Sorted(maps.Keys(workflow.Jobs)))
+		for name, job := range workflow.Jobs {
+			if runner, _ := job.RunsOn.(string); strings.HasPrefix(runner, "windows-") {
 				continue
 			}
 			prepared := false
 			for _, step := range job.Steps {
-				if step.Run == ".github/scripts/hostile-test-env.sh"+flag {
+				if strings.HasPrefix(step.Run, ".github/scripts/hostile-test-env.sh") {
 					prepared = true
 				}
-				if !prepared && (strings.Contains(step.Run, "go test") || strings.Contains(step.Run, "wb coverage")) {
-					t.Errorf("%s job %s tests outside the hostile environment: %s", file, name, step.Run)
+				coverage := strings.Contains(step.Run, "cmd/wb coverage") || strings.Contains(step.Run, "wb coverage ")
+				if !coverage && !strings.Contains(step.Run, "go test ") {
+					continue
+				}
+				checked++
+				if !prepared {
+					t.Errorf("%s job %s runs tests outside the hostile environment: %s", filepath.Base(file), name, step.Run)
 				}
 			}
-			if !prepared {
-				t.Errorf("%s job %s does not prepare the hostile environment", file, name)
-			}
 		}
+	}
+	if checked < 7 {
+		t.Errorf("only %d test steps found; the search no longer recognises them", checked)
 	}
 }

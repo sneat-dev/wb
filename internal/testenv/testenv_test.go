@@ -78,8 +78,13 @@ func TestIsolateProcessClearsAgentVarsAndPinsGoworkOff(t *testing.T) {
 	// relying on automatic restoration.
 	t.Setenv("WB_AGENT_ID", "outer-session")
 	t.Setenv("GOWORK", "/ambient/go.work")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/ambient/gitconfig")
 
 	IsolateProcess()
+
+	if value := os.Getenv("GIT_CONFIG_GLOBAL"); value != os.DevNull {
+		t.Fatalf("GIT_CONFIG_GLOBAL = %q after IsolateProcess, want %q", value, os.DevNull)
+	}
 
 	if value := os.Getenv("WB_AGENT_ID"); value != "" {
 		t.Fatalf("WB_AGENT_ID = %q after IsolateProcess, want empty", value)

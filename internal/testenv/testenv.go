@@ -96,6 +96,10 @@ func IsolateProcess() {
 	if resolved, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
 		_ = os.Setenv("TMPDIR", resolved)
 	}
+	// The developer's global Git configuration can rewrite the remotes a test
+	// reads back (url.insteadOf), name another default branch or supply an
+	// identity the test forgot to set.
+	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 }
 
 // gitAutoMaintenanceKeys are the three settings that stop a git subprocess
@@ -331,7 +335,8 @@ var (
 // keeps the identity and settings it had. That inclusion is deliberate and it
 // is not neutral: the developer's credential helpers and url.insteadOf
 // rewrites stay live, so a test that reaches a real remote does so with real
-// credentials.
+// credentials. A test binary that also calls IsolateProcess opts out: that
+// pins GIT_CONFIG_GLOBAL, which Git reads instead of any home's .gitconfig.
 //
 // The private home holds an empty projects directory, because a wb process
 // given no --projects-root and no WB_PROJECTS_ROOT resolves, and opens,
