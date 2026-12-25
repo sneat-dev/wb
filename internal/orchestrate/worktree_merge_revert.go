@@ -227,7 +227,8 @@ func requireRevertOfThisLandingOnly(ctx context.Context, run runner.Runner, proj
 	} else if !isForwardRevertReceipt(receipt) {
 		// The target became the candidate some other way, so only the receipt
 		// says what the candidate took in. A stopped revert records its own
-		// targets there, not those of the landing it reverses.
+		// targets there, not those of the landing it reverses. A target merged
+		// by hand is in neither field, so that range is accepted unseen.
 		if receipt.TargetSHA != "" {
 			merged = append(merged, receipt.TargetSHA)
 		}

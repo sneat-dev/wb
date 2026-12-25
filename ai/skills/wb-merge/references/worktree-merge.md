@@ -149,6 +149,9 @@ target changes. Prefer a forward repair (see below) then.
 A revert is refused, and nothing changes, when the recorded landing may hold
 commits from someone else, for example because the target moved while the
 candidate landed. Revert your own commits by hand on a new branch then.
+WB cannot see one case: you merged a later target into the candidate by hand,
+and someone else pushed that candidate straight to the target. Read the diff of
+the prepared revert before you land it then.
 
 When the candidate branch was pushed but no pull request was opened, run
 `merge resume`: it opens the pull request, or records the one that someone

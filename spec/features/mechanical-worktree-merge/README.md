@@ -357,6 +357,11 @@ that had taken in a later target. A later target that WB or the operator merged
 into the candidate before WB landed it is not in the range: every landing
 attempt records the target that it starts from.
 
+One such range is not detected. When the operator merged a later target into the
+candidate by hand and someone else then pushed that candidate straight to the
+target, no receipt field records the later target, and the prepared revert also
+removes the commits it brought in. The operator must read its diff.
+
 ### AC: every-receipt-state-has-a-way-out
 
 Given any phase and status that WB persists in a merge receipt, WB's tests name
