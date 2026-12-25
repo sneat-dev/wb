@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -34,15 +33,13 @@ type fakeRepository struct {
 	failure string
 }
 
-// listed is GitHub's file listing for the head of the pull request.
-func listed(names ...string) string { return listedAt(workflowTestHead, names...) }
-
-func listedAt(sha string, names ...string) string {
+// listed is GitHub's comparison of the head with the target.
+func listed(names ...string) string {
 	entries := make([]string, 0, len(names))
 	for _, name := range names {
-		entries = append(entries, fmt.Sprintf(`{"filename":%q,"contents_url":"https://api.github.com/repos/acme/app/contents/%s?ref=%s"}`, name, url.PathEscape(name), sha))
+		entries = append(entries, fmt.Sprintf(`{"filename":%q}`, name))
 	}
-	return "[" + strings.Join(entries, ",") + "]"
+	return `{"files":[` + strings.Join(entries, ",") + "]}"
 }
 
 func (repository fakeRepository) context(t *testing.T) context.Context {
@@ -61,7 +58,7 @@ func (repository fakeRepository) context(t *testing.T) context.Context {
 				return githubobserver.Response{Body: []byte(repository.pull)}, nil
 			}
 			return githubobserver.Response{Body: []byte(`{"number":17,"state":"open","changed_files":1,"head":{"ref":"feature/x","sha":"` + workflowTestHead + `","repo":{"full_name":"acme/app"}},"base":{"ref":"main"}}`)}, nil
-		case "pulls/17/files?per_page=100":
+		case "compare/main..." + workflowTestHead:
 			return githubobserver.Response{Body: []byte(repository.files)}, nil
 		case "actions/workflows?per_page=100":
 			if repository.workflows != "" {
@@ -132,6 +129,8 @@ func TestApplicableWorkflowsFollowTheTriggersGitHubEvaluates(t *testing.T) {
 		{name: "unreadable ignored path", on: "on:\n  pull_request:\n    paths-ignore: ['app/[user-id]/**']", files: listed("main.go"), event: "pull_request"},
 		{name: "unreadable excluded path", on: "on:\n  pull_request:\n    paths: ['**', '!app/[user-id]/**']", files: listed("main.go"), event: "pull_request"},
 		{name: "unreadable ignored branch", on: "on:\n  push:\n    branches-ignore: ['**+']", event: "push"},
+		{name: "unreadable wanted path", on: "on:\n  pull_request:\n    paths: ['[z-a]/**']", files: listed("main.go"), event: "pull_request"},
+		{name: "unreadable wanted branch", on: "on:\n  pull_request:\n    branches: ['[z-a]']", event: "pull_request"},
 		{name: "diff larger than the listing", on: "on:\n  pull_request:\n    paths: ['**.go']", files: listed("README.md"), pull: large, event: "pull_request"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -199,7 +198,7 @@ func TestApplicableWorkflowsReportEveryReadTheyCannotTrust(t *testing.T) {
 		"invalid trigger":       {head: map[string]string{"ci.yml": ""}, answers: map[string]string{headFile: encoded("on: [[push]]")}},
 		"invalid event mapping": {head: map[string]string{"ci.yml": ""}, answers: map[string]string{headFile: encoded("on:\n  [a]: b\n")}},
 		"invalid event filter":  {head: map[string]string{"ci.yml": ""}, answers: map[string]string{headFile: encoded("on:\n  push:\n    branches: {a: b}\n")}},
-		"changed files":         {head: withPaths, failing: "pulls/17/files"},
+		"changed files":         {head: withPaths, failing: "compare/main..."},
 		"changed files body":    {head: withPaths, files: `{`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -252,9 +251,7 @@ func TestUnfencedCandidateStaysPendingWhileGitHubServesAnotherCommit(t *testing.
 			failing: "contents/.github/workflows?ref=" + workflowTestHead,
 			failure: "gh api: exit status 1: gh: No commit found for the ref " + workflowTestHead + " (HTTP 404)",
 		},
-		"previous file listing":  {head: goOnly, files: listedAt(previous, "README.md")},
-		"unreadable listing URL": {head: goOnly, files: `[{"filename":"README.md","contents_url":"%"}]`},
-		"previous pull request":  {head: goOnly, pull: `{"number":17,"changed_files":1,"head":{"sha":"` + previous + `"},"base":{"ref":"main"}}`},
+		"previous pull request": {head: goOnly, pull: `{"number":17,"changed_files":1,"head":{"sha":"` + previous + `"},"base":{"ref":"main"}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -268,6 +265,37 @@ func TestUnfencedCandidateStaysPendingWhileGitHubServesAnotherCommit(t *testing.
 				t.Fatalf("result = %+v, %v", result, err)
 			}
 		})
+	}
+}
+
+func TestUnfencedCandidatePassesOnceGitHubServesTheHead(t *testing.T) {
+	t.Parallel()
+	options, ops := unfencedCandidateFixture()
+	options.Slice = 5 * time.Second
+	reads := 0
+	ops.workflows = func(context.Context, PullRequestWaitOptions) ([]string, string) {
+		if reads++; reads < 3 {
+			return nil, errNotServedYet.Error()
+		}
+		return nil, ""
+	}
+	result, err := waitForCommitChecksWith(t.Context(), options, ops)
+	if err != nil || result.Status != PullRequestWaitPassed || reads != 3 {
+		t.Fatalf("result after %d reads = %+v, %v", reads, result, err)
+	}
+}
+
+func TestChangedFilesAreReadForATargetWithASlash(t *testing.T) {
+	t.Parallel()
+	repository := fakeRepository{
+		pull:    `{"number":17,"changed_files":1,"head":{"ref":"x","sha":"` + workflowTestHead + `"},"base":{"ref":"release/1"}}`,
+		head:    map[string]string{"ci.yml": "on:\n  pull_request:\n    paths: ['**.go']\n"},
+		answers: map[string]string{"compare/release%2F1..." + workflowTestHead: listed("README.md")},
+	}
+	options := workflowTestOptions()
+	options.Target = "release/1"
+	if got, reason := applicableWorkflows(repository.context(t), options); reason != "" || len(got) != 0 {
+		t.Fatalf("workflows = %v, %q", got, reason)
 	}
 }
 

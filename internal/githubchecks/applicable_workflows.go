@@ -20,8 +20,8 @@ import (
 const workflowsPath = ".github/workflows"
 
 // errNotServedYet marks an answer about another commit than the candidate:
-// GitHub has not caught up with the push, so the wait stays pending and asks
-// again instead of deciding from the previous head.
+// GitHub has not caught up with the push, so the wait polls again instead of
+// deciding from the previous head.
 var errNotServedYet = errors.New("GitHub does not serve the exact head yet")
 
 // needsWorkflowEvidence reports whether the observed checks could be mistaken
@@ -82,7 +82,7 @@ func applicableWorkflows(ctx context.Context, options PullRequestWaitOptions) ([
 		candidate.pushedBranch = view.Head.Ref
 	}
 	if anyPathFilter(headFiles) || anyPathFilter(defaultFiles) {
-		candidate.files, err = changedFileNames(ctx, options.Repository, view)
+		candidate.files, err = changedFileNames(ctx, options, view)
 		if err != nil {
 			return nil, err.Error()
 		}
@@ -399,35 +399,33 @@ func parseWorkflowEvents(content []byte) (map[string]workflowEventFilter, error)
 	return events, nil
 }
 
-// changedFileNames lists the pull request's files, or nil when GitHub returned
-// fewer than it counts.
-func changedFileNames(ctx context.Context, repository string, view PullRequestView) ([]string, error) {
-	responses, err := githubobserver.GetPages(ctx, githubobserver.GetRequest{
-		Repository: repository, Endpoint: fmt.Sprintf("repos/%s/pulls/%d/files?per_page=100", repository, view.Number),
-	}, 0)
+// changedFileNames lists the files the exact head changes against the target's
+// merge base, or nil when GitHub returned fewer than the pull request counts:
+// a comparison carries at most 300. The pull request's own listing is not used
+// because after a push it can still describe the previous head, and a deleted
+// file in it names no head at all.
+func changedFileNames(ctx context.Context, options PullRequestWaitOptions, view PullRequestView) ([]string, error) {
+	response, err := githubobserver.Get(ctx, githubobserver.GetRequest{
+		Repository: options.Repository, Target: options.Target, Head: options.Head,
+		Endpoint: "repos/" + options.Repository + "/compare/" + url.PathEscape(options.Target) + "..." + options.Head,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read changed files of %s#%d: %w", repository, view.Number, err)
+		return nil, fmt.Errorf("read changed files of %s#%d: %w", options.Repository, view.Number, err)
 	}
-	names := make([]string, 0)
-	for _, response := range responses {
-		var page []struct {
-			Filename    string `json:"filename"`
-			ContentsURL string `json:"contents_url"`
-		}
-		if err := json.Unmarshal(response.Body, &page); err != nil {
-			return nil, fmt.Errorf("decode changed files of %s#%d: %w", repository, view.Number, err)
-		}
-		for _, file := range page {
-			// The listing names the commit it was made for; after a push it can
-			// still be the previous one.
-			if served, err := url.Parse(file.ContentsURL); err != nil || served.Query().Get("ref") != view.Head.SHA {
-				return nil, fmt.Errorf("%w: %s of %s#%d is listed for another commit", errNotServedYet, file.Filename, repository, view.Number)
-			}
-			names = append(names, file.Filename)
-		}
+	var comparison struct {
+		Files []struct {
+			Filename string `json:"filename"`
+		} `json:"files"`
 	}
-	if len(names) < view.ChangedFiles {
+	if err := json.Unmarshal(response.Body, &comparison); err != nil {
+		return nil, fmt.Errorf("decode changed files of %s#%d: %w", options.Repository, view.Number, err)
+	}
+	if len(comparison.Files) < view.ChangedFiles {
 		return nil, nil
+	}
+	names := make([]string, 0, len(comparison.Files))
+	for _, file := range comparison.Files {
+		names = append(names, file.Filename)
 	}
 	return names, nil
 }

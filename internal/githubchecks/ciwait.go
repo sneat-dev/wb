@@ -393,21 +393,25 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 		// under it 39 seconds before its Lint and Build & test jobs registered
 		// (backstage lesson l128). So an exact head without any Actions check
 		// passes only once its workflow files show that none applies.
-		awaitsWorkflow := false
+		awaitsWorkflow, notServedReason := false, ""
 		if needsWorkflowEvidence(options, checks, requiredChecks) {
 			if !workflowsRead {
 				unregisteredWorkflows, reason = ops.workflows(sliceCtx, options)
 				if reason != "" {
 					reason = "cannot establish whether a workflow applies to a pull request without an Actions check: " + reason
-					if sliceCtx.Err() == context.DeadlineExceeded || githubobserver.IsTransientReadReason(reason) || strings.Contains(reason, errNotServedYet.Error()) {
+					switch {
+					case strings.Contains(reason, errNotServedYet.Error()):
+						notServedReason = reason
+					case sliceCtx.Err() == context.DeadlineExceeded || githubobserver.IsTransientReadReason(reason):
 						result.Reason = reason
 						return PendingResult(result), nil
+					default:
+						return failedCommitWaitResult(result, reason), nil
 					}
-					return failedCommitWaitResult(result, reason), nil
 				}
-				workflowsRead = true
+				workflowsRead = notServedReason == ""
 			}
-			awaitsWorkflow = len(unregisteredWorkflows) > 0
+			awaitsWorkflow = notServedReason != "" || len(unregisteredWorkflows) > 0
 		}
 		noApplicableChecks := !filterActive(options) && len(checks) == 0 && len(requiredChecks) == 0 &&
 			(options.PullRequest == "" || options.AllowUnfenced)
@@ -444,6 +448,8 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 				result.Reason = "required GitHub checks have not registered for the exact head: " + strings.Join(missingRequired, ", ")
 			case len(missingExpected) > 0:
 				result.Reason = "expected Actions jobs have not registered for the exact head: " + strings.Join(missingExpected, ", ")
+			case notServedReason != "":
+				result.Reason = notServedReason
 			case awaitsWorkflow:
 				result.Reason = unregisteredWorkflowsReason(options, unregisteredWorkflows)
 			case len(checks) == 0:
