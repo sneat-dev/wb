@@ -10,6 +10,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testenv.IsolateHarnessProcess()
+	testenv.IsolateProcess()
 	cleanup, err := testenv.IsolateUserState()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

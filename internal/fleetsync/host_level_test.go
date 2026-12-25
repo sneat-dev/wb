@@ -53,9 +53,9 @@ func TestSyncDoesNotRecloneAnExistingHostLevelClone(t *testing.T) {
 // stands in for the network.
 func TestSyncClonesIntoTheHostLevelNamedByTheCloneURL(t *testing.T) {
 	remote := newRemote(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.WriteFile(filepath.Join(home, ".gitconfig"),
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	if err := os.WriteFile(config,
 		[]byte("[url \""+remote+"\"]\n\tinsteadOf = git@github.com:acme/widgets.git\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

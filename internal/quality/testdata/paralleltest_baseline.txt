@@ -1615,7 +1615,6 @@ internal/quality::TestDqCovValidationCacheDirHonorsOverride	calls t.Setenv, whic
 internal/quality::TestDqCovVerifyWithOptionsSkipsSpecInsideGoAndNodeLoops	kept serial because a nested subtest must stay serial: node project with a missing script
 internal/quality::TestDqCovVerifyWithOptionsSkipsSpecInsideGoAndNodeLoops/node project with a missing script	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestFailedCheckDetailCarriesAmbientInputsBlock	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
-internal/quality::TestFailedCheckDetailOmitsAmbientInputsBlockWhenNoneObserved	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestGoCheckKeepsWorkspaceModeWhenRepositoryTracksOwnGoWork	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestGoCheckSubprocessDoesNotInheritAgentIdentityVars	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)
 internal/quality::TestGoCheckSubprocessGetsGoworkOffDespiteAncestorGoWork	calls t.Setenv, which Go's testing package forbids combined with t.Parallel (on this test or any ancestor)

@@ -59,9 +59,9 @@ func TestEnsureCanonicalClonesIntoTheHostLevelDerivedFromTheCloneURL(t *testing.
 	runEngineGit(t, root, "clone", "--bare", seed, remote)
 	testenv.ConfigureGitAutoMaintenanceOff(t, remote)
 
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	writeEngineFile(t, filepath.Join(home, ".gitconfig"),
+	gitConfig := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
+	writeEngineFile(t, gitConfig,
 		"[url \""+remote+"\"]\n\tinsteadOf = git@github.com:acme/cloned.git\n")
 
 	projectsRoot := filepath.Join(root, "projects")

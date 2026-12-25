@@ -274,6 +274,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 	}
 	assert("contract inputs gate", contract["if"], "needs.go-scope.outputs.contract_required == 'true'")
 	assert("contract inputs commands", workflowContractTestCommands(t, contract), []string{
+		".github/scripts/hostile-test-env.sh --agent",
 		"go test ./cmd/wb -count=1 -run '^(TestModuleArchiveIncludesCmdWBEmbedInputs|TestCapabilityManifestKeepsImplementationHelpAndSkillsInOne|TestWBMergeSkillIsOnePortableContract|TestWBChangeCompletionContractIsSharedAcrossHarnesses|TestPublicInstallDocumentationMatchesReleaseContract|TestAgentSkillsCoverPublicCommands|TestReadmeLinksTheWorkbenchSiteAndTheCommandReference|TestFeatureSpecManifestIsFresh)$'",
 	})
 	receipt, _ := jobs["validation-receipt"].(map[string]any)
@@ -332,6 +333,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 	}
 	quickRace, _ := jobs["race"].(map[string]any)
 	assert("quick race command", workflowContractTestCommands(t, quickRace), []string{
+		".github/scripts/hostile-test-env.sh --agent",
 		"go test -race -timeout 15m ./internal/deps/... ./internal/githubobserver/... ./internal/lifecyclehooks/... ./internal/fleetsync/... ./internal/runqueue/...",
 	})
 
@@ -367,6 +369,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 		t.Fatalf("race-orchestrate job=%v", orchestrateJob)
 	}
 	assert("orchestrate race command", workflowContractTestCommands(t, orchestrateJob), []string{
+		".github/scripts/hostile-test-env.sh --agent",
 		"set -euo pipefail packages=$(.github/scripts/race-shards.sh orchestrate) go test -count=1 -race -timeout 80m $packages",
 	})
 	assert("orchestrate race timeout", orchestrateJob["timeout-minutes"], 90)
@@ -375,6 +378,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 		t.Fatalf("race-worktrees job=%v", worktreesJob)
 	}
 	assert("worktrees race command", workflowContractTestCommands(t, worktreesJob), []string{
+		".github/scripts/hostile-test-env.sh --agent",
 		"set -euo pipefail packages=$(.github/scripts/race-shards.sh worktrees) go test -count=1 -race -timeout 70m $packages",
 	})
 	assert("worktrees race timeout", worktreesJob["timeout-minutes"], 75)
@@ -383,6 +387,7 @@ func TestGoCICoordinatesTheOnlyPublisherAndRaceInventory(t *testing.T) {
 		t.Fatalf("race-rest job=%v", restJob)
 	}
 	assert("rest race command", workflowContractTestCommands(t, restJob), []string{
+		".github/scripts/hostile-test-env.sh --agent",
 		"set -euo pipefail packages=$(.github/scripts/race-shards.sh rest) go test -count=1 -race -timeout 40m $packages",
 	})
 	assert("rest race timeout", restJob["timeout-minutes"], 45)

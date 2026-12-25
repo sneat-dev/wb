@@ -38,6 +38,12 @@ func ambientUser(t *testing.T) (home string) {
 	t.Setenv(UserStateRootEnv, "")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	// Set, even to nothing, it would replace the home's own .gitconfig. Setenv
+	// only restores it afterwards.
+	t.Setenv("GIT_CONFIG_GLOBAL", "")
+	if err := os.Unsetenv("GIT_CONFIG_GLOBAL"); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("XDG_CONFIG_HOME", config)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	t.Setenv("WB_HOME", filepath.Join(home, "projects", ".wb"))

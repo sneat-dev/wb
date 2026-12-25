@@ -88,7 +88,7 @@ func TestInspectFindsGoWorkAncestorsGoworkAndAgentVars(t *testing.T) {
 	env := []string{"GOWORK=/some/path", "WB_AGENT_ID=s1", "WB_AGENT_PID=9", "PATH=/bin"}
 
 	inputs := Inspect(env, nested)
-	if len(inputs.GoWorkAncestors) != 1 || inputs.GoWorkAncestors[0] != filepath.Join(root, "go.work") {
+	if found := goWorkBelow(inputs.GoWorkAncestors, root); len(found) != 1 || found[0] != filepath.Join(root, "go.work") {
 		t.Fatalf("GoWorkAncestors = %v", inputs.GoWorkAncestors)
 	}
 	if inputs.GOWORK != "/some/path" {
@@ -112,10 +112,23 @@ func TestInspectFindsGoWorkAncestorsGoworkAndAgentVars(t *testing.T) {
 	}
 }
 
+// goWorkBelow keeps the go.work files a test created itself: the machine may
+// have another one above its temporary directory.
+func goWorkBelow(found []string, root string) []string {
+	var below []string
+	for _, path := range found {
+		if strings.HasPrefix(path, root+string(filepath.Separator)) {
+			below = append(below, path)
+		}
+	}
+	return below
+}
+
 func TestInspectEmptyWhenNothingObserved(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir() // no go.work anywhere in this fresh directory
-	inputs := Inspect([]string{"PATH=/bin", "HOME=/home"}, root)
+	// The filesystem root has no ancestors; a temporary directory can have a
+	// go.work above it.
+	inputs := Inspect([]string{"PATH=/bin", "HOME=/home"}, string(filepath.Separator))
 	if !inputs.Empty() {
 		t.Fatalf("inputs = %+v, want Empty", inputs)
 	}
