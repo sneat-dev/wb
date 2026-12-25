@@ -165,8 +165,8 @@ func TestE2EForwardRevertRecordedHistoryHasExactStageRefusals(t *testing.T) {
 					t.Fatalf("genuine committed inverse retained landed file: %v", statErr)
 				}
 			default:
-				if got.Status != WorktreeMergeConflict || got.Phase != f.receipt.Phase || !reflect.DeepEqual(got, durable) || !strings.Contains(got.Failure, sentinel.Error()) {
-					t.Fatalf("conflict checkpoint = %+v / %+v", got, durable)
+				if !reflect.DeepEqual(got, f.receipt) || !reflect.DeepEqual(durable, f.receipt) || !strings.Contains(err.Error(), "before another revert, remove "+run.dir) {
+					t.Fatalf("%s refusal mutated the landed receipt or hid the leftover worktree: %+v / %+v, %v", stage, got, durable, err)
 				}
 				if stage == "apply-check" && !strings.HasPrefix(err.Error(), "forward revert conflicts with current target: ") {
 					t.Fatalf("apply-check context lost: %v", err)
@@ -183,7 +183,7 @@ func TestE2EForwardRevertRecordedHistoryHasExactStageRefusals(t *testing.T) {
 
 func TestE2EForwardRevertAdmissionPreservesRecordedState(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"empty input", "malformed receipt", "prepared revert", "failed revert", "missing before", "missing landing", "invalid repository"} {
+	for _, mode := range []string{"empty input", "malformed receipt", "prepared revert", "failed revert", "published revert", "missing before", "missing landing", "invalid repository"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			f := newRevertHistoryFixture(t, "admission-"+strings.ReplaceAll(mode, " ", "-"), false)
@@ -206,6 +206,12 @@ func TestE2EForwardRevertAdmissionPreservesRecordedState(t *testing.T) {
 				r.Phase = WorktreeMergePhaseRevert
 				r.Status = WorktreeMergeConflict
 				want = "receipt already represents a forward revert with status conflict"
+			case "published revert":
+				r.Phase = WorktreeMergePhaseLand
+				r.Status = WorktreeMergeConflict
+				r.RevertOf = &WorktreeMergeRevertReceipt{PreviousTargetSHA: r.PreviousTargetSHA, LandingSHA: r.LandingSHA, CandidateSHA: r.Candidate.SHA}
+				r.LandingSHA, r.PullRequest = "", "https://github.com/acme/app/pull/1"
+				want = "receipt already published a forward revert with status conflict"
 			case "missing before":
 				r.PreviousTargetSHA = ""
 				want = "receipt has no landed before/after target identity to revert"
@@ -315,7 +321,7 @@ func TestE2EForwardRevertNativeValidationAndSaveRefusals(t *testing.T) {
 				}
 			}
 			got, err := prepareWorktreeMergeRevertWithRunner(t.Context(), f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0, nil, run)
-			if err == nil || !reflect.DeepEqual(run.calls, []string{"diff", "apply-check", "apply", "commit", "HEAD"}) || got.Candidate.SHA == "" || got.Phase != WorktreeMergePhaseRevert || got.RevertOf == nil {
+			if err == nil || !reflect.DeepEqual(run.calls, []string{"diff", "apply-check", "apply", "commit", "HEAD"}) || got.Candidate.SHA == "" {
 				t.Fatalf("late native %s = %+v,%v calls=%v", mode, got, err, run.calls)
 			}
 			if _, e := os.Stat(filepath.Join(run.dir, "landed.txt")); !errors.Is(e, os.ErrNotExist) {
@@ -323,14 +329,14 @@ func TestE2EForwardRevertNativeValidationAndSaveRefusals(t *testing.T) {
 			}
 			if mode == "validation" {
 				durable, e := readWorktreeMergeReceipt(f.receipt.ReceiptPath)
-				if !strings.Contains(err.Error(), "forward revert candidate validation failed: load candidate quality policy:") || got.Status != WorktreeMergeValidationFailed || e != nil || !reflect.DeepEqual(durable, got) {
+				if !strings.Contains(err.Error(), "forward revert candidate validation failed: load candidate quality policy:") || e != nil || !reflect.DeepEqual(got, f.receipt) || !reflect.DeepEqual(durable, f.receipt) {
 					t.Fatalf("native validation refusal checkpoint = %+v / %+v,%v / %v", got, durable, err, e)
 				}
 				if body, e := os.ReadFile(filepath.Join(run.dir, ".wb", "quality.yaml")); e != nil || string(body) != "version: [invalid\n" {
 					t.Fatalf("native inverse changed malformed current policy: %q,%v", body, e)
 				}
 			} else {
-				if got.Status != WorktreeMergePrepared || got.Validation.Status != quality.StatusPassed {
+				if got.Phase != WorktreeMergePhaseRevert || got.RevertOf == nil || got.Status != WorktreeMergePrepared || got.Validation.Status != quality.StatusPassed {
 					t.Fatalf("save refusal lost genuinely validated return: %+v", got)
 				}
 				info, e := os.Stat(f.receipt.ReceiptPath)

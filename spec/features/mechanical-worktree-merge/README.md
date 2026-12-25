@@ -337,6 +337,30 @@ Given an exact landing receipt whose post-target checks fail, `merge revert`
 creates a new candidate that reverses the before/after target tree without
 resetting or force-pushing. A conflict refuses with all evidence preserved.
 
+A revert that conflicts, or whose candidate fails validation, leaves the landing
+receipt unchanged and names the command that removes its worktree, so the revert
+can run again and the landing keeps every other recovery. An unpublished revert
+that stopped later resumes from its exact candidate, or `merge revert` prepares
+a new one from the landing the receipt recorded.
+
+### AC: every-receipt-state-has-a-way-out
+
+Given any phase and status that WB can persist in a merge receipt, at least one
+supported command accepts the receipt when nothing was lost, when its candidate
+worktree is gone, when its pull request was closed unmerged, when the target
+advanced, and when its work is already in the target. A new status without such
+a command fails WB's own tests. In particular:
+
+- when the candidate branch was pushed but its pull request could not be
+  opened, `merge resume` finds or opens the pull request without rewriting the
+  branch;
+- a recorded landing SHA is final: `merge resume` continues after the landing
+  even if a later step recorded a conflict.
+
+One loss has no way out yet. An unpublished `land` receipt whose source
+worktree is gone, and whose work is not in the target, keeps its lane, because
+`acknowledge-unpublished-conflict` requires every source checkout.
+
 ### AC: landed-target-ci-failure-accepts-an-audited-forward-repair
 
 Given a post-target CI failure and the same clean source advanced by descendant

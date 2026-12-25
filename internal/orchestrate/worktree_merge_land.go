@@ -268,7 +268,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		reportWorktreeMergeProgress(options.Progress, "validate_candidate", progress.Completed, string(receipt.Validation.Status))
 	}
-	if receipt.Phase == WorktreeMergePhasePrepare && receipt.Status == WorktreeMergeValidationFailed && receipt.Candidate.SHA != "" {
+	if (receipt.Phase == WorktreeMergePhasePrepare || receipt.Phase == WorktreeMergePhaseRevert) &&
+		receipt.Status == WorktreeMergeValidationFailed && receipt.Candidate.SHA != "" {
 		// A prepare/validation_failed receipt must never reach publish without
 		// proving the exact candidate SHA again. Earlier code only re-ran
 		// validation for a "preparing" receipt; a receipt that had already
@@ -374,7 +375,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			reportWorktreeMergeProgress(options.Progress, "recover_candidate", progress.Completed, shortMergeRevision(receipt.Candidate.SHA))
 		}
 	}
-	if receipt.PullRequest != "" && receipt.LandingSHA == "" {
+	if (receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "") && receipt.LandingSHA == "" {
 		advanced, advanceErr := advancePublishedWorktreeMergeCandidate(ctx, options.resolveGit(), options.resolveRunner(), &receipt)
 		if advanceErr != nil {
 			if githubobserver.IsTransientGitHubFailure(advanceErr) {
@@ -519,7 +520,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
 	}
 	reportWorktreeMergeProgress(options.Progress, "refresh_target", progress.Completed, receipt.Target+"@"+shortMergeRevision(remoteTarget))
-	alreadyContained, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, receipt.Sources, receipt.RebatchedCandidates, remoteTarget)
+	alreadyContained, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, worktreeMergeContentRoots(receipt), receipt.RebatchedCandidates, remoteTarget)
 	if containedErr != nil {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, containedErr, save)
 	}
@@ -534,7 +535,9 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
 	}
 	if !containsTarget {
-		if receipt.PullRequest != "" {
+		// A pushed branch is never rewritten, whether or not its pull request
+		// was opened yet.
+		if receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "" {
 			reportWorktreeMergeProgress(options.Progress, "refresh_published_candidate", progress.Started, receipt.Target+"@"+shortMergeRevision(remoteTarget))
 			if err := refreshPublishedWorktreeMergeCandidateTarget(ctx, &receipt, remoteTarget, options.Timeout, options.Retry); err != nil {
 				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
@@ -599,7 +602,7 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			}
 		}
 	}
-	alreadyContainedAfterRebase, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, receipt.Sources, receipt.RebatchedCandidates, remoteTarget)
+	alreadyContainedAfterRebase, containedErr := worktreeMergeAlreadyContainedInTargetWithRunner(ctx, options.resolveRunner(), receipt.Candidate.Worktree, receipt.Candidate.SHA, worktreeMergeContentRoots(receipt), receipt.RebatchedCandidates, remoteTarget)
 	if containedErr != nil {
 		return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, containedErr, save)
 	}

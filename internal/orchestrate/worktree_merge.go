@@ -754,7 +754,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 					return existing, fmt.Errorf("merge receipt %s cannot resume: %w", receiptPath, err)
 				}
 				prior = &existing
-			} else if existing.Status != WorktreeMergeConflict {
+			} else if !prepareRestartsReceipt(existing) {
 				return existing, nil
 			}
 		}
