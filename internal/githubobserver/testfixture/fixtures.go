@@ -96,7 +96,7 @@ func WithoutWorkflowFiles(contents string) string {
   echo '{"total_count":0,"workflows":[]}'
   exit 0
 fi
-if [ "$1" = api ] && echo "$2" | grep -q '/contents/.github/workflows?ref='; then
+if [ "$1" = api ] && echo "$2" | grep -q '/contents/.github/workflows'; then
   echo 'gh: Not Found (HTTP 404)' >&2
   exit 1
 fi

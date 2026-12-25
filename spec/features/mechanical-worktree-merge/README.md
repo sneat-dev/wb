@@ -148,7 +148,8 @@ direct target, so a repository with no CI at all lands instead of polling until
 the slice deadline. A pull-request candidate without any GitHub Actions check
 passes that way only when WB has read its workflow files and none of their
 triggers applies to it; otherwise the wait stays pending and names the workflows
-whose checks are missing. Each phase still requires stable exact-head check
+whose checks are missing. A `push` trigger with a path filter is not counted,
+because WB cannot tell whether it applies. Each phase still requires stable exact-head check
 observations whenever checks exist. If another landing path merged the
 published pull request and retired its integration worktree first, resume uses
 GitHub's current PR, commit, tree, ancestry, and target evidence to recover the

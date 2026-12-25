@@ -1,11 +1,13 @@
 package githubchecks
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -22,12 +24,25 @@ const (
 type fakeRepository struct {
 	pull      string
 	workflows string
-	// head and target map a workflow file name to its content.
-	head, target map[string]string
-	files        string
+	// head and defaultBranch map a workflow file name to its content.
+	head, defaultBranch map[string]string
+	files               string
 	// answers overrides one endpoint by suffix.
 	answers map[string]string
 	failing string
+	// failure is the error of the failing endpoint; empty means HTTP 500.
+	failure string
+}
+
+// listed is GitHub's file listing for the head of the pull request.
+func listed(names ...string) string { return listedAt(workflowTestHead, names...) }
+
+func listedAt(sha string, names ...string) string {
+	entries := make([]string, 0, len(names))
+	for _, name := range names {
+		entries = append(entries, fmt.Sprintf(`{"filename":%q,"contents_url":"https://api.github.com/repos/acme/app/contents/%s?ref=%s"}`, name, url.PathEscape(name), sha))
+	}
+	return "[" + strings.Join(entries, ",") + "]"
 }
 
 func (repository fakeRepository) context(t *testing.T) context.Context {
@@ -35,7 +50,7 @@ func (repository fakeRepository) context(t *testing.T) context.Context {
 	return githubobserver.WithReader(t.Context(), githubobserver.Reader{Get: func(_ context.Context, request githubobserver.GetRequest) (githubobserver.Response, error) {
 		endpoint := strings.TrimPrefix(request.Endpoint, "repos/acme/app/")
 		if repository.failing != "" && strings.HasPrefix(endpoint, repository.failing) {
-			return githubobserver.Response{}, errors.New("gh api: HTTP 500")
+			return githubobserver.Response{}, errors.New(cmp.Or(repository.failure, "gh api: HTTP 500"))
 		}
 		if answer, ok := repository.answers[endpoint]; ok {
 			return githubobserver.Response{Body: []byte(answer)}, nil
@@ -55,8 +70,8 @@ func (repository fakeRepository) context(t *testing.T) context.Context {
 			return githubobserver.Response{Body: []byte(`{"workflows":[]}`)}, nil
 		}
 		content := repository.head
-		if strings.HasSuffix(endpoint, "?ref=main") {
-			content = repository.target
+		if !strings.HasSuffix(endpoint, "?ref="+workflowTestHead) {
+			content = repository.defaultBranch
 		}
 		name := strings.TrimPrefix(strings.SplitN(strings.TrimPrefix(endpoint, "contents/.github/workflows"), "?", 2)[0], "/")
 		if name != "" {
@@ -110,11 +125,14 @@ func TestApplicableWorkflowsFollowTheTriggersGitHubEvaluates(t *testing.T) {
 		{name: "ignored target branch", on: "on:\n  pull_request:\n    branches-ignore: [main]"},
 		{name: "synchronize type", on: "on:\n  pull_request:\n    types: [opened, synchronize]", event: "pull_request"},
 		{name: "label type", on: "on:\n  pull_request:\n    types: [labeled]"},
-		{name: "matching path", on: "on:\n  pull_request:\n    paths: ['**.go']", files: `[{"filename":"a/b.go"}]`, event: "pull_request"},
-		{name: "other path", on: "on:\n  pull_request:\n    paths: ['**.go']", files: `[{"filename":"README.md"}]`},
-		{name: "every path ignored", on: "on:\n  pull_request:\n    paths-ignore: ['docs/**']", files: `[{"filename":"docs/a/b.md"}]`},
-		{name: "one path not ignored", on: "on:\n  pull_request:\n    paths-ignore: ['docs/**']", files: `[{"filename":"docs/a.md"},{"filename":"main.go"}]`, event: "pull_request"},
-		{name: "diff larger than the listing", on: "on:\n  pull_request:\n    paths: ['**.go']", files: `[{"filename":"README.md"}]`, pull: large, event: "pull_request"},
+		{name: "matching path", on: "on:\n  pull_request:\n    paths: ['**.go']", files: listed("a/b.go"), event: "pull_request"},
+		{name: "other path", on: "on:\n  pull_request:\n    paths: ['**.go']", files: listed("README.md")},
+		{name: "every path ignored", on: "on:\n  pull_request:\n    paths-ignore: ['docs/**']", files: listed("docs/a/b.md")},
+		{name: "one path not ignored", on: "on:\n  pull_request:\n    paths-ignore: ['docs/**']", files: listed("docs/a.md", "main.go"), event: "pull_request"},
+		{name: "unreadable ignored path", on: "on:\n  pull_request:\n    paths-ignore: ['app/[user-id]/**']", files: listed("main.go"), event: "pull_request"},
+		{name: "unreadable excluded path", on: "on:\n  pull_request:\n    paths: ['**', '!app/[user-id]/**']", files: listed("main.go"), event: "pull_request"},
+		{name: "unreadable ignored branch", on: "on:\n  push:\n    branches-ignore: ['**+']", event: "push"},
+		{name: "diff larger than the listing", on: "on:\n  pull_request:\n    paths: ['**.go']", files: listed("README.md"), pull: large, event: "pull_request"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -131,7 +149,7 @@ func TestApplicableWorkflowsFollowTheTriggersGitHubEvaluates(t *testing.T) {
 	}
 }
 
-func TestApplicableWorkflowsReadPullRequestTargetFromTheTarget(t *testing.T) {
+func TestApplicableWorkflowsReadPullRequestTargetFromTheDefaultBranch(t *testing.T) {
 	t.Parallel()
 	const trigger = "on:\n  pull_request_target:\n    paths: ['*.md']\njobs: {}\n"
 	for _, test := range []struct {
@@ -139,16 +157,18 @@ func TestApplicableWorkflowsReadPullRequestTargetFromTheTarget(t *testing.T) {
 		repository fakeRepository
 		want       []string
 	}{
-		{"declared on the target", fakeRepository{target: map[string]string{"label.yaml": trigger}, files: `[{"filename":"README.md"}]`}, []string{".github/workflows/label.yaml (pull_request_target)"}},
-		{"added by the candidate", fakeRepository{head: map[string]string{"label.yaml": trigger}, files: `[{"filename":"README.md"}]`}, nil},
+		{"declared on the default branch", fakeRepository{defaultBranch: map[string]string{"label.yaml": trigger}, files: listed("README.md")}, []string{".github/workflows/label.yaml (pull_request_target)"}},
+		{"added by the candidate", fakeRepository{head: map[string]string{"label.yaml": trigger}, files: listed("README.md")}, nil},
 		{"disabled", fakeRepository{
-			target:    map[string]string{"label.yaml": trigger},
-			workflows: `{"workflows":[{"path":".github/workflows/label.yaml","state":"disabled_manually"}]}`,
+			defaultBranch: map[string]string{"label.yaml": trigger},
+			workflows:     `{"workflows":[{"path":".github/workflows/label.yaml","state":"disabled_manually"}]}`,
 		}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			got, reason := applicableWorkflows(test.repository.context(t), workflowTestOptions())
+			options := workflowTestOptions()
+			options.Target = "release/1"
+			got, reason := applicableWorkflows(test.repository.context(t), options)
 			if reason != "" || !slices.Equal(got, test.want) {
 				t.Fatalf("applicable = %q reason %q, want %q", got, reason, test.want)
 			}
@@ -170,7 +190,7 @@ func TestApplicableWorkflowsReportEveryReadTheyCannotTrust(t *testing.T) {
 		"workflow list body":    {answers: map[string]string{"actions/workflows?per_page=100": `[`}},
 		"head directory":        {failing: headDirectory},
 		"head directory body":   {answers: map[string]string{headDirectory: `{`}},
-		"target directory":      {failing: "contents/.github/workflows?ref=main"},
+		"default branch":        {head: map[string]string{}, answers: map[string]string{"contents/.github/workflows": `{`}},
 		"workflow file":         {head: map[string]string{"ci.yml": ""}, failing: headFile},
 		"workflow file body":    {head: map[string]string{"ci.yml": ""}, answers: map[string]string{headFile: `[`}},
 		"content encoding":      {head: map[string]string{"ci.yml": ""}, answers: map[string]string{headFile: `{"encoding":"none"}`}},
@@ -210,7 +230,7 @@ func TestWorkflowPatternsFollowGitHubSyntax(t *testing.T) {
 		{"a.go", "abgo", false},
 		{`a\*b`, "a*b", true},
 		{`a\*b`, "axb", false},
-		{"[z-a]", "untranslatable patterns match", true},
+		{"[z-a]", "z", false},
 	} {
 		if got := matchesWorkflowPatterns([]string{test.pattern}, test.value); got != test.want {
 			t.Errorf("pattern %q on %q = %t, want %t", test.pattern, test.value, got, test.want)
@@ -218,6 +238,36 @@ func TestWorkflowPatternsFollowGitHubSyntax(t *testing.T) {
 	}
 	if !matchesWorkflowPatterns([]string{"**", "!docs/**", "docs/api.md"}, "docs/api.md") {
 		t.Error("the last matching pattern must decide")
+	}
+}
+
+// Just after a push GitHub can still answer for the previous head. Each answer
+// below would otherwise read as "no workflow applies" and pass without CI.
+func TestUnfencedCandidateStaysPendingWhileGitHubServesAnotherCommit(t *testing.T) {
+	t.Parallel()
+	const previous = "9999999999999999999999999999999999999999"
+	goOnly := map[string]string{"ci.yml": "on:\n  pull_request:\n    paths: ['**.go']\n"}
+	for name, repository := range map[string]fakeRepository{
+		"unknown commit": {
+			failing: "contents/.github/workflows?ref=" + workflowTestHead,
+			failure: "gh api: exit status 1: gh: No commit found for the ref " + workflowTestHead + " (HTTP 404)",
+		},
+		"previous file listing":  {head: goOnly, files: listedAt(previous, "README.md")},
+		"unreadable listing URL": {head: goOnly, files: `[{"filename":"README.md","contents_url":"%"}]`},
+		"previous pull request":  {head: goOnly, pull: `{"number":17,"changed_files":1,"head":{"sha":"` + previous + `"},"base":{"ref":"main"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			options, ops := unfencedCandidateFixture()
+			ctx := repository.context(t)
+			ops.workflows = func(context.Context, PullRequestWaitOptions) ([]string, string) {
+				return applicableWorkflows(ctx, workflowTestOptions())
+			}
+			result, err := waitForCommitChecksWith(t.Context(), options, ops)
+			if err != nil || result.Status != PullRequestWaitPending || !strings.Contains(result.Reason, errNotServedYet.Error()) {
+				t.Fatalf("result = %+v, %v", result, err)
+			}
+		})
 	}
 }
 

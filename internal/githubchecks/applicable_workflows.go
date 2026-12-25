@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -17,6 +18,11 @@ import (
 
 // workflowsPath is the only directory GitHub Actions reads workflows from.
 const workflowsPath = ".github/workflows"
+
+// errNotServedYet marks an answer about another commit than the candidate:
+// GitHub has not caught up with the push, so the wait stays pending and asks
+// again instead of deciding from the previous head.
+var errNotServedYet = errors.New("GitHub does not serve the exact head yet")
 
 // needsWorkflowEvidence reports whether the observed checks could be mistaken
 // for finished CI although no GitHub Actions check exists for the candidate.
@@ -48,13 +54,16 @@ func unregisteredWorkflowsReason(options PullRequestWaitOptions, workflows []str
 
 // applicableWorkflows lists the workflows GitHub should have run for the exact
 // pull request head, as "path (event)". It reads the workflow files GitHub
-// itself evaluates: the head's for pull_request and push, the target's for
-// pull_request_target. The reason is non-empty when that cannot be
+// itself evaluates: the head's for pull_request and push, the default branch's
+// for pull_request_target. The reason is non-empty when that cannot be
 // established; the caller must not read a failed lookup as "no workflows".
 func applicableWorkflows(ctx context.Context, options PullRequestWaitOptions) ([]string, string) {
 	view, err := ReadPullRequest(ctx, options.Repository, options.PullRequest)
 	if err != nil {
 		return nil, err.Error()
+	}
+	if view.Head.SHA != options.Head {
+		return nil, fmt.Sprintf("%v: the pull request is at %s", errNotServedYet, view.Head.SHA)
 	}
 	disabled, err := disabledWorkflows(ctx, options.Repository)
 	if err != nil {
@@ -64,7 +73,7 @@ func applicableWorkflows(ctx context.Context, options PullRequestWaitOptions) ([
 	if err != nil {
 		return nil, err.Error()
 	}
-	targetFiles, err := workflowTriggers(ctx, options.Repository, options.Target, disabled)
+	defaultFiles, err := workflowTriggers(ctx, options.Repository, "", disabled)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -72,7 +81,7 @@ func applicableWorkflows(ctx context.Context, options PullRequestWaitOptions) ([
 	if view.Head.Repo != nil && strings.EqualFold(view.Head.Repo.FullName, options.Repository) {
 		candidate.pushedBranch = view.Head.Ref
 	}
-	if anyPathFilter(headFiles) || anyPathFilter(targetFiles) {
+	if anyPathFilter(headFiles) || anyPathFilter(defaultFiles) {
 		candidate.files, err = changedFileNames(ctx, options.Repository, view)
 		if err != nil {
 			return nil, err.Error()
@@ -87,7 +96,7 @@ func applicableWorkflows(ctx context.Context, options PullRequestWaitOptions) ([
 			}
 		}
 	}
-	for _, file := range targetFiles {
+	for _, file := range defaultFiles {
 		if candidate.triggers(file.events, "pull_request_target") {
 			applicable = append(applicable, file.path+" (pull_request_target)")
 		}
@@ -156,12 +165,15 @@ func (candidate workflowCandidate) triggers(events map[string]workflowEventFilte
 
 // runsForEveryHead reports whether a new head starts the workflow. Without
 // `types` GitHub runs it on synchronize; a list that omits synchronize ran, at
-// most, for an earlier head.
+// most, for an earlier head: WB cannot tell whether this is the first one.
 func (filter workflowEventFilter) runsForEveryHead() bool {
 	return filter.Types == nil || containsExact(filter.Types, "synchronize")
 }
 
 func (filter workflowEventFilter) allowsBranch(branch string) bool {
+	if !translatable(filter.Branches, filter.BranchesIgnore) {
+		return true
+	}
 	if filter.Branches != nil {
 		return matchesWorkflowPatterns(filter.Branches, branch)
 	}
@@ -169,7 +181,7 @@ func (filter workflowEventFilter) allowsBranch(branch string) bool {
 }
 
 func (filter workflowEventFilter) allowsFiles(files []string) bool {
-	if files == nil || filter.Paths == nil && filter.PathsIgnore == nil {
+	if files == nil || filter.Paths == nil && filter.PathsIgnore == nil || !translatable(filter.Paths, filter.PathsIgnore) {
 		return true
 	}
 	for _, file := range files {
@@ -187,20 +199,33 @@ func matchesWorkflowPatterns(patterns []string, value string) bool {
 	matched := false
 	for _, pattern := range patterns {
 		negated := strings.HasPrefix(pattern, "!")
-		if workflowPattern(strings.TrimPrefix(pattern, "!")).MatchString(value) {
+		if expression, err := workflowPattern(pattern); err == nil && expression.MatchString(value) {
 			matched = !negated
 		}
 	}
 	return matched
 }
 
-var matchesAnything = regexp.MustCompile(`.*`)
+// translatable reports whether every pattern can be evaluated. When one cannot,
+// the whole filter counts as satisfied, so WB asks for a check rather than
+// assuming that none is due: matching everything instead would say the opposite
+// in an ignore list or after a "!".
+func translatable(lists ...workflowStrings) bool {
+	for _, list := range lists {
+		for _, pattern := range list {
+			if _, err := workflowPattern(pattern); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
 
-// workflowPattern translates GitHub's filter pattern syntax: `*` stops at a
-// slash, `**` does not, and `?`, `+` and `[...]` keep their regular-expression
-// meaning. A pattern that does not translate matches everything, so WB asks
-// for a check rather than assuming that none is due.
-func workflowPattern(pattern string) *regexp.Regexp {
+// workflowPattern translates GitHub's filter pattern syntax, without the
+// leading "!": `*` stops at a slash, `**` does not, and `?`, `+` and `[...]`
+// keep their regular-expression meaning.
+func workflowPattern(pattern string) (*regexp.Regexp, error) {
+	pattern = strings.TrimPrefix(pattern, "!")
 	var expression strings.Builder
 	expression.WriteString(`\A(?:`)
 	for index := 0; index < len(pattern); index++ {
@@ -223,11 +248,7 @@ func workflowPattern(pattern string) *regexp.Regexp {
 		}
 	}
 	expression.WriteString(`)\z`)
-	compiled, err := regexp.Compile(expression.String())
-	if err != nil {
-		return matchesAnything
-	}
-	return compiled
+	return regexp.Compile(expression.String())
 }
 
 // anyPathFilter reports whether the changed files are needed. Path filters of
@@ -272,17 +293,24 @@ func disabledWorkflows(ctx context.Context, repository string) (map[string]bool,
 	return disabled, nil
 }
 
-// workflowTriggers reads the triggers of every enabled workflow at ref. A
-// missing workflow directory is an answer (no workflows); any other failure is
-// an error.
+// workflowTriggers reads the triggers of every enabled workflow at ref, or on
+// the default branch when ref is empty. A missing workflow directory is an
+// answer (no workflows); any other failure is an error, including the 404 for a
+// ref GitHub does not know.
 func workflowTriggers(ctx context.Context, repository, ref string, disabled map[string]bool) ([]workflowFile, error) {
-	query := "?ref=" + url.QueryEscape(ref)
+	query := ""
+	if ref != "" {
+		query = "?ref=" + url.QueryEscape(ref)
+	}
 	listing, err := githubobserver.Get(ctx, githubobserver.GetRequest{
 		Repository: repository, Endpoint: "repos/" + repository + "/contents/" + workflowsPath + query,
 	})
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "http 404") {
+		switch message := strings.ToLower(err.Error()); {
+		case strings.Contains(message, "not found (http 404)"):
 			return nil, nil
+		case strings.Contains(message, "no commit found for the ref"):
+			err = fmt.Errorf("%w: %w", errNotServedYet, err)
 		}
 		return nil, fmt.Errorf("list workflow files of %s at %s: %w", repository, ref, err)
 	}
@@ -383,12 +411,18 @@ func changedFileNames(ctx context.Context, repository string, view PullRequestVi
 	names := make([]string, 0)
 	for _, response := range responses {
 		var page []struct {
-			Filename string `json:"filename"`
+			Filename    string `json:"filename"`
+			ContentsURL string `json:"contents_url"`
 		}
 		if err := json.Unmarshal(response.Body, &page); err != nil {
 			return nil, fmt.Errorf("decode changed files of %s#%d: %w", repository, view.Number, err)
 		}
 		for _, file := range page {
+			// The listing names the commit it was made for; after a push it can
+			// still be the previous one.
+			if served, err := url.Parse(file.ContentsURL); err != nil || served.Query().Get("ref") != view.Head.SHA {
+				return nil, fmt.Errorf("%w: %s of %s#%d is listed for another commit", errNotServedYet, file.Filename, repository, view.Number)
+			}
 			names = append(names, file.Filename)
 		}
 	}

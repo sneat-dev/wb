@@ -399,7 +399,7 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 				unregisteredWorkflows, reason = ops.workflows(sliceCtx, options)
 				if reason != "" {
 					reason = "cannot establish whether a workflow applies to a pull request without an Actions check: " + reason
-					if sliceCtx.Err() == context.DeadlineExceeded || githubobserver.IsTransientReadReason(reason) {
+					if sliceCtx.Err() == context.DeadlineExceeded || githubobserver.IsTransientReadReason(reason) || strings.Contains(reason, errNotServedYet.Error()) {
 						result.Reason = reason
 						return PendingResult(result), nil
 					}
