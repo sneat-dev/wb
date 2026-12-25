@@ -39,6 +39,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/agentguard"
 	"github.com/sneat-dev/wb/internal/console"
+	"github.com/sneat-dev/wb/internal/gitops"
 )
 
 const (
@@ -367,7 +368,7 @@ func capturedTree(ctx context.Context, report Report) (string, error) {
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	indexPath := filepath.Join(scratch, "index")
-	if err := copyFile(filepath.Join(report.Path, ".git", "index"), indexPath); err != nil {
+	if err := gitops.CopyIndex(filepath.Join(report.Path, ".git", "index"), indexPath); err != nil {
 		if _, readTreeErr := gitWithIndex(ctx, report.Path, indexPath, "read-tree", "HEAD"); readTreeErr != nil {
 			return "", fmt.Errorf("build a temporary index for %s: %w", report.Path, readTreeErr)
 		}
@@ -478,14 +479,6 @@ func branchCommitGit(ctx context.Context, root, branch string, query func(contex
 		return "", err
 	}
 	return strings.TrimSpace(output), nil
-}
-
-func copyFile(source, destination string) error {
-	contents, err := os.ReadFile(source)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(destination, contents, 0o600)
 }
 
 func git(ctx context.Context, root string, arguments ...string) (string, error) {

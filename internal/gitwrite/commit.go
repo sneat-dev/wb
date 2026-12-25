@@ -348,6 +348,10 @@ func (s *Service) prepareTempAllIndex(ctx context.Context, repoRoot string) (str
 	if !filepath.IsAbs(indexPath) {
 		indexPath = filepath.Join(repoRoot, indexPath)
 	}
+	info, err := os.Stat(indexPath)
+	if err != nil {
+		return "", noop, nil
+	}
 	origBytes, err := os.ReadFile(indexPath)
 	if err != nil {
 		return "", noop, nil
@@ -357,6 +361,13 @@ func (s *Service) prepareTempAllIndex(ctx context.Context, repoRoot string) (str
 		return "", noop, fmt.Errorf("copy temporary index: %w", err)
 	}
 	cleanup := func() { _ = os.Remove(tmpPath) }
+	// As in gitops.CopyIndex: with a newer time Git takes a file rewritten in
+	// the same second at the same size as unchanged, and the hook would check
+	// other content than the commit holds.
+	if err := os.Chtimes(tmpPath, info.ModTime(), info.ModTime()); err != nil {
+		cleanup()
+		return "", noop, fmt.Errorf("date temporary index: %w", err)
+	}
 	if _, err := s.deps.RunCommand(ctx, repoRoot, []string{"GIT_INDEX_FILE=" + tmpPath}, nil, "git", "add", "-u"); err != nil {
 		cleanup()
 		return "", noop, fmt.Errorf("stage tracked modifications in temporary index: %w", err)

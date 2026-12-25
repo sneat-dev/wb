@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/testenv"
 )
@@ -258,5 +259,40 @@ func TestE2EChangedPathsIgnoresGitWarnings(t *testing.T) {
 	}
 	if len(changed) != 1 || changed[0].Path != "notes.md" {
 		t.Fatalf("ChangedPaths = %+v, want only notes.md", changed)
+	}
+}
+
+// A file rewritten in the same second at the same size differs from its index
+// entry only in content. Git compares the content when the entry is as new as
+// the index, so the private index must be dated like the shared one.
+//
+//nolint:paralleltest // Git fixtures or failure scripts override process-wide Git identity, PATH, or TMPDIR.
+func TestE2ECommitPathsSeesARewriteInTheSameSecondAtTheSameSize(t *testing.T) {
+	_, clone := seededOriginAndClone(t)
+	// The test sets file times itself, and nobody can set a change time.
+	gitIn(t, clone, "config", "core.trustctime", "false")
+	at := time.Unix(1_700_000_000, 0)
+	file, index := filepath.Join(clone, "claims", "task.yaml"), filepath.Join(clone, ".git", "index")
+	date := func(path string) {
+		t.Helper()
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRepoFile(t, clone, "claims/task.yaml", "at 12:00\n")
+	date(file)
+	if committed, err := CommitPaths(clone, "claim", "claims"); err != nil || !committed {
+		t.Fatalf("first CommitPaths = (%v, %v), want (true, nil)", committed, err)
+	}
+	writeRepoFile(t, clone, "claims/task.yaml", "at 13:00\n")
+	date(file)
+	date(index)
+
+	committed, err := CommitPaths(clone, "refresh", "claims")
+	if err != nil || !committed {
+		t.Fatalf("second CommitPaths = (%v, %v), want (true, nil)", committed, err)
+	}
+	if got := gitIn(t, clone, "show", "HEAD:claims/task.yaml"); got != "at 13:00" {
+		t.Fatalf("committed task.yaml = %q, want the rewrite", got)
 	}
 }
