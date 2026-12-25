@@ -393,8 +393,13 @@ func TestPreflightProbeFailureAndLookPathDefault(t *testing.T) {
 		},
 		TempDir: func() (string, error) { return t.TempDir(), nil },
 	}
+	// Not /dev/null: Preflight removes the directory, and as root it could.
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	blocked := unwritable
-	blocked.TempDir = func() (string, error) { return "/dev/null", nil }
+	blocked.TempDir = func() (string, error) { return file, nil }
 	if err := Preflight(context.Background(), Resolved{Harness: HarnessDSH, Model: "m"}, blocked); err == nil {
 		t.Fatal("an unwritable overlay must be reported")
 	}

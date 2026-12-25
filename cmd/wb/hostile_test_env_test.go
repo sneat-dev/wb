@@ -3,11 +3,16 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+const hostileTestEnvScript = ".github/scripts/hostile-test-env.sh"
+
+var runsGoTests = regexp.MustCompile(`\bgo (-C \S+ )?test\b|\bwb coverage\b`)
 
 // Every job that runs Go tests on Linux or macOS prepares the hostile
 // environment first. The script does not run on Windows.
@@ -38,18 +43,24 @@ func TestEveryGoTestJobRunsInTheHostileEnvironment(t *testing.T) {
 			if runner, _ := job.RunsOn.(string); strings.HasPrefix(runner, "windows-") {
 				continue
 			}
+			// wb coverage removes the agent identity from its tests; go test does not.
+			want := hostileTestEnvScript + " --agent"
+			for _, step := range job.Steps {
+				if strings.Contains(step.Run, "wb coverage") {
+					want = hostileTestEnvScript
+				}
+			}
 			prepared := false
 			for _, step := range job.Steps {
-				if strings.HasPrefix(step.Run, ".github/scripts/hostile-test-env.sh") {
+				if step.Run == want {
 					prepared = true
 				}
-				coverage := strings.Contains(step.Run, "cmd/wb coverage") || strings.Contains(step.Run, "wb coverage ")
-				if !coverage && !strings.Contains(step.Run, "go test ") {
+				if !runsGoTests.MatchString(step.Run) {
 					continue
 				}
 				checked++
 				if !prepared {
-					t.Errorf("%s job %s runs tests outside the hostile environment: %s", filepath.Base(file), name, step.Run)
+					t.Errorf("%s job %s must run %s before: %s", filepath.Base(file), name, want, step.Run)
 				}
 			}
 		}

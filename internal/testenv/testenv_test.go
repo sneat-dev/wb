@@ -79,11 +79,17 @@ func TestIsolateProcessClearsAgentVarsAndPinsGoworkOff(t *testing.T) {
 	t.Setenv("WB_AGENT_ID", "outer-session")
 	t.Setenv("GOWORK", "/ambient/go.work")
 	t.Setenv("GIT_CONFIG_GLOBAL", "/ambient/gitconfig")
+	for _, name := range []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"} {
+		t.Setenv(name, "")
+	}
 
 	IsolateProcess()
 
-	if value := os.Getenv("GIT_CONFIG_GLOBAL"); value != os.DevNull {
-		t.Fatalf("GIT_CONFIG_GLOBAL = %q after IsolateProcess, want %q", value, os.DevNull)
+	if value := os.Getenv("GIT_CONFIG_GLOBAL"); value != noGitConfig {
+		t.Fatalf("GIT_CONFIG_GLOBAL = %q after IsolateProcess, want %q", value, noGitConfig)
+	}
+	if key, value := os.Getenv("GIT_CONFIG_KEY_0"), os.Getenv("GIT_CONFIG_VALUE_0"); key != "user.useConfigOnly" || value != "true" {
+		t.Fatalf("Git setting = %s=%s after IsolateProcess, want no identity from the machine's account", key, value)
 	}
 
 	if value := os.Getenv("WB_AGENT_ID"); value != "" {

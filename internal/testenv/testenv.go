@@ -99,8 +99,15 @@ func IsolateProcess() {
 	// The developer's global Git configuration can rewrite the remotes a test
 	// reads back (url.insteadOf), name another default branch or supply an
 	// identity the test forgot to set.
-	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	_ = os.Setenv("GIT_CONFIG_GLOBAL", noGitConfig)
+	// Without this Git can still derive an identity from the machine's account.
+	setGitConfigProcess([]string{"user.useConfigOnly"}, []string{"true"})
 }
+
+// noGitConfig cannot exist. Git reads it as an absent file and refuses to write
+// it. The null device itself would not be safe: `git config --global`, run as
+// root, replaces it with a regular file.
+var noGitConfig = filepath.Join(os.DevNull, "no-git-config")
 
 // gitAutoMaintenanceKeys are the three settings that stop a git subprocess
 // from ever dispatching background maintenance work of its own. Nothing in
@@ -134,6 +141,12 @@ var gitAutoMaintenanceValues = [3]string{"0", "false", "false"}
 // review traced this directly). A bare remote a test pushes to must also be
 // configured with ConfigureGitAutoMaintenanceOff on the repository itself.
 func GitAutoMaintenanceOffEnv(base []string) []string {
+	return gitConfigEnv(base, gitAutoMaintenanceKeys[:], gitAutoMaintenanceValues[:])
+}
+
+// gitConfigEnv returns base with the settings appended to its GIT_CONFIG_COUNT
+// sequence.
+func gitConfigEnv(base, keys, values []string) []string {
 	count := 0
 	for _, entry := range base {
 		name, value, found := strings.Cut(entry, "=")
@@ -143,7 +156,7 @@ func GitAutoMaintenanceOffEnv(base []string) []string {
 			}
 		}
 	}
-	env := make([]string, 0, len(base)+len(gitAutoMaintenanceKeys)+1)
+	env := make([]string, 0, len(base)+2*len(keys)+1)
 	for _, entry := range base {
 		name, _, found := strings.Cut(entry, "=")
 		if found && name == "GIT_CONFIG_COUNT" {
@@ -151,14 +164,13 @@ func GitAutoMaintenanceOffEnv(base []string) []string {
 		}
 		env = append(env, entry)
 	}
-	for index, key := range gitAutoMaintenanceKeys {
+	for index, key := range keys {
 		env = append(env,
 			"GIT_CONFIG_KEY_"+strconv.Itoa(count+index)+"="+key,
-			"GIT_CONFIG_VALUE_"+strconv.Itoa(count+index)+"="+gitAutoMaintenanceValues[index],
+			"GIT_CONFIG_VALUE_"+strconv.Itoa(count+index)+"="+values[index],
 		)
 	}
-	env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(count+len(gitAutoMaintenanceKeys)))
-	return env
+	return append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(count+len(keys)))
 }
 
 // SetGitAutoMaintenanceOff sets GIT_CONFIG_COUNT/KEY_N/VALUE_N for the
@@ -197,7 +209,13 @@ func SetGitAutoMaintenanceOff(t testing.TB) {
 // process exits once m.Run() returns. A bare remote pushed to over a local
 // transport still needs ConfigureGitAutoMaintenanceOff (see its doc comment).
 func GitAutoMaintenanceOffProcess() {
-	for _, entry := range GitAutoMaintenanceOffEnv(os.Environ()) {
+	setGitConfigProcess(gitAutoMaintenanceKeys[:], gitAutoMaintenanceValues[:])
+}
+
+// setGitConfigProcess adds settings to the GIT_CONFIG_COUNT sequence of the
+// process environment.
+func setGitConfigProcess(keys, values []string) {
+	for _, entry := range gitConfigEnv(os.Environ(), keys, values) {
 		name, value, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(name, "GIT_CONFIG_") {
 			_ = os.Setenv(name, value)
