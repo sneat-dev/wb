@@ -92,7 +92,7 @@ retains every failed landing in the receipt, and reuses the exclusive lane.
 ### Task 5: Prove isolation and the full journey
 
 **Id:** task-5
-**Verifies:** mechanical-worktree-merge#ac:combined-command-walks-the-whole-journey, mechanical-worktree-merge#ac:unpublished-candidate-rebases-over-target-drift, mechanical-worktree-merge#ac:retry-resumes-without-duplicate-effects, mechanical-worktree-merge#ac:every-pre-landing-failure-preserves-work, mechanical-worktree-merge#ac:agents-discover-merge-from-creation-and-completion-intent, mechanical-worktree-merge#ac:squash-recovery-preserves-target-content-and-history-records
+**Verifies:** mechanical-worktree-merge#ac:combined-command-walks-the-whole-journey, mechanical-worktree-merge#ac:unpublished-candidate-rebases-over-target-drift, mechanical-worktree-merge#ac:retry-resumes-without-duplicate-effects, mechanical-worktree-merge#ac:every-pre-landing-failure-preserves-work, mechanical-worktree-merge#ac:every-receipt-state-has-a-way-out, mechanical-worktree-merge#ac:agents-discover-merge-from-creation-and-completion-intent, mechanical-worktree-merge#ac:squash-recovery-preserves-target-content-and-history-records
 **Depends-On:** 4
 **Status:** complete
 

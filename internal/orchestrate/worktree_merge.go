@@ -604,6 +604,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 	reportsDir := filepath.Join(home, "reports", "worktree-merge")
 	receiptPath := filepath.Join(reportsDir, operation+".json")
 	var prior *WorktreeMergeReceipt
+	var restarted *WorktreeMergeReceipt // the stopped receipt this prepare replaces
 	// capturedLegacyPrepareHead is the exact resolved candidate H proved by the
 	// legacy published prepare bridge before the lane lock was held. It is an
 	// immutable operation guard for the rest of this prepare, never a value to
@@ -754,8 +755,14 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 					return existing, fmt.Errorf("merge receipt %s cannot resume: %w", receiptPath, err)
 				}
 				prior = &existing
-			} else if existing.Status != WorktreeMergeConflict {
+			} else if !prepareRestartsReceipt(existing) {
 				return existing, nil
+			} else {
+				if err := requireNoPushedWorktreeMergePullRequest(ctx, existing); err != nil {
+					return existing, err
+				}
+				replaced := existing
+				restarted = &replaced
 			}
 		}
 		break
@@ -788,6 +795,9 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		}
 		if replay {
 			return *active, nil
+		}
+		if err := requireNoPushedWorktreeMergePullRequest(ctx, *active); err != nil {
+			return *active, err
 		}
 		continuation, continuationErr := choosePrepareContinuation(ctx, run, *active, sources)
 		if continuationErr != nil {
@@ -831,7 +841,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		return WorktreeMergeReceipt{}, fmt.Errorf("inspect candidate lane: %w", listErr)
 	}
 	if len(listed) > 0 {
-		resume = true
+		resume, restarted = true, nil
 	}
 	reportWorktreeMergeProgress(options.Progress, "acquire_lane", progress.Started, lane)
 	lock, err := AcquireOperationLock(projectsRoot, lane, resume)
@@ -945,6 +955,15 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 			promptSources = prior.SourceRefreshes[0].Sources
 		}
 	}
+	if restarted != nil {
+		aside, asideErr := setAsideLostCandidateBranch(ctx, run, projectsRoot, repository, branch, restarted.PublishedCandidateSHA, options.Timeout, options.Retry)
+		if asideErr != nil {
+			return WorktreeMergeReceipt{}, asideErr
+		}
+		if aside != "" {
+			reportWorktreeMergeProgress(options.Progress, "set_aside_lost_candidate", progress.Completed, aside)
+		}
+	}
 	prompt, err := writeWorktreeMergePrompt(repository, target, promptSources)
 	if err != nil {
 		return WorktreeMergeReceipt{}, err
@@ -963,7 +982,9 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		Base:         target,
 		Resume:       resume,
 		WorkLog: worktrees.WorkLogOptions{
-			EffortID: operation, RunID: operation, Initiator: options.Initiator, AgentID: options.AgentID,
+			// No fixed run: a run keeps its first claim, and a candidate that
+			// was lost is created again from a newer target.
+			EffortID: operation, Initiator: options.Initiator, AgentID: options.AgentID,
 			AgentRuntime: options.AgentRuntime, Model: model, CLI: options.CLI, Provider: options.Provider,
 			OriginalPrompt: prompt, RequireOriginalPrompt: true,
 		},

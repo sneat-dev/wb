@@ -229,14 +229,16 @@ func recoverAlreadyMergedPublishedWorktreeMerge(ctx context.Context, receipt *Wo
 	if err := validateStrandedLandingReceipt(*receipt, receipt.ReceiptPath); err != nil {
 		return false, err
 	}
-	_, currentTarget, _, _, _, err := proveStrandedPullRequestLanding(ctx, *receipt)
+	landing, _, head, proofKind, _, err := proveStrandedPullRequestLanding(ctx, *receipt)
 	if err != nil {
 		return false, err
 	}
-	if receipt.PreviousTargetSHA == "" {
-		receipt.PreviousTargetSHA = receipt.TargetSHA
+	previous, err := targetBeforeServerMerge(ctx, *receipt, landing, head, proofKind)
+	if err != nil {
+		return false, err
 	}
-	receipt.LandingSHA = currentTarget
+	// Not the current target head: that may already hold other people's commits.
+	receipt.PreviousTargetSHA, receipt.LandingSHA = previous, landing
 	// Any stored checks describe the published candidate, not the target after
 	// GitHub merged it. The recursive landed pass must obtain a fresh target
 	// receipt before synchronization or cleanup.
@@ -248,6 +250,44 @@ func recoverAlreadyMergedPublishedWorktreeMerge(ctx context.Context, receipt *Wo
 		return false, err
 	}
 	return true, nil
+}
+
+// targetBeforeServerMerge returns the target commit that a proved server merge
+// started from, so that previous..landing holds this landing and nothing else.
+// head is the merged pull-request head when it is not the candidate itself. It
+// refuses a shape that does not prove the range, such as a rebase of several
+// commits, whose last commit alone names no starting point.
+func targetBeforeServerMerge(ctx context.Context, receipt WorktreeMergeReceipt, landing, head, proofKind string) (string, error) {
+	if landing == receipt.Candidate.SHA {
+		// The target was fast-forwarded to the candidate, which contains the
+		// recorded target.
+		if receipt.PreviousTargetSHA != "" {
+			return receipt.PreviousTargetSHA, nil
+		}
+		return receipt.TargetSHA, nil
+	}
+	if head == "" {
+		head = receipt.Candidate.SHA
+	}
+	parents, err := pullRequestCommitParents(ctx, receipt.Repository, landing)
+	if err != nil {
+		return "", err
+	}
+	reason := fmt.Sprintf("it has %d parents and is no merge of head %s", len(parents), head)
+	switch {
+	case len(parents) == 2 && parents[1] == head:
+		return parents[0], nil
+	case len(parents) == 1 && proofKind == "tree-identical":
+		contains, unknown := githubchecks.ContainsTarget(ctx, receipt.Repository, parents[0], receipt.Candidate.SHA)
+		if contains {
+			return parents[0], nil
+		}
+		if reason = unknown; reason == "" {
+			reason = fmt.Sprintf("its parent %s is not in the candidate", parents[0])
+		}
+	}
+	return "", fmt.Errorf("pull request %s is merged, but merge commit %s does not prove which commits it brought in: %s; WB records no landing; check the target, then release the lane with `wb worktree merge acknowledge-stranded-landing %s --apply --actor <who> --reason <why>`",
+		receipt.PullRequest, landing, reason, receipt.ReceiptPath)
 }
 
 type strandedPullRequestLandingView struct {

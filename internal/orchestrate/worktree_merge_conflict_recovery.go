@@ -28,12 +28,8 @@ func recoverResolvedCandidateWithRunner(ctx context.Context, run runner.Runner, 
 	if receipt == nil || receipt.Candidate.SHA != "" {
 		return false, nil
 	}
-	if receipt.Phase != WorktreeMergePhasePrepare ||
-		(receipt.Status != WorktreeMergeConflict && receipt.Status != WorktreeMergeValidationFailed) ||
-		receipt.LandingSHA != "" || receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "" ||
-		receipt.Candidate.Task == "" || receipt.Candidate.Worktree == "" || receipt.Candidate.Branch == "" ||
-		receipt.Repository == "" || receipt.Target == "" || receipt.TargetSHA == "" || len(receipt.Sources) == 0 {
-		return false, fmt.Errorf("receipt %s has no recoverable prepared candidate", receipt.ReceiptPath)
+	if err := validateResolvedCandidateRecoveryReceipt(*receipt); err != nil {
+		return false, err
 	}
 
 	guard, err := worktrees.Guard(ctx, receipt.Candidate.Worktree, worktrees.GuardOptions{ProjectsRoot: projectsRoot, Base: receipt.Target})
@@ -101,6 +97,19 @@ func recoverResolvedCandidateWithRunner(ctx context.Context, run runner.Runner, 
 	return true, nil
 }
 
+// validateResolvedCandidateRecoveryReceipt is the receipt-level half of
+// recoverResolvedCandidateWithRunner.
+func validateResolvedCandidateRecoveryReceipt(receipt WorktreeMergeReceipt) error {
+	if receipt.Phase != WorktreeMergePhasePrepare ||
+		(receipt.Status != WorktreeMergeConflict && receipt.Status != WorktreeMergeValidationFailed) ||
+		receipt.LandingSHA != "" || receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "" ||
+		receipt.Candidate.Task == "" || receipt.Candidate.Worktree == "" || receipt.Candidate.Branch == "" ||
+		receipt.Repository == "" || receipt.Target == "" || receipt.TargetSHA == "" || len(receipt.Sources) == 0 {
+		return fmt.Errorf("receipt %s has no recoverable prepared candidate", receipt.ReceiptPath)
+	}
+	return nil
+}
+
 // advanceResolvedConflictWorktreeMergeCandidate records the only permitted
 // non-empty candidate movement after prepare has stopped at a conflict. A
 // human may commit a clean resolution into WB's preserved candidate worktree;
@@ -110,26 +119,11 @@ func advanceResolvedConflictWorktreeMergeCandidate(ctx context.Context, projects
 }
 
 func advanceResolvedConflictCandidateWithRunner(ctx context.Context, run runner.Runner, projectsRoot string, receipt *WorktreeMergeReceipt, timeout time.Duration, retry int, store conflictAdvanceStore) (bool, error) {
-	if receipt == nil || receipt.Candidate.SHA == "" || receipt.Status != WorktreeMergeConflict {
+	if receipt == nil {
 		return false, nil
 	}
-	// Older WB versions converted an otherwise recoverable published-candidate
-	// drift into conflict before the recorded-predecessor path could inspect it.
-	// Leave that state for advancePublishedWorktreeMergeCandidate below; this
-	// helper also admits an unchanged, unpublished land-phase candidate: a
-	// transient pre-push refusal can leave it at land/conflict before any ref
-	// was published. LandWorktreeMerge will recheck sources, target, validation,
-	// and the pre-push gate before it retries publication.
-	if receipt.PullRequest != "" && receipt.PublishedCandidateSHA != "" && receipt.LandingSHA == "" {
-		return false, nil
-	}
-	if (receipt.Phase != WorktreeMergePhasePrepare && receipt.Phase != WorktreeMergePhaseLand) || receipt.LandingSHA != "" || receipt.PullRequest != "" || receipt.PublishedCandidateSHA != "" ||
-		receipt.Candidate.Task == "" || receipt.Candidate.Worktree == "" || receipt.Candidate.Branch == "" ||
-		receipt.Repository == "" || receipt.Target == "" || receipt.TargetSHA == "" || len(receipt.Sources) == 0 {
-		return false, fmt.Errorf("receipt %s has no recoverable conflict candidate", receipt.ReceiptPath)
-	}
-	if receipt.Phase == WorktreeMergePhaseLand && !unpublishedPrePushConflict(*receipt) {
-		return false, fmt.Errorf("receipt %s does not prove an unpublished pre-push refusal", receipt.ReceiptPath)
+	if owned, err := ownsConflictCandidateAdvance(*receipt); err != nil || !owned {
+		return false, err
 	}
 	guard, err := worktrees.Guard(ctx, receipt.Candidate.Worktree, worktrees.GuardOptions{ProjectsRoot: projectsRoot, Base: receipt.Target})
 	if err != nil {
@@ -242,6 +236,48 @@ func advanceResolvedConflictCandidateWithRunner(ctx context.Context, run runner.
 	return true, nil
 }
 
+// ownsConflictCandidateAdvance is the receipt-level half of
+// advanceResolvedConflictCandidateWithRunner. It reports whether this conflict
+// may only continue through a proved candidate advance. (false, nil) leaves the
+// receipt to LandWorktreeMerge's own later checks; an error means that resume
+// can never move this receipt.
+func ownsConflictCandidateAdvance(receipt WorktreeMergeReceipt) (bool, error) {
+	if receipt.Candidate.SHA == "" || receipt.Status != WorktreeMergeConflict {
+		return false, nil
+	}
+	// The recorded landing is a fact about the remote target. Whatever turned
+	// the status back into a conflict, resume continues after the landing.
+	if receipt.LandingSHA != "" {
+		return false, nil
+	}
+	// Older WB versions converted an otherwise recoverable published-candidate
+	// drift into conflict before the recorded-predecessor path could inspect it.
+	// Leave that state for advancePublishedWorktreeMergeCandidate below; this
+	// helper also admits an unchanged, unpublished land-phase candidate: a
+	// transient pre-push refusal can leave it at land/conflict before any ref
+	// was published. LandWorktreeMerge will recheck sources, target, validation,
+	// and the pre-push gate before it retries publication. The same holds when
+	// the branch was pushed but opening its pull request failed: resume finds or
+	// opens that pull request.
+	if receipt.PublishedCandidateSHA != "" {
+		return false, nil
+	}
+	// A forward revert has no source branch to resolve. LandWorktreeMerge
+	// re-proves its exact clean candidate, the target and its validation.
+	if receipt.PullRequest == "" && isForwardRevertReceipt(receipt) {
+		return false, nil
+	}
+	if (receipt.Phase != WorktreeMergePhasePrepare && receipt.Phase != WorktreeMergePhaseLand) || receipt.PullRequest != "" ||
+		receipt.Candidate.Task == "" || receipt.Candidate.Worktree == "" || receipt.Candidate.Branch == "" ||
+		receipt.Repository == "" || receipt.Target == "" || receipt.TargetSHA == "" || len(receipt.Sources) == 0 {
+		return false, fmt.Errorf("receipt %s has no recoverable conflict candidate", receipt.ReceiptPath)
+	}
+	if receipt.Phase == WorktreeMergePhaseLand && !unpublishedPrePushConflict(receipt) {
+		return false, fmt.Errorf("receipt %s does not prove an unpublished pre-push refusal", receipt.ReceiptPath)
+	}
+	return true, nil
+}
+
 // A pre-push refusal is the only unpublished land conflict that can be
 // replayed. Older resume attempts overwrote the original hook error, so the
 // legacy failure text is accepted only with the exact PR deferral and host
@@ -265,6 +301,14 @@ func conflictCandidateAdvanceNeedsValidation(receipt WorktreeMergeReceipt) (bool
 }
 
 func conflictCandidateNeedsValidationWithStore(receipt WorktreeMergeReceipt, store conflictAdvanceStore) (bool, error) {
+	// After a landing there is no candidate left to validate, and landing may
+	// have moved the recorded target past the one this advance names. Judging
+	// it here would turn a landed receipt back into a conflict. A forward
+	// revert clears the landing, but the advance still names the candidate that
+	// landed, never the revert.
+	if receipt.LandingSHA != "" || isForwardRevertReceipt(receipt) {
+		return false, nil
+	}
 	ack, err := store.read(conflictCandidateAdvancePath(receipt.ReceiptPath))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

@@ -476,7 +476,7 @@ func validateRetiredPublicationReceipt(receipt WorktreeMergeReceipt, receiptPath
 	if receipt.PublishedCandidateSHA == "" && receipt.Candidate.SHA == "" {
 		return fmt.Errorf("receipt %s has no published or preserved candidate SHA to prove unlanded", receiptPath)
 	}
-	if len(receipt.Sources) == 0 {
+	if len(receipt.Sources) == 0 && !isForwardRevertReceipt(receipt) {
 		return fmt.Errorf("receipt %s has no receipted sources", receiptPath)
 	}
 	for _, source := range receipt.Sources {

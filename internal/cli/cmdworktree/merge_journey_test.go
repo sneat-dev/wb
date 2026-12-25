@@ -157,3 +157,23 @@ func TestMergeLandedIncompleteUsesTypedExitAndExactResume(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeRevertReportsItsOwnRefusalNotTheLandingItKept(t *testing.T) {
+	t.Parallel()
+	flags := shared.Flags{}
+	inv := mergeRecordingInvocation(&flags)
+	refusal := errors.New("forward revert conflicts with current target")
+	inv.operations.PrepareWorktreeMergeRevert = func(context.Context, string, string, time.Duration, int) (orchestrate.WorktreeMergeReceipt, error) {
+		return orchestrate.WorktreeMergeReceipt{Status: orchestrate.WorktreeMergeLanded, Target: "main", ReceiptPath: "private/receipt"}, refusal
+	}
+	inv.operations.LandWorktreeMerge = func(context.Context, orchestrate.WorktreeMergeLandOptions) (orchestrate.WorktreeMergeReceipt, error) {
+		t.Fatal("landed a revert that was not prepared")
+		return orchestrate.WorktreeMergeReceipt{}, nil
+	}
+	command := newWorktreeMergeRevertCmd(inv)
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	if err := mergeExecute(command, "private/receipt"); !errors.Is(err, refusal) {
+		t.Fatalf("refused revert = %v; want its own error", err)
+	}
+}
