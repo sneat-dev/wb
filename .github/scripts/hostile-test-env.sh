@@ -13,13 +13,14 @@
 # Same settings as hostile_test_environment in strongo/cicd's workflow.yml.
 set -euo pipefail
 
-root="${RUNNER_TEMP:?}/hostile-test-env"
+# Short names: a Unix socket path below TMPDIR has at most 107 characters.
+root="${RUNNER_TEMP:?}/h"
 rm -rf "$root"
-mkdir -p "$root/physical-tmp" "$root/bin"
+mkdir -p "$root/p" "$root/bin"
 # macOS reaches its temporary directory through a symlink; Linux does not.
-ln -s physical-tmp "$root/tmp"
+ln -s p "$root/t"
 # A module created below a stray go.work needs GOWORK=off to build.
-printf 'go 1.21\n' > "$root/physical-tmp/go.work"
+printf 'go 1.21\n' > "$root/p/go.work"
 {
   if [ -f "${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}" ]; then
     printf '[include]\n\tpath = "%s"\n' "${GIT_CONFIG_GLOBAL:-$HOME/.gitconfig}"
@@ -35,7 +36,7 @@ chmod 755 "$root/bin/wb"
 
 {
   echo "TZ=Pacific/Kiritimati"
-  echo "TMPDIR=$root/tmp"
+  echo "TMPDIR=$root/t"
   echo "GIT_CONFIG_GLOBAL=$root/gitconfig"
   if [ "${1:-}" = "--agent" ]; then
     echo "WB_AGENT_ID=hostile-session"
