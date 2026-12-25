@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -116,4 +117,18 @@ func TestPullRequestViewReportsInvalidJSONOrDestination(t *testing.T) {
 		t.Parallel()
 		expectFixtureError(t, func() { PullRequestView[int](&failingEnvironment{}, "head") }, "")
 	})
+}
+
+// A script that describes its own workflows keeps its answers; any other script
+// describes a repository without workflows.
+func TestWithoutWorkflowFilesKeepsAScriptsOwnWorkflows(t *testing.T) {
+	t.Parallel()
+	own := "#!/bin/sh\necho '/actions/workflows?per_page=100'\n"
+	if got := WithoutWorkflowFiles(own); got != own {
+		t.Errorf("script with its own workflows changed:\n%s", got)
+	}
+	got := WithoutWorkflowFiles("#!/bin/sh\nexit 1\n")
+	if !strings.HasPrefix(got, "#!/bin/sh\nif ") || !strings.Contains(got, `{"total_count":0,"workflows":[]}`) || !strings.HasSuffix(got, "exit 1\n") {
+		t.Errorf("script without workflows:\n%s", got)
+	}
 }

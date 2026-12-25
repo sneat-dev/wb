@@ -74,12 +74,31 @@ exit 1
 `
 
 func WithEmptyActionsRuns(contents string) string {
+	contents = WithoutWorkflowFiles(contents)
 	if strings.Contains(contents, "/actions/runs?head_sha=") {
 		return contents
 	}
 	const response = `if [ "$1" = api ] && echo "$2" | grep -q '/actions/runs?head_sha='; then
   echo '{"total_count":0,"workflow_runs":[]}'
   exit 0
+fi
+`
+	return strings.Replace(contents, "#!/bin/sh\n", "#!/bin/sh\n"+response, 1)
+}
+
+// WithoutWorkflowFiles makes a gh script describe a repository that has no
+// GitHub Actions workflow, unless the script answers for its workflows itself.
+func WithoutWorkflowFiles(contents string) string {
+	if strings.Contains(contents, "/actions/workflows?per_page=100") {
+		return contents
+	}
+	const response = `if [ "$1" = api ] && echo "$2" | grep -q '/actions/workflows?per_page=100'; then
+  echo '{"total_count":0,"workflows":[]}'
+  exit 0
+fi
+if [ "$1" = api ] && echo "$2" | grep -q '/contents/.github/workflows'; then
+  echo 'gh: Not Found (HTTP 404)' >&2
+  exit 1
 fi
 `
 	return strings.Replace(contents, "#!/bin/sh\n", "#!/bin/sh\n"+response, 1)

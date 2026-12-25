@@ -115,6 +115,10 @@ func (p *landOwnerProtocol) get(_ context.Context, request githubobserver.GetReq
 			body = []byte(`{"total_count":1,"check_runs":[{"name":"CI","status":"completed","conclusion":"success","html_url":"https://ci.example/owned/1","app":{"id":42}}]}`)
 		case strings.HasSuffix(request.Endpoint, "/status?per_page=100"):
 			body = []byte(`{"total_count":0,"statuses":[]}`)
+		case strings.HasSuffix(request.Endpoint, "/actions/workflows?per_page=100"):
+			body = []byte(`{"total_count":0,"workflows":[]}`)
+		case strings.HasPrefix(request.Endpoint, "repos/acme/app/contents/.github/workflows"):
+			return githubobserver.Response{}, errors.New("gh: Not Found (HTTP 404)")
 		case strings.Contains(request.Endpoint, "/actions/runs?"):
 			body = []byte(`{"total_count":0,"workflow_runs":[]}`)
 		case strings.HasPrefix(request.Endpoint, "repos/acme/app/pulls?state=all&"):
