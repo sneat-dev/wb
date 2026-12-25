@@ -604,6 +604,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 	reportsDir := filepath.Join(home, "reports", "worktree-merge")
 	receiptPath := filepath.Join(reportsDir, operation+".json")
 	var prior *WorktreeMergeReceipt
+	restarts := false
 	// capturedLegacyPrepareHead is the exact resolved candidate H proved by the
 	// legacy published prepare bridge before the lane lock was held. It is an
 	// immutable operation guard for the rest of this prepare, never a value to
@@ -756,6 +757,11 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 				prior = &existing
 			} else if !prepareRestartsReceipt(existing) {
 				return existing, nil
+			} else {
+				if err := requireNoPushedWorktreeMergePullRequest(ctx, existing); err != nil {
+					return existing, err
+				}
+				restarts = true
 			}
 		}
 		break
@@ -788,6 +794,9 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		}
 		if replay {
 			return *active, nil
+		}
+		if err := requireNoPushedWorktreeMergePullRequest(ctx, *active); err != nil {
+			return *active, err
 		}
 		continuation, continuationErr := choosePrepareContinuation(ctx, run, *active, sources)
 		if continuationErr != nil {
@@ -831,7 +840,7 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		return WorktreeMergeReceipt{}, fmt.Errorf("inspect candidate lane: %w", listErr)
 	}
 	if len(listed) > 0 {
-		resume = true
+		resume, restarts = true, false
 	}
 	reportWorktreeMergeProgress(options.Progress, "acquire_lane", progress.Started, lane)
 	lock, err := AcquireOperationLock(projectsRoot, lane, resume)
@@ -943,6 +952,15 @@ func prepareWorktreeMerge(ctx context.Context, options WorktreeMergePrepareOptio
 		promptSources = prior.Sources
 		if len(prior.SourceRefreshes) > 0 {
 			promptSources = prior.SourceRefreshes[0].Sources
+		}
+	}
+	if restarts {
+		aside, asideErr := setAsideLostCandidateBranch(ctx, run, projectsRoot, repository, branch, options.Timeout, options.Retry)
+		if asideErr != nil {
+			return WorktreeMergeReceipt{}, asideErr
+		}
+		if aside != "" {
+			reportWorktreeMergeProgress(options.Progress, "set_aside_lost_candidate", progress.Completed, aside)
 		}
 	}
 	prompt, err := writeWorktreeMergePrompt(repository, target, promptSources)

@@ -2360,6 +2360,7 @@ set -eu
 case "$*" in
   # These direct-route fixtures have no open head/base pull requests.
   'api --paginate repos/acme/app/pulls?head='*'&per_page=100&state=open'|'api --paginate repos/acme/app/pulls?base='*'&per_page=100&state=open') printf '%s\n' '[]' ;;
+  'pr list --repo acme/app --head '*' --state all --json number,url,headRefName --limit 1000') printf '%s\n' '[]' ;;
   'api repos/acme/app/branches/main --include'|'api repos/acme/app/branches/main') printf '%s\n' '{"protected":false,"protection":{}}' ;;
   'api repos/acme/app/rules/branches/main?per_page=100 --include'|'api repos/acme/app/rules/branches/main?per_page=100') printf '%s\n' '[]' ;;
   'api repos/acme/app/git/ref/heads/main --include'|'api repos/acme/app/git/ref/heads/main')
@@ -2458,7 +2459,7 @@ case "$*" in
     printf '{"headRefOid":"%s","baseRefName":"main"}\n' "$WB_TEST_CANDIDATE_SHA" ;;
   'pr view https://example.test/acme/app/pull/41 --repo acme/app --json state,mergedAt,mergeCommit,headRefOid,baseRefName')
     if [ "$state" = MERGED ]; then
-      printf '{"state":"MERGED","mergedAt":"2026-09-01T00:00:00Z","headRefOid":"%s","baseRefName":"main","mergeCommit":{"oid":"%s"}}\n' "$WB_TEST_CANDIDATE_SHA" "$WB_TEST_CANDIDATE_SHA"
+      printf '{"state":"MERGED","mergedAt":"2026-09-01T00:00:00Z","headRefOid":"%s","baseRefName":"main","mergeCommit":{"oid":"%s"}}\n' "$WB_TEST_CANDIDATE_SHA" "${WB_TEST_MERGE_COMMIT:-$WB_TEST_CANDIDATE_SHA}"
     else
       printf '{"state":"OPEN","mergedAt":"","headRefOid":"%s","baseRefName":"main","mergeCommit":{"oid":""}}\n' "$WB_TEST_CANDIDATE_SHA"
     fi ;;
@@ -2479,6 +2480,7 @@ case "$*" in
     if git --git-dir="$WB_TEST_REMOTE" merge-base --is-ancestor "$base" "$candidate"; then status="ahead"; else status="diverged"; fi
     printf '{"status":"%s","base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"}}\n' "$status" "$base" "$merge_base" ;;
   'api --paginate repos/acme/app/commits/'*'/pulls') printf '%s\n' "${WB_TEST_EXISTING_PR_JSON:-[]}" ;;
+  'api repos/acme/app/pulls?state=all&'*) printf '%s\n' "${WB_TEST_BRANCH_PR_JSON:-[]}" ;;
   *) echo "unexpected gh command: $*" >&2; exit 2 ;;
 esac
 `

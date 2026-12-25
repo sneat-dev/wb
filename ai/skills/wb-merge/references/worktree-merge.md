@@ -135,6 +135,29 @@ run the receipt's exact `resume_args`. A landed failure retains before/after
 target identities; `revert` creates and lands a forward inverse candidate and
 never resets or force-pushes shared history.
 
+A revert that cannot be prepared, also one started by `--on-failure revert`,
+leaves the receipt unchanged: it still records the landing. The error names the
+worktree that was left behind. Remove that worktree before you try again:
+
+```sh
+wb worktree abort revert-<receipt-id> --disposition discarded --remote --apply
+```
+
+If the revert conflicts, running it again gives the same conflict until the
+target changes. Prefer a forward repair (see below) then.
+
+When the candidate branch was pushed but no pull request was opened, run
+`merge resume`: it opens the pull request, or records the one that someone
+opened, merged or closed for that head. It never opens another one after a
+person closed the first, and it pushes nothing when the branch was moved or
+deleted since. To publish such a candidate again on purpose, run `merge prepare`
+with the same sources. If a source advanced meanwhile, open the pull request
+yourself, run `merge resume` to record it, then `merge prepare`.
+
+When a candidate directory was deleted without WB, run `merge prepare` with the
+same sources, or `merge revert` for a revert. WB starts again and keeps the old
+commits on a local branch named `<candidate-branch>-lost-<time>`.
+
 Resuming a `prepare/validation_failed` (or interrupted `prepare/preparing`)
 receipt re-runs candidate validation for the exact candidate SHA before doing
 anything else, using the receipt's stored validation timeouts unless
@@ -148,7 +171,8 @@ revision, or a validation identity that no longer names the exact candidate
 SHA all trigger the same exact-candidate re-validation before any push,
 skipped only when `--stop-before-merge` already re-validated the preserved
 candidate earlier in the same call, or when the candidate has already been
-pushed at its exact current SHA (that push's own remote-CI proof stands).
+pushed at its exact current SHA to a recorded pull request (that push's own
+remote-CI proof stands).
 Every publish and landing transition — pushing the candidate branch, a direct
 push of the target, opening or adopting a pull request, and merging it — then
 passes through one guard that refuses unless the receipt has left

@@ -303,8 +303,10 @@ func conflictCandidateAdvanceNeedsValidation(receipt WorktreeMergeReceipt) (bool
 func conflictCandidateNeedsValidationWithStore(receipt WorktreeMergeReceipt, store conflictAdvanceStore) (bool, error) {
 	// After a landing there is no candidate left to validate, and landing may
 	// have moved the recorded target past the one this advance names. Judging
-	// it here would turn a landed receipt back into a conflict.
-	if receipt.LandingSHA != "" {
+	// it here would turn a landed receipt back into a conflict. A forward
+	// revert clears the landing, but the advance still names the candidate that
+	// landed, never the revert.
+	if receipt.LandingSHA != "" || isForwardRevertReceipt(receipt) {
 		return false, nil
 	}
 	ack, err := store.read(conflictCandidateAdvancePath(receipt.ReceiptPath))

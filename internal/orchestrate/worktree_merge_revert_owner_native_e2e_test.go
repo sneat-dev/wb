@@ -148,6 +148,9 @@ func TestE2EForwardRevertRecordedHistoryHasExactStageRefusals(t *testing.T) {
 			if !errors.Is(err, sentinel) || run.consumed != 1 || run.calls[len(run.calls)-1] != stage {
 				t.Fatalf("selected stage %s = %+v,%v;calls=%v consumed=%d", stage, got, err, run.calls, run.consumed)
 			}
+			if !strings.Contains(err.Error(), "before another revert, remove "+run.dir) {
+				t.Fatalf("%s refusal hid the leftover worktree: %v", stage, err)
+			}
 			durable, readErr := readWorktreeMergeReceipt(f.receipt.ReceiptPath)
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -165,8 +168,8 @@ func TestE2EForwardRevertRecordedHistoryHasExactStageRefusals(t *testing.T) {
 					t.Fatalf("genuine committed inverse retained landed file: %v", statErr)
 				}
 			default:
-				if !reflect.DeepEqual(got, f.receipt) || !reflect.DeepEqual(durable, f.receipt) || !strings.Contains(err.Error(), "before another revert, remove "+run.dir) {
-					t.Fatalf("%s refusal mutated the landed receipt or hid the leftover worktree: %+v / %+v, %v", stage, got, durable, err)
+				if !reflect.DeepEqual(got, f.receipt) || !reflect.DeepEqual(durable, f.receipt) {
+					t.Fatalf("%s refusal mutated the landed receipt: %+v / %+v, %v", stage, got, durable, err)
 				}
 				if stage == "apply-check" && !strings.HasPrefix(err.Error(), "forward revert conflicts with current target: ") {
 					t.Fatalf("apply-check context lost: %v", err)
@@ -269,7 +272,7 @@ func TestE2EForwardRevertPatchScratchRefusalsFollowNativeCreation(t *testing.T) 
 				inj.Skip = 0
 			}
 			got, err := prepareWorktreeMergeRevertWithRunner(t.Context(), f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0, inj, run)
-			if !observed || !errors.Is(err, sentinel) || !reflect.DeepEqual(got, f.receipt) {
+			if !observed || !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "before another revert, remove "+run.dir) || !reflect.DeepEqual(got, f.receipt) {
 				t.Fatalf("late scratch %s = %+v,%v observed=%v", step, got, err, observed)
 			}
 			files, e := os.ReadDir(scratchRoot)
@@ -321,7 +324,7 @@ func TestE2EForwardRevertNativeValidationAndSaveRefusals(t *testing.T) {
 				}
 			}
 			got, err := prepareWorktreeMergeRevertWithRunner(t.Context(), f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0, nil, run)
-			if err == nil || !reflect.DeepEqual(run.calls, []string{"diff", "apply-check", "apply", "commit", "HEAD"}) || got.Candidate.SHA == "" {
+			if err == nil || !strings.Contains(err.Error(), "before another revert, remove "+run.dir) || !reflect.DeepEqual(run.calls, []string{"diff", "apply-check", "apply", "commit", "HEAD"}) || got.Candidate.SHA == "" {
 				t.Fatalf("late native %s = %+v,%v calls=%v", mode, got, err, run.calls)
 			}
 			if _, e := os.Stat(filepath.Join(run.dir, "landed.txt")); !errors.Is(e, os.ErrNotExist) {

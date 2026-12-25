@@ -343,27 +343,47 @@ resetting or force-pushing. A conflict refuses with all evidence preserved.
 
 A revert that conflicts, or whose candidate fails validation, leaves the landing
 receipt unchanged and names the command that removes its worktree, so the revert
-can run again and the landing keeps every other recovery. An unpublished revert
-that stopped later resumes from its exact candidate, or `merge revert` prepares
-a new one from the landing the receipt recorded.
+can run again and the landing keeps every other recovery. The same holds for the
+automatic revert of `--on-failure revert`, whose failure is reported together
+with the failed checks. An unpublished revert that stopped later resumes from
+its exact candidate, or `merge revert` prepares a new one from the landing the
+receipt recorded.
 
 ### AC: every-receipt-state-has-a-way-out
 
-Given any phase and status that WB can persist in a merge receipt, at least one
-supported command accepts the receipt when nothing was lost, when its candidate
-worktree is gone, when its pull request was closed unmerged, when the target
-advanced, and when its work is already in the target. A new status without such
-a command fails WB's own tests. In particular:
+Given any phase and status that WB persists in a merge receipt, WB's tests name
+for each loss below either a supported command that accepts the receipt or a
+known gap. The losses are: nothing lost, candidate worktree gone, source
+worktree gone, source advanced, pushed branch moved or deleted, pull request
+closed unmerged, target advanced, target advanced with a conflicting edit, and
+work already in the target. A new status with neither fails the tests. In
+particular:
 
 - when the candidate branch was pushed but its pull request could not be
   opened, `merge resume` finds or opens the pull request without rewriting the
-  branch;
+  branch. If the branch moved or was deleted since, resume pushes nothing. If
+  someone closed a pull request for that head, resume records it and does not
+  open another. If someone merged it, resume records the landing;
+- when that source has since advanced, the operator opens the pull request,
+  `merge resume` records it, and `merge prepare` integrates the new commits;
+- when the candidate directory was deleted without WB, `merge prepare` or
+  `merge revert` starts again and keeps the old commits on a branch named
+  `<candidate-branch>-lost-<time>`. If the candidate branch is still on the
+  remote, the command refuses and names the command that removes it;
 - a recorded landing SHA is final: `merge resume` continues after the landing
-  even if a later step recorded a conflict.
+  even if a later step recorded a conflict, and `merge revert` can reverse it.
 
-One loss has no way out yet. An unpublished `land` receipt whose source
-worktree is gone, and whose work is not in the target, keeps its lane, because
-`acknowledge-unpublished-conflict` requires every source checkout.
+Two losses have no way out yet, and the tests list them as known gaps:
+
+- **Source worktree gone.** A `land` conflict, unpublished or pushed without a
+  pull request, whose source worktree is gone and whose work is not in the
+  target keeps its lane. `acknowledge-unpublished-conflict` requires every
+  source checkout.
+- **Conflicting edit under a prepared revert.** Run `merge revert`, let the
+  target change the same lines, then run `merge resume`: it records a conflict.
+  Removing the candidate and running `merge revert` again conflicts with the
+  same edit. The lane stays held until the target changes so that the revert
+  applies.
 
 ### AC: landed-target-ci-failure-accepts-an-audited-forward-repair
 

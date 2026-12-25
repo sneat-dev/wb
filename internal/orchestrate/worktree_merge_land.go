@@ -131,6 +131,25 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 			return receipt, fmt.Errorf("inspect missing-cleanup acknowledgement %s: %w", ackPath, statErr)
 		}
 	}
+	if pushedWithoutPullRequest(receipt) {
+		// Someone may have opened, merged or closed a pull request for the
+		// pushed branch since. Record it before anything is pushed or opened.
+		found, findErr := findPushedWorktreeMergePullRequest(ctx, receipt)
+		if findErr != nil {
+			return failWorktreeMergeReceiptWithSave(receipt, receipt.Status, findErr, save)
+		}
+		if found.URL != "" {
+			receipt.PullRequest = found.URL
+			receipt.UpdatedAt = time.Now().UTC()
+			if found.Refused {
+				return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf(
+					"pull request %s for the pushed candidate was closed without merging; WB does not open another; run `wb worktree merge acknowledge-retired-publication %s`", found.URL, receipt.ReceiptPath), save)
+			}
+			if err := save(receipt); err != nil {
+				return receipt, err
+			}
+		}
+	}
 	if receipt.PullRequest != "" && receipt.LandingSHA == "" {
 		// Persist approved landing intent before remote-only recovery. If the
 		// recovery succeeds, the recursive pass continues through the ordinary
@@ -683,7 +702,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		// this exact SHA. It must not fire on a route THIS call resolved as
 		// direct — that includes a resume that flips from a prior PR-route
 		// deferral to `--route direct` (scenario g), which must validate.
-		publishedAtCurrentSHA := decision.Route == WorktreeMergeRoutePullRequest &&
+		// Without a pull request, no such checks ran.
+		publishedAtCurrentSHA := decision.Route == WorktreeMergeRoutePullRequest && receipt.PullRequest != "" &&
 			receipt.PublishedCandidateSHA != "" && receipt.PublishedCandidateSHA == receipt.Candidate.SHA
 		if needsRevalidation && !publishedAtCurrentSHA {
 			if err := applyWorktreeMergeValidationLimits(&receipt, options, save); err != nil {
@@ -829,8 +849,8 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		if unpublishedPrePushRetry && receipt.PushGate.PreviousRemoteSHA != strings.Repeat("0", 40) {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("unpublished retry candidate ref %s appeared before push: %s", receipt.Candidate.Branch, receipt.PushGate.PreviousRemoteSHA), save)
 		}
-		if receipt.PullRequest != "" && receipt.PublishedCandidateSHA != "" && receipt.PushGate.PreviousRemoteSHA != receipt.PublishedCandidateSHA {
-			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("published candidate ref %s moved from recorded predecessor %s to %s", receipt.Candidate.Branch, receipt.PublishedCandidateSHA, receipt.PushGate.PreviousRemoteSHA), save)
+		if published := pushedWorktreeMergeCandidate(receipt); published != "" && receipt.PushGate.PreviousRemoteSHA != published {
+			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, fmt.Errorf("published candidate ref %s moved from recorded predecessor %s to %s", receipt.Candidate.Branch, published, receipt.PushGate.PreviousRemoteSHA), save)
 		}
 		if err := save(receipt); err != nil {
 			return receipt, err
@@ -947,7 +967,11 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		failed, failure := failWorktreeMergeReceiptWithSave(receipt, status, postErr, save)
 		if status == WorktreeMergePostTargetCIFailed && strings.TrimSpace(options.OnFailure) == "revert" {
-			_, _ = PrepareWorktreeMergeRevert(ctx, options.ProjectsRoot, failed.ReceiptPath, options.Timeout, options.Retry)
+			// The receipt keeps the landing and its failed checks; only the
+			// returned error carries what stopped the revert.
+			if _, revertErr := PrepareWorktreeMergeRevert(ctx, options.ProjectsRoot, failed.ReceiptPath, options.Timeout, options.Retry); revertErr != nil {
+				failure = fmt.Errorf("%w; --on-failure revert prepared nothing: %w", failure, revertErr)
+			}
 		}
 		return failed, failure
 	}

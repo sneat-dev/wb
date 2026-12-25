@@ -49,14 +49,21 @@ func prepareWorktreeMergeRevertWithRunner(ctx context.Context, projectsRoot, inp
 	if err != nil {
 		return receipt, err
 	}
+	if err := requireNoPushedWorktreeMergePullRequest(ctx, receipt); err != nil {
+		return receipt, err
+	}
 	task := "revert-" + receipt.ID
+	branch := "wb/revert/" + receipt.ID
+	if _, err := setAsideLostCandidateBranch(ctx, defaultRunner, projectsRoot, receipt.Repository, branch, timeout, retry); err != nil {
+		return receipt, err
+	}
 	prompt, err := writeWorktreeMergePromptInjected(receipt.Repository, receipt.Target, receipt.Sources, inj)
 	if err != nil {
 		return receipt, err
 	}
 	defer func() { _ = os.Remove(prompt) }()
 	created, err := worktrees.Create(ctx, []string{receipt.Repository}, worktrees.CreateOptions{
-		ProjectsRoot: projectsRoot, Operation: task, Branch: "wb/revert/" + receipt.ID, BranchChosen: true, Base: receipt.Target,
+		ProjectsRoot: projectsRoot, Operation: task, Branch: branch, BranchChosen: true, Base: receipt.Target,
 		// Each attempt is its own Work Log run: a run keeps its first claim, and
 		// a later attempt starts from a different target.
 		WorkLog: worktrees.WorkLogOptions{EffortID: task, Model: "unknown", AgentRuntime: "wb", OriginalPrompt: prompt, RequireOriginalPrompt: true},
@@ -66,14 +73,14 @@ func prepareWorktreeMergeRevertWithRunner(ctx context.Context, projectsRoot, inp
 	}
 	patchOutput, _, err := runCommand(ctx, run, timeout, retry, created[0].WorktreeDir, "git", "diff", "--binary", revertOf.PreviousTargetSHA, revertOf.LandingSHA)
 	if err != nil {
-		return receipt, err
+		return receipt, unpreparedForwardRevert(created[0], task, err)
 	}
 	patchPath, err := filewrite.CreateScratch("", "wb-worktree-revert-*.patch", 0, []byte(patchOutput), inj)
 	if patchPath != "" {
 		defer func() { _ = os.Remove(patchPath) }()
 	}
 	if err != nil {
-		return receipt, err
+		return receipt, unpreparedForwardRevert(created[0], task, err)
 	}
 	if _, err := runCommandStatus(ctx, run, timeout, retry, created[0].WorktreeDir, "git", "apply", "--check", "--3way", "--reverse", patchPath); err != nil {
 		return receipt, unpreparedForwardRevert(created[0], task, fmt.Errorf("forward revert conflicts with current target: %w", err))
@@ -110,13 +117,13 @@ func prepareWorktreeMergeRevertWithRunner(ctx context.Context, projectsRoot, inp
 	receipt.Failure = ""
 	receipt.UpdatedAt = time.Now().UTC()
 	if err != nil {
-		return receipt, err
+		return receipt, unpreparedForwardRevert(created[0], task, err)
 	}
 	if validationErr := validateWorktreeMergeCandidate(ctx, &receipt, timeout, retry, 0, 0, nil); validationErr != nil {
 		return landed, unpreparedForwardRevert(created[0], task, fmt.Errorf("forward revert candidate validation failed: %w", validationErr))
 	}
 	if err := persistWorktreeMergeReceipt(receipt); err != nil {
-		return receipt, err
+		return receipt, unpreparedForwardRevert(created[0], task, err)
 	}
 	return receipt, nil
 }
@@ -139,14 +146,11 @@ func worktreeMergeContentRoots(receipt WorktreeMergeReceipt) []WorktreeMergeSour
 
 // forwardRevertIdentity returns the exact landing a forward revert reverses. A
 // landed receipt names it directly. A stopped revert attempt names it in
-// RevertOf, and may be prepared again only while it is unpublished and
-// unlanded: from publication on, its pull request owns the outcome.
+// RevertOf, and may be prepared again only while it has no pull request and no
+// landing: from then on, its pull request owns the outcome.
 func forwardRevertIdentity(receipt WorktreeMergeReceipt) (*WorktreeMergeRevertReceipt, error) {
 	if isForwardRevertReceipt(receipt) && receipt.LandingSHA == "" {
-		// Older reverts kept the landed candidate here; that is not a push of
-		// the revert.
-		published := receipt.PublishedCandidateSHA != "" && receipt.PublishedCandidateSHA != receipt.RevertOf.CandidateSHA
-		if receipt.PullRequest != "" || published {
+		if receipt.PullRequest != "" {
 			return nil, fmt.Errorf("receipt already published a forward revert with status %s; resume it, or acknowledge its closed pull request", receipt.Status)
 		}
 		revertOf := *receipt.RevertOf

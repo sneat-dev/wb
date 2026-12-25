@@ -1,3 +1,5 @@
+//go:build e2e
+
 package worktrees
 
 import (
@@ -106,12 +108,12 @@ func (j *conflictJourney) resolveConflict() {
 	j.checkpoint("integrate_conflict")
 }
 
-// TestEveryWorkLogConflictHasAWayOut records each conflict value WB can write
+// TestE2EEveryWorkLogConflictHasAWayOut records each conflict value WB can write
 // and then integrates again through supported verbs. The values are read from
 // the source, so a new one without a journey fails here.
 //
 //nolint:paralleltest // newGitFixture calls t.Setenv while constructing an isolated real-Git fixture
-func TestEveryWorkLogConflictHasAWayOut(t *testing.T) {
+func TestE2EEveryWorkLogConflictHasAWayOut(t *testing.T) {
 	journeys := map[string][]func(*conflictJourney){
 		"fetch_failed": {
 			func(j *conflictJourney) {

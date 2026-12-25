@@ -18,8 +18,9 @@ const (
 )
 
 // prepareRestartsReceipt reports whether prepare with the same exact sources
-// replaces this receipt by a fresh attempt. The old candidate worktree and
-// branch must be gone: worktrees.Create refuses to reuse either.
+// replaces this receipt by a fresh attempt. The attempt continues in the old
+// candidate worktree when that still exists. When only its branch is left,
+// setAsideLostCandidateBranch keeps the commits under another name.
 func prepareRestartsReceipt(receipt WorktreeMergeReceipt) bool {
 	return receipt.Status == WorktreeMergeConflict
 }

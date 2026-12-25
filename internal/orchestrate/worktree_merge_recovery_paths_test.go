@@ -7,8 +7,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,8 +26,16 @@ import (
 //
 // Phases and statuses are read from the source, so a new one without a row
 // fails here. Each exit runs the command's own eligibility function, so a
-// narrowed gate fails here too. Those functions judge the receipt alone; the
-// test named beside each exit covers the Git and GitHub evidence.
+// narrowed gate fails here too.
+//
+// What this table does not see:
+//   - The gates judge the receipt alone. The test named beside each exit covers
+//     the Git and GitHub evidence, and only that test sees a refusal written
+//     inline in landWorktreeMerge.
+//   - A function already known to write a status may start writing it in a phase
+//     that unreachableRecoveryStates rules out.
+//   - Only one loss happens at a time.
+//   - After a landing, new source commits are a new landing, not a loss.
 
 // recoveryLoss is something that can happen to the work outside the receipt.
 type recoveryLoss string
@@ -34,8 +44,11 @@ const (
 	nothingLost     recoveryLoss = "nothing lost"
 	candidateGone   recoveryLoss = "candidate worktree gone"
 	sourceGone      recoveryLoss = "source worktree gone"
+	sourceAdvanced  recoveryLoss = "source advanced"
+	branchMoved     recoveryLoss = "pushed branch moved or deleted"
 	pullRequestShut recoveryLoss = "pull request closed unmerged"
 	targetAdvanced  recoveryLoss = "target advanced"
+	targetConflicts recoveryLoss = "target advanced with a conflicting edit"
 	alreadyInTarget recoveryLoss = "work already in the target"
 )
 
@@ -75,8 +88,12 @@ var (
 	landedPhases = []WorktreeMergePhase{WorktreeMergePhasePrepare, WorktreeMergePhaseLand}
 )
 
-const sourceGoneGap = "acknowledge-unpublished-conflict releases a lane only while every source checkout is preserved. " +
-	"Releasing it without one needs a weaker proof, which is a design decision."
+const (
+	sourceGoneGap = "acknowledge-unpublished-conflict releases a lane only while every source checkout is preserved, and nothing " +
+		"releases a pushed candidate without a pull request. Releasing either without the source needs a weaker proof, which is a design decision."
+	revertConflictGap = "Resume cannot rebase the revert, a new revert conflicts with the same edit, and no command records a resolution " +
+		"made by hand. The lane stays held until the target changes so that the revert applies."
+)
 
 func resumeWith(proof string) recoveryExit {
 	return recoveryExit{verb: "resume", gate: resumeGate, proof: proof}
@@ -88,7 +105,7 @@ func resumeRecords(row, proof string) recoveryExit {
 
 var (
 	restartPrepare = recoveryExit{
-		verb: "prepare", proof: "TestE2ELosingACheckoutLeavesAnUnpublishedReceiptAWayOut",
+		verb: "prepare", proof: "TestE2EACandidateDeletedOutsideWBCanBePreparedAgain",
 		gate: func(_ *testing.T, receipt WorktreeMergeReceipt) error {
 			if !prepareRestartsReceipt(receipt) {
 				return errors.New("prepare does not restart this receipt")
@@ -98,9 +115,19 @@ var (
 	}
 	// The next prepare on the lane skips the receipt.
 	releaseUnpublished = recoveryExit{verb: "prepare", gate: releasedGate, proof: "TestE2ELosingACheckoutLeavesAnUnpublishedReceiptAWayOut"}
-	releaseAbsorbed    = recoveryExit{verb: "prepare", gate: absorbedGate, proof: "TestE2ESweepTargetAbsorbedReceiptsDryRunThenApply"}
-	revertAgain        = recoveryExit{verb: "revert", gate: revertGate, proof: "TestE2EStoppedRevertCanBeResumedOrPreparedAgain"}
-	revertLanding      = recoveryExit{verb: "revert", gate: revertGate, proof: "TestE2EConflictingRevertLeavesTheLandedReceiptAndCanRunAgain"}
+	releaseConflict    = recoveryExit{verb: "prepare", gate: releasedGate, proof: "TestE2EAConflictingTargetLeavesAWayOut"}
+	// Prepare integrates the new source commits into the same candidate.
+	refreshSources  = recoveryExit{verb: "prepare", gate: refreshGate, proof: "TestE2EAnAdvancedSourceLeavesAnUnpublishedReceiptAWayOut"}
+	refreshPushed   = recoveryExit{verb: "prepare", gate: refreshGate, proof: "TestE2EPrepareWorktreeMergeRefreshesPublishedCandidateAfterChecksFail"}
+	supersedeFailed = recoveryExit{
+		verb: "supersede-validation-failed", proof: "TestSupersedeValidationFailedWorktreeMergeAcceptsOnlyRecordedSourceDescendant",
+		gate: func(_ *testing.T, receipt WorktreeMergeReceipt) error {
+			return validatePrepareFailureSupersessionReceipt(receipt, receipt.ReceiptPath)
+		},
+	}
+	releaseAbsorbed = recoveryExit{verb: "prepare", gate: absorbedGate, proof: "TestE2ESweepTargetAbsorbedReceiptsDryRunThenApply"}
+	revertAgain     = recoveryExit{verb: "revert", gate: revertGate, proof: "TestE2EStoppedRevertCanBeResumedOrPreparedAgain"}
+	revertLanding   = recoveryExit{verb: "revert", gate: revertGate, proof: "TestE2EConflictingRevertLeavesTheLandedReceiptAndCanRunAgain"}
 	// With the candidate gone, the operator closes the pull request first.
 	retirePublication = recoveryExit{
 		verb: "acknowledge-retired-publication", proof: "TestAcknowledgeRetiredPublicationProvesClosedPullRequestAndFreesLane",
@@ -115,16 +142,19 @@ var (
 		},
 	}
 	unprovedSourceLoss = recoveryExit{gap: sourceGoneGap}
+	conflictingRevert  = recoveryExit{gap: revertConflictGap}
 )
 
 func recoveryRows() []recoveryRow {
 	const (
-		conflictWithoutSHA = "prepare conflict without a recorded candidate"
-		prepareConflict    = "unpublished prepare conflict"
-		publishedPrepare   = "published prepare conflict"
-		landConflict       = "unpublished land conflict"
-		publishedLand      = "published land conflict"
-		revertConflict     = "conflicted revert"
+		conflictWithoutSHA   = "prepare conflict without a recorded candidate"
+		prepareConflict      = "unpublished prepare conflict"
+		publishedPrepare     = "published prepare conflict"
+		landConflict         = "unpublished land conflict"
+		publishedLand        = "published land conflict"
+		pushedConflict       = "pushed without a pull request"
+		pushedRevertConflict = "revert pushed without a pull request"
+		revertConflict       = "conflicted revert"
 
 		lostCheckout = "TestE2ELosingACheckoutLeavesAnUnpublishedReceiptAWayOut"
 		closedPR     = "TestE2EResumeHandsAClosedPullRequestToItsAcknowledgement"
@@ -136,12 +166,19 @@ func recoveryRows() []recoveryRow {
 		advanced     = "TestE2EResumeWorktreeMergeAdvancesResolvedConflictCandidateDescendant"
 		withoutSHA   = "TestE2EResumeWorktreeMergeRecoversResolvedConflictWithEmptyCandidateSHA"
 		failedPR     = "TestE2EResumeOpensThePullRequestThatFailedToOpenAfterThePush"
+		settledPR    = "TestE2EResumeRecordsThePullRequestSomeoneElseSettled"
+		sourceMoved  = "TestE2EAnAdvancedSourceLeavesAnUnpublishedReceiptAWayOut"
+		neverBack    = "TestE2EResumeNeverPushesBackACandidateBranchThatMoved"
+		pushedAgain  = "TestE2EResumeValidatesACommitPushedBeforeAnyPullRequest"
+		targetClash  = "TestE2EAConflictingTargetLeavesAWayOut"
+		pushedRevert = "TestE2EARevertPushedWithoutAPullRequestCanBeResumedOrPreparedAgain"
 		landedDrift  = "TestE2EResumeWorktreeMergeAcceptsPostLandingTargetDescendant"
 		landedTail   = "TestE2ELandOwnerResumedLandingPreservesCanonicalAndCleanupFailures"
 		landedChecks = "TestE2ELandOwnerResumedTargetChecksKeepPendingAndHardFailureReceipts"
 		goneCleanup  = "TestAcknowledgeMissingCleanupRecoversOnlyAfterExactAssetsAreGone"
 	)
 	noSHA := func(r *WorktreeMergeReceipt) { r.Candidate.SHA = "" }
+	pushed := func(r *WorktreeMergeReceipt) { r.PublishedCandidateSHA = r.Candidate.SHA }
 	published := func(r *WorktreeMergeReceipt) {
 		r.PullRequest, r.PublishedCandidateSHA = "https://github.com/acme/app/pull/7", r.Candidate.SHA
 	}
@@ -159,19 +196,40 @@ func recoveryRows() []recoveryRow {
 		return map[recoveryLoss]recoveryExit{
 			nothingLost: resumeWith(resumed), targetAdvanced: resumeWith(drifted), alreadyInTarget: releaseAbsorbed,
 			candidateGone: resumeRecords(row, lostCheckout), sourceGone: resumeRecords(row, lostCheckout),
+			sourceAdvanced: refreshSources, targetConflicts: resumeRecords(row, targetClash),
 		}
 	}
 	open := func(row, resumed string) map[recoveryLoss]recoveryExit {
 		return map[recoveryLoss]recoveryExit{
 			nothingLost: resumeWith(resumed), targetAdvanced: resumeWith(driftRefresh), alreadyInTarget: releaseAbsorbed,
 			candidateGone: resumeRecords(row, closedPR), sourceGone: resumeRecords(row, lostCheckout), pullRequestShut: resumeRecords(row, closedPR),
+			sourceAdvanced: refreshPushed, targetConflicts: resumeWith(targetClash),
 		}
 	}
 	stopped := func(resumed string) map[recoveryLoss]recoveryExit {
 		return map[recoveryLoss]recoveryExit{
 			nothingLost: resumeWith(resumed), targetAdvanced: resumeWith(driftRefresh), alreadyInTarget: releaseAbsorbed,
 			candidateGone: retirePublication, sourceGone: retirePublication, pullRequestShut: retirePublication,
+			sourceAdvanced: refreshPushed, targetConflicts: resumeWith(targetClash),
 		}
+	}
+	// A candidate that reached its remote branch, but has no recorded pull
+	// request. Someone may have opened, merged or closed one since.
+	pushedOnly := func(exits map[recoveryLoss]recoveryExit) map[recoveryLoss]recoveryExit {
+		all := map[recoveryLoss]recoveryExit{
+			nothingLost: resumeWith(failedPR), targetAdvanced: resumeWith(failedPR), targetConflicts: resumeWith(targetClash),
+			alreadyInTarget: releaseAbsorbed, pullRequestShut: resumeRecords(publishedLand, settledPR),
+			// The operator opens the pull request first. Resume records it, and
+			// prepare then integrates the new source commits.
+			sourceAdvanced: resumeRecords(publishedLand, settledPR),
+		}
+		maps.Copy(all, exits)
+		return all
+	}
+	// with replaces the exit of one loss.
+	with := func(exits map[recoveryLoss]recoveryExit, loss recoveryLoss, exit recoveryExit) map[recoveryLoss]recoveryExit {
+		exits[loss] = exit
+		return exits
 	}
 	afterLanding := func(resumed string) map[recoveryLoss]recoveryExit {
 		return map[recoveryLoss]recoveryExit{
@@ -183,6 +241,17 @@ func recoveryRows() []recoveryRow {
 		nothingLost:     resumeWith("TestE2EStoppedRevertCanBeResumedOrPreparedAgain"),
 		targetAdvanced:  resumeWith("TestE2EStoppedRevertCanBeResumedOrPreparedAgain"),
 		alreadyInTarget: resumeWith("TestE2EResumeRetiresARevertTheTargetAlreadyHas"), candidateGone: revertAgain,
+		targetConflicts: conflictingRevert,
+	}
+	pushedRevertShape := func(r *WorktreeMergeReceipt) { revert(r); pushed(r) }
+	// The operator discards the old candidate first.
+	revertPushedAgain := recoveryExit{verb: "revert", gate: revertGate, proof: pushedRevert}
+	restartMoved := restartPrepare
+	restartMoved.proof = neverBack
+	becomesPushed := func(row string) map[recoveryLoss]recoveryExit {
+		return map[recoveryLoss]recoveryExit{
+			candidateGone: resumeRecords(row, lostCheckout), sourceGone: resumeRecords(row, lostCheckout), branchMoved: resumeRecords(row, neverBack),
+		}
 	}
 
 	interruptedPrepare := func(row string) map[recoveryLoss]recoveryExit {
@@ -191,7 +260,7 @@ func recoveryRows() []recoveryRow {
 		return exits
 	}
 	beforeCandidate := interruptedPrepare(conflictWithoutSHA)
-	for _, loss := range []recoveryLoss{nothingLost, targetAdvanced, alreadyInTarget} {
+	for _, loss := range []recoveryLoss{nothingLost, targetAdvanced, targetConflicts, alreadyInTarget} {
 		beforeCandidate[loss] = recoveryExit{verb: "prepare", gate: samePrepareGate, proof: interrupted}
 	}
 	interruptedRefresh := open(publishedPrepare, interrupted)
@@ -200,12 +269,16 @@ func recoveryRows() []recoveryRow {
 		return map[recoveryLoss]recoveryExit{
 			nothingLost: resumeWith(resumed), targetAdvanced: resumeWith("TestE2EResumeWorktreeMergeRecoversResolvedTargetDriftConflictWithHistoricalClaimBase"),
 			alreadyInTarget: releaseAbsorbed, candidateGone: releaseUnpublished, sourceGone: releaseUnpublished,
+			sourceAdvanced: recoveryExit{verb: "prepare", gate: releasedGate, proof: sourceMoved}, targetConflicts: releaseConflict,
 		}
 	}
+	acknowledgeAfterClash := acknowledgeConflict
+	acknowledgeAfterClash.proof = targetClash
 	heldConflict := func(nothing recoveryExit) map[recoveryLoss]recoveryExit {
 		return map[recoveryLoss]recoveryExit{
 			nothingLost: nothing, targetAdvanced: nothing, alreadyInTarget: releaseAbsorbed,
 			candidateGone: restartPrepare, sourceGone: unprovedSourceLoss,
+			sourceAdvanced: refreshSources, targetConflicts: acknowledgeAfterClash,
 		}
 	}
 
@@ -215,9 +288,9 @@ func recoveryRows() []recoveryRow {
 		{name: "interrupted refresh of a published candidate", phases: prepareOnly, status: WorktreeMergePreparing, writer: "newPreparingWorktreeMergeReceipt", shape: published, exits: interruptedRefresh},
 		{name: "prepared", phases: prepareOnly, status: WorktreeMergePrepared, writer: "prepareWorktreeMerge", exits: unpublished(prepareConflict, "TestLandWorktreeMergeDirectWalksExactRemoteJourney", driftRebase)},
 		{name: "prepared refresh", phases: prepareOnly, status: WorktreeMergePrepared, writer: "prepareWorktreeMerge", shape: published, exits: open(publishedPrepare, driftRefresh)},
-		{name: "failed validation of a recovered candidate", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: noSHA, exits: unpublished(conflictWithoutSHA, withoutSHA, withoutSHA)},
-		{name: "failed validation", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "prepareWorktreeMerge", exits: unpublished(prepareConflict, validated, validated)},
-		{name: "failed validation of a refresh", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "prepareWorktreeMerge", shape: published, exits: stopped(validated)},
+		{name: "failed validation of a recovered candidate", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: noSHA, exits: with(unpublished(conflictWithoutSHA, withoutSHA, withoutSHA), sourceAdvanced, resumeRecords(conflictWithoutSHA, sourceMoved))},
+		{name: "failed validation", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "prepareWorktreeMerge", exits: with(unpublished(prepareConflict, validated, validated), sourceAdvanced, supersedeFailed)},
+		{name: "failed validation of a refresh", phases: prepareOnly, status: WorktreeMergeValidationFailed, writer: "prepareWorktreeMerge", shape: published, exits: with(stopped(validated), sourceAdvanced, supersedeFailed)},
 		{name: conflictWithoutSHA, phases: prepareOnly, status: WorktreeMergeConflict, writer: "prepareWorktreeMerge", shape: noSHA, exits: releasedConflict(withoutSHA)},
 		{name: prepareConflict, phases: prepareOnly, status: WorktreeMergeConflict, writer: "prepareWorktreeMerge", exits: releasedConflict(advanced)},
 		{name: publishedPrepare, phases: prepareOnly, status: WorktreeMergeConflict, writer: "prepareWorktreeMerge", shape: published, exits: stopped("TestE2EPublishedPrepareConflictRecoveryResumesExistingPullRequest")},
@@ -227,21 +300,23 @@ func recoveryRows() []recoveryRow {
 
 		{name: "ready to publish", phases: landOnly, status: WorktreeMergePrepared, writer: "landWorktreeMerge", exits: unpublished(landConflict, "TestE2EUnpublishedPrePushConflictRerunsHookOnResume", driftRebase)},
 		{name: "ready to publish again", phases: landOnly, status: WorktreeMergePrepared, writer: "landWorktreeMerge", shape: published, exits: open(publishedLand, driftRefresh), asRevert: true},
-		{name: "failed validation while landing", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", exits: unpublished(landConflict, revalidated, revalidated)},
-		{name: "failed validation of a published candidate", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: published, exits: stopped(revalidated), asRevert: true},
+		{name: "failed validation while landing", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", exits: with(unpublished(landConflict, revalidated, revalidated), sourceAdvanced, resumeRecords(landConflict, sourceMoved))},
+		{name: "failed validation of a published candidate", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: published, exits: with(stopped(revalidated), sourceAdvanced, resumeRecords(publishedLand, sourceMoved)), asRevert: true},
 		{name: "refused pre-push gate", phases: landOnly, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: func(r *WorktreeMergeReceipt) {
 			r.Failure = "managed pre-push gate failed before opening the push connection"
 		}, exits: heldConflict(resumeWith("TestE2EUnpublishedPrePushConflictRerunsHookOnResume"))},
 		{name: landConflict, phases: landOnly, status: WorktreeMergeConflict, writer: "landWorktreeMerge", exits: heldConflict(acknowledgeConflict)},
-		{name: "pushed without a pull request", phases: landOnly, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: func(r *WorktreeMergeReceipt) {
-			r.PublishedCandidateSHA = r.Candidate.SHA
-		}, exits: func() map[recoveryLoss]recoveryExit {
-			exits := heldConflict(resumeWith(failedPR))
-			restart := restartPrepare
-			restart.proof = "TestE2EPrepareRestartsAPushedCandidateThatWasDiscarded"
-			exits[candidateGone] = restart
-			return exits
-		}()},
+		// With its branch still on the remote, the operator deletes that first.
+		{name: pushedConflict, phases: landedPhases, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: pushed,
+			exits: pushedOnly(map[recoveryLoss]recoveryExit{candidateGone: restartPrepare, sourceGone: unprovedSourceLoss, branchMoved: restartMoved})},
+		{name: "pushed, then interrupted", phases: landOnly, status: WorktreeMergePrepared, writer: "landWorktreeMerge", shape: pushed, exits: pushedOnly(becomesPushed(pushedConflict))},
+		{name: "failed validation of a pushed candidate", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: pushed, exits: pushedOnly(becomesPushed(pushedConflict))},
+		{name: "pushed again with wb git push", phases: landedPhases, status: WorktreeMergeChecksPending, writer: "SyncIntegrationReceiptPublishedSHA", shape: pushed,
+			exits: with(pushedOnly(becomesPushed(pushedConflict)), nothingLost, resumeWith(pushedAgain))},
+		{name: pushedRevertConflict, phases: landOnly, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: pushedRevertShape,
+			exits: pushedOnly(map[recoveryLoss]recoveryExit{candidateGone: revertPushedAgain, branchMoved: revertPushedAgain, alreadyInTarget: unpublishedRevert[alreadyInTarget]})},
+		{name: "revert pushed, then interrupted", phases: landOnly, status: WorktreeMergePrepared, writer: "landWorktreeMerge", shape: pushedRevertShape, exits: pushedOnly(becomesPushed(pushedRevertConflict))},
+		{name: "failed validation of a pushed revert", phases: landOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: pushedRevertShape, exits: pushedOnly(becomesPushed(pushedRevertConflict))},
 		{name: publishedLand, phases: landOnly, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: published, exits: stopped(driftRefresh), asRevert: true},
 		{name: "conflict after a recorded landing", phases: landedPhases, status: WorktreeMergeConflict, writer: writtenByOlderVersions, shape: landed,
 			exits: afterLanding("TestE2EResumeKeepsALandingWhoseConflictCandidateHadAdvanced"), asRevert: true},
@@ -260,7 +335,7 @@ func recoveryRows() []recoveryRow {
 
 		{name: "prepared revert", phases: revertOnly, status: WorktreeMergePrepared, writer: "prepareWorktreeMergeRevertWithRunner", shape: revert, exits: map[recoveryLoss]recoveryExit{
 			nothingLost: unpublishedRevert[nothingLost], targetAdvanced: unpublishedRevert[targetAdvanced], alreadyInTarget: unpublishedRevert[alreadyInTarget],
-			candidateGone: resumeRecords(revertConflict, "TestE2EStoppedRevertCanBeResumedOrPreparedAgain"),
+			targetConflicts: unpublishedRevert[targetConflicts], candidateGone: resumeRecords(revertConflict, "TestE2EStoppedRevertCanBeResumedOrPreparedAgain"),
 		}},
 		{name: "failed validation of a revert", phases: revertOnly, status: WorktreeMergeValidationFailed, writer: "landWorktreeMerge", shape: revert, exits: unpublishedRevert},
 		{name: revertConflict, phases: []WorktreeMergePhase{WorktreeMergePhaseRevert, WorktreeMergePhaseLand}, status: WorktreeMergeConflict, writer: "landWorktreeMerge", shape: revert, exits: unpublishedRevert},
@@ -321,6 +396,22 @@ func releasedGate(t *testing.T, receipt WorktreeMergeReceipt) error {
 	return err
 }
 
+// refreshGate asks prepare whether it integrates one more commit on the source.
+func refreshGate(t *testing.T, receipt WorktreeMergeReceipt) error {
+	t.Helper()
+	run := recoveryRunner{head: receipt.Candidate.SHA}
+	if receipt.PullRequest != "" {
+		run.remote = receipt.PublishedCandidateSHA + "\trefs/heads/" + receipt.Candidate.Branch
+	}
+	advanced := append([]WorktreeMergeSource(nil), receipt.Sources...)
+	advanced[0].SHA = "advanced"
+	refresh, err := canRefreshWorktreeMergeReceiptWithRunner(t.Context(), run, receipt, advanced)
+	if err == nil && !refresh {
+		err = errors.New("prepare does not integrate the advanced source")
+	}
+	return err
+}
+
 func absorbedGate(_ *testing.T, receipt WorktreeMergeReceipt) error {
 	if _, err := worktreeMergeTargetAbsorptionRoute(receipt, time.Now()); err != nil {
 		return err
@@ -337,10 +428,10 @@ func revertGate(_ *testing.T, receipt WorktreeMergeReceipt) error {
 }
 
 // recoveryRunner answers Git for checkouts that are clean and at their
-// recorded heads, and for a remote without the candidate branch.
+// recorded heads, and for a remote whose candidate branch is as given.
 type recoveryRunner struct {
 	runner.Runner
-	head string
+	head, remote string
 }
 
 func cleanCheckoutRunner(receipt WorktreeMergeReceipt) runner.Runner {
@@ -349,8 +440,10 @@ func cleanCheckoutRunner(receipt WorktreeMergeReceipt) runner.Runner {
 
 func (r recoveryRunner) RunOpts(_ context.Context, _ string, _ runner.RunOptions, name string, args ...string) (runner.Result, error) {
 	switch {
-	case name == "git" && args[0] == "status", name == "git" && args[0] == "ls-remote":
+	case name == "git" && args[0] == "status":
 		return runner.Result{}, nil
+	case name == "git" && args[0] == "ls-remote":
+		return runner.Result{Stdout: r.remote}, nil
 	case name == "git" && args[0] == "rev-parse":
 		return runner.Result{Stdout: r.head + "\n"}, nil
 	case name == "git" && args[0] == "merge-base":
@@ -369,7 +462,7 @@ func recoveryReceipt(t *testing.T, row recoveryRow, phase WorktreeMergePhase, as
 		Repository: "acme/app", Target: "main", TargetSHA: "target", Sources: sources,
 		Candidate:   WorktreeMergeCandidate{Task: id, Worktree: "/worktrees/candidate", Branch: "wb/integration/main/candidate", SHA: "candidate"},
 		Route:       WorktreeMergeRouteDecision{Route: WorktreeMergeRoutePullRequest},
-		ReceiptPath: filepath.Join(t.TempDir(), "receipt.json"), UpdatedAt: time.Now().Add(-24 * time.Hour),
+		ReceiptPath: filepath.Join(t.TempDir(), "receipt.json"), CreatedAt: time.Now().Add(-48 * time.Hour), UpdatedAt: time.Now().Add(-24 * time.Hour),
 	}
 	if row.shape != nil {
 		row.shape(&receipt)
@@ -387,11 +480,18 @@ func lossesFor(receipt WorktreeMergeReceipt) []recoveryLoss {
 	if len(receipt.Sources) != 0 {
 		losses = append(losses, sourceGone)
 	}
-	if receipt.LandingSHA == "" {
-		losses = append(losses, alreadyInTarget)
-		if receipt.PullRequest != "" {
-			losses = append(losses, pullRequestShut)
-		}
+	if receipt.LandingSHA != "" {
+		return losses
+	}
+	losses = append(losses, alreadyInTarget, targetConflicts)
+	if len(receipt.Sources) != 0 {
+		losses = append(losses, sourceAdvanced)
+	}
+	if pushedWithoutPullRequest(receipt) {
+		losses = append(losses, branchMoved)
+	}
+	if receipt.PullRequest != "" || pushedWithoutPullRequest(receipt) {
+		losses = append(losses, pullRequestShut)
 	}
 	return losses
 }
@@ -416,6 +516,21 @@ func TestEveryMergeReceiptStateHasAWayOut(t *testing.T) {
 		}
 		if row.writer != writtenByOlderVersions && !source.functionMentions(row.writer, source.statuses[string(row.status)]) {
 			t.Errorf("row %q: %s does not write %s", row.name, row.writer, row.status)
+		}
+	}
+
+	for _, literal := range source.literals {
+		t.Errorf("%s; use the declared constant, so that the state needs a row here", literal)
+	}
+	writers := otherStatusWriters()
+	for _, row := range rows {
+		writers[row.writer] = append(writers[row.writer], row.status)
+	}
+	for name, function := range source.functions {
+		for _, status := range writtenStatuses(function, source.statuses) {
+			if status != WorktreeMergeComplete && !slices.Contains(writers[name], status) {
+				t.Errorf("%s writes %s, but no row names it as a writer; add a row for each state it can persist", name, status)
+			}
 		}
 	}
 
@@ -459,8 +574,10 @@ func checkRecoveryExit(t *testing.T, source recoverySource, capabilities string,
 	if !strings.Contains(capabilities, strconv.Quote("wb worktree merge "+exit.verb)) {
 		t.Errorf("%s: %q is not a supported merge command", loss, exit.verb)
 	}
-	if !source.tests[exit.proof] {
+	if source.tests[exit.proof] == nil {
 		t.Errorf("%s: test %q does not exist", loss, exit.proof)
+	} else if skipsItself(source.tests[exit.proof]) {
+		t.Errorf("%s: test %q can skip itself, so it proves nothing", loss, exit.proof)
 	}
 	if exit.becomes != "" {
 		next, ok := rows[exit.becomes]
@@ -469,6 +586,7 @@ func checkRecoveryExit(t *testing.T, source recoverySource, capabilities string,
 			return
 		}
 		phase := next.phases[0]
+		asRevert = asRevert || isForwardRevertReceipt(receipt)
 		checkRecoveryExit(t, source, capabilities, rows, next, recoveryReceipt(t, next, phase, asRevert), loss, asRevert)
 		return
 	}
@@ -486,7 +604,100 @@ func checkRecoveryExit(t *testing.T, source recoverySource, capabilities string,
 type recoverySource struct {
 	phases, statuses map[string]string // value to constant name
 	functions        map[string]*ast.FuncDecl
-	tests            map[string]bool
+	tests            map[string]*ast.FuncDecl
+	literals         []string // statuses and phases written without their constant
+}
+
+// otherStatusWriters names functions that write a status which another row
+// already covers, or one that needs no row.
+func otherStatusWriters() map[string][]WorktreeMergeStatus {
+	return map[string][]WorktreeMergeStatus{
+		"landWorktreeMerge":                          {WorktreeMergePreparing}, // keeps the status it was given
+		"failWorktreeMergePRLandRead":                {WorktreeMergeConflict, WorktreeMergeChecksPending},
+		"landWorktreeMergePullRequest":               {WorktreeMergeConflict},
+		"recordRecoveredMergeCandidate":              {WorktreeMergePreparing},
+		"recoverAlreadyMergedPublishedWorktreeMerge": {WorktreeMergeLanded},
+		"retireAlreadyLandedWorktreeMerge":           {WorktreeMergeConflict, WorktreeMergeLanded},
+	}
+}
+
+// writtenStatuses lists the statuses a function assigns, puts in a new receipt
+// or passes to the helpers that record a stopped receipt.
+func writtenStatuses(function *ast.FuncDecl, declared map[string]string) []WorktreeMergeStatus {
+	byName := map[string]WorktreeMergeStatus{}
+	for value, name := range declared {
+		byName[name] = WorktreeMergeStatus(value)
+	}
+	var written []WorktreeMergeStatus
+	forEachWrittenState(function, func(value ast.Expr) {
+		if name, ok := value.(*ast.Ident); ok && byName[name.Name] != "" {
+			written = append(written, byName[name.Name])
+		}
+	})
+	return written
+}
+
+// literalStates lists the phases and statuses a function writes as a string.
+func literalStates(function *ast.FuncDecl) []string {
+	var found []string
+	forEachWrittenState(function, func(value ast.Expr) {
+		// The audit-only rebatch returns this status and never saves it.
+		if literal, ok := value.(*ast.BasicLit); ok && literal.Kind == token.STRING && literal.Value != `"rebatch_audited"` {
+			found = append(found, function.Name.Name+" writes "+literal.Value)
+		}
+	})
+	return found
+}
+
+// forEachWrittenState visits every value that function writes as the phase or
+// status of a merge receipt.
+func forEachWrittenState(function *ast.FuncDecl, visit func(ast.Expr)) {
+	named := func(expression ast.Expr, names ...string) bool {
+		name, ok := expression.(*ast.Ident)
+		return ok && slices.Contains(names, name.Name)
+	}
+	ast.Inspect(function, func(node ast.Node) bool {
+		switch node := node.(type) {
+		case *ast.AssignStmt:
+			for index, target := range node.Lhs {
+				if len(node.Rhs) != len(node.Lhs) {
+					break
+				}
+				// `result` is the seal command's own report, not a receipt.
+				if field, ok := target.(*ast.SelectorExpr); ok && (field.Sel.Name == "Status" || field.Sel.Name == "Phase") && !named(field.X, "result") || named(target, "status", "phase") {
+					visit(node.Rhs[index])
+				}
+			}
+		case *ast.CompositeLit:
+			if !named(node.Type, "WorktreeMergeReceipt") {
+				return true
+			}
+			for _, element := range node.Elts {
+				if field, ok := element.(*ast.KeyValueExpr); ok && named(field.Key, "Status", "Phase") {
+					visit(field.Value)
+				}
+			}
+		case *ast.CallExpr:
+			if named(node.Fun, "failWorktreeMergeReceipt", "failWorktreeMergeReceiptWithSave", "failWorktreeMergePRLand") {
+				visit(node.Args[1])
+			} else if named(node.Fun, "WorktreeMergeStatus", "WorktreeMergePhase") {
+				visit(node.Args[0])
+			}
+		}
+		return true
+	})
+}
+
+// skipsItself reports a test that can pass without running.
+func skipsItself(test *ast.FuncDecl) bool {
+	skips := false
+	ast.Inspect(test, func(node ast.Node) bool {
+		if call, ok := node.(*ast.SelectorExpr); ok && strings.HasPrefix(call.Sel.Name, "Skip") {
+			skips = true
+		}
+		return !skips
+	})
+	return skips
 }
 
 func (s recoverySource) functionMentions(name, identifier string) bool {
@@ -506,7 +717,7 @@ func (s recoverySource) functionMentions(name, identifier string) bool {
 
 func parseRecoverySource(t *testing.T) recoverySource {
 	t.Helper()
-	source := recoverySource{phases: map[string]string{}, statuses: map[string]string{}, functions: map[string]*ast.FuncDecl{}, tests: map[string]bool{}}
+	source := recoverySource{phases: map[string]string{}, statuses: map[string]string{}, functions: map[string]*ast.FuncDecl{}, tests: map[string]*ast.FuncDecl{}}
 	paths, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -520,9 +731,14 @@ func parseRecoverySource(t *testing.T) recoverySource {
 			switch declaration := declaration.(type) {
 			case *ast.FuncDecl:
 				if strings.HasSuffix(path, "_test.go") {
-					source.tests[declaration.Name.Name] = true
-				} else if declaration.Recv == nil {
+					source.tests[declaration.Name.Name] = declaration
+					continue
+				}
+				if declaration.Recv == nil {
 					source.functions[declaration.Name.Name] = declaration
+				}
+				if strings.HasPrefix(path, "worktree_merge") {
+					source.literals = append(source.literals, literalStates(declaration)...)
 				}
 			case *ast.GenDecl:
 				if declaration.Tok != token.CONST || strings.HasSuffix(path, "_test.go") {
