@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/githubobserver/testfixture"
 	"github.com/sneat-dev/wb/internal/testenv"
 )
 
@@ -57,7 +58,7 @@ func (c *triggerContext) trigger() { c.once.Do(func() { close(c.done) }) }
 // growing by one pair per new fixture.
 func installFakeGH(t *testing.T, bin, script string) {
 	t.Helper()
-	if err := testenv.WriteExecutableFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+	if err := testenv.WriteExecutableFile(filepath.Join(bin, "gh"), []byte(testfixture.WithoutWorkflowFiles(script)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -85,7 +86,8 @@ func installFakeGH(t *testing.T, bin, script string) {
 // counts its own `/pulls/17` calls; every observation makes exactly three
 // (pullRequestIdentity, commitChecks' own head-match read, then
 // requiredChecksReceipt's pullRequestTargetsBase -- the exact call this
-// test targets). On the sixth call overall -- the second observation's
+// test targets), and the first adds one more when it reads the triggers of
+// the candidate's workflows. On the seventh call overall -- the second observation's
 // authority read -- it signals a FIFO this test's goroutine is already
 // blocked reading, then hangs (via `exec sleep 30`, replacing its own
 // process image so context cancellation actually kills it rather than
@@ -96,7 +98,7 @@ func installFakeGH(t *testing.T, bin, script string) {
 // cancellation the killed subprocess's own context already carries. The
 // slice itself is set to 5 minutes so the real wall clock is never in a
 // position to decide anything. A final assertion that the counter file
-// reads exactly "6" fails loudly if some other path was taken instead.
+// reads exactly "7" fails loudly if some other path was taken instead.
 func TestWaitForCommitChecksPreservesPriorReasonWhenAuthorityFailsAtDeadline(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -122,12 +124,13 @@ if [ "$1" = api ] && echo "$2" | grep -q '/pulls/'; then
   [ -f "$WB_PULLS_COUNTER" ] && count=$(cat "$WB_PULLS_COUNTER")
   count=$((count + 1))
   printf '%s' "$count" > "$WB_PULLS_COUNTER"
-  if [ "$count" -ge 6 ]; then
+  if [ "$count" -ge 7 ]; then
     # Every observation reads /pulls/17 three times, in this order:
     # pullRequestIdentity (top of the loop), commitChecks' own head-match
     # read, and finally requiredChecksReceipt's pullRequestTargetsBase --
     # the exact call this test targets. Only the SECOND observation's third
-    # (6th overall) call is made to hang: its first two calls (4, 5) must
+    # (7th overall; the first also read the candidate's workflow triggers)
+    # call is made to hang: its first two calls (5, 6) must
     # still succeed fast, or pullRequestIdentity's or commitChecks' own
     # earlier reason-handling returns first and this test would exercise
     # that branch instead of the one under test.
@@ -185,8 +188,8 @@ echo "unexpected gh args: $*" >&2; exit 30
 	if readErr != nil {
 		t.Fatalf("read pulls-call counter: %v", readErr)
 	}
-	if got := strings.TrimSpace(string(countBytes)); got != "6" {
-		t.Fatalf("fake gh /pulls call count = %q, want exactly 6 -- a different code path was taken and this test no longer proves ciwait.go:224", got)
+	if got := strings.TrimSpace(string(countBytes)); got != "7" {
+		t.Fatalf("fake gh /pulls call count = %q, want exactly 7 -- a different code path was taken and this test no longer proves ciwait.go:224", got)
 	}
 	if result.Status != PullRequestWaitPending {
 		t.Fatalf("result = %+v, want a pending receipt reusing the prior observation's reason", result)
