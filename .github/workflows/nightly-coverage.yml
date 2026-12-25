@@ -44,6 +44,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh
       - name: Test with merged coverage threshold
         run: >-
           go run ./cmd/wb coverage .

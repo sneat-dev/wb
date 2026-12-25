@@ -272,6 +272,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh
       - name: Test changed packages and affected dependents with coverage ratchets
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -357,6 +359,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       # The development VMs this repository is usually written on have no C
       # compiler, so -race cannot run there; this shard is the fleet's only
       # data-race gate. It is scoped to the packages that run in-process
@@ -398,6 +402,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Prepare hostile test environment
+        run: .github/scripts/hostile-test-env.sh --agent
       - name: go test -tags e2e (real-git journeys and adapter contract tests)
         run: >-
           go test -tags e2e -count=1 -timeout 20m -run '^Test(E2E|Contract)' ./...
