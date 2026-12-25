@@ -17,7 +17,7 @@ import (
 // still refuses a whole-clone mount, so it belongs to the e2e tier.
 func TestE2EMandatoryPathTargetRefusesCanonicalEvenWithTheLegacyOverride(t *testing.T) {
 	t.Parallel()
-	canonical := t.TempDir()
+	canonical := physicalTempDir(t)
 	runGit(t, canonical, "init", "-b", "main")
 	runGit(t, canonical, "config", "user.email", "test@example.com")
 	runGit(t, canonical, "config", "user.name", "Test")
@@ -26,7 +26,7 @@ func TestE2EMandatoryPathTargetRefusesCanonicalEvenWithTheLegacyOverride(t *test
 	}
 	runGit(t, canonical, "add", "-A")
 	runGit(t, canonical, "commit", "-qm", "initial")
-	linked := filepath.Join(t.TempDir(), "linked")
+	linked := filepath.Join(physicalTempDir(t), "linked")
 	runGit(t, canonical, "worktree", "add", "-b", "linked", linked)
 
 	var listed bool

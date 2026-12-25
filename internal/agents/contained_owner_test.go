@@ -250,12 +250,20 @@ func containedOwnerUseCredentialFile(t *testing.T, record *Record) {
 	}
 }
 
-func containedOwnerWorkspace(t *testing.T) (worktree, gitCommon string) {
+// physicalTempDir is a temporary directory without symlinks in its path: a
+// contained launch refuses to mount a directory reached through one.
+func physicalTempDir(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+func containedOwnerWorkspace(t *testing.T) (worktree, gitCommon string) {
+	t.Helper()
+	root := physicalTempDir(t)
 	worktree = filepath.Join(root, "worktree")
 	gitCommon = filepath.Join(root, "git-common")
 	for _, directory := range []string{worktree, gitCommon} {
@@ -268,7 +276,7 @@ func containedOwnerWorkspace(t *testing.T) (worktree, gitCommon string) {
 
 func containedOwnerRecord(t *testing.T, policy *ExecutionPolicy, worktree, gitCommon string) (Store, Record) {
 	t.Helper()
-	store := NewStore(t.TempDir())
+	store := NewStore(physicalTempDir(t))
 	id, err := NewID()
 	if err != nil {
 		t.Fatal(err)
