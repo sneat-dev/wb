@@ -281,8 +281,11 @@ the approval is persisted in the merge receipt through post-merge verification
 and later resumes. It permits unavailable branch-policy authority, and it makes
 an empty observed check set with no enumerated required checks terminal for a
 pull-request candidate as well as a direct target, so a repository with no CI at
-all lands instead of polling until the slice deadline; both phases still require
-stable exact-head check observations whenever checks exist. Prepare does not
+all lands instead of polling until the slice deadline. A pull-request candidate
+without any GitHub Actions check passes that way only when WB has read its
+workflow files and none of their triggers applies to it; otherwise the wait
+stays pending and names the workflows whose checks are missing. Both phases
+still require stable exact-head check observations whenever checks exist. Prepare does not
 accept the flag because it performs no remote landing or CI-fence decision.
 
 `worktree rebind --take-unknown-ownership` requires exact expected root, owner,

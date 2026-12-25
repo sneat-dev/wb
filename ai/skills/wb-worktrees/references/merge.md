@@ -96,7 +96,10 @@ approval through post-target verification and later resumes. It permits
 unavailable branch-policy authority in both PR and target-check phases, and it
 makes an empty observed check set with no enumerated required checks terminal
 for a candidate as well as a direct target, so a repository with no CI at all
-lands instead of polling until the slice deadline; both phases still require
+lands instead of polling until the slice deadline. A candidate without any
+GitHub Actions check passes that way only when none of its workflow triggers
+applies; otherwise the wait stays pending and names the missing workflows, so
+start them on the branch or push a new commit. Both phases still require
 stable exact-head check observations whenever checks exist. If an externally
 merged PR has already lost its integration worktree, `resume` proves the merge
 from GitHub's current commit, tree, ancestry, and target evidence before
