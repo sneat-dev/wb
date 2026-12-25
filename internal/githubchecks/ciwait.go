@@ -96,6 +96,7 @@ func waitForCommitChecks(ctx context.Context, options PullRequestWaitOptions) (P
 		checks:              commitChecks,
 		required:            requiredChecksReceipt,
 		failureDetails:      failedCheckDetails,
+		workflows:           applicableWorkflows,
 	})
 }
 
@@ -106,6 +107,7 @@ type commitChecksWaitOps struct {
 	checks              func(context.Context, PullRequestWaitOptions) ([]RemoteCheck, bool, string)
 	required            func(context.Context, PullRequestWaitOptions, *requiredChecksCache) ([]RequiredRemoteCheck, string, string, string, string)
 	failureDetails      func(context.Context, string, []RemoteCheck) []CIFailureDetail
+	workflows           func(context.Context, PullRequestWaitOptions) ([]string, string)
 }
 
 func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions, ops commitChecksWaitOps) (PullRequestWaitResult, error) {
@@ -148,6 +150,10 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 	observations := 0
 	previousObservationTerminal := false
 	policyCache := requiredChecksCache{}
+	// The workflows that apply to one exact head do not change while it waits,
+	// so they are read at most once, and only when no Actions check exists.
+	var unregisteredWorkflows []string
+	workflowsRead := false
 	for {
 		if err := sliceCtx.Err(); err != nil {
 			if err == context.DeadlineExceeded {
@@ -382,9 +388,34 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 		// waives a fence that could not be read, and separately permits an empty
 		// one that was read. A policy WB failed to fetch and a policy WB fetched
 		// and found empty are different receipts.
+		//
+		// The flag does not say that CI is absent, though. ingitdb-go#40 merged
+		// under it 39 seconds before its Lint and Build & test jobs registered
+		// (backstage lesson l128). So an exact head without any Actions check
+		// passes only once its workflow files show that none applies.
+		awaitsWorkflow, notServedReason := false, ""
+		if needsWorkflowEvidence(options, checks, requiredChecks) {
+			if !workflowsRead {
+				unregisteredWorkflows, reason = ops.workflows(sliceCtx, options)
+				if reason != "" {
+					reason = "cannot establish whether a workflow applies to a pull request without an Actions check: " + reason
+					switch {
+					case strings.Contains(reason, errNotServedYet.Error()):
+						notServedReason = reason
+					case sliceCtx.Err() == context.DeadlineExceeded || githubobserver.IsTransientReadReason(reason):
+						result.Reason = reason
+						return PendingResult(result), nil
+					default:
+						return failedCommitWaitResult(result, reason), nil
+					}
+				}
+				workflowsRead = notServedReason == ""
+			}
+			awaitsWorkflow = notServedReason != "" || len(unregisteredWorkflows) > 0
+		}
 		noApplicableChecks := !filterActive(options) && len(checks) == 0 && len(requiredChecks) == 0 &&
 			(options.PullRequest == "" || options.AllowUnfenced)
-		terminal := !pending && len(missingRequired) == 0 && len(unmatchedExact) == 0 && len(unmatchedWorkflows) == 0 && len(missingExpected) == 0 && (len(checks) > 0 || noApplicableChecks)
+		terminal := !pending && !awaitsWorkflow && len(missingRequired) == 0 && len(unmatchedExact) == 0 && len(unmatchedWorkflows) == 0 && len(missingExpected) == 0 && (len(checks) > 0 || noApplicableChecks)
 		if terminal {
 			fingerprintTarget := observedTargetHead
 			if options.MergeQueue {
@@ -417,6 +448,10 @@ func waitForCommitChecksWith(ctx context.Context, options PullRequestWaitOptions
 				result.Reason = "required GitHub checks have not registered for the exact head: " + strings.Join(missingRequired, ", ")
 			case len(missingExpected) > 0:
 				result.Reason = "expected Actions jobs have not registered for the exact head: " + strings.Join(missingExpected, ", ")
+			case notServedReason != "":
+				result.Reason = notServedReason
+			case awaitsWorkflow:
+				result.Reason = unregisteredWorkflowsReason(options, unregisteredWorkflows)
 			case len(checks) == 0:
 				result.Reason = "no GitHub checks have registered for the exact head"
 			default:
