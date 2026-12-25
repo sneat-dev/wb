@@ -154,8 +154,9 @@ When the candidate branch was pushed but no pull request was opened, run
 `merge resume`: it opens the pull request, or records the one that someone
 opened, merged or closed for that head. It never opens another one after a
 person closed the first, and it pushes nothing when the branch was moved or
-deleted since. When the only pull request on the branch is for another head, or
-GitHub does not answer, it changes nothing and says what it found. If a source
+deleted since. When an open or merged pull request on the branch is for another
+head, or GitHub does not answer, it changes nothing and says what it found. A
+closed one for another head is ignored. If a source
 advanced meanwhile, open the pull request yourself, run `merge resume` to record
 it, then `merge prepare`.
 

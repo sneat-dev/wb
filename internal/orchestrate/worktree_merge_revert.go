@@ -175,11 +175,9 @@ func forwardRevertIdentity(receipt WorktreeMergeReceipt) (*WorktreeMergeRevertRe
 
 // requireRevertOfThisLandingOnly refuses a recorded landing range that may hold
 // commits from anyone else. The recorded landing is often the target head WB
-// observed, which can be later than its own merge, and reversing that range
-// would delete the other commits too. A range is this landing's alone when the
-// landing is a merge of exactly the candidate into the previous target, or has
-// the candidate's own content on top of it, and when no later target was
-// merged into the candidate.
+// observed, which can be later than its own merge, and the candidate may have
+// taken in a later target than the recorded one. Reversing such a range would
+// delete the other commits too.
 func requireRevertOfThisLandingOnly(ctx context.Context, run runner.Runner, projectsRoot string, receipt WorktreeMergeReceipt, landed WorktreeMergeRevertReceipt) error {
 	refuse := func(reason string, err error) error {
 		if err != nil {
@@ -199,27 +197,43 @@ func requireRevertOfThisLandingOnly(ctx context.Context, run runner.Runner, proj
 	if err != nil {
 		return refuse("the landing cannot be read", err)
 	}
-	if strings.TrimSpace(parents) != landed.LandingSHA+" "+landed.PreviousTargetSHA+" "+landed.CandidateSHA {
-		landing, err := mergeTreeRevision(ctx, run, canonical, landed.LandingSHA)
-		if err != nil {
-			return refuse("the landing cannot be read", err)
-		}
-		candidate, err := mergeTreeRevision(ctx, run, canonical, landed.CandidateSHA)
-		if err != nil {
-			return refuse("the candidate cannot be read", err)
-		}
-		onPrevious, err := isMergeAncestorWithRunner(ctx, run, canonical, landed.PreviousTargetSHA, landed.CandidateSHA)
-		if err != nil || !onPrevious || landing != candidate {
-			return refuse("its content is not the candidate's", err)
-		}
+	if strings.TrimSpace(parents) == landed.LandingSHA+" "+landed.PreviousTargetSHA+" "+landed.CandidateSHA {
+		return nil // a merge of exactly the candidate into the previous target
 	}
-	// A stopped revert has its own target in TargetSHA.
+	landing, err := mergeTreeRevision(ctx, run, canonical, landed.LandingSHA)
+	if err != nil {
+		return refuse("the landing cannot be read", err)
+	}
+	candidate, err := mergeTreeRevision(ctx, run, canonical, landed.CandidateSHA)
+	if err != nil {
+		return refuse("the candidate cannot be read", err)
+	}
+	onPrevious, err := isMergeAncestorWithRunner(ctx, run, canonical, landed.PreviousTargetSHA, landed.CandidateSHA)
+	if err != nil || !onPrevious || landing != candidate {
+		return refuse("its content is not the candidate's", err)
+	}
 	var merged []string
-	if !isForwardRevertReceipt(receipt) && receipt.TargetSHA != "" {
-		merged = append(merged, receipt.TargetSHA)
-	}
-	for _, refresh := range receipt.TargetRefreshes {
-		merged = append(merged, refresh.NewTargetSHA)
+	if landed.LandingSHA != landed.CandidateSHA {
+		// What the candidate shares with the target just before the landing is
+		// what it took in from the target.
+		shared, _, err := runCommand(ctx, run, 0, 0, canonical, "git", "merge-base", "--all", landed.LandingSHA+"^1", landed.CandidateSHA)
+		if err != nil {
+			return refuse("the target before the landing cannot be read", err)
+		}
+		merged = strings.Fields(shared)
+	} else if gate := receipt.PushGate; gate != nil && gate.RemoteRef == "refs/heads/"+receipt.Target && gate.LocalSHA == landed.LandingSHA {
+		// WB pushed the candidate to the target itself, and saw what was there.
+		merged = []string{gate.PreviousRemoteSHA}
+	} else if !isForwardRevertReceipt(receipt) {
+		// The target became the candidate some other way, so only the receipt
+		// says what the candidate took in. A stopped revert records its own
+		// targets there, not those of the landing it reverses.
+		if receipt.TargetSHA != "" {
+			merged = append(merged, receipt.TargetSHA)
+		}
+		for _, refresh := range receipt.TargetRefreshes {
+			merged = append(merged, refresh.NewTargetSHA)
+		}
 	}
 	for _, target := range merged {
 		if before, err := isMergeAncestorWithRunner(ctx, run, canonical, target, landed.PreviousTargetSHA); err != nil || !before {

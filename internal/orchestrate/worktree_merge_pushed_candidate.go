@@ -73,8 +73,9 @@ func branchPullRequests(ctx context.Context, repository, branch string) ([]branc
 
 // findPushedWorktreeMergePullRequest finds the pull request that owns the
 // pushed candidate. A merged one wins, then an open one: a closed one decides
-// only when nobody opened or merged another. A pull request for another head
-// proves nothing about this candidate, so it is an error.
+// only when nobody opened or merged another. An open or merged pull request for
+// another head may still carry this work, so it is an error. A closed one for
+// another head is finished: GitHub lists it forever, and it decides nothing.
 func findPushedWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMergeReceipt) (pushedPullRequest, error) {
 	pushed := pushedWorktreeMergeCandidate(receipt)
 	views, err := branchPullRequests(ctx, receipt.Repository, receipt.Candidate.Branch)
@@ -82,7 +83,7 @@ func findPushedWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMer
 		return pushedPullRequest{}, err
 	}
 	var open, refused string
-	var unrelated, unrelatedClosed *branchPullRequest
+	var unrelated *branchPullRequest
 	for index, view := range views {
 		if view.Base.Ref != receipt.Target {
 			continue
@@ -105,8 +106,6 @@ func findPushedWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMer
 			refused = view.HTMLURL
 		case merged || view.open():
 			unrelated = &views[index]
-		default:
-			unrelatedClosed = &views[index]
 		}
 	}
 	if open != "" {
@@ -114,9 +113,6 @@ func findPushedWorktreeMergePullRequest(ctx context.Context, receipt WorktreeMer
 	}
 	if unrelated == nil && refused != "" {
 		return pushedPullRequest{URL: refused, Refused: true}, nil
-	}
-	if unrelated == nil {
-		unrelated = unrelatedClosed
 	}
 	if unrelated != nil {
 		return pushedPullRequest{}, fmt.Errorf("pull request %s uses branch %s at %s, not at the recorded %s, so WB cannot tell what became of this candidate; open a pull request for %s yourself, or settle that one, then run `wb worktree merge resume %s`",

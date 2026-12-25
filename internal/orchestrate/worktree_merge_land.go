@@ -669,7 +669,11 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 	decision := plan.Route
 	reportWorktreeMergeProgress(options.Progress, "resolve_route", progress.Completed, string(decision.Route)+": "+decision.Reason)
 	receipt.Phase, receipt.Route = WorktreeMergePhaseLand, decision
-	if receipt.PreviousTargetSHA == "" {
+	// The candidate contains remoteTarget here, so this attempt lands on top of
+	// it. An earlier attempt's target would put other people's commits into the
+	// landing range. A target that already is the candidate is the landing
+	// itself, not what came before it.
+	if receipt.PreviousTargetSHA == "" || remoteTarget != receipt.Candidate.SHA {
 		receipt.PreviousTargetSHA = remoteTarget
 	}
 	receipt.Cleanup = receipt.Cleanup || options.Cleanup
@@ -826,9 +830,15 @@ func landWorktreeMerge(ctx context.Context, options WorktreeMergeLandOptions, sa
 		}
 		remoteRef := "refs/heads/" + receipt.Target
 		reportWorktreeMergeProgress(options.Progress, "pre_push_gate", progress.Started, remoteRef)
+		earlier := receipt.PushGate
 		receipt.PushGate, err = runWorktreeMergePrePushGate(ctx, receipt.Candidate.Worktree, receipt.Candidate.SHA, remoteRef, options.Timeout, options.Retry)
 		if err != nil {
 			return failWorktreeMergeReceiptWithSave(receipt, WorktreeMergeConflict, err, save)
+		}
+		if receipt.PushGate.PreviousRemoteSHA == receipt.Candidate.SHA && earlier != nil && earlier.RemoteRef == remoteRef && earlier.LocalSHA == receipt.Candidate.SHA {
+			// An earlier attempt pushed this candidate. Its gate says what the
+			// target was before; this one only sees the landing.
+			receipt.PushGate = earlier
 		}
 		if err := save(receipt); err != nil {
 			return receipt, err

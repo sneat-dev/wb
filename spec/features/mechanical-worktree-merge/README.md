@@ -352,8 +352,10 @@ receipt recorded.
 A revert reverses the recorded range from the previous target to the landing.
 `merge revert` and `--on-failure revert` refuse, and change nothing, when that
 range may hold commits that are not from this landing. This happens when the
-target moved while the candidate landed, or when a later target was merged into
-the candidate.
+target moved while the candidate landed, or when someone else landed a candidate
+that had taken in a later target. A later target that WB or the operator merged
+into the candidate before WB landed it is not in the range: every landing
+attempt records the target that it starts from.
 
 ### AC: every-receipt-state-has-a-way-out
 
@@ -372,8 +374,10 @@ particular:
   landing. If someone closed one for that head, resume records it and opens no
   other. `merge prepare` with the same sources is then the deliberate way to
   publish the work again;
-- resume and prepare refuse, and name the pull request, when GitHub does not
-  answer, or when the only pull requests on the branch are for another head;
+- resume and prepare refuse when GitHub does not answer. They also refuse, and
+  name the pull request, when an open or merged one on the branch is for another
+  head and none that is open or merged is for the recorded head. A closed,
+  unmerged one for another head decides nothing;
 - when that source has since advanced, the operator opens the pull request,
   `merge resume` records it, and `merge prepare` integrates the new commits;
 - when the candidate directory was deleted without WB, `merge prepare` or

@@ -231,6 +231,27 @@ func TestE2EConflictingRevertLeavesTheLandedReceiptAndCanRunAgain(t *testing.T) 
 	}
 }
 
+func TestE2EARevertWithoutAPlaceForItsWorktreeKeepsTheLanding(t *testing.T) {
+	t.Parallel()
+	f := newRevertHistoryFixture(t, "no-place", false)
+	before, err := os.ReadFile(f.receipt.ReceiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := filepath.Join(f.engine.githubDir, ".worktrees", "revert-"+f.receipt.ID)
+	if err := os.MkdirAll(filepath.Dir(task), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(task, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := PrepareWorktreeMergeRevert(t.Context(), f.engine.githubDir, f.receipt.ReceiptPath, 5*time.Second, 0)
+	after, readErr := os.ReadFile(f.receipt.ReceiptPath)
+	if err == nil || !strings.Contains(err.Error(), task) || got.LandingSHA != f.receipt.LandingSHA || readErr != nil || string(after) != string(before) {
+		t.Fatalf("revert without a place for its worktree = %+v, %v", got, err)
+	}
+}
+
 //nolint:paralleltest // Native merge journeys install process-wide GH/PATH fixtures.
 func TestE2EStoppedRevertCanBeResumedOrPreparedAgain(t *testing.T) {
 	for _, status := range []WorktreeMergeStatus{WorktreeMergePrepared, WorktreeMergeValidationFailed, WorktreeMergeConflict} {
@@ -1167,6 +1188,9 @@ func TestE2ERevertRefusesALandingRangeItCannotProve(t *testing.T) {
 		}},
 		{"other content", "its content is not the candidate's", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
 			receipt.Candidate.SHA = receipt.PreviousTargetSHA
+		}},
+		{"nothing before the landing", "the target before the landing cannot be read", func(t *testing.T, f revertHistoryFixture, receipt *WorktreeMergeReceipt) {
+			receipt.LandingSHA = strings.TrimSpace(runEngineGit(t, f.engine.canonical, "commit-tree", receipt.LandingSHA+"^{tree}", "-m", "no parent"))
 		}},
 		{"target taken in later", "the candidate took in target", func(_ *testing.T, _ revertHistoryFixture, receipt *WorktreeMergeReceipt) {
 			receipt.TargetSHA = receipt.LandingSHA

@@ -46,6 +46,7 @@ func TestTheOwnerOfAPushedCandidateIsMergedThenOpenThenClosed(t *testing.T) {
 		{"closed", closed, pushedPullRequest{URL: "closed", Refused: true}},
 		{"open after a closed one", open + "," + closed, pushedPullRequest{URL: "open"}},
 		{"merged after a closed one", closed + "," + view("merged", "closed", merged, branch, "pushed"), pushedPullRequest{URL: "merged"}},
+		{"closed for another head", view("other", "closed", never, branch, "different"), pushedPullRequest{}},
 		{"another target", strings.ReplaceAll(open, `"main"`, `"release"`), pushedPullRequest{}},
 		{"open after one of an earlier attempt", view("other", "closed", never, branch, "different") + "," + open, pushedPullRequest{URL: "open"}},
 		{"closed after one of an earlier attempt", view("other", "closed", never, branch, "different") + "," + closed, pushedPullRequest{URL: "closed", Refused: true}},
@@ -106,9 +107,8 @@ func TestAPullRequestForAnotherHeadIsReportedAndDecidesNothing(t *testing.T) {
 	t.Parallel()
 	const closed = `{"html_url":"closed","state":"closed","head":{"ref":"wb/integration/main/id","sha":"pushed"},"base":{"ref":"main"}}`
 	for name, views := range map[string]string{
-		"open":                  `{"html_url":"other","state":"open","head":{"ref":"wb/integration/main/id","sha":"different"},"base":{"ref":"main"}}`,
-		"open after a closed":   closed + `,{"html_url":"other","state":"open","head":{"ref":"wb/integration/main/id","sha":"different"},"base":{"ref":"main"}}`,
-		"closed without merge ": `{"html_url":"other","state":"closed","head":{"ref":"wb/integration/main/id","sha":"different"},"base":{"ref":"main"}}`,
+		"open":                `{"html_url":"other","state":"open","head":{"ref":"wb/integration/main/id","sha":"different"},"base":{"ref":"main"}}`,
+		"open after a closed": closed + `,{"html_url":"other","state":"open","head":{"ref":"wb/integration/main/id","sha":"different"},"base":{"ref":"main"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
