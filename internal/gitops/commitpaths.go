@@ -27,6 +27,28 @@ func runStdoutWithRunner(run runner.Runner, dir string, extra []string, name str
 	return result.Stdout, nil
 }
 
+// CopyIndex copies a Git index and keeps its modification time. Git trusts the
+// file times stored in an index unless they are as new as the index itself: a
+// file rewritten in the same second at the same size is found only by that
+// comparison. A copy with a newer time makes Git take such a file as unchanged,
+// so the change would silently be left out.
+func CopyIndex(source, destination string) error {
+	// Read the time first: if Git replaces the index in between, the copy is
+	// dated too early, which only makes Git compare more contents.
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(destination, data, 0o600); err != nil {
+		return err
+	}
+	return os.Chtimes(destination, info.ModTime(), info.ModTime())
+}
+
 // CommitPaths stages paths (additions, modifications and deletions) and
 // commits them with an ordinary `git commit`, so the repository's hooks run
 // exactly as they would for `git add` + `git commit` — but it stages them in a
@@ -60,11 +82,7 @@ func CommitPaths(repoPath, message string, paths ...string) (bool, error) {
 	}
 	// An unborn branch may have no index yet; the private index then starts
 	// empty, exactly as git's own would.
-	data, err := os.ReadFile(strings.TrimSpace(sharedOut))
-	if err == nil {
-		err = os.WriteFile(private, data, 0o600)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := CopyIndex(strings.TrimSpace(sharedOut), private); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
 	if _, err := runEnv(repoPath, env, "git", append([]string{"add", "--all", "--"}, paths...)...); err != nil {

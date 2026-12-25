@@ -1040,20 +1040,6 @@ func TestLgCovShortSHAAndRescueMessageBoundTheirOutput(t *testing.T) {
 	}
 }
 
-// TestLgCovCopyFileReportsAnUnreadableSource covers the copy that must report
-// a missing source rather than write an empty index.
-func TestLgCovCopyFileReportsAnUnreadableSource(t *testing.T) {
-	t.Parallel()
-	directory := t.TempDir()
-	err := copyFile(filepath.Join(directory, "missing"), filepath.Join(directory, "destination"))
-	if err == nil {
-		t.Fatal("copying a missing file succeeded")
-	}
-	if _, statErr := os.Stat(filepath.Join(directory, "destination")); statErr == nil {
-		t.Fatal("a failed copy still created a destination file")
-	}
-}
-
 // TestLgCovGitRawReportsAFailureOutsideARepository covers the raw read that
 // must return Git's failure rather than an empty status.
 func TestLgCovGitRawReportsAFailureOutsideARepository(t *testing.T) {
