@@ -1,3 +1,5 @@
+//go:build e2e
+
 package savedrefs
 
 import (
@@ -10,7 +12,7 @@ import (
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
-func TestPlansAndBindings(t *testing.T) {
+func TestE2EPlansAndBindings(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)
 	o := f.options(t)
@@ -62,7 +64,7 @@ func TestPlansAndBindings(t *testing.T) {
 	bad(Options{Root: f.root, Repo: source, Restore: id})
 }
 
-func TestAmbiguousReceipts(t *testing.T) {
+func TestE2EAmbiguousReceipts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)
 	tip := f.tips[0]
@@ -103,7 +105,7 @@ func TestAmbiguousReceipts(t *testing.T) {
 	}
 }
 
-func TestRecheckFailures(t *testing.T) {
+func TestE2ERecheckFailures(t *testing.T) {
 	t.Parallel()
 	for _, failurePoint := range []string{"target", "missing", "invalid", "handoff", "archive", "guard", "all held", "marker", "final", "race", "upload receipt", "drift"} {
 		t.Run(failurePoint, func(t *testing.T) {
@@ -139,7 +141,7 @@ func TestRecheckFailures(t *testing.T) {
 			case "all held":
 				f.holds["topic/000"] = "claimed"
 			case "marker":
-				write(t, filepath.Join(f.home, "reports", "saved-refs", "attempt-"+digest(tip)+".json"), true)
+				write(t, filepath.Join(f.home, "reports", "saved-refs", r.Rows[0].attempt()+".json"), true)
 			case "race":
 				g := f.ops.git
 				f.ops.git = func(dir, input string, args ...string) (string, error) {
@@ -182,7 +184,7 @@ func TestRecheckFailures(t *testing.T) {
 	}
 }
 
-func TestAutoLandingAndHolds(t *testing.T) {
+func TestE2EAutoLandingAndHolds(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)
 	_, err := f.ops.git(f.origin, "", "update-ref", "refs/heads/main", f.tips[0].SHA)
@@ -209,7 +211,7 @@ func TestAutoLandingAndHolds(t *testing.T) {
 	}
 }
 
-func TestInventoryLossAndUnsafeRef(t *testing.T) {
+func TestE2EInventoryLossAndUnsafeRef(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)
 	if rows, err := inventory(f.home, source, "another"); err != nil || len(rows) > 0 {

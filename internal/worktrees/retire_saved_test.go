@@ -86,7 +86,7 @@ func TestSavedRetirementRemovesTheLocalCheckoutAndRecordsTheProof(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(rec.order, ","); got != "report,seal,remove,report" {
+	if got := strings.Join(rec.order, ","); got != "seal,report,remove,report" {
 		t.Fatalf("order = %s", got)
 	}
 	if !result.LocalRetirementOnly || len(rec.reports) != 2 || !rec.reports[0].LocalRetirementOnly || result.Phase != "complete" || result.Preserve != "saved" || result.SavedProofRef != "refs/heads/topic" || result.SavedProofSHA != strings.Repeat("b", 40) || result.PinTagRef != "" || result.RetiredRef != "" {
@@ -115,7 +115,7 @@ func TestSavedRetirementContainedInPinsTheExactHeadBeforeRemoving(t *testing.T) 
 		return strings.Repeat("c", 40), nil
 	}
 	result, err := retireWithEntryPorts(context.Background(), options, ports)
-	if err != nil || observed != "refs/heads/stack-top" || strings.Join(rec.order, ",") != "report,seal,pin,remove,report" {
+	if err != nil || observed != "refs/heads/stack-top" || strings.Join(rec.order, ",") != "seal,pin,report,remove,report" {
 		t.Fatalf("err=%v observed=%q order=%v", err, observed, rec.order)
 	}
 	if len(rec.reports) != 2 || rec.reports[1] != result || result.SourceSHA != strings.Repeat("a", 40) || result.SavedProofSHA != fake.fetched {
@@ -129,7 +129,7 @@ func TestSavedRetirementContainedInPinsTheExactHeadBeforeRemoving(t *testing.T) 
 func TestSavedRetirementSkipsSealingAnAlreadySealedWorkLog(t *testing.T) {
 	t.Parallel()
 	options, ports, _, rec := retireSavedFixture(t)
-	rec.terminal = &workLogTerminalRecord{FinalCommit: strings.Repeat("a", 40)}
+	rec.terminal = &workLogTerminalRecord{Disposition: "retired", FinalCommit: strings.Repeat("a", 40)}
 	if _, err := retireWithEntryPorts(context.Background(), options, ports); err != nil || strings.Join(rec.order, ",") != "report,remove,report" {
 		t.Fatalf("err=%v order=%v", err, rec.order)
 	}

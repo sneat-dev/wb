@@ -186,12 +186,12 @@ func (engine *Engine) End(ctx context.Context, options Options) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	if engine.Saved != nil {
-		summary, blocked := engine.Saved(ctx, engine.ProjectsRoot, options.Repository, options.Task, "", "", options.Apply && len(worktrees) == 0)
+	if engine.Saved != nil && len(worktrees) == 0 {
+		summary, blocked := engine.Saved(ctx, engine.ProjectsRoot, options.Repository, options.Task, "", "", options.Apply)
 		if blocked {
 			return Result{Task: options.Task, Errors: []string{summary}, ClaimOutcome: summary}, nil
 		}
-		if summary != "" && len(worktrees) == 0 {
+		if summary != "" {
 			return Result{Task: options.Task, Applied: options.Apply, ClaimOutcome: summary}, nil
 		}
 	}
@@ -226,6 +226,7 @@ func (engine *Engine) End(ctx context.Context, options Options) (Result, error) 
 		result.Members = append(result.Members, engine.endWorktree(ctx, options, worktree))
 	}
 	if !options.Apply {
+		engine.reportSaved(ctx, options, &result)
 		return result, nil
 	}
 	retired := true
@@ -242,7 +243,23 @@ func (engine *Engine) End(ctx context.Context, options Options) (Result, error) 
 	} else if !retired {
 		result.ClaimOutcome = "kept: not every worktree was retired"
 	}
+	// Only reconcile older receipts after the live run has had a chance to
+	// finish using ordinary checkout custody. A remaining ref stays a finding.
+	if retired {
+		engine.reportSaved(ctx, options, &result)
+	}
 	return result, nil
+}
+
+func (engine *Engine) reportSaved(ctx context.Context, o Options, r *Result) {
+	if engine.Saved == nil {
+		return
+	}
+	summary, blocked := engine.Saved(ctx, engine.ProjectsRoot, o.Repository, o.Task, "", "", o.Apply)
+	r.ClaimOutcome += summary
+	if blocked {
+		r.Errors = append(r.Errors, summary)
+	}
 }
 
 func (engine *Engine) endWorktree(ctx context.Context, options Options, worktree Worktree) MemberResult {

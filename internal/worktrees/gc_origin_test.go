@@ -26,11 +26,20 @@ func TestGCOriginPlanAndClaimFence(t *testing.T) {
 		if test.name == "active" {
 			r.OwnerState = "active"
 		}
-		e := classifyForGC(r, GCOptions{DeleteRemote: true, SessionFreshness: -1}, now)
+		r.LastActivityAt = now.Add(-3 * time.Hour)
+		e := classifyForGC(r, GCOptions{DeleteRemote: true, SessionFreshness: time.Hour}, now)
+		if test.name == "active" && strings.Contains(strings.Join(e.Warnings, " "), "recycled") {
+			t.Fatal(e.Warnings)
+		}
 		if e.Eligible != test.eligible || e.OriginAction != test.action || !strings.Contains(e.String(), "claim=new-claim") {
 			t.Fatal(e)
 		}
 		if test.name == "diverged" {
+			local := classifyForGC(r, GCOptions{SessionFreshness: time.Hour}, now)
+			if local.Eligible || !strings.Contains(local.Reason, "independent origin tip") {
+				t.Fatal(local)
+			}
+
 			g := GCOutcome{Entries: []GCEntry{e}, Totals: map[string]int{}}
 			summarizeGC(&g)
 			c := CleanOutcome{Worktrees: &g, Totals: map[string]int{}}
@@ -50,6 +59,11 @@ func TestGCOriginPlanAndClaimFence(t *testing.T) {
 				t.Fatal("shared PID closed another run")
 			}
 			r.RunID = e.RunID
+			r.RemoteTargetSHA = a
+			if err := recheckGCCleanupActivity(t.Context(), opt, r, now); err == nil {
+				t.Fatal("target changed under custody")
+			}
+			r.RemoteTargetSHA = e.TargetSHA
 			r.RemoteHeadSHA = a
 			if err := recheckGCCleanupActivity(t.Context(), opt, r, now); err == nil {
 				t.Fatal("origin advanced")

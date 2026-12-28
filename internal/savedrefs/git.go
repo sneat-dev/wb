@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktreeproof"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -18,20 +18,19 @@ func isolatedGit(ctx context.Context) gitRun {
 	return func(dir, input string, args ...string) (string, error) {
 		// No ambient Git database, replacement refs, hooks, remote helpers, URL
 		// rewrites or source repository config in a network or history operation.
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "credential.helper=!gh auth git-credential", "-c", "http.followRedirects=false"}, args...)...)
-		cmd.Dir = dir
+		argv := append([]string{"-c", "credential.helper=!gh auth git-credential", "-c", "http.followRedirects=false"}, args...)
+		var env []string
 		for _, v := range os.Environ() {
 			if !strings.HasPrefix(v, "GIT_") {
-				cmd.Env = append(cmd.Env, v)
+				env = append(env, v)
 			}
 		}
-		cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_AUTHOR_NAME=WB", "GIT_COMMITTER_NAME=WB", "GIT_AUTHOR_EMAIL=wb@localhost", "GIT_COMMITTER_EMAIL=wb@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
-		cmd.Stdin = strings.NewReader(input)
-		out, err := cmd.Output()
+		env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1", "GIT_AUTHOR_NAME=WB", "GIT_COMMITTER_NAME=WB", "GIT_AUTHOR_EMAIL=wb@localhost", "GIT_COMMITTER_EMAIL=wb@localhost", "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+		out, err := runner.New().RunOpts(ctx, dir, runner.RunOptions{Env: env, Stdin: []byte(input), StdoutLimit: 8 << 20}, "git", argv...)
 		if err != nil {
-			return "", fmt.Errorf("saved ref git %s failed: %w", args[0], err)
+			return "", fmt.Errorf("saved ref git %s failed (%s): %w", args[0], gitFailure(out.Stderr), err)
 		}
-		return strings.TrimSuffix(string(out), "\n"), nil
+		return strings.TrimSuffix(out.Stdout, "\n"), nil
 	}
 }
 
@@ -128,4 +127,14 @@ func push(g gitRun, dir, repo string, tips []Tip, restore bool) error {
 	}
 	_, err := g(dir, "", append(args, refs...)...)
 	return err
+}
+
+// Do not copy arbitrary server output, credential URLs or hook text to a report.
+func gitFailure(stderr string) string {
+	for _, hint := range []string{"stale info", "rejected", "authentication failed", "permission denied", "could not resolve host", "unable to access", "missing blob", "not our ref"} {
+		if strings.Contains(strings.ToLower(stderr), hint) {
+			return hint
+		}
+	}
+	return "check transport, permissions and object availability"
 }

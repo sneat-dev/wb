@@ -161,10 +161,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 		return result, nil
 	}
 	saved := ports.saved
-	if err := saved.writeReport(result); err != nil {
-		return result, err
-	}
-	if terminal, err := saved.readTerminal(home, entry.WorktreeDir); err != nil || terminal == nil || terminal.FinalCommit != entry.HeadSHA {
+	if terminal, err := saved.readTerminal(home, entry.WorktreeDir); err != nil || terminal == nil || terminal.FinalCommit != entry.HeadSHA || terminal.Disposition != "retired" {
 		if err := saved.sealWorkLog(home, entry.WorktreeDir, entry.HeadSHA); err != nil {
 			return RetireResult{}, savedRefusal("the work log cannot be sealed: %w", err)
 		}
@@ -173,6 +170,12 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 		if err := saved.publishPin(ctx, &result); err != nil {
 			return result, err
 		}
+	}
+	// Do not publish an intent until sealing and pinning have succeeded.
+	// The terminal already binds this run even if the final receipt write fails.
+	result.Phase = "removing_local"
+	if err := saved.writeReport(result); err != nil {
+		return result, err
 	}
 	if err := saved.removeLocal(ctx, task, entry, &result, options.afterPhase, home); err != nil {
 		return result, err

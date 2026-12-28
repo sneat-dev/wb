@@ -35,7 +35,7 @@ identities to a private file, then preview `wb branch saved --repo owner/repo
 --archive <file>`. Inspect every hold. Only repeat that exact operation with
 `--plan <digest> --apply` after reviewing its eligible set. Keep the recovery
 digest. Preview `--restore <recovery-digest>` with optional `--branch <name>`
-and review a fresh plan before applying. Existing refs stay. Refresh stale
+and review a fresh plan before applying. Existing refs stay. After a rejected push or restore, review a new plan for the next attempt. Refresh stale
 machine evidence before retrying. Never use `--saved` to resolve an archive
 failure.
 

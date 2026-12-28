@@ -326,3 +326,20 @@ func TestEndSavedWithoutCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestEndLiveCheckoutBeforeReconcilingSavedRuns(t *testing.T) {
+	t.Parallel()
+	for _, apply := range []bool{false, true} {
+		engine, _, retirer, _, _, _ := newEngine(t, []Worktree{{Repository: "acme/app", Path: "/wt/app", Branch: "reused"}})
+		engine.Saved = func(_ context.Context, _, _, _, _, _ string, mutate bool) (string, bool) {
+			if mutate != apply || mutate && len(retirer.retired) != 1 {
+				t.Fatalf("saved reconciliation ran before live retirement: %+v", retirer)
+			}
+			return "retained original SHA", true
+		}
+		result, err := engine.End(t.Context(), Options{Task: "lane", Apply: apply})
+		if err != nil || !result.Failed() || len(result.Members) != 1 || result.Members[0].Removed != apply {
+			t.Fatal(result, err)
+		}
+	}
+}

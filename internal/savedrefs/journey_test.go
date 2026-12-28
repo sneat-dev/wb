@@ -1,3 +1,5 @@
+//go:build e2e
+
 package savedrefs
 
 import (
@@ -12,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestSavedRecovery146(t *testing.T) {
+func TestE2ESavedRecovery146(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 146)
 	original := f.heads(t)
@@ -56,12 +58,12 @@ func TestSavedRecovery146(t *testing.T) {
 	if got := f.apply(t, restore); got.Totals["restored"] != 139 || !maps.Equal(original, f.heads(t)) {
 		t.Fatal(got.Totals)
 	}
-	if got := f.preview(t, o); got.Plan != "" {
-		t.Fatal("reclaimed ref became eligible")
+	if got := f.preview(t, o); got.Plan == "" || got.Plan == result.Plan || got.Rows[6].Generation != 2 {
+		t.Fatal("restore must require a newly reviewed plan")
 	}
 }
 
-func TestInterruptions(t *testing.T) {
+func TestE2EInterruptions(t *testing.T) {
 	t.Parallel()
 	for _, where := range []string{"upload", "verify", "delete"} {
 		t.Run(where, func(t *testing.T) {
@@ -91,7 +93,7 @@ func TestInterruptions(t *testing.T) {
 	}
 }
 
-func TestLandedAndGuarded(t *testing.T) {
+func TestE2ELandedAndGuarded(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 3)
 	tr := saved(t, f.home, f.tips[1], false)
@@ -109,7 +111,7 @@ func TestLandedAndGuarded(t *testing.T) {
 	}
 }
 
-func TestPrivateFailures(t *testing.T) {
+func TestE2EPrivateFailures(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)
 	o := f.options(t)
@@ -145,4 +147,65 @@ func TestPrivateFailures(t *testing.T) {
 	}
 	must(t, os.WriteFile(filepath.Join(f.home, "reports", "saved-refs"), nil, 0600))
 	fail(f.ops)
+}
+
+func TestE2ERejectedPushRequiresFreshAuthorization(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 2)
+	o := f.options(t)
+	o.Plan, o.Apply = f.preview(t, o).Plan, true
+	g := f.ops.git
+	f.ops.git = func(dir, input string, args ...string) (string, error) {
+		if args[0] == "push" && args[1] == "--atomic" {
+			return "", errObservation
+		}
+		return g(dir, input, args...)
+	}
+	if _, err := run(t.Context(), o, f.ops); err == nil || len(f.heads(t)) != 3 {
+		t.Fatal("expected rejected atomic push")
+	}
+	f.ops.git = g
+	if _, err := run(t.Context(), o, f.ops); err == nil {
+		t.Fatal("stale authorization")
+	}
+	if got := f.preview(t, Options{Root: f.root, Repo: source, auto: true, task: f.tips[0].Task}); got.Totals["blocked"] != 1 {
+		t.Fatal(got)
+	}
+	o.Apply = false
+	archived := f.apply(t, o)
+	if archived.Plan == o.Plan || archived.Totals["archived"] != 2 {
+		t.Fatal(archived)
+	}
+	f.apply(t, Options{Root: f.root, Repo: source, Restore: archived.Recovery})
+	next := f.apply(t, o)
+	if next.Plan == archived.Plan || next.Recovery != archived.Recovery || next.Totals["archived"] != 2 {
+		t.Fatal(next)
+	}
+	if f.preview(t, o).Totals["archived"] != 2 {
+		t.Fatal("missing outcome")
+	}
+}
+
+func TestE2EHandoffHoldsOtherRunsAndSurvivesAdvance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	tip := f.tips[0]
+	tip.Run, tip.Task = "second", "receiver"
+	tr := saved(t, f.home, tip, false)
+	tr.RemoteOutcome, tr.RemoteOwner, tr.HandoffReason = "handed_off", "receiver", "seed"
+	write(t, tr.ReportPath, tr)
+	rows, err := inventory(f.home, "", tip.Task)
+	must(t, err)
+	if len(rows) != 1 || !rows[0].handoff {
+		t.Fatal(rows)
+	}
+	o := f.options(t)
+	if got := f.preview(t, o); got.Plan != "" || got.Rows[0].Reason != "ref held by another saved handoff" {
+		t.Fatal(got)
+	}
+	_, err = f.ops.git(f.origin, "", "update-ref", tip.Ref, f.heads(t)["main"])
+	must(t, err)
+	if got := f.preview(t, Options{Root: f.root, Repo: source}); got.Totals["handed_off"] != 1 {
+		t.Fatal(got)
+	}
 }

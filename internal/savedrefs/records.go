@@ -26,16 +26,18 @@ type Tip struct {
 	Run        string `json:"run"`
 	Claim      string `json:"claim"`
 	Base       string `json:"base"`
+	LocalSHA   string `json:"local_sha,omitempty"`
 }
 
 type Row struct {
 	Tip
-	Owner          string `json:"owner"`
-	Outcome        string `json:"outcome"`
-	Reason         string `json:"reason"`
-	Current        string `json:"current,omitempty"`
-	Recovery       string `json:"recovery,omitempty"`
-	bound, handoff bool
+	Owner                string `json:"owner"`
+	Outcome              string `json:"outcome"`
+	Reason               string `json:"reason"`
+	Current              string `json:"current,omitempty"`
+	Recovery             string `json:"recovery,omitempty"`
+	Generation           int    `json:"generation,omitempty"`
+	bound, handoff, held bool
 }
 
 func (r Row) branch() string { return strings.TrimPrefix(r.Ref, "refs/heads/") }
@@ -45,7 +47,27 @@ func digest(value any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-func inventory(home, repo, task string) ([]Row, error) { return list(home, repo, task, os.ReadDir) }
+func inventory(home, repo, task string) ([]Row, error) {
+	filter := ""
+	if repo == "" {
+		filter = task
+	}
+	rows, err := list(home, repo, filter, os.ReadDir)
+	held := map[string]bool{}
+	for _, r := range rows {
+		if r.handoff {
+			held[r.Repository+" "+r.Ref] = true
+		}
+	}
+	selected := rows[:0]
+	for _, r := range rows {
+		if task == "" || r.Task == task {
+			r.held = held[r.Repository+" "+r.Ref]
+			selected = append(selected, r)
+		}
+	}
+	return selected, err
+}
 func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]Row, error) {
 	root := filepath.Join(home, "reports", "worktree-retire")
 	tasks, err := read(root)
@@ -85,13 +107,17 @@ func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]
 // Match old receipts without run IDs only to a unique sealed terminal. A
 // missing or ambiguous identity remains visible but cannot authorize a write.
 func bind(home string, t worktreeretire.Transaction) Row {
-	r := Row{Tip: Tip{t.Repository, "refs/heads/" + t.Branch, t.SourceSHA, t.Task, t.RunID, t.ClaimID, t.RemoteBase}, Owner: t.RemoteOwner, handoff: t.RemoteOutcome == "handed_off" && t.RemoteOwner != "" && t.HandoffReason != ""}
+	r := Row{Tip: Tip{t.Repository, "refs/heads/" + t.Branch, t.SourceSHA, t.Task, t.RunID, t.ClaimID, t.RemoteBase, ""}, Owner: t.RemoteOwner, handoff: t.RemoteOutcome == "handed_off" && t.RemoteOwner != "" && t.HandoffReason != ""}
+	// Only the task's own proof can establish its observed remote SHA.
+	if t.SavedProofRef == r.Ref && t.SavedProofSHA != t.SourceSHA {
+		r.LocalSHA, r.SHA = t.SourceSHA, t.SavedProofSHA
+	}
 	effort := t.EffortID
 	if effort == "" {
 		effort = t.Task
 	}
 	valid := worktreelayout.ValidSafeSegment
-	if !valid(effort) || t.Phase != "complete" {
+	if !valid(effort) || t.Phase != "complete" && t.Phase != "removing_local" {
 		return r
 	}
 	root := filepath.Join(home, "worklogs", effort, "runs")
@@ -133,6 +159,7 @@ func bind(home string, t worktreeretire.Transaction) Row {
 type receipt struct {
 	Source  string `json:"source"`
 	Archive string `json:"archive"`
+	Restore bool   `json:"restore,omitempty"`
 	Commit  string `json:"commit"`
 	Tips    []Tip  `json:"tips"`
 }
@@ -144,7 +171,41 @@ func record(home, name string, value *receipt, write bool) error {
 	}
 	defer func() { _ = dir.Close() }()
 	if write {
-		return filewrite.WriteJSONImmutableAt(dir, name+".json", value, true, nil)
+		return filewrite.WriteJSONImmutableAt(dir, name+".json", value, !strings.HasPrefix(name, "attempt-"), nil)
 	}
 	return filewrite.ReadJSONAt(dir, name+".json", value)
+}
+
+// Reserve a new generation before each remote transaction. A lost response,
+// rejected atomic batch or restore must never replay a previous authorization.
+func (r Row) attempt() string { return fmt.Sprintf("attempt-%s-%d", digest(r.Tip), r.Generation) }
+
+func (r *Row) reconcile(home string, automatic bool) error {
+	var prior receipt
+	for {
+		var next receipt
+		err := record(home, r.attempt(), &next, false)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		prior = next
+		r.Generation++
+	}
+	if r.Generation == 0 {
+		return nil
+	}
+	r.Recovery = prior.Commit
+	if r.Outcome == "absent" && !prior.Restore {
+		r.Outcome, r.Reason = "landed", "leased retirement observed"
+		if prior.Archive != "" {
+			r.Outcome = "archived"
+		}
+	}
+	if r.Outcome == "candidate" && automatic {
+		r.Outcome, r.Reason = "blocked", "prior attempt or restore, review a new plan"
+	}
+	return nil
 }

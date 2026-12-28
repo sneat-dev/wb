@@ -38,7 +38,7 @@ type Result struct {
 func (r Result) String() string {
 	var b strings.Builder
 	for _, row := range r.Rows {
-		fmt.Fprintf(&b, "%s %s@%s current=%s task=%s run=%s claim=%s owner=%s %s %s recovery=%s\n", row.Repository, row.Ref, row.SHA, row.Current, row.Task, row.Run, row.Claim, row.Owner, row.Outcome, row.Reason, row.Recovery)
+		fmt.Fprintf(&b, "%s %s@%s current=%s local=%s generation=%d task=%s run=%s claim=%s owner=%s %s %s recovery=%s\n", row.Repository, row.Ref, row.SHA, row.Current, row.LocalSHA, row.Generation, row.Task, row.Run, row.Claim, row.Owner, row.Outcome, row.Reason, row.Recovery)
 	}
 	fmt.Fprintf(&b, "totals=%v target=%s archive=%s recovery=%s plan=%s", r.Totals, r.TargetSHA, r.Archive, r.Recovery, r.Plan)
 	return b.String()
@@ -178,10 +178,12 @@ func (r *Row) classify(e evidence, restore bool, guardErr error) {
 		r.Outcome, r.Reason = "absent", "origin absent, no landing inferred"
 	case restore && r.Current != "":
 		r.Reason = "restore never overwrites an existing ref"
-	case !restore && r.Current != r.SHA:
-		r.Reason = "origin moved or name reused"
 	case r.handoff:
 		r.Outcome, r.Reason = "handed_off", "held for receiving owner"
+	case r.held:
+		r.Reason = "ref held by another saved handoff"
+	case !restore && r.Current != r.SHA:
+		r.Reason = "origin moved or name reused"
 	case guardErr != nil:
 		r.Reason = guardErr.Error()
 	case worktreebranches.IsProtectedBranch(name, e.base, r.Base) || strings.HasPrefix(name, "retired/"):

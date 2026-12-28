@@ -478,7 +478,7 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 		entry.Reason = "merged pull request is newer than the safety window"
 		entry.SanctionedCommand = "wb clean --task " + result.Task + " --older-than 0 --apply"
 	}
-	if warning := staleOwnerWarning(result, options, now, entry.Class); warning != "" {
+	if warning := staleOwnerWarning(result, options, now, entry.Class); warning != "" && (!options.DeleteRemote || result.ClaimID == "") {
 		entry.Warnings = append(entry.Warnings, warning)
 	}
 	entry.Evidence = gcEvidence(result)
@@ -1013,6 +1013,7 @@ func (e *GCEntry) planRefs(r ListResult, all bool) {
 		}
 	case !e.canDeleteOrigin():
 		e.OriginReason = "independent origin tip, inspect saved receipts and claim before retirement"
+		e.Reason += ". " + e.OriginReason
 		if all || r.RemoteHeadSHA != r.mergeReceiptCandidateSHA {
 			e.Eligible = false
 		}

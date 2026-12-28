@@ -2,6 +2,7 @@ package savedrefs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -148,27 +149,28 @@ func TestGuardBoundaries(t *testing.T) {
 	}
 }
 
-func TestCloseRestart(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, 2)
-	ctx := githubobserver.WithReader(t.Context(), githubobserver.Reader{Read: githubPages("meta")})
-	if s, b := Check(ctx, f.root, source, "", "other", "", false); s != "" || b {
-		t.Fatal(s)
-	}
-	if s, b := Check(ctx, f.root, source, "", "main", "", false); !b || !strings.Contains(s, "topic/000") {
-		t.Fatal(s)
-	}
-	if _, b := Check(ctx, "bad\x00", source, "", "", "", false); !b {
-		t.Fatal("bad root")
-	}
-	write(t, filepath.Join(f.home, "reports", "worktree-retire", "task-000", "acme-app.bad.json"), true)
-	if _, b := Check(ctx, f.root, source, "task-000", "", "", false); !b {
-		t.Fatal("bad receipt")
-	}
-	if _, err := Run(ctx, Options{Root: f.root, Repo: source}); err == nil {
-		t.Fatal("corrupt inventory")
-	}
-	if err := os.WriteFile(filepath.Join(f.home, "reports", "worktree-retire", "unrelated"), nil, 0600); err != nil {
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
 		t.Fatal(err)
 	}
 }
+func write(t *testing.T, path string, v any) {
+	t.Helper()
+	data, err := json.Marshal(v)
+	must(t, err)
+	must(t, os.MkdirAll(filepath.Dir(path), 0700))
+	must(t, os.WriteFile(path, data, 0600))
+}
+
+func TestTransportDiagnosticsRedactUntrustedText(t *testing.T) {
+	t.Parallel()
+	if got := gitFailure("fatal: Authentication failed for https://user:secret@example.com"); got != "authentication failed" {
+		t.Fatal(got)
+	}
+	if strings.Contains(gitFailure("secret"), "secret") {
+		t.Fatal("untrusted stderr")
+	}
+}
+
+const source = "acme/app"

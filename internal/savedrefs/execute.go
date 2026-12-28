@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 
 	"github.com/sneat-dev/wb/internal/worktreeproof"
@@ -34,26 +33,13 @@ func execute(ctx context.Context, o Options, ops operations, home, root string, 
 		result.TargetSHA = e.heads[o.Target]
 	}
 	var selected []Tip
+	var generations []int
 	seen := map[string]bool{}
 	for i := range result.Rows {
 		r := &result.Rows[i]
 		r.classify(e, restore, guardErr)
-		if !restore {
-			var prior receipt
-			err = record(home, "attempt-"+digest(r.Tip), &prior, false)
-			if err == nil {
-				r.Recovery = prior.Commit
-				if r.Outcome == "absent" {
-					r.Outcome, r.Reason = "landed", "leased retirement observed"
-					if prior.Archive != "" {
-						r.Outcome = "archived"
-					}
-				} else {
-					r.Outcome, r.Reason = "blocked", "prior attempt, inspect recovery and any recreated ref"
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
+		if err = r.reconcile(home, o.auto); err != nil {
+			return err
 		}
 		if r.Outcome != "candidate" {
 			continue
@@ -90,11 +76,12 @@ func execute(ctx context.Context, o Options, ops operations, home, root string, 
 			r.Outcome, r.Reason = "retire", "contained in "+o.Target+" at "+result.TargetSHA
 		}
 		selected = append(selected, r.Tip)
+		generations = append(generations, r.Generation)
 	}
 	if len(selected) == 0 {
 		return nil
 	}
-	result.Plan = digest([]any{o.Repo, o.Target, result.TargetSHA, result.Archive, o.Restore, selected})
+	result.Plan = digest([]any{o.Repo, o.Target, result.TargetSHA, result.Archive, o.Restore, selected, generations})
 	if o.auto && (o.expected == "" || o.expected == result.TargetSHA) {
 		o.Apply, o.Plan = true, result.Plan
 	}
@@ -139,7 +126,7 @@ func apply(ctx context.Context, o Options, ops operations, home, dir string, res
 			return err
 		}
 		for _, r := range current {
-			if !r.bound || r.handoff {
+			if !r.bound || r.handoff || r.held {
 				return errors.New("saved claim changed")
 			}
 		}
@@ -162,11 +149,9 @@ func apply(ctx context.Context, o Options, ops operations, home, dir string, res
 		if r.Outcome != "candidate" {
 			continue
 		}
-		if !restore {
-			marker := receipt{Source: o.Repo, Archive: result.Archive, Commit: result.Recovery, Tips: []Tip{r.Tip}}
-			if err = record(home, "attempt-"+digest(r.Tip), &marker, true); err != nil {
-				return err
-			}
+		marker := receipt{Source: o.Repo, Archive: result.Archive, Commit: result.Recovery, Tips: []Tip{r.Tip}, Restore: restore}
+		if err = record(home, r.attempt(), &marker, true); err != nil {
+			return err
 		}
 		ready = append(ready, r.Tip)
 		r.Outcome, r.Reason = "blocked", "mutation unconfirmed, check origin before retry"

@@ -1,9 +1,11 @@
+//go:build e2e
+
 package savedrefs
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/githubobserver"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,9 +16,6 @@ import (
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
-const source = "acme/app"
-const archive = "acme/private"
-
 type fixture struct {
 	root, home, origin, dest string
 	ops                      operations
@@ -26,19 +25,6 @@ type fixture struct {
 	hook                     func(int)
 }
 
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-func write(t *testing.T, path string, v any) {
-	t.Helper()
-	data, err := json.Marshal(v)
-	must(t, err)
-	must(t, os.MkdirAll(filepath.Dir(path), 0700))
-	must(t, os.WriteFile(path, data, 0600))
-}
 func saved(t *testing.T, home string, tip Tip, legacy bool) worktreeretire.Transaction {
 	t.Helper()
 	b := strings.TrimPrefix(tip.Ref, "refs/heads/")
@@ -102,7 +88,7 @@ func newFixture(t *testing.T, n int) *fixture {
 	heads := f.heads(t)
 	for i := range n {
 		name := fmt.Sprintf("topic/%03d", i)
-		tip := Tip{source, "refs/heads/" + name, heads[name], fmt.Sprintf("task-%03d", i), fmt.Sprintf("run-%03d", i), fmt.Sprintf("%064x", i+1), "main"}
+		tip := Tip{source, "refs/heads/" + name, heads[name], fmt.Sprintf("task-%03d", i), fmt.Sprintf("run-%03d", i), fmt.Sprintf("%064x", i+1), "main", ""}
 		saved(t, f.home, tip, i%2 == 0)
 		f.tips = append(f.tips, tip)
 	}
@@ -137,3 +123,30 @@ func (f *fixture) apply(t *testing.T, o Options) Result {
 	o.Apply = true
 	return f.preview(t, o)
 }
+
+func TestE2ECloseRestart(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 2)
+	ctx := githubobserver.WithReader(t.Context(), githubobserver.Reader{Read: githubPages("meta")})
+	if s, b := Check(ctx, f.root, source, "", "other", "", false); s != "" || b {
+		t.Fatal(s)
+	}
+	if s, b := Check(ctx, f.root, source, "", "main", "", false); !b || !strings.Contains(s, "topic/000") {
+		t.Fatal(s)
+	}
+	if _, b := Check(ctx, "bad\x00", source, "", "", "", false); !b {
+		t.Fatal("bad root")
+	}
+	write(t, filepath.Join(f.home, "reports", "worktree-retire", "task-000", "acme-app.bad.json"), true)
+	if _, b := Check(ctx, f.root, source, "task-000", "", "", false); !b {
+		t.Fatal("bad receipt")
+	}
+	if _, err := Run(ctx, Options{Root: f.root, Repo: source}); err == nil {
+		t.Fatal("corrupt inventory")
+	}
+	if err := os.WriteFile(filepath.Join(f.home, "reports", "worktree-retire", "unrelated"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const archive = "acme/private"
