@@ -260,3 +260,11 @@ func TestE2EContainedInKeepsTheOriginalRemoteSeparate(t *testing.T) {
 		t.Fatal(row)
 	}
 }
+
+func TestE2ERepoCase(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	if _, err := run(t.Context(), Options{Root: f.root, Repo: strings.ToUpper(source)}, f.ops); err == nil || !strings.Contains(err.Error(), "--repo "+source) {
+		t.Fatal("expected guidance on recorded repository case", err)
+	}
+}

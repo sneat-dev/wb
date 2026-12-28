@@ -125,8 +125,10 @@ func TestE2ERecheckFailures(t *testing.T) {
 			case "invalid":
 				write(t, tr.ReportPath, 1)
 			case "handoff":
-				tr.RemoteOutcome, tr.HandoffReason, tr.RemoteOwner = "handed_off", "seed", "receiver"
-				write(t, tr.ReportPath, tr)
+				f.hook = func(int) {
+					tr.RemoteOutcome, tr.HandoffReason, tr.RemoteOwner = "handed_off", "seed", "receiver"
+					write(t, tr.ReportPath, tr)
+				}
 			case "archive":
 				f.ops.preflight = func(context.Context, string, worktrees.RetiredArchiveInspector) (worktrees.RetiredArchivePlan, error) {
 					return worktrees.RetiredArchivePlan{}, errObservation

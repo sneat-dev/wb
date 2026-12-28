@@ -17,14 +17,17 @@ func recheckGCCleanupActivity(ctx context.Context, options CleanupOptions, entry
 	if p := options.gcPlan; p != nil && (p.Repository != entry.Repository || p.Task != entry.Task || p.Branch != entry.Branch || p.HeadSHA != entry.HeadSHA || p.RemoteHeadSHA != entry.RemoteHeadSHA || p.ClaimID != entry.ClaimID || p.RunID != entry.RunID || p.TargetSHA != entry.RemoteTargetSHA || (options.DeleteRemote && !p.canDeleteOrigin())) {
 		return fmt.Errorf("cleanup plan changed for %s, recheck local and origin heads and claim %s/%s", entry.Repository, entry.RunID, entry.ClaimID)
 	}
-	if options.gcPlan != nil && options.DeleteRemote && options.ProjectsRoot != "" {
+	if options.DeleteRemote && options.ProjectsRoot != "" {
 		home, err := wbhome.Root(options.ProjectsRoot)
 		if err != nil {
 			return err
 		}
 		holds, err := worktreeretire.Handoffs(home)
-		if _, held := holds[entry.Repository+" "+entry.Branch]; held || err != nil {
-			return fmt.Errorf("cannot clear saved handoff for %s", entry.Branch)
+		if err != nil {
+			return fmt.Errorf("check saved handoffs: %w", err)
+		}
+		if hold, held := holds[entry.Repository+" "+entry.Branch]; held {
+			return fmt.Errorf("saved handoff for %s to %q, check wb branch saved --repo %s before --release-handoff", entry.Branch, hold.RemoteOwner, entry.Repository)
 		}
 	}
 	policy := cleanupGCFreshness(options, entry)

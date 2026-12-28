@@ -233,7 +233,6 @@ func gcObserved(ctx context.Context, options GCOptions, observe func(string)) (G
 	if err != nil {
 		return GCOutcome{}, err
 	}
-	options.ProjectsRoot = resolution.Root
 	ctx = withProjectsRoot(ctx, resolution.Root)
 	listed, err := ListWithDiagnostics(ctx, ListOptions{
 		ProjectsRoot:    options.ProjectsRoot,

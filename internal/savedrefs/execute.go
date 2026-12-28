@@ -116,6 +116,14 @@ func apply(ctx context.Context, o Options, ops operations, home, dir string, res
 			return errors.New("archive target changed, check wb branch archive-target")
 		}
 	}
+	fresh, err := ops.observe(ctx, o.Root, o.Repo, ops.git)
+	if err != nil {
+		return err
+	}
+	if result.TargetSHA != "" && fresh.heads[o.Target] != result.TargetSHA {
+		return errors.New("landing target changed")
+	}
+	// A checkout may have handed off the ref and released its claim during observation.
 	if !restore {
 		rows, err := inventory(home, o.Repo, o.task)
 		if err != nil {
@@ -130,13 +138,6 @@ func apply(ctx context.Context, o Options, ops operations, home, dir string, res
 				return errors.New("saved claim changed")
 			}
 		}
-	}
-	fresh, err := ops.observe(ctx, o.Root, o.Repo, ops.git)
-	if err != nil {
-		return err
-	}
-	if result.TargetSHA != "" && fresh.heads[o.Target] != result.TargetSHA {
-		return errors.New("landing target changed")
 	}
 	var ready []Tip
 	for i := range result.Rows {

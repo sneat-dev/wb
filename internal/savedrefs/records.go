@@ -87,13 +87,16 @@ func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]
 			return nil, err
 		}
 		for _, f := range files {
-			if !strings.HasSuffix(f.Name(), ".json") || repo != "" && !strings.HasPrefix(f.Name(), strings.ReplaceAll(repo, "/", "-")+".") {
+			if !strings.HasSuffix(f.Name(), ".json") || repo != "" && !strings.HasPrefix(strings.ToLower(f.Name()), strings.ReplaceAll(strings.ToLower(repo), "/", "-")+".") {
 				continue
 			}
 			snapshot, err := worktreeretire.ReadReportSnapshot(filepath.Join(path, f.Name()))
 			t := snapshot.Transaction
 			if err != nil {
 				return nil, fmt.Errorf("read saved retirement %s: %w", f.Name(), err)
+			}
+			if t.Preserve == worktreeretire.PreserveSaved && repo != "" && t.Repository != repo && strings.EqualFold(t.Repository, repo) {
+				return nil, fmt.Errorf("repository case mismatch, use --repo %s", t.Repository)
 			}
 			if t.Preserve != worktreeretire.PreserveSaved || repo != "" && t.Repository != repo {
 				continue

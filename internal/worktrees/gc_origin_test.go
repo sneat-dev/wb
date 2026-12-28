@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeretire"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -128,13 +129,23 @@ func TestSavedHandoffFencesSweepAndBranchInventory(t *testing.T) {
 	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil {
 		t.Fatal("handoff ignored")
 	}
-	opts.ProjectsRoot = "bad\x00"
-	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil {
-		t.Fatal("bad root")
+	opts.gcPlan = nil
+	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil || !strings.Contains(err.Error(), "reviewer") {
+		t.Fatal("named cleanup ignored handoff", err)
 	}
 	uses, err := branchInventoryService().Ports.ListInUse(t.Context(), o.ProjectsRoot, "")
 	if err != nil || len(uses) == 0 {
 		t.Fatal(uses, err)
+	}
+	if err = os.WriteFile(tr.ReportPath, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil || !strings.Contains(err.Error(), "check saved handoffs") {
+		t.Fatal(err)
+	}
+	opts.ProjectsRoot = "bad\x00"
+	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil {
+		t.Fatal("bad root")
 	}
 	e.checkHandoff(holds, nil)
 	if e.Eligible || e.OriginAction != "retain" || !strings.Contains(e.OriginReason, "reviewer") {
