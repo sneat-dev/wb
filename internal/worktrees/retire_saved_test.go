@@ -118,6 +118,9 @@ func TestSavedRetirementContainedInPinsTheExactHeadBeforeRemoving(t *testing.T) 
 	if err != nil || observed != "refs/heads/stack-top" || strings.Join(rec.order, ",") != "seal,pin,remove,report" {
 		t.Fatalf("err=%v observed=%q order=%v", err, observed, rec.order)
 	}
+	if len(rec.reports) != 1 || rec.reports[0] != result || result.SourceSHA != strings.Repeat("a", 40) || result.SavedProofSHA != fake.fetched {
+		t.Fatalf("saved source and proof = %+v, reports = %+v", result, rec.reports)
+	}
 	if !result.LocalRetirementOnly || result.RetiredRef != "retired/20261129-task-aaaaaaaaaaaa" || result.PinTagRef != "refs/tags/retired/20261129-task-aaaaaaaaaaaa" || result.SavedProofRef != "refs/heads/stack-top" {
 		t.Fatalf("receipt = %+v", result)
 	}
@@ -371,7 +374,7 @@ func TestCleanKeepsRemoteCleanupVisibleWhenTheHeadIsOnOrigin(t *testing.T) {
 	} {
 		other := unmerged
 		mutate(&other)
-		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); got.SanctionedCommand == want || strings.Contains(got.Reason, "remote cleanup remains pending") {
+		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); strings.Contains(got.SanctionedCommand, "--saved") || got.SanctionedCommand == want || strings.Contains(got.Reason, "remote cleanup remains pending") {
 			t.Fatalf("%s: offered %q", name, got.SanctionedCommand)
 		}
 	}

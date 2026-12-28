@@ -26,15 +26,20 @@ Keep unrelated work outside the apply selection.
 
 - For a landed lane, plan `wb worktree retire <task> --remote --older-than 0`
   against its recorded target. Apply only after reviewing the proof, then
-  verify the origin ref is gone. For a remote-only branch, use the exact
-  `--repo` and `--branch` selectors with `wb clean --scope remote`.
+  verify the origin ref is gone. For a remote-only branch, preview
+  `wb clean --repo owner/repo --branch <branch> --scope remote --older-than 0`
+  before applying the same selection.
 - For a superseded draft, check `wb branch archive-target --repo owner/repo`
   before removing the checkout. Plan `wb worktree retire <task> --preserve tag`
   when the work needs to be archived. If archival fails, keep the checkout
   and report the blocker. Never substitute `--saved` for a failed archive.
 - Use `--saved` only for intentional local removal when the work should remain
   on origin, such as a seed branch or an open PR handoff. Even a complete
-  saved receipt covers local retirement only. Record the retained ref, SHA,
+  saved receipt covers local removal only. Read older `preserve: saved`
+  receipts the same way. An absent `local_retirement_only` field proves
+  nothing about deletion. With `--contained-in`, WB also publishes a pin tag.
+  Check `source_sha`, `saved_proof_ref`, `saved_proof_sha` and `pin_tag_ref`
+  separately. The source branch may be absent. Record the retained ref, SHA,
   reason and follow-up owner. Verify handoff acceptance before closing.
 - Report any remaining unowned remote as unfinished. A matching name or a
   local terminal log alone cannot prove that the remote work landed.
