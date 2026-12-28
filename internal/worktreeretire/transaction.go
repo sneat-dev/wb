@@ -47,6 +47,9 @@ type Transaction struct {
 	RunID             string    `json:"run_id"`
 	Phase             string    `json:"phase"`
 	ReportPath        string    `json:"report_path,omitempty"`
+	// LocalRetirementOnly scopes Phase to checkout and local branch removal.
+	// A saved proof can point at a different branch than the source.
+	LocalRetirementOnly bool `json:"local_retirement_only,omitempty"`
 	// SavedProofRef and SavedProofSHA record the freshly fetched remote ref
 	// that held a saved head; PinTagRef is the tag pushed at that head.
 	SavedProofRef string `json:"saved_proof_ref,omitempty"`

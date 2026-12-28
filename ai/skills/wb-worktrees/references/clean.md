@@ -16,6 +16,29 @@ A rising count of retirable items means a landing verb stopped cleaning up after
 itself. `wb clean` is the safety net, not the mechanism: fix the verb, do not
 schedule the sweep.
 
+## Before ending a session
+
+Account for each branch the session pushed, including earlier drafts and
+branches whose checkouts are gone. Use the repository, ref and recorded SHA.
+Preview `wb clean --repo owner/repo --scope all --older-than 0` to include
+recent landings. Inspect both tips when local and remote heads differ.
+Keep unrelated work outside the apply selection.
+
+- For a landed lane, plan `wb worktree retire <task> --remote --older-than 0`
+  against its recorded target. Apply only after reviewing the proof, then
+  verify the origin ref is gone. For a remote-only branch, use the exact
+  `--repo` and `--branch` selectors with `wb clean --scope remote`.
+- For a superseded draft, check `wb branch archive-target --repo owner/repo`
+  before removing the checkout. Plan `wb worktree retire <task> --preserve tag`
+  when the work needs to be archived. If archival fails, keep the checkout
+  and report the blocker. Never substitute `--saved` for a failed archive.
+- Use `--saved` only for intentional local removal when the work should remain
+  on origin, such as a seed branch or an open PR handoff. Even a complete
+  saved receipt covers local retirement only. Record the retained ref, SHA,
+  reason and follow-up owner. Verify handoff acceptance before closing.
+- Report any remaining unowned remote as unfinished. A matching name or a
+  local terminal log alone cannot prove that the remote work landed.
+
 ## Pick the command by what you were asked
 
 | The request | Start here |

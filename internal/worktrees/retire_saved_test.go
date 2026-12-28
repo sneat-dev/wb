@@ -89,7 +89,7 @@ func TestSavedRetirementRemovesTheLocalCheckoutAndRecordsTheProof(t *testing.T) 
 	if got := strings.Join(rec.order, ","); got != "seal,remove,report" {
 		t.Fatalf("order = %s", got)
 	}
-	if result.Phase != "complete" || result.Preserve != "saved" || result.SavedProofRef != "refs/heads/topic" || result.SavedProofSHA != strings.Repeat("b", 40) || result.PinTagRef != "" || result.RetiredRef != "" {
+	if !result.LocalRetirementOnly || len(rec.reports) != 1 || !rec.reports[0].LocalRetirementOnly || result.Phase != "complete" || result.Preserve != "saved" || result.SavedProofRef != "refs/heads/topic" || result.SavedProofSHA != strings.Repeat("b", 40) || result.PinTagRef != "" || result.RetiredRef != "" {
 		t.Fatalf("receipt = %+v", result)
 	}
 }
@@ -99,7 +99,7 @@ func TestSavedRetirementPlanChangesNothing(t *testing.T) {
 	options, ports, _, rec := retireSavedFixture(t)
 	options.Apply = false
 	result, err := retireWithEntryPorts(context.Background(), options, ports)
-	if err != nil || result.Phase != "planned" || result.SavedProofSHA == "" || len(rec.order) != 0 {
+	if err != nil || !result.LocalRetirementOnly || result.Phase != "planned" || result.SavedProofSHA == "" || len(rec.order) != 0 {
 		t.Fatalf("plan = %+v, %v, %v", result, err, rec.order)
 	}
 }
@@ -118,7 +118,7 @@ func TestSavedRetirementContainedInPinsTheExactHeadBeforeRemoving(t *testing.T) 
 	if err != nil || observed != "refs/heads/stack-top" || strings.Join(rec.order, ",") != "seal,pin,remove,report" {
 		t.Fatalf("err=%v observed=%q order=%v", err, observed, rec.order)
 	}
-	if result.RetiredRef != "retired/20261129-task-aaaaaaaaaaaa" || result.PinTagRef != "refs/tags/retired/20261129-task-aaaaaaaaaaaa" || result.SavedProofRef != "refs/heads/stack-top" {
+	if !result.LocalRetirementOnly || result.RetiredRef != "retired/20261129-task-aaaaaaaaaaaa" || result.PinTagRef != "refs/tags/retired/20261129-task-aaaaaaaaaaaa" || result.SavedProofRef != "refs/heads/stack-top" {
 		t.Fatalf("receipt = %+v", result)
 	}
 }
@@ -350,19 +350,19 @@ func TestNormalizeRetireOptionsKeepsSavedExclusive(t *testing.T) {
 	}
 }
 
-func TestCleanNamesTheSavedRetirementCommandWhenTheHeadIsOnOrigin(t *testing.T) {
+func TestCleanKeepsRemoteCleanupVisibleWhenTheHeadIsOnOrigin(t *testing.T) {
 	t.Parallel()
 	sha := strings.Repeat("a", 40)
 	base := ListResult{Task: "stack", Repository: "acme/app", Branch: "lane", HeadSHA: sha, RemoteHeadSHA: sha, Clean: true,
 		OpenPullRequest: &PullRequest{URL: "https://example.test/pr/1"}}
-	want := "wb worktree retire stack --filter acme/app --saved --apply"
+	want := "wb worktree summary stack --github"
 	open := classifyForGC(base, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now())
-	if open.Class != GCClassOpenPR || open.Eligible || open.SanctionedCommand != want || !strings.Contains(open.Reason, "its head is saved on origin/lane") {
+	if open.Class != GCClassOpenPR || open.Eligible || open.SanctionedCommand != want || !strings.Contains(open.Reason, "origin/lane") || !strings.Contains(open.Reason, "remote cleanup remains pending") {
 		t.Fatalf("open pull request row = %+v", open)
 	}
 	unmerged := base
 	unmerged.OpenPullRequest = nil
-	if row := classifyForGC(unmerged, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); row.Class != GCClassUnmerged || row.Eligible || row.SanctionedCommand != want {
+	if row := classifyForGC(unmerged, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); row.Class != GCClassUnmerged || row.Eligible || row.SanctionedCommand != want || !strings.Contains(row.Reason, "remote cleanup remains pending") {
 		t.Fatalf("unmerged row = %+v", row)
 	}
 	for name, mutate := range map[string]func(*ListResult){
@@ -371,7 +371,7 @@ func TestCleanNamesTheSavedRetirementCommandWhenTheHeadIsOnOrigin(t *testing.T) 
 	} {
 		other := unmerged
 		mutate(&other)
-		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); strings.Contains(got.SanctionedCommand, "--saved") {
+		if got := classifyForGC(other, GCOptions{SessionFreshness: DisableSessionFreshness}, time.Now()); got.SanctionedCommand == want || strings.Contains(got.Reason, "remote cleanup remains pending") {
 			t.Fatalf("%s: offered %q", name, got.SanctionedCommand)
 		}
 	}
