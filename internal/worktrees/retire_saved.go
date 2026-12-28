@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -147,6 +148,15 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	// A later run of the same task must not replace the only receipt for this head.
 	id := sha256.Sum256([]byte(strings.Join([]string{result.Repository, result.Branch, result.RunID, result.ClaimID, result.SourceSHA}, "\x00")))
 	result.ReportPath = strings.TrimSuffix(retireReportPath(home, result), ".json") + fmt.Sprintf(".saved-%x.json", id)
+	// Retrying interrupted local removal cannot silently clear or transfer
+	// the receiving owner's hold. Apply checks this under the task lock.
+	previous, readErr := worktreeretire.ReadReportSnapshot(result.ReportPath)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return RetireResult{}, savedRefusal("cannot check prior saved receipt: %w", readErr)
+	}
+	if prior := previous.Transaction; prior.RemoteOutcome == "handed_off" && (prior.RemoteOwner != options.HandoffTo || prior.HandoffReason != options.HandoffReason) {
+		return RetireResult{}, savedRefusal("retry with the original --handoff-to and --handoff-reason for %q", prior.RemoteOwner)
+	}
 	if options.ContainedIn != "" && options.ContainedIn != result.Branch {
 		result.OriginalRemoteSHA, err = ports.remoteSHA(ctx, entry.CanonicalDir, "origin", "refs/heads/"+entry.Branch)
 		if err != nil {

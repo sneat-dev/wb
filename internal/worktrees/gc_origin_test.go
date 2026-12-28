@@ -168,3 +168,41 @@ func TestContainedInRefusesUnknownSource(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSavedHandoffSurvivesInterruptedRemoval(t *testing.T) {
+	t.Parallel()
+	o, p, _, _ := retireSavedFixture(t)
+	o.HandoffTo, o.HandoffReason = "receiver", "batch"
+	p.saved.writeReport = writeRetireReport
+	remove := p.saved.removeLocal
+	p.saved.removeLocal = func(context.Context, *cleanupTaskHandle, ListResult, *RetireResult, func(string) error, string) error {
+		return errSavedBoom
+	}
+	tr, err := retireWithEntryPorts(t.Context(), o, p)
+	if err == nil || tr.Phase != "removing_local" {
+		t.Fatal(tr, err)
+	}
+	before, err := worktreeretire.ReadReportSnapshot(tr.ReportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.saved.removeLocal = remove
+	o.HandoffTo, o.HandoffReason = "", ""
+	if _, err = retireWithEntryPorts(t.Context(), o, p); err == nil || !strings.Contains(err.Error(), "original --handoff-to") {
+		t.Fatal(err)
+	}
+	after, err := worktreeretire.ReadReportSnapshot(tr.ReportPath)
+	if err != nil || before.SHA256 != after.SHA256 {
+		t.Fatal("lost receiver hold", err)
+	}
+	o.HandoffTo, o.HandoffReason = "receiver", "batch"
+	if tr, err = retireWithEntryPorts(t.Context(), o, p); err != nil || tr.Phase != "complete" || tr.RemoteOwner != "receiver" {
+		t.Fatal(tr, err)
+	}
+	if err = os.WriteFile(tr.ReportPath, []byte("corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = retireWithEntryPorts(t.Context(), o, p); err == nil || !strings.Contains(err.Error(), "prior saved receipt") {
+		t.Fatal(err)
+	}
+}
