@@ -47,6 +47,10 @@ type Transaction struct {
 	RunID             string    `json:"run_id"`
 	Phase             string    `json:"phase"`
 	ReportPath        string    `json:"report_path,omitempty"`
+	// LocalRetirementOnly scopes Phase to checkout and local branch removal.
+	// Older saved receipts omit this field. PreserveSaved always means local
+	// removal only, even when --contained-in publishes a remote pin tag.
+	LocalRetirementOnly bool `json:"local_retirement_only,omitempty"`
 	// SavedProofRef and SavedProofSHA record the freshly fetched remote ref
 	// that held a saved head; PinTagRef is the tag pushed at that head.
 	SavedProofRef string `json:"saved_proof_ref,omitempty"`

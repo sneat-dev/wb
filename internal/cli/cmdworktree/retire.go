@@ -628,7 +628,7 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	if format == "json" {
 		err = json.NewEncoder(command.OutOrStdout()).Encode(result)
 	} else if result.SavedProofRef != "" {
-		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase)
+		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s) [local retirement only, remote cleanup requires review]\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase)
 	} else {
 		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s -> %s (archive %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.RetiredRef, result.ArchiveRef, result.Phase)
 	}

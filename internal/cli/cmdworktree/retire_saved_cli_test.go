@@ -38,19 +38,19 @@ func TestRetireSavedPassesTheSavedOptionsAndPrintsTheProofRef(t *testing.T) {
 	if !got.Saved || got.ContainedIn != "top" || !got.Apply || got.Task != "lane" {
 		t.Fatalf("options = %+v", got)
 	}
-	if want := "lane acme/app lane saved on refs/heads/top at abc (pin refs/tags/retired/x, phase complete)\n"; out.String() != want {
+	if want := "lane acme/app lane saved on refs/heads/top at abc (pin refs/tags/retired/x, phase complete) [local retirement only, remote cleanup requires review]\n"; out.String() != want {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}
 	deps = savedRetireDeps(func(_ context.Context, options worktrees.RetireOptions) (worktrees.RetireResult, error) {
 		got = options
-		return worktrees.RetireResult{Task: "lane", Phase: "planned", SavedProofRef: "refs/heads/lane"}, nil
+		return worktrees.RetireResult{Task: "lane", Phase: "planned", LocalRetirementOnly: true, SavedProofRef: "refs/heads/lane"}, nil
 	})
 	out.Reset()
-	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--saved"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), "(pin none, phase planned)") || got.Apply {
+	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--saved"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), "(pin none, phase planned) [local retirement only, remote cleanup requires review]") || got.Apply {
 		t.Fatalf("plan: out=%q err=%v options=%+v", out.String(), err, got)
 	}
 	out.Reset()
-	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--saved", "--format", "json"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), `"saved_proof_ref":"refs/heads/lane"`) {
+	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--saved", "--format", "json"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), `"local_retirement_only":true`) || !strings.Contains(out.String(), `"saved_proof_ref":"refs/heads/lane"`) {
 		t.Fatalf("json: out=%q err=%v", out.String(), err)
 	}
 }

@@ -13,6 +13,13 @@ side: a branch that has no linked worktree is the large majority on a real
 fleet. A worktree-scoped request belongs to `$wb-worktrees`
 ([clean.md](../wb-worktrees/references/clean.md)).
 
+A completed `wb worktree retire --saved` receipt covers local removal only.
+For `--contained-in`, check the containing branch and pin tag too. The source
+branch may already be absent. Compare exact SHAs with the live remote. A later
+checkout may reuse the same name. Keep the origin ref with its owner until a
+landing, archive or explicit handoff accounts for it. See the
+[session cleanup check](../wb-worktrees/references/clean.md#before-ending-a-session).
+
 ## Commands
 
 ```sh

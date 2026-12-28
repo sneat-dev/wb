@@ -473,17 +473,14 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 	return entry
 }
 
-// savedRemoteHint reports a checkout whose exact head already sits on its own
-// origin branch as retirable locally, and names the exact command. The class is
-// unchanged and the row stays kept: wb clean never applies it, because the
-// owner, stash and Work Log conditions are proved by the command itself.
+// A push proves custody, not integration. Keep the checkout available for
+// landing or archival until its owner chooses a disposition.
 func savedRemoteHint(entry *GCEntry, result ListResult) {
 	if result.RemoteHeadSHA == "" || result.RemoteHeadSHA != result.HeadSHA {
 		return
 	}
-	command := "wb worktree retire " + result.Task + " --filter " + result.Repository + " --saved --apply"
-	entry.Reason += "; its head is saved on origin/" + result.Branch + ", so only the local checkout needs retiring"
-	entry.SanctionedCommand = command
+	entry.Reason += ". The head is on origin/" + result.Branch + " and remote cleanup remains pending. Review the task before landing, archiving or handing it off"
+	entry.SanctionedCommand = "wb worktree summary " + result.Task + " --github"
 }
 
 // renamedBranchWarning records a live branch that no longer matches the name

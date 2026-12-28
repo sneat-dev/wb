@@ -416,6 +416,10 @@ with `--no-verify` or a hand-written push.
 
 ## Ending a task — `wb worktree end`
 
+[Check the remote branches](references/clean.md#before-ending-a-session)
+for every lane you pushed, including replaced drafts. A terminal local log
+after `wb worktree retire --saved` leaves remote cleanup with the owner.
+
 `wb worktree end <task>` is the closing half of `wb worktree create`, and the
 last line of every lane contract. It is how an agent finishes.
 

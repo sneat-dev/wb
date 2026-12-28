@@ -121,7 +121,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	}
 	result := RetireResult{Version: 1, Task: entry.Task, Repository: entry.Repository,
 		Worktree: entry.WorktreeDir, Canonical: entry.CanonicalDir, WorktreesRoot: lifecycleTaskLockRoot(home, wbhome.Layout{WorktreesRoot: entry.WorktreesRoot, Local: entry.Local}), Local: entry.Local,
-		Branch: entry.Branch, Preserve: worktreeretire.PreserveSaved, SourceSHA: entry.HeadSHA, Phase: "planned"}
+		Branch: entry.Branch, Preserve: worktreeretire.PreserveSaved, LocalRetirementOnly: true, SourceSHA: entry.HeadSHA, Phase: "planned"}
 	result.ReportPath = retireReportPath(home, result)
 	var task *cleanupTaskHandle
 	if options.Apply {
