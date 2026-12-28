@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 )
@@ -87,6 +88,26 @@ func TestE2ESavedRetirementRemovesTheLocalCheckoutAndKeepsTheRemoteAndItsPR(t *t
 	}
 	if got := remoteRef(t, f, "refs/heads/"+two.Branch); got != head {
 		t.Fatalf("remote branch = %q, want %q", got, head)
+	}
+	// A different checkout reuses the saved name at a contained local SHA.
+	// Neither the old terminal nor matching the task name authorizes deleting A.
+	gitTest(t, f.canonical, "worktree", "add", "-b", two.Branch, two.WorktreeDir, "main")
+	installMergedPullRequestFixtures(t, nil, time.Time{})
+	for _, apply := range []bool{false, true, false} {
+		outcome, err := GC(t.Context(), GCOptions{ProjectsRoot: f.projectsRoot, Tasks: []string{options.Task}, DeleteRemote: true, Apply: apply, SkipSizes: true, SessionFreshness: DisableSessionFreshness})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := entryFor(t, outcome, options.Task)
+		if e.Eligible || e.OriginAction != "retain" || e.RemoteHeadSHA != head || e.HeadSHA == head || outcome.Refused() == 0 || outcome.Totals["origin_retained"] != 1 {
+			t.Fatal(e, outcome.Totals)
+		}
+		if got := remoteRef(t, f, "refs/heads/"+two.Branch); got != head {
+			t.Fatal("origin changed", got)
+		}
+	}
+	if _, err := readRetireReport(result.ReportPath); err != nil {
+		t.Fatal(err)
 	}
 }
 

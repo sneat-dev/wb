@@ -113,6 +113,13 @@ type GCOptions struct {
 
 // GCEntry is one classified checkout with the evidence behind its class.
 type GCEntry struct {
+	LocalAction  string `json:"local_action"`
+	OriginAction string `json:"origin_action"`
+	OriginReason string `json:"origin_reason"`
+	TargetSHA    string `json:"target_sha,omitempty"`
+	RunID        string `json:"run_id,omitempty"`
+	ClaimID      string `json:"claim_id,omitempty"`
+
 	Task          string `json:"task"`
 	Repository    string `json:"repository"`
 	WorktreeDir   string `json:"worktree_dir"`
@@ -282,6 +289,11 @@ func gcObserved(ctx context.Context, options GCOptions, observe func(string)) (G
 		if entry.Eligible {
 			if err := preflightWorkLogSealForCleanup(ctx, resolution.Write.Home, resolution.Root, result); err != nil {
 				entry.Eligible = false
+				entry.LocalAction = "keep"
+				if entry.OriginAction == "delete" {
+					entry.OriginAction = "retain"
+					entry.OriginReason = "work log preflight failed"
+				}
 				entry.Reason = fmt.Sprintf("preflight Work Log for %s: %v", result.Repository, err)
 			}
 		}
@@ -470,6 +482,7 @@ func classifyForGC(result ListResult, options GCOptions, now time.Time) GCEntry 
 		entry.Warnings = append(entry.Warnings, warning)
 	}
 	entry.Evidence = gcEvidence(result)
+	entry.planRefs(result, options.DeleteRemote)
 	return entry
 }
 
@@ -597,8 +610,7 @@ func applyGCEntry(ctx context.Context, options GCOptions, sweepRoot string, entr
 		// Retire an exact matching remote or a proved older ancestor of an
 		// already-landed local head. Cleanup leases the independently observed
 		// remote SHA, so ref drift still refuses before local removal.
-		DeleteRemote: options.DeleteRemote && entry.RemoteHeadSHA != "" &&
-			(entry.RemoteHeadSHA == entry.HeadSHA || entry.RemoteHeadAncestorOfHead),
+		gcPlan: entry, DeleteRemote: options.DeleteRemote && entry.OriginAction == "delete" && entry.canDeleteOrigin(),
 		Workers: 1,
 		Now:     options.Now,
 		// One sweep writes one receipt tree, with a directory per retired
@@ -700,6 +712,9 @@ func gcSweepReportDir(options GCOptions) (string, error) {
 func summarizeGC(outcome *GCOutcome) {
 	for _, entry := range outcome.Entries {
 		outcome.Totals[entry.Class]++
+		if entry.OriginAction == "retain" || entry.OriginAction == "unknown" {
+			outcome.Totals["origin_retained"]++
+		}
 		switch {
 		case entry.Applied:
 			outcome.Totals["retired"]++
@@ -755,8 +770,8 @@ func (entry GCEntry) String() string {
 	case entry.Eligible:
 		disposition = "would retire"
 	}
-	return fmt.Sprintf("%-14s %-28s %-34s %-16s %-12s owner=%s age=%s",
-		entry.Task, entry.Repository, branch, entry.Class, disposition, entry.Owner, humanAge(entry.AgeSeconds))
+	return fmt.Sprintf("%-14s %-28s %-34s %-16s %-12s owner=%s age=%s local=%s@%s origin=%s@%s (%s) target=%s run=%s claim=%s",
+		entry.Task, entry.Repository, branch, entry.Class, disposition, entry.Owner, humanAge(entry.AgeSeconds), entry.LocalAction, entry.HeadSHA, entry.OriginAction, entry.RemoteHeadSHA, entry.OriginReason, entry.TargetSHA, entry.RunID, entry.ClaimID)
 }
 
 func humanAge(seconds int64) string {
@@ -975,4 +990,41 @@ func staleOwnerWarning(result ListResult, options GCOptions, now time.Time, clas
 	return "owner " + result.Owner + " has a live process id but this checkout shows no activity for " +
 		humanAge(activityAgeSeconds(result, now)) +
 		" (no heartbeat, no edited file, no Work Log event, no commit); treating the process id as recycled"
+}
+
+func (e GCEntry) canDeleteOrigin() bool {
+	return e.RemoteHeadSHA != "" && (e.HeadSHA == e.RemoteHeadSHA || e.RemoteHeadAncestorOfHead)
+}
+
+// Distinguish an observed missing branch from a checkout for which no lookup
+// was possible. A landing receipt for the checkout alone never leases a ref.
+func (e *GCEntry) planRefs(r ListResult, all bool) {
+	e.ClaimID, e.RunID, e.TargetSHA = r.ClaimID, r.RunID, r.RemoteTargetSHA
+	e.LocalAction, e.OriginAction, e.OriginReason = "keep", "retain", "checkout retained"
+	switch {
+	case r.Detached || r.Branch == "":
+		e.OriginAction, e.OriginReason = "none", "no branch"
+	case r.RemoteHeadSHA == "" && r.remoteObserved:
+		e.OriginAction, e.OriginReason = "absent", "no origin head"
+	case r.RemoteHeadSHA == "":
+		e.OriginAction, e.OriginReason = "unknown", "origin head unavailable"
+		if all {
+			e.Eligible = false
+		}
+	case !e.canDeleteOrigin():
+		e.OriginReason = "independent origin tip, inspect saved receipts and claim before retirement"
+		if all || r.RemoteHeadSHA != r.mergeReceiptCandidateSHA {
+			e.Eligible = false
+		}
+	case !all:
+		e.OriginReason = "local scope only"
+	case r.ClaimID != "" && r.OwnerState == "active":
+		e.Eligible = false
+		e.OriginReason = "active claim requires owner resolution"
+	case e.Eligible:
+		e.OriginAction, e.OriginReason = "delete", "exact head or proven ancestor, leased"
+	}
+	if e.Eligible {
+		e.LocalAction = "remove"
+	}
 }

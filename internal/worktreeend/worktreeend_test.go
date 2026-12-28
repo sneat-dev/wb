@@ -309,3 +309,20 @@ func TestRepositoryNarrowsACoordinatedTask(t *testing.T) {
 		t.Fatalf("retired = %v, want only the named repository", retirer.retired)
 	}
 }
+
+func TestEndSavedWithoutCheckout(t *testing.T) {
+	t.Parallel()
+	engine, _, _, _, _, _ := newEngine(t, nil)
+	for _, blocked := range []bool{false, true} {
+		engine.Saved = func(_ context.Context, _, repo, task, _, _ string, apply bool) (string, bool) {
+			if task != "lane" || repo != "acme/app" || !apply {
+				t.Fatal(task, repo, apply)
+			}
+			return "exact remote outcome", blocked
+		}
+		result, err := engine.End(t.Context(), Options{Task: "lane", Repository: "acme/app", Apply: true})
+		if err != nil || result.Failed() != blocked || result.ClaimOutcome == "" {
+			t.Fatal(result, err)
+		}
+	}
+}

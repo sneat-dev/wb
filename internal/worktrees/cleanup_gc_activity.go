@@ -12,6 +12,9 @@ import (
 // while the caller still owns the task and checkout descriptors. A nil policy
 // keeps explicit named retire/land behavior unchanged.
 func recheckGCCleanupActivity(ctx context.Context, options CleanupOptions, entry ListResult, now time.Time) error {
+	if p := options.gcPlan; p != nil && (p.Repository != entry.Repository || p.Task != entry.Task || p.Branch != entry.Branch || p.HeadSHA != entry.HeadSHA || p.RemoteHeadSHA != entry.RemoteHeadSHA || p.ClaimID != entry.ClaimID || p.RunID != entry.RunID || p.TargetSHA != entry.RemoteTargetSHA || (options.DeleteRemote && !p.canDeleteOrigin())) {
+		return fmt.Errorf("cleanup plan changed for %s, recheck local and origin heads and claim %s/%s", entry.Repository, entry.RunID, entry.ClaimID)
+	}
 	policy := cleanupGCFreshness(options, entry)
 	if policy == nil {
 		return nil

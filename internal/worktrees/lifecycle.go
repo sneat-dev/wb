@@ -415,6 +415,8 @@ type ListResult struct {
 	// WorkLogSessionID is the immutable session link from the active private
 	// claim. It lets session park recover a claim even when the owner event was
 	// not projected, while remaining absent for legacy claims.
+	ClaimID, RunID   string `json:"-"`
+	remoteObserved   bool
 	WorkLogSessionID string `json:"work_log_session_id,omitempty"`
 	// TaskSummary is the optional bounded, non-sensitive description captured
 	// at creation. It is never reconstructed from the private prompt archive.
@@ -649,6 +651,7 @@ type CleanupOptions struct {
 	Activity bool
 	// gcFreshness is set only by GC, including its default window.
 	// Explicit named retirement and landing retain their existing semantics.
+	gcPlan      *GCEntry
 	gcFreshness *time.Duration
 	// beforeCleanupLocks is a test-only seam before cleanup opens and locks
 	// task directories. It exercises substituted task hierarchy rejection.
@@ -4213,10 +4216,12 @@ func (i *lifecycleInspection) enrichOwnership() error {
 	// capture; legacy claims simply leave this field empty.
 	if home, homeErr := wbhome.Root(i.projectsRoot); homeErr == nil {
 		if claim, _, _, claimErr := activeWorkLogClaimReadOnly(home, i.worktree); claimErr == nil {
+			i.result.ClaimID, i.result.RunID = claim.ClaimID, claim.RunID
 			i.result.WorkLogSessionID = strings.TrimSpace(claim.WBSessionID)
 			i.result.TaskSummary = claim.TaskSummary
 			i.result.Umbrella = effectiveClaimUmbrella(home, claim)
 		} else if terminal, terminalErr := readWorkLogTerminalRecordReadOnly(home, i.worktree); terminalErr == nil && terminal != nil {
+			i.result.ClaimID, i.result.RunID = terminal.ClaimID, terminal.RunID
 			i.result.WorkLogSessionID = strings.TrimSpace(terminal.WBSessionID)
 			i.result.TaskSummary = terminal.TaskSummary
 			i.result.Umbrella = effectiveClaimUmbrella(home, terminal.Claim)
@@ -4390,6 +4395,7 @@ func (i *lifecycleInspection) checkGitHubIntegration() error {
 		if i.branch != "" {
 			// A detached checkout has no branch on origin to read, and asking
 			// for the head of an empty ref is a question with no answer.
+			i.result.remoteObserved = true
 			i.result.RemoteHeadSHA, err = remoteBranchHead(i.ctx, i.canonical, i.branch)
 			if err != nil {
 				return err

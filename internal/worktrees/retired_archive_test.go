@@ -25,7 +25,7 @@ func TestInspectRetiredArchiveRepositoryReadsExactPrivateIdentity(t *testing.T) 
 			t.Parallel()
 			inspection, err := inspectRetiredArchiveRepository(context.Background(), "sneat-co/backstage-retired",
 				func(_ context.Context, dir string, args ...string) ([]byte, error) {
-					if dir != "" || len(args) != 2 || args[0] != "api" || args[1] != "repos/sneat-co/backstage-retired" {
+					if dir != "" || len(args) != 4 || args[2] != "--hostname" || args[3] != "github.com" || args[0] != "api" || args[1] != "repos/sneat-co/backstage-retired" {
 						t.Fatalf("archive read used dir %q and arguments %#v", dir, args)
 					}
 					return []byte(test.payload), test.readErr
@@ -119,9 +119,12 @@ func TestPlanRetiredArchivePreflightFailsClosedAndNeverExportsInspectorErrors(t 
 			}, outcome: "refused", refusal: "archive repository is public",
 		},
 		{
-			name: "missing observed identity", inspect: func(context.Context, string) (RetiredArchiveInspection, error) {
-				return RetiredArchiveInspection{Exists: true, Private: true}, nil
-			}, outcome: "refused", refusal: "archive repository is unavailable",
+			name: "wrong repository", inspect: func(context.Context, string) (RetiredArchiveInspection, error) {
+				return RetiredArchiveInspection{Exists: true, Repository: "other/repo", Private: true}, nil
+			}, outcome: "refused", refusal: "archive repository identity mismatch",
+		}, {name: "missing observed identity", inspect: func(context.Context, string) (RetiredArchiveInspection, error) {
+			return RetiredArchiveInspection{Exists: true, Private: true}, nil
+		}, outcome: "refused", refusal: "archive repository is unavailable",
 		},
 		{
 			name: "missing", inspect: func(context.Context, string) (RetiredArchiveInspection, error) {

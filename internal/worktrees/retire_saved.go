@@ -2,6 +2,7 @@ package worktrees
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	result := RetireResult{Version: 1, Task: entry.Task, Repository: entry.Repository,
 		Worktree: entry.WorktreeDir, Canonical: entry.CanonicalDir, WorktreesRoot: lifecycleTaskLockRoot(home, wbhome.Layout{WorktreesRoot: entry.WorktreesRoot, Local: entry.Local}), Local: entry.Local,
 		Branch: entry.Branch, Preserve: worktreeretire.PreserveSaved, LocalRetirementOnly: true, SourceSHA: entry.HeadSHA, Phase: "planned"}
-	result.ReportPath = retireReportPath(home, result)
+
 	var task *cleanupTaskHandle
 	if options.Apply {
 		if task, err = ports.acquireTask(result.WorktreesRoot, options.Task); err != nil {
@@ -134,6 +135,18 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 			return RetireResult{}, err
 		}
 	}
+	claim, projection, claimErr := ports.readClaim(home, entry.WorktreeDir)
+	if claimErr != nil || claim.Task != entry.Task || claim.Repository != entry.Repository || claim.Branch != entry.Branch || claim.RunID == "" || claim.ClaimID == "" || projection.ClaimID != claim.ClaimID {
+		return RetireResult{}, savedRefusal("cannot bind the saved ref to its exact work log claim")
+	}
+	result.RunID, result.EffortID, result.ClaimID = claim.RunID, claim.EffortID, claim.ClaimID
+	result.RemoteOutcome, result.RemoteOwner, result.RemoteBase = "pending", claim.RunID, claim.Base
+	if options.HandoffTo != "" {
+		result.RemoteOutcome, result.RemoteOwner, result.HandoffReason = "handed_off", options.HandoffTo, options.HandoffReason
+	}
+	// A later run of the same task must not replace the only receipt for this head.
+	id := sha256.Sum256([]byte(strings.Join([]string{result.Repository, result.Branch, result.RunID, result.ClaimID, result.SourceSHA}, "\x00")))
+	result.ReportPath = strings.TrimSuffix(retireReportPath(home, result), ".json") + fmt.Sprintf(".saved-%x.json", id)
 	if result.SavedProofRef, result.SavedProofSHA, err = retireSavedProve(ctx, ports, options, entry); err != nil {
 		return RetireResult{}, err
 	}
@@ -148,6 +161,9 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 		return result, nil
 	}
 	saved := ports.saved
+	if err := saved.writeReport(result); err != nil {
+		return result, err
+	}
 	if terminal, err := saved.readTerminal(home, entry.WorktreeDir); err != nil || terminal == nil || terminal.FinalCommit != entry.HeadSHA {
 		if err := saved.sealWorkLog(home, entry.WorktreeDir, entry.HeadSHA); err != nil {
 			return RetireResult{}, savedRefusal("the work log cannot be sealed: %w", err)

@@ -419,6 +419,12 @@ with `--no-verify` or a hand-written push.
 [Check the remote branches](references/clean.md#before-ending-a-session)
 for every lane you pushed, including replaced drafts. A terminal local log
 after `wb worktree retire --saved` leaves remote cleanup with the owner.
+Run `wb branch saved --repo owner/repo --format json`. For a seed, stack
+or PR, use `--saved --handoff-to <owner> --handoff-reason <reason>` only
+with an agreed receiver. Retire a proven landing against the exact target.
+For a replaced draft, preflight `wb branch archive-target --repo owner/repo`
+and review [private archive and restore](../wb-branches/SKILL.md#saved-remote-recovery).
+Keep blocked tips visible. A failed archive still needs follow-up.
 
 `wb worktree end <task>` is the closing half of `wb worktree create`, and the
 last line of every lane contract. It is how an agent finishes.

@@ -20,6 +20,25 @@ checkout may reuse the same name. Keep the origin ref with its owner until a
 landing, archive or explicit handoff accounts for it. See the
 [session cleanup check](../wb-worktrees/references/clean.md#before-ending-a-session).
 
+## Saved remote recovery
+
+Run `wb branch saved --repo owner/repo --format json` before closing.
+Review the original run and exact ref, SHA, target and owner. Use
+`--target <integration>` for that batch. Only a proved landing can retire
+without archival. A receiver must be named with a reason at local retirement.
+Check `wb branch archive-target --repo owner/repo` before planning replacement
+work. If unavailable, fix private access or configuration and leave the
+source intact.
+
+For unique drafts review the JSON `manifest` array, save just the selected
+identities to a private file, then preview `wb branch saved --repo owner/repo
+--archive <file>`. Inspect every hold. Only repeat that exact operation with
+`--plan <digest> --apply` after reviewing its eligible set. Keep the recovery
+digest. Preview `--restore <recovery-digest>` with optional `--branch <name>`
+and review a fresh plan before applying. Existing refs stay. Refresh stale
+machine evidence before retrying. Never use `--saved` to resolve an archive
+failure.
+
 ## Commands
 
 ```sh

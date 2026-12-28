@@ -542,6 +542,10 @@ func cleanUnmanaged(ctx context.Context, run func(context.Context, OrphanOptions
 
 func summarizeClean(outcome *CleanOutcome) {
 	if outcome.Worktrees != nil {
+		if outcome.Selection.Scope == CleanScopeAll && len(outcome.Worktrees.Diagnostics) > 0 {
+			outcome.Totals["worktree_origin_unknown"] = len(outcome.Worktrees.Diagnostics)
+			outcome.Totals["refused"] += len(outcome.Worktrees.Diagnostics)
+		}
 		for key, value := range outcome.Worktrees.Totals {
 			outcome.Totals["worktree_"+key] = value
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/sneat-dev/wb/internal/savedrefs"
 	"io"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdworktree"
@@ -15,5 +16,9 @@ func newWorktreeEndCmd(inv *invocation) *cobra.Command {
 	return command
 }
 func worktreeEndEngine(root string, out io.Writer) (*worktreeend.Engine, error) {
-	return worktreerun.NewEndEngine(root, out, func(root, task string, out io.Writer) { releaseRemoteClaim(root, task, out) })
+	engine, err := worktreerun.NewEndEngine(root, out, func(root, task string, out io.Writer) { releaseRemoteClaim(root, task, out) })
+	if engine != nil {
+		engine.Saved = savedrefs.Check
+	}
+	return engine, err
 }

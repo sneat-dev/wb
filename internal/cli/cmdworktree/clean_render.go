@@ -85,9 +85,9 @@ func printWorktreeGC(command *cobra.Command, outcome worktrees.GCOutcome) error 
 		}
 	}
 	_, err := fmt.Fprintf(out,
-		"\n%d retired, %d eligible, %d kept, %d terminal artefacts purged, %d %s, %d %s; %s %s apparent / %s unshared\n",
+		"\n%d retired, %d eligible, %d kept, %d terminal artefacts purged, %d %s, %d %s; %s %s apparent / %s unshared, %d origin refs retained\n",
 		outcome.Totals["retired"], outcome.Totals["eligible"], outcome.Totals["refused"],
 		outcome.Totals["purged_artefacts"], rootStages, rootStageLabel, shells, shellLabel, label,
-		diskusage.Human(usage.ApparentBytes), diskusage.Human(usage.UnsharedBytes))
+		diskusage.Human(usage.ApparentBytes), diskusage.Human(usage.UnsharedBytes), outcome.Totals["origin_retained"])
 	return err
 }

@@ -19,6 +19,7 @@ import (
 // claim needed to detect concurrent agent work. It deliberately omits the
 // checkout path, original prompt, commit IDs, and model/provider details.
 type ActiveClaimSummary struct {
+	Base        string
 	Task        string
 	TaskSummary string
 	Repository  string
@@ -126,7 +127,7 @@ func listActiveClaimSummariesInHome(home, filter string) ([]ActiveClaimSummary, 
 			return
 		}
 		result = append(result, ActiveClaimSummary{
-			Task: claim.Task, TaskSummary: claim.TaskSummary, Repository: claim.Repository,
+			Base: claim.Base, Task: claim.Task, TaskSummary: claim.TaskSummary, Repository: claim.Repository,
 			Branch: claim.Branch, Owner: claim.AgentID, WBSessionID: claim.WBSessionID,
 			RecordedAt: claim.RecordedAt,
 		})

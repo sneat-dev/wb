@@ -1641,6 +1641,77 @@
       "notes": "Retired refs are explicit operator quarantine and are never automatic cleanup candidates. Remote archive preflight exists only as an internal future-retirement planner; this public command neither resolves archive configuration nor performs remote/worktree retirement."
     },
     {
+      "id": "wb.branch.saved",
+      "feature_refs": [
+        "spec/features/branch-hygiene/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb branch saved",
+              "flags": [
+                "--apply",
+                "--archive",
+                "--branch",
+                "--format",
+                "--plan",
+                "--repo",
+                "--restore",
+                "--target"
+              ],
+              "modes": [
+                "Review saved origin heads and exact landing evidence",
+                "Archive verified history privately or restore absent refs with a reviewed plan"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb branch saved --help",
+              "contains": [
+                "--archive",
+                "--restore",
+                "--plan"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-branches/SKILL.md",
+              "marker": "## Saved remote recovery",
+              "examples": [
+                "wb branch saved --repo owner/repo --format json"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdbranch/saved_test.go",
+              "name": "TestSavedCommand",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Review retained heads by exact receipt, verify private recovery before leased retirement and restore absent refs only."
+    },
+    {
       "id": "wb.brief.check",
       "feature_refs": [
         "spec/features/brief-check/README.md"
@@ -21364,6 +21435,8 @@
                 "--contained-in",
                 "--discard",
                 "--format",
+                "--handoff-reason",
+                "--handoff-to",
                 "--initiator",
                 "--json",
                 "--keep-tag",

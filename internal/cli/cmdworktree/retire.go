@@ -59,6 +59,7 @@ type PreserveDependencies struct {
 
 // NewRetire constructs `wb worktree retire`, the per-item transaction.
 func NewRetire(runtime shared.Runtime, deps RetireDependencies) *cobra.Command {
+	var handoffTo, handoffReason string
 	var base, format, reportDir, absorbedBy, supersededBy, preserve, message, repository, mergeReceipt, containedIn, confirm, plan string
 	var saved, apply, deleteRemote, resumeInterrupted, recoverStages, recoverTerminalLock, verbose, jsonShortcut, allowResidue, discard, keepTag bool
 	var peerEvidence, requireHosts []string
@@ -261,6 +262,9 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			}
 			if preserve != "" && len(args) != 1 {
 				return fmt.Errorf("--preserve retires exactly one task")
+			}
+			if (handoffTo != "" || handoffReason != "") && !saved {
+				return fmt.Errorf("handoff requires --saved")
 			}
 			if (saved || containedIn != "") && len(args) != 1 {
 				return fmt.Errorf("--saved retires exactly one task")
@@ -535,6 +539,8 @@ quarantines only the exact held inode and completes the usual terminal flow.
 	command.Flags().StringVar(&supersededBy, "superseded-by", "", "use an explicit trusted-reviewer receipt to retire an intentionally superseded split branch")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().StringVar(&preserve, "preserve", "", "retire one task whose work did not land, preserving it as a retired/* branch or tag: branch or tag")
+	command.Flags().StringVar(&handoffTo, "handoff-to", "", "receiving owner of a saved remote")
+	command.Flags().StringVar(&handoffReason, "handoff-reason", "", "why the receiver needs this saved remote")
 	command.Flags().BoolVar(&saved, "saved", false, "retire only the local checkout of work saved on its own origin branch; the remote branch and pull requests stay")
 	command.Flags().StringVar(&containedIn, "contained-in", "", "with --saved: the remote branch that contains the head; also pushes a refs/tags/retired/ pin at the head")
 	command.Flags().StringVarP(&message, "message", "m", "", "with --preserve: source commit message when changes remain")
@@ -614,7 +620,9 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	}
 	defer release()
 	flags := runtime.Flags()
-	result, err := deps.Run(command.Context(), worktrees.RetireOptions{
+	owner, _ := command.Flags().GetString("handoff-to")
+	reason, _ := command.Flags().GetString("handoff-reason")
+	result, err := deps.Run(command.Context(), worktrees.RetireOptions{HandoffTo: owner, HandoffReason: reason,
 		ProjectsRoot: flags.ProjectsRoot, Task: task, Repository: flags.Filter,
 		Message: message, Preserve: preserve, Apply: apply, Saved: saved, ContainedIn: containedIn,
 		RemoteOwnership: func(ctx context.Context, task string) error {
@@ -628,7 +636,7 @@ func runPreserve(command *cobra.Command, runtime shared.Runtime, deps PreserveDe
 	if format == "json" {
 		err = json.NewEncoder(command.OutOrStdout()).Encode(result)
 	} else if result.SavedProofRef != "" {
-		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s) [local retirement only, remote cleanup requires review]\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase)
+		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s saved on %s at %s (pin %s, phase %s) [local retirement only, remote cleanup requires review] origin=refs/heads/%s source=%s outcome=%s owner=%s\n", result.Task, result.Repository, result.Branch, result.SavedProofRef, result.SavedProofSHA, firstNonEmpty(result.PinTagRef, "none"), result.Phase, result.Branch, result.SourceSHA, result.RemoteOutcome, result.RemoteOwner)
 	} else {
 		_, err = fmt.Fprintf(command.OutOrStdout(), "%s %s %s -> %s (archive %s, phase %s)\n", result.Task, result.Repository, result.Branch, result.RetiredRef, result.ArchiveRef, result.Phase)
 	}

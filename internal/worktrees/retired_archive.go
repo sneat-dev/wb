@@ -114,6 +114,10 @@ func PlanRetiredArchivePreflight(ctx context.Context, sourceRepository string, i
 		plan.Refusal = "archive repository is missing"
 		return plan, nil
 	}
+	if observed.Repository != "" && observed.Repository != target.Repository {
+		plan.Refusal = "archive repository identity mismatch"
+		return plan, nil
+	}
 	if observed.Repository != target.Repository {
 		plan.Refusal = "archive repository is unavailable"
 		return plan, nil
@@ -133,7 +137,7 @@ func retiredArchiveMissing(err error) bool {
 }
 
 func inspectRetiredArchiveRepository(ctx context.Context, repository string, read func(context.Context, string, ...string) ([]byte, error)) (RetiredArchiveInspection, error) {
-	body, err := read(ctx, "", "api", "repos/"+repository)
+	body, err := read(ctx, "", "api", "repos/"+repository, "--hostname", "github.com")
 	if err != nil {
 		return RetiredArchiveInspection{}, err
 	}

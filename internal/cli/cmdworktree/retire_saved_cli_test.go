@@ -29,7 +29,7 @@ func TestRetireSavedPassesTheSavedOptionsAndPrintsTheProofRef(t *testing.T) {
 	deps := savedRetireDeps(func(_ context.Context, options worktrees.RetireOptions) (worktrees.RetireResult, error) {
 		got = options
 		return worktrees.RetireResult{Task: "lane", Repository: "acme/app", Branch: "lane", Phase: "complete",
-			SavedProofRef: "refs/heads/top", SavedProofSHA: "abc", PinTagRef: "refs/tags/retired/x"}, nil
+			SourceSHA: "abc", RemoteOutcome: "pending", RemoteOwner: "run", SavedProofRef: "refs/heads/top", SavedProofSHA: "abc", PinTagRef: "refs/tags/retired/x"}, nil
 	})
 	var out bytes.Buffer
 	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--saved", "--contained-in", "top", "--apply"}, &out, io.Discard); err != nil {
@@ -38,7 +38,7 @@ func TestRetireSavedPassesTheSavedOptionsAndPrintsTheProofRef(t *testing.T) {
 	if !got.Saved || got.ContainedIn != "top" || !got.Apply || got.Task != "lane" {
 		t.Fatalf("options = %+v", got)
 	}
-	if want := "lane acme/app lane saved on refs/heads/top at abc (pin refs/tags/retired/x, phase complete) [local retirement only, remote cleanup requires review]\n"; out.String() != want {
+	if want := "lane acme/app lane saved on refs/heads/top at abc (pin refs/tags/retired/x, phase complete) [local retirement only, remote cleanup requires review] origin=refs/heads/lane source=abc outcome=pending owner=run\n"; out.String() != want {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}
 	deps = savedRetireDeps(func(_ context.Context, options worktrees.RetireOptions) (worktrees.RetireResult, error) {
@@ -106,5 +106,14 @@ func TestRetireSavedNormalizesTheSelectorOnceAndForcesSavedMode(t *testing.T) {
 		if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--contained-in", value}, io.Discard, io.Discard); err != nil || !got.Saved || got.ContainedIn != want {
 			t.Fatalf("--contained-in %q: %+v, %v", value, got, err)
 		}
+	}
+}
+
+func TestRetireHandoffRequiresSaved(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	err := retirementExecute(NewRetire(retirementRuntime(&root), savedRetireDeps(nil)), []string{"lane", "--handoff-to", "reviewer"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "handoff requires") {
+		t.Fatal(err)
 	}
 }

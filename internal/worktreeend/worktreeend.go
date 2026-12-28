@@ -145,6 +145,7 @@ type Claims interface {
 
 // Engine performs `wb worktree end` against injected ports.
 type Engine struct {
+	Saved        func(context.Context, string, string, string, string, string, bool) (string, bool)
 	ProjectsRoot string
 	Inventory    Inventory
 	Links        LinkGuard
@@ -184,6 +185,15 @@ func (engine *Engine) End(ctx context.Context, options Options) (Result, error) 
 	worktrees, err := engine.Inventory.Worktrees(ctx, engine.ProjectsRoot, options.Task, options.Repository)
 	if err != nil {
 		return Result{}, err
+	}
+	if engine.Saved != nil {
+		summary, blocked := engine.Saved(ctx, engine.ProjectsRoot, options.Repository, options.Task, "", "", options.Apply && len(worktrees) == 0)
+		if blocked {
+			return Result{Task: options.Task, Errors: []string{summary}, ClaimOutcome: summary}, nil
+		}
+		if summary != "" && len(worktrees) == 0 {
+			return Result{Task: options.Task, Applied: options.Apply, ClaimOutcome: summary}, nil
+		}
 	}
 	if len(worktrees) == 0 {
 		return Result{}, fmt.Errorf("task %q has no worktrees under %s", options.Task, engine.ProjectsRoot)

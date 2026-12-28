@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/savedrefs"
 	"io"
 	"os"
 	"strings"
@@ -159,6 +160,10 @@ func newPromoteVerb(runtime shared.Runtime, use, short, long string, batch bool,
 			if err != nil {
 				return err
 			}
+			if !batch && result.ExitCode() == 0 {
+				note, _ := savedrefs.Check(command.Context(), runtime.Flags().ProjectsRoot, options.Repository, "", options.Integration, result.Head, false)
+				result.Reason += note
+			}
 			if format == "json" {
 				raw, _ := json.MarshalIndent(result, "", "  ") // a plain struct always marshals
 				_, err = fmt.Fprintln(command.OutOrStdout(), string(raw))
@@ -225,6 +230,10 @@ func newIntegrationVerb(runtime shared.Runtime, use, short, long string, batch b
 			result, err := run(command.Context(), options)
 			if err != nil {
 				return err
+			}
+			if !batch && result.ExitCode() == 0 {
+				note, _ := savedrefs.Check(command.Context(), options.ProjectsRoot, options.Repository, "", options.Integration, result.Head, result.Pushed)
+				result.Reason += note
 			}
 			if err := printIntegration(command.OutOrStdout(), format, result); err != nil {
 				return err
