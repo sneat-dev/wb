@@ -162,6 +162,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `worktree set` | yes | rejected | rejected | yes |
 | `branch list`, `count` | yes | yes | yes; exact owner of locally discovered canonical clones only | yes |
 | `branch quarantine` (leaf flags include `--annotate`, `--description`, repeatable `--replacement`, and `--retention`) | yes | yes | rejected | yes |
+| `branch saved` | yes | rejected | rejected | yes |
 | `branch archive-target` | rejected | rejected | rejected | yes |
 | `version`, `self-update`, `install`, `upgrade` | rejected | rejected | rejected | yes |
 | `skills sync`, `skills hook print`, `skills hook install` | rejected | rejected | rejected | yes |

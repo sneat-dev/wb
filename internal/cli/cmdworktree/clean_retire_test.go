@@ -394,3 +394,19 @@ func TestCleanTextNamesTheRunReportAndEveryIncompleteOrFailedState(t *testing.T)
 		}
 	}
 }
+
+func TestCleanRetainedOriginIsAFindingInBothFormats(t *testing.T) {
+	t.Parallel()
+	entry := worktrees.GCEntry{Task: "lane", Repository: "acme/app", Branch: "reused", HeadSHA: "local", RemoteHeadSHA: "older", LocalAction: "keep", OriginAction: "retain", OriginReason: "independent tip", RunID: "new", ClaimID: "held"}
+	outcome := worktrees.CleanOutcome{Worktrees: &worktrees.GCOutcome{Entries: []worktrees.GCEntry{entry}, Totals: map[string]int{"origin_retained": 1}}, Totals: map[string]int{"refused": 1, "worktree_origin_retained": 1}}
+	for _, format := range []string{"text", "json"} {
+		var out bytes.Buffer
+		err := retirementExecute(NewClean(retirementRuntime(new(string)), cleanDeps(outcome, nil)), []string{"--scope", "all", "--format", format}, &out, io.Discard)
+		if err == nil || !strings.HasPrefix(err.Error(), "coded 1: ") || !strings.Contains(out.String(), "independent tip") {
+			t.Fatal(err, out.String())
+		}
+		if format == "text" && (!strings.Contains(out.String(), "origin=retain@older") || !strings.Contains(out.String(), "1 origin refs retained")) || format == "json" && !strings.Contains(out.String(), `"worktree_origin_retained": 1`) {
+			t.Fatal(out.String())
+		}
+	}
+}

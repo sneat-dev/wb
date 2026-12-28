@@ -136,7 +136,7 @@ func TestRetirementArchiveTargetBoundaries(t *testing.T) {
 		{name: "missing", inspection: RetiredArchiveInspection{}, want: "missing"},
 		{name: "unavailable", err: errors.New("offline"), want: "unavailable"},
 		{name: "public", inspection: RetiredArchiveInspection{Exists: true, Repository: "acme/backstage-retired"}, want: "public"},
-		{name: "wrong identity", inspection: RetiredArchiveInspection{Exists: true, Private: true, Repository: "other/backstage-retired"}, want: "unavailable"},
+		{name: "wrong identity", inspection: RetiredArchiveInspection{Exists: true, Private: true, Repository: "other/backstage-retired"}, want: "identity mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

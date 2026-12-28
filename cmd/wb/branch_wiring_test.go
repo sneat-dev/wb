@@ -18,7 +18,7 @@ func TestBranchRootArchiveTargetUsesTheContextReaderAndRealPreflight(t *testing.
 	reads := 0
 	ctx := githubobserver.WithReader(t.Context(), githubobserver.Reader{Read: func(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		reads++
-		if dir != "" || !reflect.DeepEqual(args, []string{"api", "repos/acme/backstage-retired"}) {
+		if dir != "" || !reflect.DeepEqual(args, []string{"api", "repos/acme/backstage-retired", "--hostname", "github.com"}) {
 			t.Fatal(dir, args)
 		}
 		return []byte(`{"full_name":"acme/backstage-retired","private":false}`), nil

@@ -8,8 +8,10 @@ import (
 
 	"github.com/sneat-dev/wb/internal/discover"
 	"github.com/sneat-dev/wb/internal/githubobserver"
+	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreebranches"
 	"github.com/sneat-dev/wb/internal/worktreelanding"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
 
 func branchInventoryRepository(repository discover.Repo) worktreebranches.Repository {
@@ -49,7 +51,12 @@ func branchInventoryService() worktreebranches.InventoryService {
 			for _, result := range outcome.Results {
 				uses = append(uses, worktreebranches.BranchUse{Repository: result.Repository, Branch: result.Branch, Task: result.Task})
 			}
-			return uses, nil
+			home, _ := wbhome.Root(root) // ListWithDiagnostics just resolved this root.
+			holds, err := worktreeretire.Handoffs(home)
+			for _, t := range holds {
+				uses = append(uses, worktreebranches.BranchUse{Repository: t.Repository, Branch: t.Branch, Task: t.Task})
+			}
+			return uses, err
 		},
 		Git:              git,
 		FetchTarget:      fetchRemoteTargetHead,

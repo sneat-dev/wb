@@ -79,6 +79,7 @@ var statefulWBVerbs = []statefulVerb{
 	{Path: []string{"clean"}, NeedsApply: true},
 	{Path: []string{"worktree", "relocate"}, NeedsApply: true},
 	{Path: []string{"branch", "quarantine"}, NeedsApply: true},
+	{Path: []string{"branch", "saved"}, NeedsApply: true},
 	{Path: []string{"archive", "clean"}, NeedsApply: true},
 	{Path: []string{"layout", "clean"}, NeedsApply: true},
 	{Path: []string{"layout", "migrate"}, NeedsApply: true},
@@ -128,7 +129,7 @@ var valueFlags = setOf(
 	"--expected-historical-refresh-source", "--expected-immutable-claim-sha256",
 	"--expected-proof-id", "--expected-receipt-sha256", "--expected-source-sha", "--expected-supersession-sha256",
 	"--expected-target", "--filter", "--format",
-	"--github-dir", "--go-private", "--handover-file", "--harness", "--hold", "--include-task",
+	"--github-dir", "--go-private", "--handoff-reason", "--handoff-to", "--handover-file", "--harness", "--hold", "--include-task",
 	"--initiator", "--keep-commits", "--lane-reason", "--library", "--manifest", "--match",
 	"--max-waves", "--merge-method", "--merge-receipt", "--message", "--mode", "--model", "--module-ref",
 	"--new-worktree", "--note", "--older-than", "--on-failure", "--org", "--original-prompt-file",
@@ -156,6 +157,9 @@ type ScopedFlag struct {
 // --apply`), so listing them in valueFlags would step over the next word of
 // a verb where it is a flag of its own, which can be `--apply`.
 var scopedValueFlags = []ScopedFlag{
+	{Name: "--archive", Path: []string{"branch", "saved"}},
+	{Name: "--restore", Path: []string{"branch", "saved"}},
+	{Name: "--release-handoff", Path: []string{"branch", "saved"}},
 	{Name: "--resume", Path: []string{"session", "move"}},
 	{Name: "--verify", Path: []string{"migrate"}},
 	{Name: "--remote", Path: []string{"git", "push"}},

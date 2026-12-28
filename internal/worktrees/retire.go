@@ -39,10 +39,11 @@ type RetireOptions struct {
 	// Saved retires only the local checkout of work saved on origin; the
 	// remote branch and its pull requests stay. ContainedIn names the remote
 	// branch that holds the head and also pins it under refs/tags/retired/.
-	Saved           bool
-	ContainedIn     string
-	RemoteOwnership func(context.Context, string) error
-	afterPhase      func(string) error // deterministic interruption point for integration tests
+	Saved                    bool
+	ContainedIn              string
+	HandoffTo, HandoffReason string
+	RemoteOwnership          func(context.Context, string) error
+	afterPhase               func(string) error // deterministic interruption point for integration tests
 }
 
 // RetireResult is the public durable retirement receipt. Its JSON shape is
@@ -279,6 +280,11 @@ func corroborateRetireResumeReceipt(prior, planned RetireResult, preserve, remot
 func normalizeRetireOptions(options RetireOptions) (RetireOptions, error) {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.HandoffTo != "" || options.HandoffReason != "" {
+		if !options.Saved || !validSafeSegment(options.HandoffTo) || strings.TrimSpace(options.HandoffReason) == "" || len(options.HandoffReason) > 256 || strings.ContainsAny(options.HandoffReason, "\r\n") {
+			return RetireOptions{}, fmt.Errorf("handoff requires --saved, --handoff-to <owner> and --handoff-reason <one line>")
+		}
 	}
 	if options.ContainedIn != "" && !options.Saved {
 		return RetireOptions{}, fmt.Errorf("--contained-in needs --saved")

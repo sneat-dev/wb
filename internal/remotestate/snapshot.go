@@ -108,6 +108,7 @@ type RepositoryState struct {
 // WorktreeState is one WB task worktree on the publishing machine, whether
 // or not its owning session is still alive.
 type WorktreeState struct {
+	Base        string `yaml:"base,omitempty" json:"base,omitempty"`
 	Task        string `yaml:"task" json:"task"`
 	TaskSummary string `yaml:"task_summary,omitempty" json:"task_summary,omitempty"`
 	Stream      string `yaml:"stream,omitempty" json:"stream,omitempty"`
@@ -226,7 +227,7 @@ func Build(identity Snapshot, repos []RepositoryInput, wts []worktrees.ListResul
 		state := WorktreeState{
 			Task: wt.Task, Stream: stream, Repository: wt.Repository,
 			TaskSummary: wt.TaskSummary,
-			Branch:      wt.Branch, HeadSHA: wt.HeadSHA, Dir: wt.WorktreeDir,
+			Base:        wt.Base, Branch: wt.Branch, HeadSHA: wt.HeadSHA, Dir: wt.WorktreeDir,
 			Lifecycle: "working", OwnerState: wt.OwnerState, Owner: wt.Owner,
 			LastActivityAt: wt.LastActivityAt,
 		}

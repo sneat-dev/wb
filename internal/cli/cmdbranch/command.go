@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/savedrefs"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/cli/shared"
@@ -13,6 +14,7 @@ import (
 )
 
 type Dependencies struct {
+	Saved         func(context.Context, savedrefs.Options) (savedrefs.Result, error)
 	List          func(context.Context, worktrees.BranchListOptions) (worktrees.BranchListOutcome, error)
 	Quarantine    func(context.Context, worktrees.BranchQuarantineOptions) (worktrees.BranchQuarantineOutcome, error)
 	ArchiveTarget func(context.Context, string) (worktrees.RetiredArchivePlan, error)
@@ -23,6 +25,7 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 		Use:   "branch",
 		Short: "Inventory branches across the fleet; wb clean retires the finished ones",
 	}
+	command.AddCommand(newSaved(runtime, deps.Saved))
 	command.AddCommand(newList(runtime, deps))
 	command.AddCommand(newCount(runtime, deps))
 	command.AddCommand(newQuarantine(runtime, deps))

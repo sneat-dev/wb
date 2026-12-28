@@ -309,3 +309,37 @@ func TestRepositoryNarrowsACoordinatedTask(t *testing.T) {
 		t.Fatalf("retired = %v, want only the named repository", retirer.retired)
 	}
 }
+
+func TestEndSavedWithoutCheckout(t *testing.T) {
+	t.Parallel()
+	engine, _, _, _, _, _ := newEngine(t, nil)
+	for _, blocked := range []bool{false, true} {
+		engine.Saved = func(_ context.Context, _, repo, task, _, _ string, apply bool) (string, bool) {
+			if task != "lane" || repo != "acme/app" || !apply {
+				t.Fatal(task, repo, apply)
+			}
+			return "exact remote outcome", blocked
+		}
+		result, err := engine.End(t.Context(), Options{Task: "lane", Repository: "acme/app", Apply: true})
+		if err != nil || result.Failed() != blocked || result.ClaimOutcome == "" {
+			t.Fatal(result, err)
+		}
+	}
+}
+
+func TestEndLiveCheckoutBeforeReconcilingSavedRuns(t *testing.T) {
+	t.Parallel()
+	for _, apply := range []bool{false, true} {
+		engine, _, retirer, _, _, _ := newEngine(t, []Worktree{{Repository: "acme/app", Path: "/wt/app", Branch: "reused"}})
+		engine.Saved = func(_ context.Context, _, _, _, _, _ string, mutate bool) (string, bool) {
+			if mutate != apply || mutate && len(retirer.retired) != 1 {
+				t.Fatalf("saved reconciliation ran before live retirement: %+v", retirer)
+			}
+			return "retained original SHA", true
+		}
+		result, err := engine.End(t.Context(), Options{Task: "lane", Apply: apply})
+		if err != nil || !result.Failed() || len(result.Members) != 1 || result.Members[0].Removed != apply {
+			t.Fatal(result, err)
+		}
+	}
+}
