@@ -15,15 +15,16 @@ import (
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreebranches"
 	"github.com/sneat-dev/wb/internal/worktreelayout"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
 type Options struct {
-	Root, Repo, Archive, Restore, Branch, Target, Plan string
-	Apply                                              bool
-	auto                                               bool
-	expected                                           string
-	task                                               string
+	Root, Repo, Archive, Restore, Branch, Target, Plan, Release string
+	Apply                                                       bool
+	auto                                                        bool
+	expected                                                    string
+	task                                                        string
 }
 type Result struct {
 	Plan      string         `json:"plan,omitempty"`
@@ -38,13 +39,14 @@ type Result struct {
 func (r Result) String() string {
 	var b strings.Builder
 	for _, row := range r.Rows {
-		fmt.Fprintf(&b, "%s %s@%s current=%s local=%s generation=%d task=%s run=%s claim=%s owner=%s %s %s recovery=%s\n", row.Repository, row.Ref, row.SHA, row.Current, row.LocalSHA, row.Generation, row.Task, row.Run, row.Claim, row.Owner, row.Outcome, row.Reason, row.Recovery)
+		fmt.Fprintf(&b, "%s %s@%s current=%s local=%s generation=%d handoff=%s task=%s run=%s claim=%s owner=%s %s %s recovery=%s\n", row.Repository, row.Ref, row.SHA, row.Current, row.LocalSHA, row.Generation, row.HandoffID, row.Task, row.Run, row.Claim, row.Owner, row.Outcome, row.Reason, row.Recovery)
 	}
 	fmt.Fprintf(&b, "totals=%v target=%s archive=%s recovery=%s plan=%s", r.Totals, r.TargetSHA, r.Archive, r.Recovery, r.Plan)
 	return b.String()
 }
 
 type operations struct {
+	release   func(string, worktreeretire.ReportSnapshot, bool) (bool, error)
 	temp      func(string, string) (string, error)
 	git       gitRun
 	observe   func(context.Context, string, string, gitRun) (evidence, error)
@@ -52,7 +54,7 @@ type operations struct {
 }
 
 func Run(ctx context.Context, o Options) (Result, error) {
-	return run(ctx, o, operations{os.MkdirTemp, isolatedGit(ctx), observe, worktrees.PlanRetiredArchivePreflight})
+	return run(ctx, o, operations{worktreeretire.HandoffReleased, os.MkdirTemp, isolatedGit(ctx), observe, worktrees.PlanRetiredArchivePreflight})
 }
 
 func validRepo(repo string) bool {
@@ -101,6 +103,35 @@ func run(ctx context.Context, o Options, ops operations) (result Result, err err
 	home, err := wbhome.Root(o.Root)
 	if err != nil {
 		return result, err
+	}
+	if o.Release != "" {
+		if o.Archive != "" || o.Restore != "" || o.Target != "" {
+			return result, errors.New("release a handoff separately from any remote operation")
+		}
+		rows, err := inventory(home, o.Repo, "")
+		if err != nil {
+			return result, err
+		}
+		for _, r := range rows {
+			if r.HandoffID != o.Release || !r.bound {
+				continue
+			}
+			result.Plan = digest([]string{"release-handoff", o.Repo, r.HandoffID})
+			r.Outcome, r.Reason = "release", "acknowledge receiver completion locally, keep origin unchanged"
+			if o.Apply {
+				if result.Plan != o.Plan {
+					return result, errors.New("handoff plan mismatch")
+				}
+				if _, err := ops.release(home, r.handoffReceipt, true); err != nil {
+					return result, err
+				}
+				r.Outcome = "released"
+			}
+			result.Rows = []Row{r}
+			result.Totals = map[string]int{r.Outcome: 1}
+			return result, nil
+		}
+		return result, errors.New("no matching bound handoff, review saved receipts")
 	}
 	o.Root = filepath.Dir(home)
 	var a receipt

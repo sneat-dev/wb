@@ -36,7 +36,9 @@ type Row struct {
 	Reason               string `json:"reason"`
 	Current              string `json:"current,omitempty"`
 	Recovery             string `json:"recovery,omitempty"`
-	Generation           int    `json:"generation,omitempty"`
+	HandoffID            string `json:"handoff_id,omitempty"`
+	handoffReceipt       worktreeretire.ReportSnapshot
+	Generation           int `json:"generation,omitempty"`
 	bound, handoff, held bool
 }
 
@@ -88,7 +90,8 @@ func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]
 			if !strings.HasSuffix(f.Name(), ".json") || repo != "" && !strings.HasPrefix(f.Name(), strings.ReplaceAll(repo, "/", "-")+".") {
 				continue
 			}
-			t, err := worktreeretire.ReadReport(filepath.Join(path, f.Name()))
+			snapshot, err := worktreeretire.ReadReportSnapshot(filepath.Join(path, f.Name()))
+			t := snapshot.Transaction
 			if err != nil {
 				return nil, fmt.Errorf("read saved retirement %s: %w", f.Name(), err)
 			}
@@ -98,7 +101,19 @@ func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]
 			if t.Task != dir.Name() || !worktreelayout.ValidSafeSegment(t.Task) {
 				return nil, errors.New("saved retirement task mismatch")
 			}
-			rows = append(rows, bind(home, t))
+			row := bind(home, t)
+			if row.handoff {
+				released, err := worktreeretire.HandoffReleased(home, snapshot, false)
+				if err != nil {
+					return nil, err
+				}
+				row.handoff = !released
+				if !released {
+					row.HandoffID = snapshot.SHA256
+					row.handoffReceipt = snapshot
+				}
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows, nil
@@ -109,8 +124,12 @@ func list(home, repo, task string, read func(string) ([]os.DirEntry, error)) ([]
 func bind(home string, t worktreeretire.Transaction) Row {
 	r := Row{Tip: Tip{t.Repository, "refs/heads/" + t.Branch, t.SourceSHA, t.Task, t.RunID, t.ClaimID, t.RemoteBase, ""}, Owner: t.RemoteOwner, handoff: t.RemoteOutcome == "handed_off" && t.RemoteOwner != "" && t.HandoffReason != ""}
 	// Only the task's own proof can establish its observed remote SHA.
-	if t.SavedProofRef == r.Ref && t.SavedProofSHA != t.SourceSHA {
-		r.LocalSHA, r.SHA = t.SourceSHA, t.SavedProofSHA
+	observed := t.OriginalRemoteSHA
+	if t.SavedProofRef == r.Ref {
+		observed = t.SavedProofSHA
+	}
+	if observed != "" && observed != t.SourceSHA {
+		r.LocalSHA, r.SHA = t.SourceSHA, observed
 	}
 	effort := t.EffortID
 	if effort == "" {

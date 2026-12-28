@@ -1658,6 +1658,7 @@
                 "--branch",
                 "--format",
                 "--plan",
+                "--release-handoff",
                 "--repo",
                 "--restore",
                 "--target"

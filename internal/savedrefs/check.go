@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/sneat-dev/wb/internal/wbhome"
+	"os"
 	"strings"
 )
 
@@ -15,7 +16,7 @@ func Check(ctx context.Context, root, repo, task, target, head string, apply boo
 	if err != nil {
 		return err.Error(), true
 	}
-	rows, err := inventory(home, repo, task)
+	rows, err := list(home, repo, task, os.ReadDir)
 	if err != nil {
 		return err.Error(), true
 	}

@@ -1,7 +1,10 @@
 package worktrees
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +100,60 @@ func TestGCUnavailableInventoryFailsAllScope(t *testing.T) {
 	summarizeClean(&c)
 	if c.Refused() != 1 || c.Totals["worktree_origin_unknown"] != 1 {
 		t.Fatal(c.Totals)
+	}
+}
+
+func TestSavedHandoffFencesSweepAndBranchInventory(t *testing.T) {
+	t.Parallel()
+	o, p, _, _ := retireSavedFixture(t)
+	o.HandoffTo, o.HandoffReason = "reviewer", "seed"
+	tr, err := retireWithEntryPorts(t.Context(), o, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeRetireReport(tr); err != nil {
+		t.Fatal(err)
+	}
+	home, err := wbhome.Root(o.ProjectsRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holds, err := worktreeretire.Handoffs(home)
+	if err != nil || len(holds) != 1 {
+		t.Fatal(holds, err)
+	}
+	e := GCEntry{Task: tr.Task, Repository: tr.Repository, Branch: tr.Branch, HeadSHA: tr.SourceSHA, RemoteHeadSHA: tr.SourceSHA, Eligible: true, OriginAction: "delete"}
+	r := ListResult{Task: e.Task, Repository: e.Repository, Branch: e.Branch, HeadSHA: e.HeadSHA, RemoteHeadSHA: e.HeadSHA}
+	opts := CleanupOptions{ProjectsRoot: o.ProjectsRoot, gcPlan: &e, DeleteRemote: true}
+	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil {
+		t.Fatal("handoff ignored")
+	}
+	opts.ProjectsRoot = "bad\x00"
+	if err = recheckGCCleanupActivity(t.Context(), opts, r, time.Now()); err == nil {
+		t.Fatal("bad root")
+	}
+	uses, err := branchInventoryService().Ports.ListInUse(t.Context(), o.ProjectsRoot, "")
+	if err != nil || len(uses) == 0 {
+		t.Fatal(uses, err)
+	}
+	e.checkHandoff(holds, nil)
+	if e.Eligible || e.OriginAction != "retain" || !strings.Contains(e.OriginReason, "reviewer") {
+		t.Fatal(e)
+	}
+	e.OriginAction = "delete"
+	e.reportFailedApply()
+	outcome := GCOutcome{Entries: []GCEntry{e}, Totals: map[string]int{}, Apply: true}
+	summarizeGC(&outcome)
+	if e.OriginAction != "unknown" || outcome.Totals["origin_retained"] != 1 {
+		t.Fatal(e, outcome)
+	}
+}
+func TestContainedInRefusesUnknownSource(t *testing.T) {
+	t.Parallel()
+	o, p, _, _ := retireSavedFixture(t)
+	o.ContainedIn = "top"
+	p.remoteSHA = func(context.Context, string, string, string) (string, error) { return "", errSavedBoom }
+	if _, err := retireWithEntryPorts(t.Context(), o, p); err == nil || !strings.Contains(err.Error(), "source branch head") {
+		t.Fatal(err)
 	}
 }

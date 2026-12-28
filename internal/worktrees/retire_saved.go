@@ -147,6 +147,12 @@ func retireSaved(ctx context.Context, options RetireOptions, ports retireEntryPo
 	// A later run of the same task must not replace the only receipt for this head.
 	id := sha256.Sum256([]byte(strings.Join([]string{result.Repository, result.Branch, result.RunID, result.ClaimID, result.SourceSHA}, "\x00")))
 	result.ReportPath = strings.TrimSuffix(retireReportPath(home, result), ".json") + fmt.Sprintf(".saved-%x.json", id)
+	if options.ContainedIn != "" && options.ContainedIn != result.Branch {
+		result.OriginalRemoteSHA, err = ports.remoteSHA(ctx, entry.CanonicalDir, "origin", "refs/heads/"+entry.Branch)
+		if err != nil {
+			return RetireResult{}, savedRefusal("cannot establish the source branch head: %w", err)
+		}
+	}
 	if result.SavedProofRef, result.SavedProofSHA, err = retireSavedProve(ctx, ports, options, entry); err != nil {
 		return RetireResult{}, err
 	}

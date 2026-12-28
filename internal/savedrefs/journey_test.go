@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"maps"
 	"os"
@@ -207,5 +208,55 @@ func TestE2EHandoffHoldsOtherRunsAndSurvivesAdvance(t *testing.T) {
 	must(t, err)
 	if got := f.preview(t, Options{Root: f.root, Repo: source}); got.Totals["handed_off"] != 1 {
 		t.Fatal(got)
+	}
+}
+
+func TestE2EHandoffReleaseOnlyClearsReviewedHold(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	tr := saved(t, f.home, f.tips[0], true)
+	tr.RemoteOutcome, tr.RemoteOwner, tr.HandoffReason = "handed_off", "next", "seed"
+	write(t, tr.ReportPath, tr)
+	rows, err := inventory(f.home, source, "")
+	must(t, err)
+	o := Options{Root: f.root, Repo: source, Release: rows[0].HandoffID}
+	if o.Release == "" {
+		t.Fatal(rows)
+	}
+	bad := func(o Options) {
+		t.Helper()
+		if _, err := run(t.Context(), o, f.ops); err == nil {
+			t.Fatal(o)
+		}
+	}
+	o.Archive = "archive"
+	bad(o)
+	o.Archive = ""
+	o.Plan, o.Apply = "wrong", true
+	bad(o)
+	o.Apply = false
+	o.Plan = f.preview(t, o).Plan
+	o.Apply = true
+	f.ops.release = func(string, worktreeretire.ReportSnapshot, bool) (bool, error) { return false, errObservation }
+	bad(o)
+	f.ops.release = worktreeretire.HandoffReleased
+	o.Apply = false
+	if got := f.apply(t, o); got.Totals["released"] != 1 || len(f.heads(t)) != 2 {
+		t.Fatal(got)
+	}
+	bad(o)
+	write(t, filepath.Join(f.home, "reports", "saved-handoffs", o.Release+".json"), "different")
+	bad(o)
+}
+
+func TestE2EContainedInKeepsTheOriginalRemoteSeparate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	tr := saved(t, f.home, f.tips[0], true)
+	tr.SavedProofRef, tr.SavedProofSHA = "refs/heads/top", strings.Repeat("a", 40)
+	tr.OriginalRemoteSHA = f.heads(t)["main"]
+	row := bind(f.home, tr)
+	if row.SHA != tr.OriginalRemoteSHA || row.LocalSHA != tr.SourceSHA || !row.bound {
+		t.Fatal(row)
 	}
 }

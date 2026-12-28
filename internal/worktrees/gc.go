@@ -13,6 +13,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/diskusage"
 	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 )
 
 // GC classes. Every checkout the inventory can see falls into exactly one, and
@@ -232,6 +233,7 @@ func gcObserved(ctx context.Context, options GCOptions, observe func(string)) (G
 	if err != nil {
 		return GCOutcome{}, err
 	}
+	options.ProjectsRoot = resolution.Root
 	ctx = withProjectsRoot(ctx, resolution.Root)
 	listed, err := ListWithDiagnostics(ctx, ListOptions{
 		ProjectsRoot:    options.ProjectsRoot,
@@ -276,6 +278,7 @@ func gcObserved(ctx context.Context, options GCOptions, observe func(string)) (G
 			options.ProgressDetail(ListProgressDetail{Phase: name, PhaseDone: done, PhaseTotal: len(listed.Results)})
 		}
 	}
+	holds, holdsErr := worktreeretire.Handoffs(resolution.Write.Home)
 	for index, result := range listed.Results {
 		phase("work log and size", index)
 		outcome.Inventoried = append(outcome.Inventoried, result.WorktreeDir)
@@ -283,6 +286,9 @@ func gcObserved(ctx context.Context, options GCOptions, observe func(string)) (G
 			continue
 		}
 		entry := classifyForGC(result, options, now())
+		if options.DeleteRemote {
+			entry.checkHandoff(holds, holdsErr)
+		}
 		if !CleanClassSelected(options.Only, entry.Class) {
 			continue
 		}
@@ -593,6 +599,7 @@ func applyGC(ctx context.Context, options GCOptions, outcome *GCOutcome) error {
 // and reports whether it was retired in this pass. runGCApplyConcurrently only
 // hands it eligible entries.
 func applyGCEntry(ctx context.Context, options GCOptions, sweepRoot string, entry *GCEntry) bool {
+	defer entry.reportFailedApply()
 	cleanupOutcome, err := Cleanup(ctx, CleanupOptions{
 		ProjectsRoot:    options.ProjectsRoot,
 		Tasks:           []string{entry.Task},
@@ -1010,6 +1017,8 @@ func (e *GCEntry) planRefs(r ListResult, all bool) {
 		e.OriginAction, e.OriginReason = "unknown", "origin head unavailable"
 		if all {
 			e.Eligible = false
+			e.Reason += ". " + e.OriginReason
+			e.SanctionedCommand = "wb worktree summary " + r.Task + " --github"
 		}
 	case !e.canDeleteOrigin():
 		e.OriginReason = "independent origin tip, inspect saved receipts and claim before retirement"
@@ -1022,10 +1031,32 @@ func (e *GCEntry) planRefs(r ListResult, all bool) {
 	case r.ClaimID != "" && r.OwnerState == "active":
 		e.Eligible = false
 		e.OriginReason = "active claim requires owner resolution"
+		e.Reason += ". " + e.OriginReason
+		e.SanctionedCommand = "wb worktree summary " + r.Task + " --github"
 	case e.Eligible:
 		e.OriginAction, e.OriginReason = "delete", "exact head or proven ancestor, leased"
 	}
 	if e.Eligible {
 		e.LocalAction = "remove"
+	}
+}
+
+func (e *GCEntry) checkHandoff(holds map[string]worktreeretire.Transaction, err error) {
+	t, held := holds[e.Repository+" "+e.Branch]
+	if e.OriginAction == "delete" && (held || err != nil) {
+		e.Eligible = false
+		e.LocalAction, e.OriginAction = "keep", "retain"
+		e.OriginReason = "check saved handoff owner " + t.RemoteOwner
+		e.Reason += ". " + e.OriginReason
+		e.SanctionedCommand = "wb branch saved --repo " + e.Repository
+	}
+}
+
+func (e *GCEntry) reportFailedApply() {
+	if !e.Applied {
+		e.LocalAction = "unknown"
+		if e.OriginAction == "delete" {
+			e.OriginAction, e.OriginReason = "unknown", "cleanup did not confirm origin deletion"
+		}
 	}
 }

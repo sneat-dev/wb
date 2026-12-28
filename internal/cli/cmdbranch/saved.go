@@ -43,6 +43,7 @@ overwrites an existing ref. Refresh WB machine snapshots before applying.`, Args
 	f := c.Flags()
 	f.StringVar(&o.Repo, "repo", "", "exact source owner/repository")
 	f.StringVar(&o.Archive, "archive", "", "reviewed JSON array of saved identities to preserve privately")
+	f.StringVar(&o.Release, "release-handoff", "", "acknowledge an agreed receiver completion by exact handoff ID, no ref mutation")
 	f.StringVar(&o.Restore, "restore", "", "verified archive recovery digest")
 	f.StringVar(&o.Branch, "branch", "", "one branch to restore")
 	f.StringVar(&o.Target, "target", "", "exact landing branch (default repository default branch)")

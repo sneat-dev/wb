@@ -117,3 +117,17 @@ func TestRetireHandoffRequiresSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestContainedInHandoffImpliesSaved(t *testing.T) {
+	t.Parallel()
+	root := "projects"
+	deps := savedRetireDeps(func(_ context.Context, o worktrees.RetireOptions) (worktrees.RetireResult, error) {
+		if !o.Saved || o.HandoffTo != "next" || o.HandoffReason != "stack" || o.ContainedIn != "top" {
+			t.Fatal(o)
+		}
+		return worktrees.RetireResult{}, nil
+	})
+	if err := retirementExecute(NewRetire(retirementRuntime(&root), deps), []string{"lane", "--contained-in", "top", "--handoff-to", "next", "--handoff-reason", "stack"}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}

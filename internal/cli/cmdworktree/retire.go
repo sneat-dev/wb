@@ -263,7 +263,7 @@ quarantines only the exact held inode and completes the usual terminal flow.
 			if preserve != "" && len(args) != 1 {
 				return fmt.Errorf("--preserve retires exactly one task")
 			}
-			if (handoffTo != "" || handoffReason != "") && !saved {
+			if (handoffTo != "" || handoffReason != "") && !saved && containedIn == "" {
 				return fmt.Errorf("handoff requires --saved")
 			}
 			if (saved || containedIn != "") && len(args) != 1 {

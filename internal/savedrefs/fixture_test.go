@@ -59,6 +59,7 @@ func newFixture(t *testing.T, n int) *fixture {
 	}
 	_, err = g(f.origin, stream.String(), "fast-import", "--quiet")
 	must(t, err)
+	f.ops.release = worktreeretire.HandoffReleased
 	f.ops.temp = os.MkdirTemp
 	f.ops.git = func(dir, input string, args ...string) (string, error) {
 		for i, arg := range args {

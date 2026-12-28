@@ -26,6 +26,8 @@ Run `wb branch saved --repo owner/repo --format json` before closing.
 Review the original run and exact ref, SHA, target and owner. Use
 `--target <integration>` for that batch. Only a proved landing can retire
 without archival. A receiver must be named with a reason at local retirement.
+After the receiver confirms completion, preview `--release-handoff <handoff-id>`
+and review its own plan before applying. This clears only the local hold.
 Check `wb branch archive-target --repo owner/repo` before planning replacement
 work. If unavailable, fix private access or configuration and leave the
 source intact.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreeretire"
 	"os"
 	"time"
 )
@@ -14,6 +16,16 @@ import (
 func recheckGCCleanupActivity(ctx context.Context, options CleanupOptions, entry ListResult, now time.Time) error {
 	if p := options.gcPlan; p != nil && (p.Repository != entry.Repository || p.Task != entry.Task || p.Branch != entry.Branch || p.HeadSHA != entry.HeadSHA || p.RemoteHeadSHA != entry.RemoteHeadSHA || p.ClaimID != entry.ClaimID || p.RunID != entry.RunID || p.TargetSHA != entry.RemoteTargetSHA || (options.DeleteRemote && !p.canDeleteOrigin())) {
 		return fmt.Errorf("cleanup plan changed for %s, recheck local and origin heads and claim %s/%s", entry.Repository, entry.RunID, entry.ClaimID)
+	}
+	if options.gcPlan != nil && options.DeleteRemote && options.ProjectsRoot != "" {
+		home, err := wbhome.Root(options.ProjectsRoot)
+		if err != nil {
+			return err
+		}
+		holds, err := worktreeretire.Handoffs(home)
+		if _, held := holds[entry.Repository+" "+entry.Branch]; held || err != nil {
+			return fmt.Errorf("cannot clear saved handoff for %s", entry.Branch)
+		}
 	}
 	policy := cleanupGCFreshness(options, entry)
 	if policy == nil {
