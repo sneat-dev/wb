@@ -25,10 +25,10 @@ func TestE2ELivePRRecheck(t *testing.T) {
 set -eu
 case "$4" in
  repos/acme/app) echo '{"full_name":"acme/app","default_branch":"main","fork":false}' ;;
- */branches*) echo '[[{"name":"main","protected":true,"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]]' ;;
+ */branches*) echo '[{"name":"main","protected":true,"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]' ;;
  */pulls*) if test -f "$WB_TEST_SAVED_OBSERVER_ROOT/open"; then
- echo '[[{"head":{"ref":"topic"},"base":{"ref":"seed"}}]]'
- else echo '[[]]'; fi ;;
+ echo '[{"head":{"ref":"topic"},"base":{"ref":"seed"}}]'
+ else echo '[]'; fi ;;
  *) exit 2 ;;
 esac
 `

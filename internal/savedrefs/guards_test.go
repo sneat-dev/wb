@@ -28,21 +28,25 @@ func githubPages(bad string) apiRead {
 			case "branches":
 				return nil, errObservation
 			case "empty":
-				return []byte("[[]]"), nil
+				return []byte("[]"), nil
 			case "partial":
-				return []byte("[[{}]]"), nil
+				return []byte("[{}]"), nil
 			}
-			return []byte(`[[{"name":"main","protected":true,"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}],[{"name":"topic","protected":false,"commit":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]]`), nil
+			return []byte(`[{"name":"main","protected":true,"commit":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]
+[{"name":"topic","protected":false,"commit":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`), nil
 		case strings.Contains(args[3], "/pulls?"):
 			switch bad {
 			case "pulls":
 				return nil, errObservation
+			case "broken":
+				return []byte("[]["), nil
 			case "null":
-				return []byte("[null]"), nil
+				return []byte("null"), nil
 			case "missing":
-				return []byte("[[{}]]"), nil
+				return []byte("[{}]"), nil
 			}
-			return []byte(`[[],[{"head":{"ref":"head"},"base":{"ref":"base"}}]]`), nil
+			return []byte(`[]
+[{"head":{"ref":"head"},"base":{"ref":"base"}}]`), nil
 		case bad == "meta":
 			return nil, errObservation
 		default:
@@ -53,7 +57,7 @@ func githubPages(bad string) apiRead {
 
 func TestRemoteEvidence(t *testing.T) {
 	t.Parallel()
-	for _, bad := range []string{"meta", "branches", "empty", "partial", "pulls", "null", "missing"} {
+	for _, bad := range []string{"meta", "branches", "empty", "partial", "pulls", "broken", "null", "missing"} {
 		if _, err := discover(t.Context(), source, githubPages(bad)); err == nil {
 			t.Fatal(bad)
 		}

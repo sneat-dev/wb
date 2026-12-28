@@ -1,10 +1,12 @@
 package savedrefs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -30,31 +32,43 @@ type branch struct {
 type endpoint struct{ Ref string }
 type pull struct{ Head, Base endpoint }
 
+// gh api --paginate follows Link and prints one JSON array per page.
+// Keep live, host-pinned reads on older clients as well.
+func inventoryPages[T any](ctx context.Context, api apiRead, path string) ([][]T, error) {
+	body, err := api(ctx, "", "api", "--hostname", "github.com", path, "--paginate")
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var pages [][]T
+	for {
+		var page []T
+		err = dec.Decode(&page)
+		if errors.Is(err, io.EOF) && len(pages) > 0 {
+			return pages, nil
+		}
+		if err != nil || page == nil {
+			return nil, errors.New("invalid or missing GitHub inventory page")
+		}
+		pages = append(pages, page)
+	}
+}
+
 func discover(ctx context.Context, repo string, api apiRead) (evidence, error) {
 	e := evidence{heads: map[string]string{}, holds: map[string]string{}, tasks: map[string]string{}}
 	path := "repos/" + repo
-	get := func(suffix string, target any) error {
-		args := []string{"api", "--hostname", "github.com", path + suffix}
-		if suffix != "" {
-			args = append(args, "--paginate", "--slurp")
-		}
-		body, err := api(ctx, "", args...)
-		if err != nil {
-			return err
-		}
-		return json.Unmarshal(body, target)
-	}
 	var meta struct {
 		FullName string `json:"full_name"`
 		Default  string `json:"default_branch"`
 		Fork     *bool
 	}
-	if err := get("", &meta); err != nil || meta.FullName != repo || meta.Default == "" || meta.Fork == nil || *meta.Fork {
+	body, err := api(ctx, "", "api", "--hostname", "github.com", path)
+	if err != nil || json.Unmarshal(body, &meta) != nil || meta.FullName != repo || meta.Default == "" || meta.Fork == nil || *meta.Fork {
 		return e, errors.New("source must be an exact non-fork GitHub repository")
 	}
 
-	var branches [][]branch
-	if err := get("/branches?per_page=100", &branches); err != nil {
+	branches, err := inventoryPages[branch](ctx, api, path+"/branches?per_page=100")
+	if err != nil {
 		return e, err
 	}
 	for _, page := range branches {
@@ -71,14 +85,11 @@ func discover(ctx context.Context, repo string, api apiRead) (evidence, error) {
 	if e.heads[meta.Default] == "" {
 		return e, errors.New("default branch missing from inventory")
 	}
-	var pulls [][]pull
-	if err := get("/pulls?state=open&per_page=100", &pulls); err != nil || len(pulls) == 0 {
+	pulls, err := inventoryPages[pull](ctx, api, path+"/pulls?state=open&per_page=100")
+	if err != nil {
 		return e, errors.New("open PR inventory unavailable")
 	}
 	for _, page := range pulls {
-		if page == nil {
-			return e, errors.New("incomplete PR inventory")
-		}
 		for _, p := range page {
 			if p.Head.Ref == "" || p.Base.Ref == "" {
 				return e, errors.New("open PR without head or base")
