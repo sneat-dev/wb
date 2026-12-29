@@ -138,7 +138,10 @@ func (e evidence) local(root, repo string, g gitRun, claims []worktrees.ActiveCl
 			e.holds[c.Base] = "local base for " + c.Task
 		}
 	}
-	dir := filepath.Join(root, repo)
+	dir, err := worktrees.CanonicalRepositoryPath(root, repo)
+	if err != nil {
+		return err
+	}
 	for _, args := range [][]string{{"remote", "get-url", "--all", "origin"}, {"remote", "get-url", "--push", "--all", "origin"}} {
 		url, err := g(dir, "", args...)
 		url = strings.TrimSuffix(url, ".git")

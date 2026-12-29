@@ -153,6 +153,36 @@ func TestGuardBoundaries(t *testing.T) {
 	}
 }
 
+func TestLocalEvidenceUsesCanonicalCloneAndRefusesInvalidCoordinate(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	canonical := filepath.Join(root, "github.com", source)
+	must(t, os.MkdirAll(filepath.Join(canonical, ".git"), 0700))
+	e := evidence{holds: map[string]string{}, tasks: map[string]string{}}
+	calls := 0
+	git := func(dir, _ string, args ...string) (string, error) {
+		calls++
+		if dir != canonical {
+			t.Fatalf("git directory %q, want %q", dir, canonical)
+		}
+		switch args[0] {
+		case "remote":
+			return github(source), nil
+		case "worktree":
+			return "worktree " + canonical + "\x00branch refs/heads/main\x00", nil
+		default:
+			return "", nil
+		}
+	}
+	must(t, e.local(root, source, git, nil))
+	if calls != 4 || e.holds["main"] != "linked checkout" {
+		t.Fatalf("missing canonical evidence: calls=%d holds=%v", calls, e.holds)
+	}
+	if err := e.local(root, "../escape", git, nil); err == nil || calls != 4 {
+		t.Fatalf("invalid repository reached git: calls=%d err=%v", calls, err)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
