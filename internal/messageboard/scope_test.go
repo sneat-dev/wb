@@ -120,3 +120,36 @@ func TestOwnerEpochChangesWakeAResumedWatcherWithoutMail(t *testing.T) {
 		t.Fatalf("owner event %+v: %v", resumed, err)
 	}
 }
+
+func TestListRejectsUnresolvedOrOverflowingCheckoutVector(t *testing.T) {
+	t.Parallel()
+	board, auth := testBoard(t)
+	board.authority = failingAuthority{lock: auth.Lock, joined: func(context.Context, string) ([]string, error) { return make([]string, 33), nil }}
+	if _, err := board.List(t.Context(), "bob", ListRequest{Inbox: true}); !errors.Is(err, ErrResync) {
+		t.Fatalf("oversized vector: %v", err)
+	}
+	board.authority = failingAuthority{lock: auth.Lock, joined: func(context.Context, string) ([]string, error) { return []string{"wrong-id"}, nil }}
+	if _, err := board.List(t.Context(), "bob", ListRequest{}); !errors.Is(err, ErrResync) {
+		t.Fatalf("mismatched checkout: %v", err)
+	}
+}
+
+func TestInferredCheckoutDropsRacingMembershipAndRejoinedPeerCannotReply(t *testing.T) {
+	t.Parallel()
+	board, auth := testBoard(t)
+	board.authority = failingAuthority{
+		lock: func(ctx context.Context, id string, f func(Roster) error) error {
+			if id == "lost" {
+				return f(Roster{CheckoutID: "lost", Incarnation: "prior"})
+			}
+			return auth.Lock(ctx, id, f)
+		},
+		joined: func(context.Context, string) ([]string, error) { return []string{"lost", "checkout"}, nil },
+	}
+	r := sendTestMessage(t, board, SendRequest{Session: "bob", Body: "still-shared checkout"})
+	board.authority = auth
+	auth.roster.Members["bob"] = "new-join"
+	if r, err := board.Reply(t.Context(), "bob", r.ID, "key", "no historical access"); !errors.Is(err, ErrDenied) || r.ID != "" {
+		t.Fatalf("revoked original thread %+v: %v", r, err)
+	}
+}

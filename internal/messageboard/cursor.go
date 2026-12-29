@@ -28,20 +28,16 @@ func cursorCipher(key []byte) (cipher.AEAD, error) {
 	if len(key) != 32 {
 		return nil, ErrUsage
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
+	// AES accepts the exact 256-bit length validated above.
+	block, _ := aes.NewCipher(key)
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-func (b *Board) encodeCursor(c streamCursor) (string, error) {
+func (b *Board) encodeCursor(c streamCursor) string {
 	c.Expires = time.Now().Add(24 * time.Hour).Unix()
-	payload, err := json.Marshal(c)
-	if err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b.cursor.Seal(nil, nil, payload, []byte(b.path))), nil
+	// streamCursor contains only JSON primitives and lists of primitive fields.
+	payload, _ := json.Marshal(c)
+	return base64.RawURLEncoding.EncodeToString(b.cursor.Seal(nil, nil, payload, []byte(b.path)))
 }
 
 func (b *Board) decodeCursor(actor, raw string, page bool) (streamCursor, error) {

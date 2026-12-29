@@ -82,7 +82,7 @@ func (b *Board) Send(ctx context.Context, actor string, req SendRequest) (Receip
 			if err != nil {
 				return err
 			}
-			receipt, err = request.commit(ctx, tx)
+			receipt, err = request.commit(ctx, tx, time.Now().UTC())
 			return err
 		})
 	})
@@ -216,8 +216,7 @@ func (req outgoing) receipt(message Message) Receipt {
 	return receipt
 }
 
-func (req outgoing) commit(ctx context.Context, tx dal.ReadwriteTransaction) (Receipt, error) {
-	now := time.Now().UTC()
+func (req outgoing) commit(ctx context.Context, tx dal.ReadwriteTransaction, now time.Time) (Receipt, error) {
 	msg := Message{ID: NewKey(), Thread: req.thread, Kind: req.kind, Author: req.author, Checkout: req.roster.CheckoutID,
 		At: now, Audience: req.members, Incarnation: req.roster.Incarnation, Revision: req.roster.Revision}
 	if msg.Thread == "" {
@@ -391,7 +390,7 @@ func (b *Board) Reply(ctx context.Context, actor, thread, key, body string) (Rec
 					return fmt.Errorf("%w: original audience changed", ErrConflict)
 				}
 			}
-			receipt, err = req.commit(ctx, tx)
+			receipt, err = req.commit(ctx, tx, time.Now().UTC())
 			return err
 		})
 	})
