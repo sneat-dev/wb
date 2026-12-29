@@ -24,4 +24,4 @@ wb msg wait --board local --worktree . --cursor CURSOR --timeout 1m --format jso
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Use the same subscription as the cursor. Waiting never acknowledges mail.
+Use the same subscription as the cursor. On an isolated shared board, select the question with `--id ID --until answered` and use a timeout of 1–25 whole seconds. The shared wait defaults to 25 seconds. Longer shared waits require repeated calls. Waiting never acknowledges mail.

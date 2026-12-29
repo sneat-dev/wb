@@ -134,3 +134,100 @@ func TestPilotRefusesLegacySnapshotAndAmbiguousRoster(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPilotMalformedRosterAndLegacyRebindFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, caller, _ := pilotService(t)
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	state, err := service.Join(ctx, "worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ValidateRebind(state.Checkout, state.Checkout.Root+"-old"); err == nil {
+		t.Fatal("pilot identity accepted path rebind")
+	}
+	member := state.Members["peer"]
+	owner := state.Members["owner"]
+	state.Members["peer"] = owner
+	if err := state.Validate(state.Checkout); err == nil || !strings.Contains(err.Error(), "roster") {
+		t.Fatalf("duplicate fresh join ID = %v", err)
+	}
+	state.Members["peer"] = member
+	revision := state.Pilot.RosterRevision
+	state.Pilot.RosterRevision = 0
+	if err := state.Validate(state.Checkout); err == nil {
+		t.Fatal("zero roster revision was accepted")
+	}
+	state.Pilot.RosterRevision = revision
+	state.Inboxes["peer"] = []Message{{ID: "legacy"}}
+	if err := state.Validate(state.Checkout); err == nil {
+		t.Fatal("legacy mail was accepted in a pilot snapshot")
+	}
+	delete(state.Inboxes, "peer")
+	state.Pilot.RosterRevision = maxCounter
+	if err := state.Leave("peer"); err == nil {
+		t.Fatal("roster revision wrapped during leave")
+	}
+	if _, found := state.Members["peer"]; !found {
+		t.Fatal("failed leave changed the roster")
+	}
+}
+
+func TestPilotRejectsUncorroboratedCallerCheckoutAndMembership(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, caller, _ := pilotService(t)
+	sentinel := errors.New("generation unavailable")
+	original := service.Ports.PilotMemberFence
+	service.Ports.PilotMemberFence = nil
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err == nil {
+		t.Fatal("take succeeded without a generation verifier")
+	}
+	service.Ports.PilotMemberFence = func(string) (string, error) { return "", sentinel }
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); !errors.Is(err, sentinel) {
+		t.Fatalf("take ignored generation failure: %v", err)
+	}
+	service.Ports.PilotMemberFence = original
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	if _, err := service.Join(ctx, "worktree"); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "owner"
+	service.Ports.PilotMemberFence = func(id string) (string, error) {
+		if id == "peer" {
+			return "", sentinel
+		}
+		return original(id)
+	}
+	if _, err := service.Transfer(ctx, "worktree", "peer"); !errors.Is(err, sentinel) {
+		t.Fatalf("transfer ignored successor generation failure: %v", err)
+	}
+	service.Ports.PilotMemberFence = func(string) (string, error) { return "", sentinel }
+	if _, err := service.Transfer(ctx, "worktree", "peer"); !errors.Is(err, sentinel) {
+		t.Fatalf("transfer ignored owner generation failure: %v", err)
+	}
+	if err := service.WithPilotSnapshot(ctx, "worktree", "owner", func(State) error { return nil }); !errors.Is(err, sentinel) {
+		t.Fatalf("board authorized an invalid process generation: %v", err)
+	}
+	service.Ports.PilotMemberFence = original
+	if err := service.WithPilotSnapshot(ctx, "unknown", "owner", func(State) error { return nil }); err == nil {
+		t.Fatal("board accepted an unavailable checkout")
+	}
+	resolve := service.Ports.Resolve
+	service.Ports.Resolve = func(ctx context.Context, selector string) (Checkout, error) {
+		if selector == testCheckout().Root {
+			return Checkout{}, sentinel
+		}
+		return resolve(ctx, selector)
+	}
+	if err := service.WithPilotSnapshot(ctx, "worktree", "owner", func(State) error { return nil }); err == nil || !strings.Contains(err.Error(), "checkout changed") {
+		t.Fatalf("board callback used stale checkout authority: %v", err)
+	}
+}

@@ -16,9 +16,16 @@ import (
 )
 
 type Request struct {
-	Verb, Worktree, Recipient, Key, Text, ID, Cursor, Page string
-	Broadcast, Unread, UnreadSet                           bool
-	Timeout                                                time.Duration
+	Verb, Worktree, Recipient, Key, Text, ID, Cursor, Page, Until, Entry string
+	Broadcast, Unread, UnreadSet                                         bool
+	Timeout                                                              time.Duration
+	Decision                                                             *Question
+}
+
+type Question struct {
+	Assignee, Recommended, Repo, Task, Effort string
+	Choices                                   []string
+	Blocking                                  bool
 }
 
 type Result struct {
@@ -31,9 +38,15 @@ type Execute func(context.Context, Request) (Result, error)
 // New constructs the local messaging command family. The executor selects the
 // authority from the invocation root rather than from the individual message.
 func New(execute Execute) *cobra.Command {
+	return NewWithShared(execute, nil)
+}
+
+// NewWithShared admits a named pilot backend explicitly. Resolver errors
+// cannot fall through to ordinary local mail.
+func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra.Command {
 	var board, format string
 	root := &cobra.Command{Use: "msg", Short: "Exchange messages with joined worktree sessions"}
-	root.PersistentFlags().StringVar(&board, "board", "local", "message board (local only)")
+	root.PersistentFlags().StringVar(&board, "board", "local", "message board (local by default)")
 	root.PersistentFlags().StringVar(&format, "format", "text", "result format (text or json)")
 
 	add := func(use, short string, args cobra.PositionalArgs, prepare func(*cobra.Command, []string, *Request) error) *cobra.Command {
@@ -45,14 +58,22 @@ func New(execute Execute) *cobra.Command {
 				return args(cmd, argsList)
 			},
 			RunE: func(cmd *cobra.Command, args []string) error {
+				run := execute
 				if board != "local" {
-					return fmt.Errorf("shared boards are unavailable in this build")
+					if shared == nil {
+						return fmt.Errorf("shared boards are unavailable in this build")
+					}
+					var err error
+					run, err = shared(board)
+					if err != nil {
+						return err
+					}
 				}
 				request := Request{Verb: cmd.Name()}
 				if err := prepare(cmd, args, &request); err != nil {
 					return err
 				}
-				result, err := execute(cmd.Context(), request)
+				result, err := run(cmd.Context(), request)
 				if format == "json" && result.JSON != nil {
 					if writeErr := json.NewEncoder(cmd.OutOrStdout()).Encode(result.JSON); writeErr != nil {
 						return writeErr
@@ -100,14 +121,14 @@ func New(execute Execute) *cobra.Command {
 		{"thread", "Show a private pilot conversation", true, false},
 		{"history", "List authorized pilot messages", false, false},
 	} {
-		var checkout, page string
+		var checkout, page, entry string
 		var unread bool
 		use, args := leaf.name, cobra.NoArgs
 		if leaf.hasID {
 			use, args = use+" <message-id>", cobra.ExactArgs(1)
 		}
 		command := add(use, leaf.short, args, func(cmd *cobra.Command, args []string, request *Request) error {
-			request.Worktree, request.Unread, request.Page = checkout, unread, page
+			request.Worktree, request.Unread, request.Page, request.Entry = checkout, unread, page, entry
 			request.UnreadSet = cmd.Flags().Changed("unread")
 			if len(args) != 0 {
 				request.ID = args[0]
@@ -117,6 +138,9 @@ func New(execute Execute) *cobra.Command {
 		addWorktreeFlag(command, &checkout)
 		if leaf.name == "inbox" || leaf.name == "history" || leaf.name == "thread" {
 			addPageFlag(command, &page)
+		}
+		if shared != nil && (leaf.name == "read" || leaf.name == "ack") {
+			command.Flags().StringVar(&entry, "entry", "", "exact delivered entry on an isolated shared board")
 		}
 		if leaf.withUnread {
 			command.Flags().BoolVar(&unread, "unread", false, "show only unread messages")
@@ -143,22 +167,75 @@ func New(execute Execute) *cobra.Command {
 	addWorktreeFlag(reply, &replyWorktree)
 	addMessageFlags(reply, &replyKey, &replyFile)
 
-	var waitWorktree, cursor string
+	var waitWorktree, cursor, waitID, until string
 	var timeout time.Duration
 	var waitUnread bool
 	wait := add("wait", "Wait for new eligible pilot activity", cobra.NoArgs,
 		func(cmd *cobra.Command, _ []string, request *Request) error {
-			if timeout <= 0 {
+			waitFor := timeout
+			if board != "local" && !cmd.Flags().Changed("timeout") {
+				waitFor = sharedMaxWait
+			}
+			if waitFor <= 0 {
 				return fmt.Errorf("--timeout must be positive")
 			}
-			request.Worktree, request.Cursor, request.Unread, request.Timeout = waitWorktree, cursor, waitUnread, timeout
+			request.Worktree, request.Cursor, request.Unread, request.Timeout = waitWorktree, cursor, waitUnread, waitFor
 			request.UnreadSet = cmd.Flags().Changed("unread")
+			request.ID, request.Until = waitID, until
 			return nil
 		})
 	addWorktreeFlag(wait, &waitWorktree)
 	wait.Flags().StringVar(&cursor, "cursor", "", "activity cursor returned by inbox or wait")
 	wait.Flags().BoolVar(&waitUnread, "unread", false, "watch only unread activity")
 	wait.Flags().DurationVar(&timeout, "timeout", 0, "maximum time to wait")
+	wait.Flags().StringVar(&waitID, "id", "", "question ID to watch on an isolated shared board")
+	wait.Flags().StringVar(&until, "until", "", "shared decision outcome to await (answered)")
+
+	if shared != nil {
+		var question Question
+		var aboutCheckout, askKey, askFile string
+		ask := add("ask [text]", "Ask a private question on an isolated shared board", cobra.MaximumNArgs(1),
+			func(cmd *cobra.Command, args []string, request *Request) error {
+				request.Decision = &question
+				request.Worktree, request.Key = aboutCheckout, askKey
+				var err error
+				request.Text, err = messageText(cmd, args, askFile)
+				return err
+			})
+		ask.Flags().StringVar(&question.Assignee, "to", "", "exact assignee on the shared board")
+		ask.Flags().StringVar(&aboutCheckout, "about-worktree", "", "authorized worktree context")
+		ask.Flags().StringVar(&question.Repo, "about-repo", "", "authorized repository context")
+		ask.Flags().StringVar(&question.Task, "about-task", "", "authorized task context")
+		ask.Flags().StringVar(&question.Effort, "about-effort", "", "authorized effort context")
+		ask.Flags().StringArrayVar(&question.Choices, "option", nil, "one allowed choice (repeatable)")
+		ask.Flags().StringVar(&question.Recommended, "recommend", "", "recommended option")
+		ask.Flags().BoolVar(&question.Blocking, "blocking", false, "show this question as blocking")
+		addMessageFlags(ask, &askKey, &askFile)
+
+		var pendingPage string
+		pending := add("pending", "List questions assigned to the requesting session", cobra.NoArgs,
+			func(_ *cobra.Command, _ []string, request *Request) error {
+				request.Page = pendingPage
+				return nil
+			})
+		addPageFlag(pending, &pendingPage)
+		var answerKey, answerFile string
+		answer := add("answer <id> [text]", "Submit an answer as the assigned shared agent", cobra.RangeArgs(1, 2),
+			func(cmd *cobra.Command, args []string, request *Request) error {
+				request.ID, request.Key = args[0], answerKey
+				var err error
+				request.Text, err = messageText(cmd, args[1:], answerFile)
+				return err
+			})
+		addMessageFlags(answer, &answerKey, &answerFile)
+		var cancelKey string
+		cancel := add("cancel <id>", "Cancel a pending question as its requester", cobra.ExactArgs(1),
+			func(_ *cobra.Command, args []string, request *Request) error {
+				request.ID, request.Key = args[0], cancelKey
+				return nil
+			})
+		cancel.Flags().StringVar(&cancelKey, "idempotency-key", "", "stable client retry key")
+	}
 
 	return root
 }

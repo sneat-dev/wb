@@ -8,6 +8,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
 	"github.com/sneat-dev/wb/internal/messageboard"
+	"github.com/sneat-dev/wb/internal/messageboardclient"
 	"github.com/sneat-dev/wb/internal/worktreerun"
 	"github.com/spf13/cobra"
 )
@@ -15,7 +16,7 @@ import (
 const messageboardPilotKeyEnv = "WB_MESSAGEBOARD_PILOT_KEY"
 
 func newMsgCmd(inv *invocation) *cobra.Command {
-	return cmdmsg.New(func(ctx context.Context, request cmdmsg.Request) (cmdmsg.Result, error) {
+	return cmdmsg.NewWithShared(func(ctx context.Context, request cmdmsg.Request) (cmdmsg.Result, error) {
 		root, err := worktreerun.PilotRoot(inv.projectsRoot, os.Getenv(worktreerun.PilotRootEnv))
 		if err != nil {
 			return cmdmsg.Result{}, err
@@ -48,5 +49,16 @@ func newMsgCmd(inv *invocation) *cobra.Command {
 		}
 		defer func() { _ = board.Close() }()
 		return cmdmsg.Pilot(board, actor)(ctx, request)
+	}, func(board string) (cmdmsg.Execute, error) {
+		config, err := worktreerun.SharedPilot(inv.projectsRoot, os.Getenv(worktreerun.SharedPilotEnv), board)
+		if err != nil {
+			return nil, err
+		}
+		client, err := messageboardclient.New(messageboardclient.Config{BaseURL: config.BaseURL, SpaceID: config.SpaceID,
+			SessionID: config.SessionID, Token: config.Token})
+		if err != nil {
+			return nil, err
+		}
+		return cmdmsg.Shared(client), nil
 	})
 }

@@ -10,7 +10,7 @@ Browse the message history your session can access.
 ## When to use it
 <!-- section: when-to-use-it -->
 
-This command is part of the isolated pilot.
+Use the isolated local pilot or an explicitly configured isolated shared board.
 
 Because local messages are private, invoke this command from a live registered WB session.
 

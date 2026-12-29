@@ -24,7 +24,7 @@ wb msg inbox --board local --worktree .
 ## Pitfalls
 <!-- section: pitfalls -->
 
-The shared decision workflow is a preview. An explicit non-local board refuses without opening a local inbox.
+The shared decision workflow requires an explicitly configured isolated fixture. A missing or mismatched named board refuses before opening a local inbox.
 
 See the [command migration guide](https://github.com/sneat-dev/wb/blob/main/docs/messageboard-command-migration.md) if you are updating an existing script.
 
@@ -48,3 +48,18 @@ wb msg send --board local --to-worktree . "Checks passed. Ready for review."
 Pilot directories and snapshots are fenced so ordinary local mail stays in its
 existing store. Keep working agreements and worktree ownership in the custody
 commands. The separate successor input command remains `wb session send`.
+
+
+### Isolated shared fixture
+
+Use a named board with a Cockpit loopback fixture that has already enrolled the
+invoking WB agent session. Set `WB_MESSAGEBOARD_SHARED_PILOT` to an owner-only
+regular configuration file directly inside the disposable projects root. Its
+fields are `board`, `base_url`, `space_id`, `session_id` and `token`. Use the
+fixture URL and space ID, the exact registered session ID and its scoped
+agent token. Keep the token inside the private file.
+
+Start each shared command with the same explicit `--board` name. Supply a stable
+`--idempotency-key` before asking, replying, answering or cancelling. Use opaque
+shared context IDs, such as the checkout ID shown in the fixture. The
+ordinary local checkout path belongs on the local board.

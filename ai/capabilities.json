@@ -10311,6 +10311,7 @@
             {
               "path": "wb msg ack",
               "flags": [
+                "--entry",
                 "--worktree"
               ],
               "modes": [
@@ -10326,6 +10327,7 @@
             {
               "command": "wb msg ack --help",
               "contains": [
+                "--entry",
                 "--worktree"
               ]
             }
@@ -10357,12 +10359,196 @@
               "path": "internal/cli/cmdworktree/integration/collaboration_original_test.go",
               "name": "TestCollaborationCommandsOwnerJoinMessageAndTransfer",
               "kind": "integration"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
             }
           ],
           "limitation": null
         }
       },
       "notes": "Acknowledge one addressed inbox message."
+    },
+    {
+      "id": "wb.msg.answer",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Partial",
+          "commands": [
+            {
+              "path": "wb msg answer",
+              "flags": [
+                "--idempotency-key",
+                "--message-file"
+              ],
+              "modes": [
+                "Submit an answer as the assigned shared agent."
+              ]
+            }
+          ],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb msg answer --help",
+              "contains": [
+                "--idempotency-key",
+                "--message-file"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Absent",
+          "skills": [],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Submit an answer as the assigned shared agent."
+    },
+    {
+      "id": "wb.msg.ask",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Partial",
+          "commands": [
+            {
+              "path": "wb msg ask",
+              "flags": [
+                "--about-effort",
+                "--about-repo",
+                "--about-task",
+                "--about-worktree",
+                "--blocking",
+                "--idempotency-key",
+                "--message-file",
+                "--option",
+                "--recommend",
+                "--to"
+              ],
+              "modes": [
+                "Ask a private question on the selected isolated shared board."
+              ]
+            }
+          ],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb msg ask --help",
+              "contains": [
+                "--about-effort",
+                "--about-repo",
+                "--about-task",
+                "--about-worktree",
+                "--blocking",
+                "--idempotency-key",
+                "--message-file",
+                "--option",
+                "--recommend",
+                "--to"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Absent",
+          "skills": [],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Ask a private question on the selected isolated shared board."
+    },
+    {
+      "id": "wb.msg.cancel",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Partial",
+          "commands": [
+            {
+              "path": "wb msg cancel",
+              "flags": [
+                "--idempotency-key"
+              ],
+              "modes": [
+                "Cancel a pending question as its requester."
+              ]
+            }
+          ],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb msg cancel --help",
+              "contains": [
+                "--idempotency-key"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Absent",
+          "skills": [],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Cancel a pending question as its requester."
     },
     {
       "id": "wb.msg.history",
@@ -10411,6 +10597,11 @@
             {
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
               "kind": "unit"
             }
           ],
@@ -10490,6 +10681,59 @@
       "notes": "List pending messages and applicable owner notices."
     },
     {
+      "id": "wb.msg.pending",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Partial",
+          "commands": [
+            {
+              "path": "wb msg pending",
+              "flags": [
+                "--page"
+              ],
+              "modes": [
+                "List questions assigned to the requesting shared agent."
+              ]
+            }
+          ],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb msg pending --help",
+              "contains": [
+                "--page"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Absent",
+          "skills": [],
+          "limitation": "Requires a qualified isolated shared Cockpit fixture and an exact registered agent session."
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "List questions assigned to the requesting shared agent."
+    },
+    {
       "id": "wb.msg.read",
       "feature_refs": [
         "spec/features/messageboard/README.md"
@@ -10502,6 +10746,7 @@
             {
               "path": "wb msg read",
               "flags": [
+                "--entry",
                 "--worktree"
               ],
               "modes": [
@@ -10517,6 +10762,7 @@
             {
               "command": "wb msg read --help",
               "contains": [
+                "--entry",
                 "--worktree"
               ]
             }
@@ -10534,6 +10780,11 @@
             {
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
               "kind": "unit"
             }
           ],
@@ -10591,6 +10842,11 @@
             {
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
               "kind": "unit"
             }
           ],
@@ -10776,6 +11032,11 @@
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
               "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
             }
           ],
           "limitation": null
@@ -10797,8 +11058,10 @@
               "path": "wb msg wait",
               "flags": [
                 "--cursor",
+                "--id",
                 "--timeout",
                 "--unread",
+                "--until",
                 "--worktree"
               ],
               "modes": [
@@ -10815,8 +11078,10 @@
               "command": "wb msg wait --help",
               "contains": [
                 "--cursor",
+                "--id",
                 "--timeout",
                 "--unread",
+                "--until",
                 "--worktree"
               ]
             }
@@ -10834,6 +11099,11 @@
             {
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
               "kind": "unit"
             }
           ],

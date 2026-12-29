@@ -25,3 +25,5 @@ wb msg ack MESSAGE_ID --board local --worktree .
 <!-- section: pitfalls -->
 
 An acknowledgement does not signal task completion or resolve a question.
+
+On an isolated shared board, use the question ID and optionally set `--entry` to the exact delivered message ID.

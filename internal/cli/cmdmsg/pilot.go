@@ -47,6 +47,9 @@ func Pilot(board PilotOperations, actor string) Execute {
 			receipt, err := board.Reply(ctx, actor, request.ID, request.Key, request.Text)
 			return pilotReceipt(receipt, err)
 		case "read", "ack":
+			if request.Entry != "" {
+				return pilotError(messageboard.ErrUsage)
+			}
 			effect := board.Read
 			if request.Verb == "ack" {
 				effect = board.Ack
@@ -57,6 +60,9 @@ func Pilot(board PilotOperations, actor string) Execute {
 			return Result{Text: request.Verb + " " + request.ID + "\n",
 				JSON: map[string]string{"status": "ok", "id": request.ID}}, nil
 		case "wait":
+			if request.ID != "" || request.Until != "" {
+				return pilotError(messageboard.ErrUsage)
+			}
 			query.Cursor = request.Cursor
 			page, err := board.Wait(ctx, actor, query, request.Timeout)
 			if err != nil && page.Status == "" {
@@ -67,7 +73,7 @@ func Pilot(board PilotOperations, actor string) Execute {
 			}
 			result := Result{JSON: page, Text: safeJSONText(page)}
 			return result, err
-		default:
+		case "inbox", "thread", "search", "history":
 			switch request.Verb {
 			case "inbox":
 				query.Inbox = true
@@ -85,6 +91,8 @@ func Pilot(board PilotOperations, actor string) Execute {
 				result.Text = safeJSONText(page)
 			}
 			return result, nil
+		default:
+			return pilotError(messageboard.ErrUsage)
 		}
 	}
 }

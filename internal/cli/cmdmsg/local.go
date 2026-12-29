@@ -27,6 +27,9 @@ func Local(factory func() (LocalOperations, error)) Execute {
 				return Result{}, fmt.Errorf("--about-worktree is required outside the isolated pilot")
 			}
 		case "inbox", "ack":
+			if request.Entry != "" {
+				return Result{}, fmt.Errorf("--entry requires an isolated shared board")
+			}
 			if request.Page != "" {
 				return Result{}, fmt.Errorf("pagination is available only in the isolated pilot")
 			}

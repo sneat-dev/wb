@@ -25,3 +25,5 @@ wb msg read MESSAGE_ID --board local --worktree .
 <!-- section: pitfalls -->
 
 Use ack when you are ready to acknowledge consumption.
+
+On an isolated shared board, use the question ID and optionally set `--entry` to the exact delivered message ID.
