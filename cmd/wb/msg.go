@@ -1,0 +1,52 @@
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"os"
+
+	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
+	"github.com/sneat-dev/wb/internal/messageboard"
+	"github.com/sneat-dev/wb/internal/worktreerun"
+	"github.com/spf13/cobra"
+)
+
+const messageboardPilotKeyEnv = "WB_MESSAGEBOARD_PILOT_KEY"
+
+func newMsgCmd(inv *invocation) *cobra.Command {
+	return cmdmsg.New(func(ctx context.Context, request cmdmsg.Request) (cmdmsg.Result, error) {
+		root, err := worktreerun.PilotRoot(inv.projectsRoot, os.Getenv(worktreerun.PilotRootEnv))
+		if err != nil {
+			return cmdmsg.Result{}, err
+		}
+		if root == "" {
+			run := cmdmsg.Local(func() (cmdmsg.LocalOperations, error) {
+				return worktreerun.NewCollaborationService(inv.projectsRoot)
+			})
+			return run(ctx, request)
+		}
+		key, err := hex.DecodeString(os.Getenv(messageboardPilotKeyEnv))
+		if err != nil || len(key) != 32 {
+			return cmdmsg.Result{}, fmt.Errorf("isolated MessageBoard requires a private 32-byte key in %s (hex)", messageboardPilotKeyEnv)
+		}
+		service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
+		if err != nil {
+			return cmdmsg.Result{}, err
+		}
+		actor, err := service.Ports.Caller()
+		if err != nil {
+			return cmdmsg.Result{}, err
+		}
+		authority := worktreerun.PilotAuthority{Service: service, Actor: actor}
+		if _, err := authority.Joined(ctx, actor); err != nil {
+			return cmdmsg.Result{}, err
+		}
+		board, err := messageboard.Open(ctx, root, authority, key)
+		if err != nil {
+			return cmdmsg.Result{}, err
+		}
+		defer func() { _ = board.Close() }()
+		return cmdmsg.Pilot(board, actor)(ctx, request)
+	})
+}

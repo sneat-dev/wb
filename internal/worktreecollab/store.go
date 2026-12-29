@@ -39,6 +39,8 @@ type StorePorts struct {
 type Store struct {
 	Home  string
 	Ports StorePorts
+	// PilotFence is set only for a separately verified disposable pilot root.
+	PilotFence func(Checkout) (string, error)
 }
 
 func NewStore(home string) Store {
@@ -101,6 +103,9 @@ func (store Store) Load(checkout Checkout) (State, bool, error) {
 		return state, false, nil
 	}
 	if err := state.Validate(checkout); err != nil {
+		return State{}, false, err
+	}
+	if err := store.qualifyPilot(&state, true); err != nil {
 		return State{}, false, err
 	}
 	return state, true, nil
@@ -294,6 +299,9 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 			return State{}, rebindErr
 		}
 	}
+	if err := store.qualifyPilot(&state, found); err != nil {
+		return State{}, err
+	}
 	revision := state.Revision
 	if err := change(directory, &state, found); err != nil {
 		return State{}, err
@@ -303,6 +311,9 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 			if err := beforeWrite(); err != nil {
 				return State{}, err
 			}
+		}
+		if err := store.qualifyPilot(&state, true); err != nil {
+			return State{}, err
 		}
 		if err := state.Validate(checkout); err != nil {
 			return State{}, err

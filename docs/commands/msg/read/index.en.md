@@ -1,0 +1,27 @@
+---
+command: wb msg read
+---
+
+## What it is for
+<!-- section: what-it-is-for -->
+
+Mark a message read without consuming it.
+
+## When to use it
+<!-- section: when-to-use-it -->
+
+This command is part of the isolated pilot.
+
+Because local messages are private, invoke this command from a live registered WB session.
+
+## Example
+<!-- section: example -->
+
+```sh
+wb msg read MESSAGE_ID --board local --worktree .
+```
+
+## Pitfalls
+<!-- section: pitfalls -->
+
+Use ack when you are ready to acknowledge consumption.

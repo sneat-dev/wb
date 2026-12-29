@@ -262,10 +262,6 @@ wb worktree merge resume
 wb worktree merge revert
 wb worktree merge seal-validation-failed
 wb worktree merge supersede-validation-failed
-wb worktree message
-wb worktree message ack
-wb worktree message inbox
-wb worktree message send
 wb worktree own
 wb worktree rebind
 wb worktree relocate

@@ -20,6 +20,7 @@ type ServicePorts struct {
 	ObserveLegacyForInspection func(Checkout) (ObservedOwner, error)
 	Now                        func() time.Time
 	NewMessageID               func() (string, error)
+	PilotMemberFence           func(string) (string, error)
 }
 
 type Service struct {
@@ -85,7 +86,15 @@ func (service Service) Join(ctx context.Context, idOrPath string) (State, error)
 		if !found {
 			return fmt.Errorf("coordination is not initialized; take ownership explicitly first")
 		}
-		return state.Join(caller, service.Ports.Now())
+		fence, err := service.pilotActor(state, caller)
+		if err != nil {
+			return err
+		}
+		if err := state.Join(caller, service.Ports.Now()); err != nil {
+			return err
+		}
+		state.bindPilotActor(caller, fence)
+		return nil
 	})
 }
 
@@ -101,6 +110,9 @@ func (service Service) Leave(ctx context.Context, idOrPath string) (State, error
 	return service.Store.WithLocked(ctx, checkout, func(state *State, found bool) error {
 		if !found {
 			return fmt.Errorf("coordination is not initialized")
+		}
+		if _, err := service.pilotActor(state, caller); err != nil {
+			return err
 		}
 		return state.Leave(caller)
 	})
@@ -214,7 +226,15 @@ func (service Service) Take(ctx context.Context, idOrPath, expected string, forc
 				return fmt.Errorf("current owner liveness is not corroborated")
 			}
 		}
-		return state.Take(request)
+		fence, err := service.pilotActor(state, caller)
+		if err != nil {
+			return err
+		}
+		if err := state.Take(request); err != nil {
+			return err
+		}
+		state.bindPilotActor(caller, fence)
+		return nil
 	})
 }
 
@@ -233,6 +253,12 @@ func (service Service) Transfer(ctx context.Context, idOrPath, successor string)
 		}
 		if state.Owner != caller {
 			return fmt.Errorf("only the current owner may transfer ownership")
+		}
+		if _, err := service.pilotActor(state, caller); err != nil {
+			return err
+		}
+		if _, err := service.pilotActor(state, successor); err != nil {
+			return err
 		}
 		live, err := service.Ports.Live(successor)
 		if err != nil {

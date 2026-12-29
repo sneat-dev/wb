@@ -32,12 +32,16 @@ func TestWorktreeCollaborationRootBindingUsesLazyNativeFactoryAndRegistry(t *tes
 		t.Fatal("parent command missing")
 	}
 	command := newWorktreeCmd(inv)
-	for _, path := range [][]string{{"join"}, {"leave"}, {"take-ownership"}, {"transfer-ownership"}, {"message", "send"}, {"message", "inbox"}, {"message", "ack"}} {
+	for _, path := range [][]string{{"join"}, {"leave"}, {"take-ownership"}, {"transfer-ownership"}} {
 		child, _, err := command.Find(path)
 		if err != nil || child.CommandPath() == command.CommandPath() {
 			t.Fatalf("registered path %v=%v", path, err)
 		}
 	}
+	if _, _, err := command.Find([]string{"message", "send"}); err == nil {
+		t.Fatal("retired worktree message leaf is still callable")
+	}
+
 	if _, err := executeCollaborationCommand(t, newWorktreeCmd(inv), "join", filepath.Join(root, "missing")); err == nil {
 		t.Fatal("native missing checkout accepted")
 	}

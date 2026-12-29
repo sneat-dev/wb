@@ -29,8 +29,8 @@ The MVP is opt-in, local and cooperative. A registered session explicitly establ
 | `wb worktree info <id-or-path>` | Show exactly one current owner and joined sessions, with observed liveness, in text and JSON. No dedicated information command. |
 | `wb worktree transfer-ownership <id-or-path> --to-session <id>` | Current owner atomically appoints a live joined successor; the previous owner remains joined. |
 | `wb worktree take-ownership <id-or-path> --expected-owner <id-or-none>` | Atomically compare the observed owner and take ownership. Live or uncertain ownership additionally requires `--force --reason`; force never bypasses the comparison. |
-| `wb worktree message send <id-or-path> --to-session <id> --idempotency-key <key> --message-file <file-or-dash>` | Persist a bounded local peer message. An explicit broadcast option may address current participants. Same key and payload retry is idempotent; changed payload refuses. |
-| `wb worktree message inbox <id-or-path>` / `ack ... <message-id>` | Fetch new recipient messages and acknowledge consumption. Empty inbox is quiet. Cursor handling cannot skip unacknowledged messages. |
+| `wb msg send --board local --about-worktree <id-or-path> --to-session <id> --idempotency-key <key> --message-file <file-or-dash>` | Persist a bounded local peer message. Same key and payload retry is idempotent; changed payload refuses. |
+| `wb msg inbox --board local --worktree <id-or-path>` / `wb msg ack <message-id> --board local --worktree <id-or-path>` | Fetch new recipient messages and acknowledge consumption. Empty inbox is quiet. Cursor handling cannot skip unacknowledged messages. |
 
 Caller identity comes from the invoking process's registered ancestor session and lifecycle, never a supplied sender ID or recipient lookup alone. Worktree paths/IDs resolve to the same corroborated checkout identity; rebinding to another checkout refuses. The current owner is always a joined participant. Ownership transitions publish a durable audit and participant notice; user-message capacity cannot veto ownership recovery. Notices may be coalesced by owner epoch outside ordinary inbox capacity.
 

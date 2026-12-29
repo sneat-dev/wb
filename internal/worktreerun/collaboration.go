@@ -32,7 +32,24 @@ func defaultCollaborationSessionPorts() collaborationSessionPorts {
 // NewCollaborationService binds collaboration authority to the registered sessions
 // and checkout identity of the projects root supplied at execution time.
 func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error) {
-	return defaultCollaborationSessionPorts().service(projectsRoot)
+	service, err := defaultCollaborationSessionPorts().service(projectsRoot)
+	if err != nil {
+		return worktreecollab.Service{}, err
+	}
+	root, err := PilotRoot(projectsRoot, os.Getenv(PilotRootEnv))
+	if err != nil {
+		return worktreecollab.Service{}, err
+	}
+	if root != "" {
+		directory := filepath.Join(service.Store.Home, session.DirName)
+		service.Ports.PilotMemberFence = func(id string) (string, error) {
+			return pilotMemberFence(directory, id)
+		}
+		service.Store.PilotFence = func(checkout worktreecollab.Checkout) (string, error) {
+			return pilotCheckoutFence(root, checkout)
+		}
+	}
+	return service, nil
 }
 
 func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecollab.Service, error) {

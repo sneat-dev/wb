@@ -123,6 +123,16 @@ This covers the [pilot layout and limits](storage-proposal.md) in the [reviewed 
 
 The feature remains Draft. This decision covers design only. Implementation, provisioning, changes to existing coordination records, migration, deletion and production use remain outside this approval. Inventory existing data on every affected installation before any proposed rewrite. Changes to the layout or pilot limits require renewed owner approval.
 
+#### Coordination snapshot approval for new isolated pilot checkouts
+
+On 2026-12-29 Alex answered the following exact question.
+
+> The approved storage proposal separately gates changes to WB’s private coordination snapshot. May I add checkout and join IDs, roster revision, owner epoch and fence fields for newly created isolated pilot checkouts only? Existing inboxes and checkouts would stay untouched.
+
+> Approve for new isolated pilot checkouts only
+
+This authorizes a distinct pilot coordination snapshot for newly created isolated checkouts. Existing everyday coordination snapshots and mail keep their existing storage authority.
+
 ### REQ: cutover
 
 Replace the entire `wb worktree message` command family. Keep worktree ownership, join, leave, rebind, audit and owner notices. The [existing contract](../shared-worktree-coordination/README.md) governs until cutover. At cutover update it and remove the old command registration and implementation with no callable compatibility alias. Retain the distinct [successor input](../agent-session-move/README.md#req-successor-messaging) path `wb session send`.

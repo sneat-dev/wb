@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
 	"github.com/sneat-dev/wb/internal/cli/cmdworktree"
 	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
@@ -41,16 +42,25 @@ func newWorktreeTransferOwnershipCmd(factory collaborationServiceFactory) *cobra
 	return collaborationChild(factory, "transfer-ownership")
 }
 func newWorktreeMessageCmd(factory collaborationServiceFactory) *cobra.Command {
-	return collaborationChild(factory, "message")
+	return cmdmsg.New(cmdmsg.Local(func() (cmdmsg.LocalOperations, error) { return factory() }))
 }
 func newWorktreeMessageSendCmd(factory collaborationServiceFactory) *cobra.Command {
-	return collaborationChild(factory, "message", "send")
+	return messageChild(factory, "send")
 }
 func newWorktreeMessageInboxCmd(factory collaborationServiceFactory) *cobra.Command {
-	return collaborationChild(factory, "message", "inbox")
+	return messageChild(factory, "inbox")
 }
 func newWorktreeMessageAckCmd(factory collaborationServiceFactory) *cobra.Command {
-	return collaborationChild(factory, "message", "ack")
+	return messageChild(factory, "ack")
+}
+func messageChild(factory collaborationServiceFactory, verb string) *cobra.Command {
+	root := newWorktreeMessageCmd(factory)
+	child, _, err := root.Find([]string{verb})
+	if err != nil {
+		panic(err)
+	}
+	root.RemoveCommand(child)
+	return child
 }
 func collaborationCommandFixture(t *testing.T) (collaborationServiceFactory, *string) {
 	t.Helper()
@@ -116,23 +126,23 @@ func TestCollaborationCommandsOwnerJoinMessageAndTransfer(t *testing.T) {
 	if _, err := executeCollaborationCommand(t, newWorktreeTransferOwnershipCmd(factory), "worktree"); err == nil || !strings.Contains(err.Error(), "to-session") {
 		t.Fatalf("missing successor = %v", err)
 	}
-	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "worktree"); err == nil || !strings.Contains(err.Error(), "required") {
+	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree"); err == nil || !strings.Contains(err.Error(), "choose") {
 		t.Fatalf("missing send flags = %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "message.txt")
 	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err = executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "worktree", "--to-session", "peer", "--idempotency-key", "one", "--message-file", file)
+	out, err = executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "peer", "--idempotency-key", "one", "--message-file", file)
 	if err != nil || !strings.Contains(out, "message message-one") || strings.Contains(out, "hello") {
 		t.Fatalf("send = %q, %v", out, err)
 	}
 	*caller = "peer"
-	out, err = executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "worktree")
+	out, err = executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "--worktree", "worktree")
 	if err != nil || !strings.Contains(out, "hello") {
 		t.Fatalf("inbox = %q, %v", out, err)
 	}
-	out, err = executeCollaborationCommand(t, newWorktreeMessageAckCmd(factory), "worktree", "message-one")
+	out, err = executeCollaborationCommand(t, newWorktreeMessageAckCmd(factory), "--worktree", "worktree", "message-one")
 	if err != nil || !strings.Contains(out, "consumed through") {
 		t.Fatalf("ack = %q, %v", out, err)
 	}
@@ -146,7 +156,7 @@ func TestCollaborationCommandsOwnerJoinMessageAndTransfer(t *testing.T) {
 		t.Fatalf("leave = %q, %v", out, err)
 	}
 	*caller = "peer"
-	out, err = executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "worktree")
+	out, err = executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "--worktree", "worktree")
 	if err != nil || !strings.Contains(out, "owner_notice") {
 		t.Fatalf("owner notice = %q, %v", out, err)
 	}
@@ -166,15 +176,17 @@ func TestCollaborationCommandBoundaryErrorsAndQuietInbox(t *testing.T) {
 		case "transfer-ownership":
 			args = append(args, "--to-session", "peer")
 		case "send":
-			args = append(args, "--to-session", "peer", "--idempotency-key", "one", "--message-file", "-")
+			args = []string{"--about-worktree", "worktree", "--to-session", "peer", "--idempotency-key", "one", "body"}
 		case "ack":
-			args = append(args, "message-one")
+			args = []string{"--worktree", "worktree", "message-one"}
+		case "inbox":
+			args = []string{"--worktree", "worktree"}
 		}
 		if _, err := executeCollaborationCommand(t, command, args...); err == nil || !strings.Contains(err.Error(), "factory failed") {
 			t.Fatalf("%s factory refusal = %v", command.Name(), err)
 		}
 	}
-	if out, err := executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "worktree"); err == nil || out != "" {
+	if out, err := executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "--worktree", "worktree"); err == nil || out != "" {
 		t.Fatalf("uninitialized inbox = %q, %v", out, err)
 	}
 	service, _ := factory()
@@ -185,13 +197,13 @@ func TestCollaborationCommandBoundaryErrorsAndQuietInbox(t *testing.T) {
 	if _, err := service.Join(context.Background(), "worktree"); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "worktree"); err != nil || out != "" {
+	if out, err := executeCollaborationCommand(t, newWorktreeMessageInboxCmd(factory), "--worktree", "worktree"); err != nil || out != "" {
 		t.Fatalf("empty inbox = %q, %v", out, err)
 	}
-	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "worktree", "--to-session", "owner", "--idempotency-key", "key", "--message-file", filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "key", "--message-file", filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing body file accepted")
 	}
-	if command := newWorktreeMessageCmd(factory); len(command.Commands()) != 3 {
+	if command := newWorktreeMessageCmd(factory); len(command.Commands()) != 9 {
 		t.Fatalf("message commands = %d", len(command.Commands()))
 	}
 	// Actual root command registration stays in the root binding gate.
@@ -215,7 +227,7 @@ func TestCollaborationCommandsRefuseUnauthorizedEffectsAndBoundMessageInput(t *t
 		{"owner", newWorktreeLeaveCmd, []string{"worktree"}},
 		{"outsider", newWorktreeTakeOwnershipCmd, []string{"worktree", "--expected-owner", "none"}},
 		{"outsider", newWorktreeTransferOwnershipCmd, []string{"worktree", "--to-session", "outsider"}},
-		{"outsider", newWorktreeMessageAckCmd, []string{"worktree", "missing"}},
+		{"outsider", newWorktreeMessageAckCmd, []string{"--worktree", "worktree", "missing"}},
 	} {
 		*caller = tc.caller
 		if _, err := executeCollaborationCommand(t, tc.build(factory), tc.args...); err == nil {
@@ -225,19 +237,19 @@ func TestCollaborationCommandsRefuseUnauthorizedEffectsAndBoundMessageInput(t *t
 	*caller = "owner"
 	input := newWorktreeMessageSendCmd(factory)
 	input.SetIn(strings.NewReader("hello from stdin"))
-	if out, err := executeCollaborationCommand(t, input, "worktree", "--to-session", "owner", "--idempotency-key", "stdin", "--message-file", "-"); err != nil || !strings.Contains(out, "message-one") {
+	if out, err := executeCollaborationCommand(t, input, "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "stdin", "--message-file", "-"); err != nil || !strings.Contains(out, "message-one") {
 		t.Fatalf("stdin send = %q, %v", out, err)
 	}
 	large := newWorktreeMessageSendCmd(factory)
 	large.SetIn(strings.NewReader(strings.Repeat("x", worktreecollab.MaxMessageBodyBytes+1)))
-	if _, err := executeCollaborationCommand(t, large, "worktree", "--to-session", "owner", "--idempotency-key", "large", "--message-file", "-"); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := executeCollaborationCommand(t, large, "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "large", "--message-file", "-"); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("large send = %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "message")
 	if err := os.WriteFile(file, []byte("wrong retry"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "worktree", "--to-session", "owner", "--idempotency-key", "stdin", "--message-file", file); err == nil {
+	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "stdin", "--message-file", file); err == nil {
 		t.Fatal("changed body under accepted key")
 	}
 	largeFile := filepath.Join(t.TempDir(), "sparse-message")
@@ -252,7 +264,7 @@ func TestCollaborationCommandsRefuseUnauthorizedEffectsAndBoundMessageInput(t *t
 	if err := handle.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "worktree", "--to-session", "owner", "--idempotency-key", "sparse", "--message-file", largeFile); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "sparse", "--message-file", largeFile); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("large file was not refused through bounded read: %v", err)
 	}
 }

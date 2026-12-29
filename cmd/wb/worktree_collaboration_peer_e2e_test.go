@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -170,25 +171,25 @@ func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testi
 	if err := os.WriteFile(messageFile, []byte("native peer message"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sent := requireCollaborationActorSuccess(t, "owner send", owner.run(t, "worktree", "message", "send", worktree,
+	sent := requireCollaborationActorSuccess(t, "owner send", owner.run(t, "msg", "send", "--about-worktree", worktree,
 		"--to-session", "wbs-native-peer", "--idempotency-key", "native-message-one", "--message-file", messageFile))
 	fields := strings.Fields(sent)
 	if len(fields) < 2 || fields[0] != "message" {
 		t.Fatalf("send receipt = %q", sent)
 	}
 	messageID := fields[1]
-	if output := requireCollaborationActorSuccess(t, "durable retry", owner.run(t, "worktree", "message", "send", worktree,
+	if output := requireCollaborationActorSuccess(t, "durable retry", owner.run(t, "msg", "send", "--about-worktree", worktree,
 		"--to-session", "wbs-native-peer", "--idempotency-key", "native-message-one", "--message-file", messageFile)); !strings.Contains(output, "replay=true") || !strings.Contains(output, messageID) {
 		t.Fatalf("retry = %q", output)
 	}
-	inbox := requireCollaborationActorSuccess(t, "peer inbox", peer.run(t, "worktree", "message", "inbox", worktree))
+	inbox := requireCollaborationActorSuccess(t, "peer inbox", peer.run(t, "msg", "inbox", "--worktree", worktree))
 	if !strings.Contains(inbox, messageID) || !strings.Contains(inbox, "native peer message") {
 		t.Fatalf("peer inbox omitted recorded message: %q", inbox)
 	}
-	if output := requireCollaborationActorSuccess(t, "peer ack", peer.run(t, "worktree", "message", "ack", worktree, messageID)); !strings.Contains(output, "consumed through") {
+	if output := requireCollaborationActorSuccess(t, "peer ack", peer.run(t, "msg", "ack", "--worktree", worktree, messageID)); !strings.Contains(output, "consumed through") {
 		t.Fatalf("ack = %q", output)
 	}
-	if output := requireCollaborationActorSuccess(t, "empty peer inbox", peer.run(t, "worktree", "message", "inbox", worktree)); output != "" {
+	if output := requireCollaborationActorSuccess(t, "empty peer inbox", peer.run(t, "msg", "inbox", "--worktree", worktree)); output != "" {
 		t.Fatalf("acknowledged message remained visible: %q", output)
 	}
 	if output := requireCollaborationActorSuccess(t, "owner transfer", owner.run(t, "worktree", "transfer-ownership", worktree,
@@ -219,5 +220,105 @@ func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testi
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatalf("coordination changed immutable claim %s: %v", path, err)
 		}
+	}
+}
+
+func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pilot requires private POSIX state")
+	}
+	projects, home, worktree := initGCFixture(t)
+	for _, path := range []string{projects, home} {
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(home, "messageboard"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", projects)
+	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("b4", 32))
+	binary := buildWB(t)
+	owner := startCollaborationActor(t, binary, projects, "wbs-pilot-owner")
+	peer := startCollaborationActor(t, binary, projects, "wbs-pilot-peer")
+	other := startCollaborationActor(t, binary, projects, "wbs-pilot-other")
+	ctx := context.Background()
+	service, err := newCollaborationService(&invocation{projectsRoot: projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := service.Ports.Resolve(ctx, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := service.Ports.ObserveLegacy(checkout)
+	if err != nil || legacy.ID == "" {
+		t.Fatalf("legacy = %+v, %v", legacy, err)
+	}
+	requireCollaborationActorSuccess(t, "owner takes checkout", owner.run(t, "worktree", "take-ownership", checkout.ID,
+		"--expected-owner", legacy.ID, "--force", "--reason", "isolated pilot fixture"))
+	for _, actor := range []*collaborationActor{peer, other} {
+		requireCollaborationActorSuccess(t, "peer joins", actor.run(t, "worktree", "join", worktree))
+	}
+	sendArgs := []string{"msg", "send", "--board", "local", "--to-worktree", worktree, "--idempotency-key", "pilot-broadcast", "--format", "json", "pilot checks passed"}
+	out := requireCollaborationActorSuccess(t, "atomic broadcast", owner.run(t, sendArgs...))
+	var receipt struct {
+		ID         string
+		Replay     bool
+		Recipients []string
+	}
+	if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.ID == "" || receipt.Replay ||
+		!slices.Equal(receipt.Recipients, []string{"wbs-pilot-other", "wbs-pilot-peer"}) {
+		t.Fatalf("broadcast receipt = %q, err=%v", out, err)
+	}
+	for _, actor := range []*collaborationActor{peer, other} {
+		out := requireCollaborationActorSuccess(t, "readable broadcast", actor.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+		if !strings.Contains(out, receipt.ID) || !strings.Contains(out, "pilot checks passed") {
+			t.Fatalf("joined peer cannot see broadcast: %q", out)
+		}
+	}
+	out = requireCollaborationActorSuccess(t, "owner sees history, no incoming delivery", owner.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+	if strings.Contains(out, receipt.ID) {
+		t.Fatalf("owner received their own broadcast: %q", out)
+	}
+	out = requireCollaborationActorSuccess(t, "reply delivered", peer.run(t, "msg", "reply", receipt.ID, "--worktree", worktree, "review complete"))
+	if !strings.Contains(out, "message ") {
+		t.Fatalf("reply receipt = %q", out)
+	}
+	requireCollaborationActorSuccess(t, "read", peer.run(t, "msg", "read", receipt.ID, "--worktree", worktree))
+	requireCollaborationActorSuccess(t, "ack", peer.run(t, "msg", "ack", receipt.ID, "--worktree", worktree))
+	out = requireCollaborationActorSuccess(t, "search keeps authorized history", peer.run(t, "msg", "search", "checks passed", "--worktree", worktree))
+	if !strings.Contains(out, receipt.ID) {
+		t.Fatalf("search result = %q", out)
+	}
+	out = requireCollaborationActorSuccess(t, "thread shows reply", owner.run(t, "msg", "thread", receipt.ID, "--worktree", worktree))
+	if !strings.Contains(out, "review complete") {
+		t.Fatalf("thread result = %q", out)
+	}
+	requireCollaborationActorSuccess(t, "peer leaves", peer.run(t, "worktree", "leave", worktree))
+	requireCollaborationActorSuccess(t, "peer joins anew", peer.run(t, "worktree", "join", worktree))
+	out = requireCollaborationActorSuccess(t, "rejoin hides earlier history", peer.run(t, "msg", "history", "--worktree", worktree))
+	if strings.Contains(out, receipt.ID) || strings.Contains(out, "review complete") {
+		t.Fatalf("rejoin exposed prior mail: %q", out)
+	}
+	if result := owner.run(t, "msg", "reply", receipt.ID, "must fail closed"); result.Error == "" {
+		t.Fatalf("changed original audience accepted reply: %q", result.Output)
+	}
+	if result := peer.run(t, "msg", "wait", "--worktree", worktree, "--timeout", "20ms", "--format", "json"); result.Error == "" ||
+		!strings.Contains(result.Output, `"status":"timeout"`) {
+		t.Fatalf("wait did not return timeout: %+v", result)
+	}
+	if result := owner.run(t, "msg", "inbox", "--board", "team"); result.Error == "" || !strings.Contains(result.Output, "shared boards are unavailable") {
+		t.Fatalf("shared board fallback: %+v", result)
+	}
+	requireCollaborationActorSuccess(t, "owner transfer", owner.run(t, "worktree", "transfer-ownership", worktree, "--to-session", "wbs-pilot-peer"))
+	out = requireCollaborationActorSuccess(t, "pilot owner notice", peer.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+	if !strings.Contains(out, `"notices":[`) || !strings.Contains(out, `"current":"wbs-pilot-peer"`) {
+		t.Fatalf("pilot inbox omitted independent owner notice: %q", out)
+	}
+	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", "")
+	if result := runWB(t, "msg", "inbox", "--projects-root", projects, "--worktree", worktree); result.exitCode == exitOK ||
+		!strings.Contains(result.stderr, "WB_MESSAGEBOARD_PILOT_ROOT") {
+		t.Fatalf("missing opt-in fell back to legacy authority: %+v", result)
 	}
 }
