@@ -154,6 +154,7 @@ func TestLegacyMessagingKeepsExactReceiptsAndSafelyRendersStoredText(t *testing.
 		want string
 	}{
 		{Request{Verb: "send", Recipient: "peer", Worktree: ".", Text: "check passed"}, "message id1 digest digest1 replay=true key="},
+		{Request{Verb: "send", Recipient: "peer", Worktree: ".", Text: "check passed", Key: "exact-retry-key"}, "message id1 digest digest1 replay=true key=exact-retry-key"},
 		{Request{Verb: "inbox", Worktree: "."}, `\u001b[31mhello`},
 		{Request{Verb: "ack", Worktree: ".", ID: "id1"}, "consumed through 3"},
 	} {

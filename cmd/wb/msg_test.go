@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,5 +56,36 @@ func TestMsgIsolatedPilotRequiresOptInKeyAndRegisteredProcessBeforeOpeningBoard(
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("authorized board not opened with owner-only permissions: %v, %v", info, err)
+	}
+}
+
+func TestMsgSharedFixtureRefusesLocalBroadcastBeforeConnecting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pilot requires private POSIX state")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Register(filepath.Join(root, ".wb", session.DirName), session.Record{PID: os.Getpid(), WBSessionID: "wbs-shared-cli-test"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "fixture.json")
+	t.Setenv("WB_MESSAGEBOARD_SHARED_PILOT", path)
+	for _, test := range []struct{ url, want string }{
+		{"https://example.invalid", "invalid messageboard request"},
+		{"http://127.0.0.1:31123", "unavailable on the isolated shared MessageBoard"},
+	} {
+		data := fmt.Sprintf(`{"board":"fixture","base_url":%q,"space_id":"synthetic","session_id":"wbs-shared-cli-test","token":"test-only-token"}`, test.url)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result := runWB(t, "msg", "send", "--projects-root", root, "--board", "fixture", "--to-worktree", ".", "private local message")
+		if result.exitCode == exitOK || !strings.Contains(result.stderr, test.want) || strings.Contains(result.stderr, "test-only-token") {
+			t.Fatalf("shared route did not fail before network dispatch: %+v", result)
+		}
 	}
 }

@@ -124,6 +124,9 @@ func TestPilotRefusesLegacySnapshotAndAmbiguousRoster(t *testing.T) {
 	if _, err := pilot.Join(ctx, "worktree"); err == nil || !strings.Contains(err.Error(), "capacity") {
 		t.Fatalf("oversized pilot roster = %v", err)
 	}
+	if _, err := pilot.Take(ctx, "worktree", "owner", true, "fixture"); err == nil || !strings.Contains(err.Error(), "capacity") {
+		t.Fatalf("takeover exceeded pilot roster capacity: %v", err)
+	}
 	*caller = "owner"
 	if err := pilot.WithPilotSnapshot(ctx, "worktree", "owner", func(state State) error {
 		if len(state.Members) != maxPilotMembers {
@@ -236,6 +239,15 @@ func TestPilotOwnerRevokesOnlyIndependentlyProvenDeadPeer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	service, caller, _ := pilotService(t)
+	if err := service.RemovePilotPeer(ctx, "worktree", "peer"); err == nil {
+		t.Fatal("removal operated without a liveness verifier")
+	}
+	service.Ports.PilotPeerGone = func(string, string) (bool, error) { return false, nil }
+	for _, checkout := range []string{"worktree", "unrecognized-worktree"} {
+		if err := service.RemovePilotPeer(ctx, checkout, "peer"); err == nil {
+			t.Fatalf("uninitialized checkout %s accepted removal", checkout)
+		}
+	}
 	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +267,18 @@ func TestPilotOwnerRevokesOnlyIndependentlyProvenDeadPeer(t *testing.T) {
 	if err := service.RemovePilotPeer(ctx, "worktree", "owner"); err == nil {
 		t.Fatal("joined non-owner removed current owner")
 	}
+	*caller = ""
+	if err := service.RemovePilotPeer(ctx, "worktree", "peer"); err == nil {
+		t.Fatal("removed peer without a registered owner")
+	}
 	*caller = "owner"
+	bind := service.Ports.PilotMemberFence
+	scopeErr := errors.New("owner generation unavailable")
+	service.Ports.PilotMemberFence = func(string) (string, error) { return "", scopeErr }
+	if err := service.RemovePilotPeer(ctx, "worktree", "peer"); !errors.Is(err, scopeErr) {
+		t.Fatalf("unchecked owner generation accepted removal: %v", err)
+	}
+	service.Ports.PilotMemberFence = bind
 	for _, denied := range []string{"owner", "outsider", "peer"} {
 		if err := service.RemovePilotPeer(ctx, "worktree", denied); err == nil {
 			t.Fatalf("removed live or ineligible session %s", denied)
@@ -278,5 +301,27 @@ func TestPilotOwnerRevokesOnlyIndependentlyProvenDeadPeer(t *testing.T) {
 	rejoined, err := service.Join(ctx, "worktree")
 	if err != nil || rejoined.Members["peer"].JoinID == first.Members["peer"].JoinID {
 		t.Fatalf("rejoin inherited revoked grant: %+v, %v", rejoined, err)
+	}
+}
+
+func TestPilotFenceFailureBeforePublicationLeavesSnapshotAbsent(t *testing.T) {
+	t.Parallel()
+	for _, failAt := range []int{1, 2} {
+		service, _, _ := pilotService(t)
+		calls := 0
+		failure := errors.New("checkout lost during pilot activation")
+		service.Store.PilotFence = func(Checkout) (string, error) {
+			calls++
+			if calls == failAt {
+				return "", failure
+			}
+			return "known", nil
+		}
+		if _, err := service.Take(context.Background(), "worktree", NoOwner, false, ""); !errors.Is(err, failure) {
+			t.Fatalf("verification call %d: error=%v", failAt, err)
+		}
+		if _, found, err := service.Store.Load(testCheckout()); err != nil || found {
+			t.Fatalf("published a snapshot after pilot proof failure: found=%t err=%v", found, err)
+		}
 	}
 }

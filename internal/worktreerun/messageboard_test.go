@@ -3,6 +3,7 @@ package worktreerun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"time"
 
@@ -81,6 +82,28 @@ func TestPilotCheckoutFenceRequiresNewWorkbenchMetadataWithinRoot(t *testing.T) 
 	}
 	if _, err := pilotCheckoutFence(root, checkout); err == nil || !strings.Contains(err.Error(), "freshly created") {
 		t.Fatalf("missing immutable Workbench creation metadata accepted: %v", err)
+	}
+	journal := filepath.Join(checkout.Root, ".wb", "local")
+	if err := os.MkdirAll(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(claim string) {
+		t.Helper()
+		manifest := fmt.Sprintf("version: 1\neffort_id: test\neffort_kind: task\nrepository: acme/app\nbranch: test\nworktree: %q\ncreated_at: 2026-12-29T10:00:00Z\nrun_id: test-run\nclaim_id: %q\nprovenance: created\n", checkout.Root, claim)
+		if err := os.WriteFile(filepath.Join(journal, "manifest.yaml"), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkout.ID = "test-checkout"
+	write("first-claim")
+	first, err := pilotCheckoutFence(root, checkout)
+	if err != nil || len(first) != 64 {
+		t.Fatalf("created checkout fence=%q err=%v", first, err)
+	}
+	write("replacement-claim")
+	replacement, err := pilotCheckoutFence(root, checkout)
+	if err != nil || replacement == first {
+		t.Fatalf("same-path replacement did not rotate proof: %q err=%v", replacement, err)
 	}
 }
 

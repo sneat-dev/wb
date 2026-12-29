@@ -45,6 +45,7 @@ func TestE2ECollaborationPeerActor(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		command := exec.CommandContext(ctx, request.Binary, request.Args...)
+		command.Env = smokeCoverageChildEnvironment(os.Environ(), testing.CoverMode(), os.Getenv("WB_TEST_NATIVE_COVERDIR"))
 		output, err := command.CombinedOutput()
 		cancel()
 		result := collaborationActorResult{Output: string(output)}
