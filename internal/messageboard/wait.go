@@ -1,0 +1,133 @@
+package messageboard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/dal-go/dalgo/dal"
+	"github.com/fsnotify/fsnotify"
+)
+
+const maxWait = 24 * time.Hour
+
+// Wait subscribes before establishing the baseline and always rechecks
+// persisted state after a notification or before returning a timeout.
+func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout time.Duration) (Page, error) {
+	if !validID(actor) || timeout <= 0 || timeout > maxWait || req.Thread != "" || req.Page != "" || req.Search != "" {
+		return Page{}, ErrUsage
+	}
+	c := streamCursor{Actor: actor, Worktree: req.Worktree, Inbox: true, Unread: req.Unread}
+	resume := req.Cursor != ""
+	if resume {
+		previous, err := b.decodeCursor(actor, req.Cursor, false)
+		if err != nil {
+			return Page{}, err
+		}
+		if !previous.Inbox || previous.Thread != "" || previous.Search != "" ||
+			(req.Unread || req.UnreadSet) && req.Unread != previous.Unread ||
+			req.Worktree != "" && previous.Worktree == "" {
+			return Page{}, ErrResync
+		}
+		c = previous
+	}
+	selector := req.Worktree
+	if selector == "" {
+		selector = c.Worktree
+	}
+
+	watch, err := b.watch()
+	if err != nil {
+		return Page{}, err
+	}
+	defer func() { _ = watch.Close() }()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		result, next, err := b.catchUp(ctx, c, selector, resume)
+		if err != nil {
+			if ctx.Err() != nil {
+				return Page{Messages: []Message{}, Status: "cancelled"}, ctx.Err()
+			}
+			return Page{}, err
+		}
+		if result.Status != "empty" {
+			return result, nil
+		}
+		c, resume = next, true
+		select {
+		case <-ctx.Done():
+			result.Status = "cancelled"
+			return result, ctx.Err()
+		case err := <-watch.Errors:
+			return Page{}, fmt.Errorf("%w: activity watcher: %v", ErrResync, err)
+		case _, ok := <-watch.Events:
+			if !ok {
+				return Page{}, ErrResync
+			}
+		case <-timer.C:
+			result, _, err := b.catchUp(ctx, c, selector, true)
+			if err == nil && result.Status == "empty" {
+				result.Status = "timeout"
+			}
+			return result, err
+		}
+	}
+}
+
+// A watcher on directories observes atomic replacement as well as native
+// SQLite database and rollback-journal changes across processes.
+func (b *Board) watch() (*fsnotify.Watcher, error) {
+	watch, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(b.path)
+	state := filepath.Dir(dir)
+	for _, path := range []string{dir, state, filepath.Join(state, "worktree-collaboration")} {
+		if err := watch.Add(path); err != nil {
+			if path != dir && path != state && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			_ = watch.Close()
+			return nil, err
+		}
+	}
+	return watch, nil
+}
+
+func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, resume bool) (Page, streamCursor, error) {
+	var result Page
+	err := b.withMemberships(ctx, c.Actor, selector, func(members []membership) error {
+		if resume && !sameMemberships(c.Memberships, members) {
+			return ErrResync
+		}
+		ownerChanged := resume && !slices.Equal(c.Memberships, members)
+		c.Memberships = members
+		if selector != "" {
+			c.Worktree = members[0].Checkout
+		}
+		return b.db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
+			high, err := currentSeq(ctx, tx, c.Actor)
+			if err != nil {
+				return err
+			}
+			c.Last, c.High = c.High, high
+			if !resume {
+				c.Last = high
+			}
+			result, err = b.page(ctx, tx, c, true)
+			if err == nil && ownerChanged && result.Status == "empty" {
+				result.Status = "owner_changed"
+			}
+			return err
+		})
+	})
+	c.Last = 0
+	return result, c, err
+}
