@@ -135,59 +135,71 @@ func containsAudience(m Message, actor string, members []membership) bool {
 }
 
 func (b *Board) page(ctx context.Context, tx dal.ReadSession, c streamCursor, activity bool) (Page, error) {
-	out := Page{Status: "empty", Messages: make([]Message, 0, pageSize)}
+	out := Page{Status: "empty", Messages: make([]Message, 0, pageSize), covered: c.High}
+	if len(c.Memberships) != 0 {
+		sql, args := listRange(c)
+		rows, err := query(ctx, tx, sql, args...)
+		if err != nil {
+			return Page{}, err
+		}
+		out.more = len(rows) > pageSize
+		if out.more {
+			rows = rows[:pageSize]
+			out.covered = rows[len(rows)-1][6].(int64)
+		}
+		for _, row := range rows {
+			checkout := row[3].(string)
+			incarnation := row[4].(string)
+			join := row[5].(string)
+			if !slices.ContainsFunc(c.Memberships, func(m membership) bool {
+				return m.Checkout == checkout && m.Incarnation == incarnation && m.Join == join
+			}) {
+				continue
+			}
+			message, err := readMessage(ctx, tx, row[0].(string))
+			if err != nil {
+				return Page{}, err
+			}
+			if !containsAudience(message, c.Actor, c.Memberships) {
+				return Page{}, ErrUnavailable
+			}
+			if c.Search != "" && !strings.Contains(strings.ToLower(message.Body), strings.ToLower(c.Search)) {
+				continue
+			}
+			message.Unread, message.PendingAck = row[1].(int64) != 0, row[2].(int64) != 0
+			out.Messages = append(out.Messages, message)
+		}
+	}
+	if len(out.Messages) != 0 {
+		out.Status = "ok"
+	}
 	if activity || c.Inbox {
 		resume := c
 		resume.Page, resume.Last = false, 0
+		if activity {
+			resume.High = out.covered
+		}
 		var err error
 		out.Cursor, err = b.encodeCursor(resume)
 		if err != nil {
 			return Page{}, err
 		}
 	}
-	if len(c.Memberships) == 0 {
-		return out, nil
-	}
-	sql, args := listRange(c)
-	rows, err := query(ctx, tx, sql, args...)
-	if err != nil {
-		return Page{}, err
-	}
-	more := len(rows) > pageSize
-	if more {
-		rows = rows[:pageSize]
-	}
-	for _, row := range rows {
-		message, err := decodeMessage(row[:3])
+	if !activity && out.more {
+		c.Last, c.Page = out.covered, true
+		var err error
+		out.NextPage, err = b.encodeCursor(c)
 		if err != nil {
 			return Page{}, err
 		}
-		if c.Search != "" && !strings.Contains(strings.ToLower(message.Body), strings.ToLower(c.Search)) {
-			continue
-		}
-		message.Unread, message.PendingAck = row[3].(int64) != 0, row[4].(int64) != 0
-		out.Messages = append(out.Messages, message)
 	}
-	if len(out.Messages) != 0 {
-		out.Status = "ok"
-	}
-	if more {
-		last := rows[len(rows)-1][5].(int64)
-		if activity {
-			c.High, c.Last, c.Page = last, 0, false
-			out.Cursor, err = b.encodeCursor(c)
-		} else {
-			c.Last, c.Page = last, true
-			out.NextPage, err = b.encodeCursor(c)
-		}
-	}
-	return out, err
+	return out, nil
 }
 
 func listRange(c streamCursor) (string, []any) {
 	var sql strings.Builder
-	sql.WriteString(`SELECT m.value, m.body, e.checkoutIncarnation, e.unread, e.pendingAck, e.seq
-FROM workbenchEntries e JOIN workbenchMessages m USING(messageID)
+	sql.WriteString(`SELECT e.messageID, e.unread, e.pendingAck, e.checkoutID, e.checkoutIncarnation, e.joinID, e.seq
+FROM workbenchEntries e
 WHERE e.actorID = ? AND e.seq > ? AND e.seq <= ?`)
 	args := []any{c.Actor, c.Last, c.High}
 	if c.Worktree != "" {
@@ -204,15 +216,7 @@ WHERE e.actorID = ? AND e.seq > ? AND e.seq <= ?`)
 	if c.Unread {
 		sql.WriteString(" AND e.unread = 1")
 	}
-	sql.WriteString(" AND (")
-	for i, m := range c.Memberships {
-		if i > 0 {
-			sql.WriteString(" OR ")
-		}
-		sql.WriteString("(e.checkoutID = ? AND e.checkoutIncarnation = ? AND e.joinID = ?)")
-		args = append(args, m.Checkout, m.Incarnation, m.Join)
-	}
-	sql.WriteString(") ORDER BY e.seq LIMIT ?")
+	sql.WriteString(" ORDER BY e.seq LIMIT ?")
 	return sql.String(), append(args, pageSize+1)
 }
 

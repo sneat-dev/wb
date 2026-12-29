@@ -60,6 +60,18 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 			return result, nil
 		}
 		c, resume = next, true
+		if result.more {
+			select {
+			case <-ctx.Done():
+				result.Status = "cancelled"
+				return result, ctx.Err()
+			case <-timer.C:
+				result.Status = "timeout"
+				return result, nil
+			default:
+				continue
+			}
+		}
 		expired, err := b.awaitActivity(ctx, watch, timer.C)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -155,6 +167,7 @@ func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, re
 				c.Last = high
 			}
 			result, err = b.page(ctx, tx, c, true)
+			c.High = result.covered
 			if err == nil && ownerChanged && result.Status == "empty" {
 				result.Status = "owner_changed"
 			}

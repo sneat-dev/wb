@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo2sql"
@@ -115,8 +116,9 @@ func initialize(ctx context.Context, dsn string) error {
 	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 		return err
 	}
+	started := time.Now().UTC().Unix()
 	for i := range 16 {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO workbenchAllowances VALUES (?, unixepoch(), 1, 0)", i); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO workbenchAllowances VALUES (?, ?, 1, 0)", i, started); err != nil {
 			return err
 		}
 	}

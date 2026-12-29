@@ -78,4 +78,6 @@ type Page struct {
 	NextPage string    `json:"next_page,omitempty"`
 	Cursor   string    `json:"cursor,omitempty"`
 	Status   string    `json:"status"`
+	covered  int64
+	more     bool
 }
