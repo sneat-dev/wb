@@ -171,17 +171,9 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 			if console.QuietRequested() && persistentFlagSupport["quiet"][id] {
 				inv.quiet = true
 			}
-			// `wb version` (including --json) MUST stay side-effect-free
-			// (cli-install#req:version-json-side-effect-free): any fleet CLI's
-			// install/upgrade status probe execs it from inside the caller's own
-			// cwd, which may itself be a WB worktree. Recording a heartbeat or
-			// invoked-command there on every probe would make a lane a prober
-			// merely glanced at look busy, and would misattribute whatever that
-			// worktree's write path records next. `wb cockpit export` is the same
-			// kind of probe, run by another machine's daemon over SSH from a
-			// login directory, and is a read-only export that must write
-			// nothing. Skip both for these alone — every other command still
-			// gets them.
+			// Probes and planned operations keep the invoking worktree
+			// untouched. Messaging has its own selected authority and must
+			// never publish activity to a different checkout by cwd.
 			if sideEffectFreeCommand(id) || dependencyCachePlan(cmd) {
 				return nil
 			}
@@ -276,10 +268,10 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 // heartbeat and no invoked-command marker: `version` (a status probe, see
 // cli-install#req:version-json-side-effect-free), `cockpit export` (a
 // read-only export, cockpit-views#req:cockpit-export-verb) and `disk prune`,
-// whose plan must change nothing (disk-prune#req:plan-by-default) and which
-// never works inside the worktree it is run from, in any mode.
+// whose plan must change nothing (disk-prune#req:plan-by-default). Messaging
+// verifies its selected authority independently of the invoking directory.
 func sideEffectFreeCommand(id string) bool {
-	return id == "version" || id == "cockpit export" || id == "disk prune"
+	return id == "version" || id == "cockpit export" || id == "disk prune" || strings.HasPrefix(id, "msg ")
 }
 
 // persistentFlagSupport is an executable counterpart to

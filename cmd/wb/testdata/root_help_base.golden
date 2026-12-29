@@ -52,6 +52,7 @@
     git [command]                                        Governed write-boundary Git commands (commit and push)
     land <source-worktree...> [--flags]                  Validate, land, prove, and clean completed WB worktrees
     lane [command]                                       Cut lane branches and manage landing lane ownership
+    msg [command] [--flags]                              Exchange messages with joined worktree sessions
     pr [command]                                         Update or land pull requests with exact-head evidence
     session [command]                                    Record and inspect the agent sessions running on this machine
     task [command]                                       Park, pick up, offload or check a portion of work
