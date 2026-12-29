@@ -201,19 +201,11 @@ func (b *Board) page(ctx context.Context, tx dal.ReadSession, c streamCursor, ac
 		if activity {
 			resume.High = out.covered
 		}
-		var err error
-		out.Cursor, err = b.encodeCursor(resume)
-		if err != nil {
-			return Page{}, err
-		}
+		out.Cursor = b.encodeCursor(resume)
 	}
 	if !activity && out.more {
 		c.Last, c.Page = out.covered, true
-		var err error
-		out.NextPage, err = b.encodeCursor(c)
-		if err != nil {
-			return Page{}, err
-		}
+		out.NextPage = b.encodeCursor(c)
 	}
 	return out, nil
 }

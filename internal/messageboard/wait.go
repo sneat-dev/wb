@@ -40,7 +40,7 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 		selector = c.Worktree
 	}
 
-	watch, err := b.watch()
+	watch, err := b.watch(fsnotify.NewWatcher)
 	if err != nil {
 		return Page{}, err
 	}
@@ -60,19 +60,7 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 			return result, nil
 		}
 		c, resume = next, true
-		if result.more {
-			select {
-			case <-ctx.Done():
-				result.Status = "cancelled"
-				return result, ctx.Err()
-			case <-timer.C:
-				result.Status = "timeout"
-				return result, nil
-			default:
-				continue
-			}
-		}
-		expired, err := b.awaitActivity(ctx, watch, timer.C)
+		expired, err := b.awaitActivity(ctx, watch, timer.C, result.more)
 		if err != nil {
 			if ctx.Err() != nil {
 				result.Status = "cancelled"
@@ -90,9 +78,17 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 	}
 }
 
-func (b *Board) awaitActivity(ctx context.Context, watch *fsnotify.Watcher, deadline <-chan time.Time) (bool, error) {
+func (b *Board) awaitActivity(ctx context.Context, watch *fsnotify.Watcher, deadline <-chan time.Time, backlog bool) (bool, error) {
+	var immediately <-chan struct{}
+	if backlog {
+		ready := make(chan struct{})
+		close(ready)
+		immediately = ready
+	}
 	for {
 		select {
+		case <-immediately:
+			return false, nil
 		case <-ctx.Done():
 			return false, ctx.Err()
 		case <-deadline:
@@ -127,8 +123,8 @@ func (b *Board) relevantEvent(event fsnotify.Event, coordination string) bool {
 
 // A watcher on directories observes atomic replacement as well as native
 // SQLite database and rollback-journal changes across processes.
-func (b *Board) watch() (*fsnotify.Watcher, error) {
-	watch, err := fsnotify.NewWatcher()
+func (b *Board) watch(allocate func() (*fsnotify.Watcher, error)) (*fsnotify.Watcher, error) {
+	watch, err := allocate()
 	if err != nil {
 		return nil, err
 	}

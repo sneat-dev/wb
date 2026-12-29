@@ -51,3 +51,7 @@ CREATE TABLE IF NOT EXISTS workbenchAllowances (
   chargedKiB INTEGER NOT NULL,
   posts INTEGER NOT NULL
 ) STRICT;
+WITH RECURSIVE slices(id) AS (VALUES(0) UNION ALL SELECT id + 1 FROM slices WHERE id < 15)
+INSERT INTO workbenchAllowances(sliceID, started, chargedKiB, posts)
+SELECT id, unixepoch(), 1, 0 FROM slices;
+PRAGMA user_version=1;

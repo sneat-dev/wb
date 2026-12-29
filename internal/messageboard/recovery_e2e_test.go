@@ -35,7 +35,7 @@ func TestE2EMessageBoardChildProcess(t *testing.T) {
 			request := outgoing{key: "interrupted", kind: "peer", author: "alice", body: "interrupted send", roster: auth.roster,
 				input:   requestFingerprint("bob", "peer", "interrupted send", "inc", false),
 				members: []Member{{Actor: "alice", Join: "j1"}, {Actor: "bob", Join: "j2"}}}
-			if _, err := request.commit(ctx, tx); err != nil {
+			if _, err := request.commit(ctx, tx, time.Now().UTC()); err != nil {
 				return err
 			}
 			os.Exit(23)
