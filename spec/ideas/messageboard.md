@@ -22,7 +22,7 @@ A reviewer can join a [shared worktree](../features/shared-worktree-coordination
 
 ## Recommended Direction
 
-Give people and agents one conversation through `wb msg` and Sneat Dev Cockpit. A worktree can select everyone working there, or simply describe what a private question concerns. Only people, agents and explicitly addressed sessions receive messages.
+Give people and agents one conversation through `wb msg` and Sneat Dev Cockpit. A worktree can select everyone working there, or simply describe what a private question concerns. Only people, agents and sessions addressed directly or through a group receive messages.
 
 Start with Cockpit’s existing Blockers view. A developer sees the question, options, recommendation and affected task. An answer closes the pending decision and returns to the same thread. A replacement session can recover the answer through its authorized agent identity. Use DALgo for persistence and let agents wait for changes without repeatedly reading full transcripts.
 
@@ -34,7 +34,7 @@ Start with Cockpit’s existing Blockers view. A developer sees the question, op
 
 ## MVP Scope
 
-In the first end-to-end trial, let one agent ask a blocking question, a person answer from Cockpit and a successor retrieve the result from WB. Compare this with the same task coordinated manually. Exercise local peer delivery and a worktree broadcast before removing the old commands.
+In the first end-to-end trial, let one agent ask a blocking question, a person answer from Cockpit and a successor retrieve the result from WB. Compare this with the same task coordinated manually. Exercise local peer delivery and a worktree broadcast before removing `wb worktree message` and its subcommands.
 
 ## Not Doing (and Why)
 

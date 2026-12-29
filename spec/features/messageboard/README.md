@@ -24,31 +24,49 @@ The [local worktree inbox](../shared-worktree-coordination/README.md) serves joi
 An agent on a VM needs a decision. A developer on another machine reads the question in Cockpit, asks for clarification and then selects an option. A successor session on the VM receives the decision through the same logical agent. The original task retains its history. The agent can separately inform just the sessions sharing the checkout.
 
 ```sh
-wb msg ask --to @alex --about-worktree . --blocking \
+# Requesting agent on the VM
+wb msg ask --board team --to @alex --about-worktree . --blocking \
   --option "Keep both" --option "Remove the alias" --recommend "Remove the alias" \
   --idempotency-key alias-choice "Which command should remain?"
-wb msg pending --format json
-wb msg reply Q7 "Does any script still call the alias?"
-wb msg answer Q7 "Remove the alias"
-wb msg wait --id Q7 --until answered --timeout 10m --format json
-wb msg send --to-worktree . "The command name is settled. See the updated spec."
+
+# Assigned developer, alternatively using Cockpit
+wb msg pending --board team --format json
+wb msg reply Q7 --board team "Does any script still call the alias?"
+wb msg answer Q7 --board team "Remove the alias"
+
+# Authorized successor of the requesting agent
+wb msg wait --board team --id Q7 --until answered --timeout 10m --format json
+# After joining the local checkout as a participant
+wb msg send --board local --to-worktree . "The command name is settled. See the updated spec."
 ```
 
 Q7 represents the ID returned by ask. The developer can perform the same reply and answer in Cockpit. Informing peers starts a separate conversation and discloses no private thread content automatically.
 
 ### REQ: identity
 
-Authenticate the human or owner-bound logical agent and attribute its acting session and machine. A registered ancestor establishes local session identity. A shared service verifies credentials, owner, space membership and explicit delegation to that agent or session. A supplied label, process ID, branch name or machine enrollment alone cannot identify a sender. Resolve handles uniquely within the selected board. Reject impersonation, ambiguous handles and unauthorized targets without exposing membership.
+Every invocation selects one board. `--board local` always uses this machine’s private store. `--board NAME` explicitly selects a configured shared service and space (here `team`). Omission means local, even when signed in. Cockpit shows and binds the selected board on each action. Scope IDs, links, retry keys and cursors to that board. Refuse ambiguous, mismatched, unknown or unavailable routes without fallback, forwarding or copying data.
 
-A logical agent keeps its inbox across restarts. A new session must prove its binding. A direct session recipient is exact, with no silent redirection to its owner or successor. A handoff can delegate access to the logical agent under the [verified handoff contract](../agent-session-move/README.md). It never transfers private session mail. Revocation takes effect on reads, active waits and writes. Keep local-only boards usable without sign-in, a daemon or network. They use verified local sessions, restrict access to the OS owner and reject unavailable shared identities.
+For a shared board the selected space's MessageBoard service behind sneat-go is the single authority. WB Hub supplies reusable DALgo adapters and delivery patterns. WB and Cockpit are clients. Local mode uses the local WB service in-process and a private persistent DALgo engine.
+
+Authenticate the human or owner-bound logical agent and attribute its acting session and machine. A registered ancestor establishes local session identity. Reject local `ask` when no supported logical decision maker is available. A shared service verifies credentials, owner, space membership and explicit delegation to that agent or session. A supplied label, process ID, branch name or machine enrollment alone cannot identify a sender. Resolve handles uniquely within the selected board. Reject impersonation, ambiguous handles and unauthorized targets without exposing membership.
+
+A logical agent keeps its inbox across restarts. A new session must prove its binding. A direct session recipient is exact, with no silent redirection to its owner or successor. A handoff can delegate access to the logical agent under the [verified handoff contract](../agent-session-move/README.md). It never transfers private session mail. Revocation takes effect on reads, active waits and writes. Local peer mail needs no cloud sign-in, daemon or network. It uses verified registered sessions restricted to the OS owner. An ordinary local shell with no registered session cannot act as a peer. Local mode rejects human decisions and shared identities. Use a shared board for the human decision journey.
+
+A human acts through an authenticated Cockpit session. For human CLI actions require an independent interactive Cockpit confirmation bound to the exact board, actor, action, question, proposed content and a single-use challenge. Human reads require an independently approved read session. A registered agent ancestor must always use its own delegated identity and cannot enter human mode. Neither an unregistered shell, inherited login, cached machine token nor agent delegation suffices to impersonate the owner. Never expose a human approval credential to the agent. Interrupted approvals leave state unchanged.
+
+### REQ: enrollment
+
+On a shared board a signed-in owner uses Cockpit to register a distinct agent under their identity, choose allowed scopes and confirm a short-lived, single-use pairing challenge issued by `wb msg bind --board NAME --agent HANDLE` for a registered session. Verify the initiating session and machine on redemption. Show active bindings and allow the owner to revoke them. A verified successor needs fresh delegation or an explicit transfer within the approved scope. Deny duplicate handles, replayed challenges and cross-space bindings.
+
+For task, repository and effort audiences, authorized sessions request `wb msg join --board NAME --task ID` (or `--repo` or `--effort`). Require existing scope access and a scope manager's confirmation in Cockpit before inclusion. Leave with the matching `wb msg leave`. Managers can remove a crashed participant and revoke bindings. For a local worktree use the existing WB join, leave and ownership operations. Shared worktree audiences require an explicitly enrolled checkout with its owner-confirmed roster. Refuse them if the authoritative checkout membership cannot be verified.
 
 ### REQ: audience
 
 `send` takes exactly one audience. `--to @handle` addresses a human or logical agent. `--to-session ID` addresses an exact WB session. `--to-worktree PATH_OR_ID` selects all other eligible joined sessions including the owner on that exact checkout. A second checkout of the same branch is distinct. Check sender participation for worktree broadcasts and local peer sends. Preserve joined-peer checks when using `--to-session ID --about-worktree .` locally. Local exact-session mail requires a shared checkout, inferred only when unique.
 
-`--to-task`, `--to-repo` and `--to-effort` select explicitly registered, authorized participants across their worktrees in the same board. Resolve a qualified, stable scope ID. Never derive membership from file activity, task names, a public snapshot or a guessed path. Exclude the sending session, de-duplicate by session ID, and include still-joined offline sessions. Require permission to broadcast to the whole selected group. Refuse an empty, stale, incomplete or ambiguous roster with no deliveries. Local mode refuses scopes it cannot resolve completely.
+`--to-task`, `--to-repo` and `--to-effort` select explicitly registered, authorized participants across their worktrees in the same board. Resolve a qualified, stable scope ID. Never derive membership from file activity, task names, a public snapshot or a guessed path. Exclude the sending session, de-duplicate by session ID, and include still-joined offline sessions. Require permission to broadcast to the whole selected group. Stale means the board cannot verify the current membership revision at acceptance. A session going offline does not change membership. Include it until explicit leave, authorized removal or revocation. A local owner can revoke a dead peer's messaging participation under the coordination lock without deleting ownership history. For a dead owner first use the existing audited takeover. Refuse an empty, stale, incomplete or ambiguous roster with no deliveries. Local mode refuses scopes it cannot resolve completely.
 
-Freeze the audience once at acceptance. A retry of the same request returns that result even after membership changes, subject to caller authorization. Each recipient has independent delivery and acknowledgement. New members receive no historical broadcast by default. Recheck access on every operation. A departed member loses group access. An inaccessible participant cannot be added back by replying. If the audience can no longer be reached safely, refuse a new reply and require a new conversation.
+Freeze the audience once at acceptance. A retry of the same request returns that result even after membership changes, subject to caller authorization. Each recipient has independent delivery and acknowledgement. New members receive no historical broadcast by default. Recheck access on every operation. On departure or access loss, revoke that participant’s remaining group deliveries, including unread ones, and exclude them from waits. They cannot read that thread again by rejoining. Preserve other participants’ history and receipt evidence. Freeze further replies on that broadcast thread for everyone after any original member leaves or loses access. Start a new broadcast for the current audience. A new join alone does not freeze replies or add recipients.
 
 `--about-worktree`, `--about-repo`, `--about-task` and `--about-effort` describe context only. Resolve the current checkout, repository and task when unambiguous and permitted. Show only authorized context, use opaque references across machines and omit implicit private details. Reject forbidden explicit context. A context link never subscribes anyone or grants access. A private addressee outside the checkout may receive the question without gaining access to the checkout.
 
@@ -59,15 +77,15 @@ Direct messages and group broadcasts start private threads. A named channel is a
 | Command under `wb msg` | Contract |
 | --- | --- |
 | `send`, `post`, `ask`, `reply ID`, `answer ID` | Accept one text argument or `--message-file FILE` with `-` for stdin. Reject empty, invalid UTF-8 or over 64 KiB. Return an ID and receipt. |
-| `inbox [--unread]`, `ack ID` | Return pending deliveries and applicable owner notices. Use `read ID` to mark a notification read. Listing alone changes nothing. Ack records consumption by the addressed actor. Neither resolves a question. |
+| `inbox [--unread] [--worktree W]`, `ack ID [--worktree W]` | Return pending deliveries and applicable owner notices. Use `read ID` to mark a notification read. Listing alone changes nothing. `--worktree` limits results or validates the exact checkout for ack. A mismatch fails without consumption. Ack records consumption by the addressed actor. Neither resolves a question. |
 | `pending`, `thread ID`, `history`, `search TEXT` | List decisions assigned to me, show a conversation, browse authorized history or search it. Filter history by `--worktree`, `--repo`, `--task` or `--effort`. Search results, counts and snippets obey the same access checks. |
 | `wait [--id ID] [--until answered] --timeout DURATION` | Return on new eligible activity or the requested decision. Check existing state before blocking. On expiry return a distinct timeout result. Cancellation never consumes anything. |
 
-All commands support `--format json`. Lists return bounded pages with opaque, actor- and filter-bound cursors, stable ordering and a continuation when more is available. Wait resumes from a supplied cursor, uses a bounded blocking read, rechecks after reconnect and reports an expired cursor with a resync action. Never equate advancing a cursor with acknowledging earlier items. Empty text inboxes stay quiet. JSON distinguishes empty, timeout, conflict, unavailable and denied. Follow WB exit codes (0 success, 1 unsuccessful outcome, 2 usage).
+All commands support `--format json`. Lists return bounded pages with opaque, actor- and filter-bound cursors, stable ordering and a continuation when more is available. Wait resumes from a supplied cursor, uses a bounded blocking read, rechecks after reconnect and reports an expired cursor with a resync action. Never equate advancing a cursor with acknowledging earlier items. Empty text inboxes stay quiet. JSON distinguishes empty, timeout, conflict, unavailable and denied. An answer wait returns `answered` with exit 0 only for an answer. Cancellation returns `cancelled` and timeout returns `timeout`, both exit 1. Follow WB exit codes (0 success, 1 unsuccessful outcome, 2 usage).
 
 ### REQ: decisions
 
-`ask` names exactly one human or logical agent as decision maker. Accept a free-text question or at least two distinct choices with an optional recommendation matching one choice. `--blocking` marks the request as stopping work. It does not suspend a process. Display requester, scope, question, choices, recommendation, creation time and status. A recommendation never selects itself.
+`ask` names exactly one human or logical agent as decision maker. Only the requester and assignee may see the question, thread, notifications, waits or outcome. Apply this across search, counts, session views, linked corrections and history. Joining the checkout or viewing its session confers no question access. Accept a free-text question or at least two distinct choices with an optional recommendation matching one choice. `--blocking` marks the request as stopping work. It does not suspend a process. Display requester, scope, question, choices, recommendation, creation time and status. A recommendation never selects itself.
 
 Only the assigned actor may `answer` a pending question with a valid choice or free text as applicable. Only the requester may `cancel ID` while pending. Serialize competing transitions. Commit exactly one terminal result (answered or cancelled) with actor, time and thread entry. Identical retries return the same result. A conflicting submission returns the current authorized state. A clarification, read, delivery, wake or ack leaves it pending. Terminal results wake interested waiters, including cancellation for an answer wait. A correction starts a linked question. No answer implicitly executes commands, approves a PR, changes ownership or bypasses another approval gate.
 
@@ -78,7 +96,7 @@ Use one authoritative conversation for WB and [Sneat Dev Cockpit](https://github
 | Cockpit surface | Behavior |
 | --- | --- |
 | Needs attention | Show assigned open questions and a distinct blocking count. A blocker links to the same item. Count each question once. |
-| Blockers | Show unresolved blocking questions. Open the thread, clarify or explicitly submit a decision. Keep it pending on failed submission. |
+| Blockers | Show unresolved blocking questions. Open the thread, clarify or explicitly submit a decision. Apply the authoritative state even on conflict. Keep pending only when confirmed. On a lost response show an uncertain result, reconcile first and reuse the original key on retry. |
 | Session → Questions and decisions | Show authorized threads for the initiating session with task and handoff links where permitted. |
 | History | Show answers and cancellations linked to the original question, including who decided and when. |
 | Notifications | Signal mentions, replies, assignments and outcomes. Collapse retries. Reading or dismissing a notification leaves the decision state unchanged. |
@@ -99,11 +117,14 @@ Replace the entire `wb worktree message` command family. Keep worktree ownership
 
 | Old invocation | Replacement |
 | --- | --- |
-| `wb worktree message send . --to-session S --idempotency-key K --message-file -` | `wb msg send --about-worktree . --to-session S --idempotency-key K --message-file -` |
-| `wb worktree message inbox .` | `wb msg inbox --worktree .` |
-| `wb worktree message ack . M` | `wb msg ack M --worktree .` |
+| `wb worktree message send . --to-session S --idempotency-key K --message-file -` | `wb msg send --board local --about-worktree . --to-session S --idempotency-key K --message-file -` |
+| `wb worktree message inbox .` | `wb msg inbox --board local --worktree .` |
+| `wb worktree message ack . M` | `wb msg ack M --board local --worktree .` |
 
-Preserve private local access, checkout identity checks, limits, original IDs, exact retry receipts, outstanding deliveries, ack cursors, out-of-order consumption and latest owner notices across restart and upgrade. User-message saturation cannot prevent ownership recovery. Require a verified recovery path before cutover. Refuse unsafe upgrades without modifying existing state. Do not silently upload, erase, reinterpret or mark legacy messages consumed.
+The optional broadcast in the old feature maps to `# After joining the local checkout as a participant
+wb msg send --board local --to-worktree .`. The current CLI exposes only direct peer send. For a legacy key, look up its original private checkout and sender namespace first. Map the replacement local peer send to the original checkout identity, authenticated session, exact frozen recipient IDs, peer kind and unmodified message bytes. Return the original ID, digest and replay receipt only for an exact match. Reject other uses of that key within the namespace, including extra context, changed targets or content. Do not recalculate recipients on retries.
+
+Preserve private local access, checkout identity checks, limits, original IDs, exact retry receipts, outstanding deliveries, ack cursors, out-of-order consumption and latest owner notices across restart and upgrade. User-message saturation cannot prevent ownership recovery. Require a verified recovery path before cutover. Establish a consistent cutoff under exclusive access. Fence every old writer across restart before copying any state or refuse the upgrade. A racing send or ack must either commit before the cutoff and survive exactly once, or fail explicitly without accepting the change. Verify parity before switching authority and keep old writers fenced thereafter. Refuse unsafe upgrades without modifying existing state. Do not silently upload, erase, reinterpret or mark legacy messages consumed.
 
 Inventory the command factory, executable tests, capability catalog, flag matrix, generated command pages, quality fixtures, installed skills, agent prompts, dependent scripts and published examples. Update all maintained consumers and publish the mapping. Check literal and argument-array invocations and the live command tree. Only historical references, migration guidance and negative tests may mention the retired spelling.
 
@@ -111,9 +132,13 @@ Reconcile the proposed `wb message` work in [#981](https://github.com/sneat-dev/
 
 ## Acceptance Criteria
 
+### AC: delegation (verifies REQ:identity, REQ:enrollment, REQ:decisions)
+
+Pair two agents. Reject redemption twice, pairing from another space, and an agent trying to answer as its owner through a signed-in shell. Deny an unbound local caller. Reject replaying a confirmation for another choice. Verify a fresh human confirmation works once. Admit both sessions to a task, repository and effort. For each scope, verify the sender reaches only the other admitted session and that revocation stops access.
+
 ### AC: audience-snapshot (verifies REQ:audience, REQ:identity)
 
-Given a sender and two peers joined to A, one offline, plus another checkout B of the same branch, a broadcast reaches exactly the two peers. Lose the response, join a third peer, retry and observe the original ID and two recipients. A private message about A reaches only its addressee. A spoofed sender, incomplete roster and unauthorized scope cause zero deliveries.
+Given a sender and two peers joined to A, one offline, plus another checkout B of the same branch, a broadcast reaches exactly the two peers. Lose the response, join a third peer, retry and observe the original ID and two recipients. While the membership authority is unreachable a new send fails, even with cached names. Remove the offline peer, then rejoin it. It cannot retrieve the old broadcast, remaining peers can read but cannot reply, and a fresh broadcast uses the new roster. A private message about A reaches only its addressee. A spoofed sender, incomplete roster and unauthorized scope cause zero deliveries.
 
 ### AC: private-history (verifies REQ:conversation, REQ:identity)
 
@@ -121,7 +146,7 @@ After one user leaves a channel, an active wait stops and a search, deep link or
 
 ### AC: answer-once (verifies REQ:decisions, REQ:cockpit)
 
-Ask from WB, clarify and dismiss in Cockpit. One pending blocker remains. Race two distinct answers and a cancellation across clients. Exactly one terminal entry survives, all views agree after reconnect and the waiter sees the outcome. Repeat with the answer from WB, an invalid choice, a lost response and a revoked decider. No operational action fires.
+Ask from WB, clarify and dismiss in Cockpit. One pending blocker remains. Another joined peer with session visibility cannot discover Q7 in any view, link, wait or count. Race two distinct answers and a cancellation across clients. Exactly one terminal entry survives, all views agree after reconnect and the waiter sees the outcome. Repeat with the answer from WB, an invalid choice, a lost response and a revoked decider. A losing client renders the terminal result, and a disconnected one shows uncertainty until reconciliation. No operational action fires.
 
 ### AC: recover (verifies REQ:persistence, REQ:conversation)
 
@@ -129,7 +154,7 @@ Run the same suite offline locally and through each supported shared DALgo backe
 
 ### AC: decommission (verifies REQ:cutover)
 
-Upgrade a fixture with unread and acknowledged peer mail, a retry key, a full inbox and an ownership change. Prove parity after restart, replay, owner transfer and rebind. Inject upgrade failure and recover the original state. Prove zero maintained callers and zero registered old verbs, exercise all replacement forms including stdin and JSON, and verify successor input still requires a recorded handoff.
+With both boards available, prove every replacement uses local data only and that a missing shared board never falls back. Upgrade a fixture with unread and acknowledged peer mail, a retry key, a full inbox and an ownership change. Prove parity after restart, replay, owner transfer and rebind. Retry the old key through the new command and verify the same ID and digest. Reject changed bytes or recipient. Race legacy send and ack at the cutoff, inject failure, recover the original state and verify every accepted operation after restart. Refuse a writer that cannot be fenced. Prove zero maintained callers and zero registered old verbs, exercise all replacement forms including stdin and JSON, and verify successor input still requires a recorded handoff.
 
 ## Open Questions
 
