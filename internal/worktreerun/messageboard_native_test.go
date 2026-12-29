@@ -12,7 +12,7 @@ import (
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
-func TestPilotPeerGoneProvesTheExactExitedProcessGeneration(t *testing.T) {
+func TestE2EPilotPeerGoneProvesTheExactExitedProcessGeneration(t *testing.T) {
 	t.Parallel()
 	child := exec.Command("/bin/sleep", "30")
 	if err := child.Start(); err != nil {

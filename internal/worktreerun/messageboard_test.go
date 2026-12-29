@@ -210,6 +210,7 @@ func newPilotTestRoot(t *testing.T) string {
 	return actual
 }
 
+//nolint:paralleltest // Pilot opt-in is read from the process environment.
 func TestLocalCollaborationServiceBindsPilotRootAndProcessAuthority(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")

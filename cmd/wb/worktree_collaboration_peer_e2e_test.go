@@ -189,6 +189,16 @@ func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testi
 		"--to-session", "wbs-native-peer", "--idempotency-key", "native-message-one", "--message-file", messageFile)); !strings.Contains(output, "replay=true") || !strings.Contains(output, messageID) {
 		t.Fatalf("retry = %q", output)
 	}
+
+	for _, args := range [][]string{
+		{"worktree", "message", "inbox", worktree, "--non-interactive"},
+		{"worktree", "message", "ack", worktree, messageID},
+	} {
+		result := peer.run(t, args...)
+		if result.Error != "exit status 2" || !strings.Contains(result.Output, `unknown command "message" for "wb worktree"`) {
+			t.Fatalf("removed command %v = %+v, want unknown command usage error", args, result)
+		}
+	}
 	inbox := requireCollaborationActorSuccess(t, "peer inbox", peer.run(t, "msg", "inbox", "--worktree", worktree))
 	if !strings.Contains(inbox, messageID) || !strings.Contains(inbox, "native peer message") {
 		t.Fatalf("peer inbox omitted recorded message: %q", inbox)

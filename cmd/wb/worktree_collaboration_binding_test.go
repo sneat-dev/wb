@@ -38,8 +38,10 @@ func TestWorktreeCollaborationRootBindingUsesLazyNativeFactoryAndRegistry(t *tes
 			t.Fatalf("registered path %v=%v", path, err)
 		}
 	}
-	if _, _, err := command.Find([]string{"message", "send"}); err == nil {
-		t.Fatal("retired worktree message leaf is still callable")
+	retiredPath := []string{"worktree", "message", "send"}
+	target, remaining, err := newRootCmdFor(inv).Find(retiredPath)
+	if err != nil || target.CommandPath() != "wb worktree" || target.Runnable() || len(remaining) != 2 {
+		t.Fatalf("retired worktree message resolved to %v with unconsumed arguments %q and error %v", target, remaining, err)
 	}
 
 	if _, err := executeCollaborationCommand(t, newWorktreeCmd(inv), "join", filepath.Join(root, "missing")); err == nil {

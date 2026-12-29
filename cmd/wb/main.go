@@ -156,6 +156,10 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		// of cobra's error messages. No subcommand may define its own
 		// PersistentPreRun, which would shadow this one.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			// Bare worktree only renders help, as --help does.
+			if persistentCommandID(cmd) == "worktree" {
+				return nil
+			}
 			if err := rejectIgnoredPersistentFlags(cmd, args); err != nil {
 				return err
 			}
@@ -607,6 +611,15 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 
 	prepareHelpPresentation(root, args)
+	// Cobra skips argument validation on help-only groups. Give the
+	// worktree group an execution handler only for direct invocations so
+	// command discovery and generated capability manifests still see a group.
+	if target, _, _ := root.Find(args); target.Parent() == root && target.Name() == "worktree" {
+		target.Args = cobra.NoArgs
+		target.RunE = func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		}
+	}
 	err := executeWithFang(root)
 	// Always on stderr, and always after the command's own output, so a
 	// --format json or yaml document on stdout stays machine-parseable.

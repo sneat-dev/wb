@@ -394,6 +394,10 @@ func TestRunMapsOutcomesOntoDocumentedExitCodes(t *testing.T) {
 		{"help succeeds", []string{"--help"}, exitOK},
 		{"version succeeds", []string{"version"}, exitOK},
 		{"bare invocation prints help", nil, exitOK},
+		{"bare worktree prints help", []string{"worktree", "--non-interactive"}, exitOK},
+		{"unknown worktree subcommand is a usage error", []string{"worktree", "does-not-exist"}, exitUsage},
+		{"removed worktree inbox is a usage error", []string{"worktree", "message", "inbox", ".", "--non-interactive"}, exitUsage},
+		{"removed worktree ack is a usage error", []string{"worktree", "message", "ack", ".", "made-up"}, exitUsage},
 		{"unknown flag is a usage error", []string{"--no-such-flag"}, exitUsage},
 		{"unknown command is a usage error", []string{"no-such-command"}, exitUsage},
 		{"unknown subcommand flag is a usage error", []string{"status", "--no-such-flag"}, exitUsage},
@@ -411,6 +415,9 @@ func TestRunMapsOutcomesOntoDocumentedExitCodes(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			if got := run(test.args, &stdout, &stderr); got != test.want {
 				t.Errorf("run(%q) = %d, want %d; stderr: %s", test.args, got, test.want, stderr.String())
+			}
+			if test.name == "bare worktree prints help" && !strings.Contains(stdout.String(), "Create, inspect, merge, and safely retire isolated agent work") {
+				t.Errorf("bare worktree omitted help: %q", stdout.String())
 			}
 		})
 	}
