@@ -1,0 +1,164 @@
+---
+format: https://specscore.org/feature-specification
+status: Draft
+---
+
+# Feature: MessageBoard and pending decisions
+
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/messageboard?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/messageboard?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/messageboard?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-dev/wb/spec/features/messageboard?op=request-change) |
+**Status:** Draft
+**Source Ideas:** messageboard
+
+## Summary
+
+People and agents use `wb msg` and Sneat Dev Cockpit to exchange messages, reach everyone working on a checkout and resolve blocking questions in one shared thread.
+
+## Problem
+
+The [local worktree inbox](../shared-worktree-coordination/README.md) serves joined sessions. A developer deciding between two approaches may never join that checkout. A replacement agent can miss the answer. A broadcast to current participants and a private question about the same worktree need different audiences.
+
+## Behavior
+
+### Journey
+
+An agent on a VM needs a decision. A developer on another machine reads the question in Cockpit, asks for clarification and then selects an option. A successor session on the VM receives the decision through the same logical agent. The original task retains its history. The agent can separately inform just the sessions sharing the checkout.
+
+```sh
+# Requesting agent on the VM
+wb msg ask --board team --to @alex --about-worktree . --blocking \
+  --option "Keep both" --option "Remove the alias" --recommend "Remove the alias" \
+  --idempotency-key alias-choice "Which command should remain?"
+
+# Assigned developer, alternatively using Cockpit
+wb msg pending --board team --format json
+wb msg reply Q7 --board team "Does any script still call the alias?"
+wb msg answer Q7 --board team "Remove the alias"
+
+# Authorized successor of the requesting agent
+wb msg wait --board team --id Q7 --until answered --timeout 10m --format json
+# After joining the local checkout as a participant
+wb msg send --board local --to-worktree . "The command name is settled. See the updated spec."
+```
+
+Q7 represents the ID returned by ask. The developer can perform the same reply and answer in Cockpit. Informing peers starts a separate conversation and discloses no private thread content automatically.
+
+### REQ: identity
+
+Every invocation selects one board. `--board local` always uses this machine’s private store. `--board NAME` explicitly selects a configured shared service and space (here `team`). Omission means local, even when signed in. Cockpit shows and binds the selected board on each action. Scope IDs, links, retry keys and cursors to that board. Refuse ambiguous, mismatched, unknown or unavailable routes without fallback, forwarding or copying data.
+
+For a shared board the selected space's MessageBoard service behind sneat-go is the single authority. WB Hub supplies reusable DALgo adapters and delivery patterns. WB and Cockpit are clients. Local mode uses the local WB service in-process and a private persistent DALgo engine.
+
+Authenticate the human or owner-bound logical agent and attribute its acting session and machine. A registered ancestor establishes local session identity. Local addressing supports registered sessions and joined worktree groups only. Reject local `ask`, logical handles, shared channels and decision operations as unsupported. A shared service verifies credentials, owner, space membership and explicit delegation to that agent or session. A supplied label, process ID, branch name or machine enrollment alone cannot identify a sender. Resolve handles uniquely within the selected board. Reject impersonation, ambiguous handles and unauthorized targets without exposing membership.
+
+A logical agent keeps its inbox across restarts. A new session must prove its binding. A direct session recipient is exact, with no silent redirection to its owner or successor. A handoff can delegate access to the logical agent under the [verified handoff contract](../agent-session-move/README.md). It never transfers private session mail. Revocation takes effect on reads, active waits and writes. Local peer mail needs no cloud sign-in, daemon or network. It uses verified registered sessions restricted to the OS owner. An ordinary local shell with no registered session cannot act as a peer. Local mode rejects human decisions and shared identities. Use a shared board for the human decision journey.
+
+A human acts through an authenticated Cockpit session. For human CLI actions require an independent interactive Cockpit confirmation bound to the exact board, actor, action, question, proposed content and a single-use challenge. Human reads require an independently approved read session. A registered agent ancestor must always use its own delegated identity and cannot enter human mode. Neither an unregistered shell, inherited login, cached machine token nor agent delegation suffices to impersonate the owner. Never expose a human approval credential to the agent. Interrupted approvals leave state unchanged.
+
+### REQ: enrollment
+
+On a shared board a signed-in owner uses Cockpit to register a distinct agent under their identity, choose allowed scopes and confirm a short-lived, single-use pairing challenge issued by `wb msg bind --board NAME --agent HANDLE` for a registered session. Verify the initiating session and machine on redemption. Show active bindings and allow the owner to revoke them. A verified successor needs fresh delegation or an explicit transfer within the approved scope. Deny duplicate handles, replayed challenges and cross-space bindings.
+
+For task, repository and effort audiences, authorized sessions request `wb msg join --board NAME --task ID` (or `--repo` or `--effort`). Require existing scope access and a scope manager's confirmation in Cockpit before inclusion. Leave with the matching `wb msg leave`. Managers can remove a crashed participant and revoke bindings. For a local worktree use the existing WB join, leave and ownership operations. A registered checkout owner uses `wb msg enroll --board NAME --worktree .` to request enrollment. The session’s signed-in human owner with scope management rights must confirm the checkout identity and roster in Cockpit. If that human lacks those rights, an authorized human scope manager must confirm instead. Only explicitly paired, consenting participants can appear in the shared roster. Refuse shared broadcasts if any joined participant cannot be included. Refuse them if the authoritative checkout membership cannot be verified.
+
+### REQ: audience
+
+`send` takes exactly one audience. `--to @handle` addresses a human or logical agent. `--to-session ID` addresses an exact WB session. `--to-worktree PATH_OR_ID` selects all other eligible joined sessions including the owner on that exact checkout. A second checkout of the same branch is distinct. Check sender participation for worktree broadcasts and local peer sends. Preserve joined-peer checks when using `--to-session ID --about-worktree .` locally. Local exact-session mail requires a shared checkout, inferred only when unique.
+
+`--to-task`, `--to-repo` and `--to-effort` select explicitly registered, authorized participants across their worktrees in the same board. Resolve a qualified, stable scope ID. Never derive membership from file activity, task names, a public snapshot or a guessed path. Exclude the sending session, de-duplicate by session ID, and include still-joined offline sessions. Require permission to broadcast to the whole selected group. Stale means the board cannot verify the current membership revision at acceptance. A session going offline does not change membership. Include it until explicit leave, authorized removal or revocation. A local checkout owner uses `wb msg remove --board local --worktree . --session ID` to remove a verified dead peer from the joined coordination roster and messaging audience atomically under the coordination lock without deleting ownership history. A live, newly registered replacement session can use `wb worktree join` for fresh participation without inheriting old deliveries. Reject self-removal, live or uncertain targets and non-owner callers. For a dead owner first use the existing audited takeover. Refuse an empty, stale, incomplete or ambiguous roster with no deliveries. Local mode refuses scopes it cannot resolve completely.
+
+Freeze the audience once at acceptance. A retry of the same request returns that result even after membership changes, subject to caller authorization. Each recipient has independent delivery and acknowledgement. New members receive no historical broadcast by default. Recheck access on every operation. On departure or access loss, revoke that participant’s remaining group deliveries, including unread ones, and exclude them from waits. They cannot read that thread again by rejoining. Preserve other participants’ history and receipt evidence. Freeze further replies on that broadcast thread for everyone after any original member leaves or loses access. Start a new broadcast for the current audience. A new join alone does not freeze replies or add recipients.
+
+`--about-worktree`, `--about-repo`, `--about-task` and `--about-effort` describe context without adding recipients. One local constraint applies. For `--board local --to-session` the explicit checkout also selects the joined-peer authorization scope. Refuse if either party is outside that checkout, even if they share another. Resolve the current checkout, repository and task when unambiguous and permitted. Show only authorized context, use opaque references across machines and omit implicit private details. Reject forbidden explicit context. A context link never subscribes anyone or grants access. A private addressee outside the checkout may receive the question without gaining access to the checkout.
+
+### REQ: conversation
+
+Direct messages and group broadcasts start private threads. A named channel is an explicitly joined conversation with its own membership. A board administrator provisions channels and grants access. Use `channel list`, `channel join NAME` and `channel leave NAME` within those grants. `post --channel NAME` starts a thread visible to authorized members. Channel history requires current membership and is limited to the period since the latest join. Mentions notify only existing readers. Replies inherit the thread's visibility and never widen a private audience. Show the authorized audience in thread details before replying to a group. Render message bodies as untrusted text, including terminal escapes and markup.
+
+| Command under `wb msg` | Contract |
+| --- | --- |
+| `send`, `post`, `ask`, `reply ID`, `answer ID` | Accept one text argument or `--message-file FILE` with `-` for stdin. Reject empty, invalid UTF-8 or over 64 KiB. Return an ID and receipt. |
+| `inbox [--unread] [--worktree W]`, `ack ID [--worktree W]` | Return pending deliveries and applicable owner notices. Use `read ID` to mark a notification read. Listing alone changes nothing. `--worktree` limits results or validates the exact checkout for ack. A mismatch fails without consumption. Ack records consumption by the addressed actor. Neither resolves a question. |
+| `pending`, `thread ID`, `history`, `search TEXT` | List decisions assigned to me, show a conversation, browse authorized history or search it. Filter history by `--worktree`, `--repo`, `--task` or `--effort`. Search results, counts and snippets obey the same access checks. |
+| `wait [--cursor CURSOR] [--worktree W] [--unread] [--id ID] [--until answered] --timeout DURATION` | Return on new eligible activity or the requested decision. For a targeted decision check existing state before blocking. For a general wait without a cursor, atomically start at the current end of the activity stream and block for subsequent events. Earlier pending mail remains in `inbox`. On expiry return a distinct timeout result. Cancellation never consumes anything. |
+
+All commands support `--format json`. Lists return bounded pages with opaque, actor- and filter-bound cursors, stable ordering and a continuation when more is available.
+
+Return an activity cursor in JSON for every successful inbox or wait result (even empty) and on timeout. It is distinct from a page continuation. An activity cursor binds the board, actor and exact subscription (including worktree, unread and decision filters). `wait` inherits that subscription when the filters are omitted and rejects conflicting filters. A filtered cursor never advances any other subscription. To start watching all activity after watching one checkout, drain the unfiltered inbox and use its cursor. Capture it consistently with the inbox snapshot, retain it across pages and advance only past covered events. Drain the snapshot, then pass that cursor to `wb msg wait --cursor CURSOR --timeout 1m --format json` so arrivals between commands return immediately. Repeat with the returned cursor after each wake or timeout. Wait resumes from a supplied activity cursor, uses a bounded blocking read, rechecks after reconnect and reports an expired cursor with a resync action. Never equate advancing a cursor with acknowledging earlier items. Empty text inboxes stay quiet. JSON distinguishes empty, timeout, conflict, unavailable and denied. An answer wait returns `answered` with exit 0 only for an answer. Cancellation returns `cancelled` and timeout returns `timeout`, both exit 1. Follow WB exit codes (0 success, 1 unsuccessful outcome, 2 usage).
+
+### REQ: decisions
+
+`ask` names exactly one human or logical agent as decision maker. Only the requester and assignee may see the question, thread, notifications, waits or outcome. Apply this across search, counts, session views, linked corrections and history. Joining the checkout or viewing its session confers no question access. Accept a free-text question or at least two distinct choices with an optional recommendation matching one choice. `--blocking` marks the request as stopping work. It does not suspend a process. Display requester, scope, question, choices, recommendation, creation time and status. A recommendation never selects itself.
+
+Only the assigned actor may `answer` a pending question with a valid choice or free text as applicable. Only the requester may `cancel ID` while pending. Serialize competing transitions. Commit exactly one terminal result (answered or cancelled) with actor, time and thread entry. Identical retries return the same result. A conflicting submission returns the current authorized state. A clarification, read, delivery, wake or ack leaves it pending. Terminal results wake interested waiters, including cancellation for an answer wait. A correction starts a linked question. No answer implicitly executes commands, approves a PR, changes ownership or bypasses another approval gate.
+
+### REQ: cockpit
+
+Use one authoritative conversation for WB and [Sneat Dev Cockpit](https://github.com/sneat-dev/cockpit/tree/d5cbc6a2796167ccc277aa4b29a61ecfc9e70893/web/apps/cockpit-app/src/app/home) (`cockpit-home-page.component.html`). The shared API exposes authorized list, thread, pending, wait, reply, answer, cancel, read and ack operations with the same IDs, visibility, conflict and retry contracts as the CLI.
+
+| Cockpit surface | Behavior |
+| --- | --- |
+| Needs attention | Show assigned open questions and a distinct blocking count. A blocker links to the same item. Count each question once. |
+| Blockers | Show unresolved blocking questions. Open the thread, clarify or explicitly submit a decision. Apply the authoritative state even on conflict. Keep pending only when confirmed. On a lost response show an uncertain result, reconcile first and reuse the original key on retry. |
+| Session → Questions and decisions | Show authorized threads for the initiating session with task and handoff links where permitted. |
+| History | Show answers and cancellations linked to the original question, including who decided and when. |
+| Notifications | Signal mentions, replies, assignments and outcomes. Collapse retries. Reading or dismissing a notification leaves the decision state unchanged. |
+
+After an answer on either surface, refresh all views and notify the requester. On reconnect reconcile from authority. Distinguish stale, unavailable, denied and genuinely empty results. Keep [local Needs you](../cockpit-views/README.md#reqhome-needs-you) task grouping and existing machine alerts intact. A blocked agent signal alone creates no question. Expose conversation details only in authenticated views, never in anonymous fleet data, snapshots, push previews, diagnostics or command suggestions.
+
+### REQ: persistence
+
+Persist MessageBoard state through DALgo. Reuse [WB Hub's DALgo integration](../../../api/githubapp/dalgostore/dalgostore.go) where its guarantees fit. Require bounded ordered resume and atomic conflict detection beyond the current equality-only query interface. Use portable DALgo capabilities and test each enabled persistent driver. Reject a configuration missing required guarantees before accepting writes. Memory is for tests and explicitly ephemeral demos. Local durable operation requires a persistent local driver. No provider-specific client writes. Shared Sneat mutations go through authenticated sneat-go HTTPS endpoints with server-side authorization in the selected Sneat space. Local data stays local unless explicitly shared.
+
+Treat repeated ack, read, join and leave as idempotent. Accept a caller-supplied `--idempotency-key` on mutations. Otherwise issue a stable key before submission and make it recoverable for an uncertain retry. Bind the key to board, authenticated actor, operation and immutable submitted input including audience selector, context, content and options. Detect replay before re-expanding a group. Reject changed input. Ensure concurrent duplicates have one effect. A durable receipt requires committed content and frozen audience. If delivery is asynchronous, distinguish pending, delivered and failed for each recipient, resume after a crash and never report partial delivery as complete. Processing acknowledgement and optional wake have distinct outcomes. No automatic wake or terminal input.
+
+Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board. No physical layout is approved here. Before committing to paths, keys, indexes or a migration, present example data, ownership, retention, bounded growth, per-action reads and writes at typical and peak scale and obtain explicit human approval. Record the dated approval in the spec. Inventory existing data on every affected installation before any proposed rewrite.
+
+### REQ: cutover
+
+Replace the entire `wb worktree message` command family. Keep worktree ownership, join, leave, rebind, audit and owner notices. The [existing contract](../shared-worktree-coordination/README.md) governs until cutover. At cutover update it and remove the old command registration and implementation with no callable compatibility alias. Retain the distinct [successor input](../agent-session-move/README.md#req-successor-messaging) path `wb session send`.
+
+| Old invocation | Replacement |
+| --- | --- |
+| `wb worktree message send . --to-session S --idempotency-key K --message-file -` | `wb msg send --board local --about-worktree . --to-session S --idempotency-key K --message-file -` |
+| `wb worktree message inbox .` | `wb msg inbox --board local --worktree .` |
+| `wb worktree message ack . M` | `wb msg ack M --board local --worktree .` |
+| Optional broadcast in the old feature description (after joining) | `wb msg send --board local --to-worktree . "Update"` |
+
+The current CLI exposes only direct peer send. For a legacy key, look up its original private checkout and sender namespace first. Map the replacement local peer send to the original checkout identity, authenticated session, exact frozen recipient IDs, peer kind and unmodified message bytes. Return the original ID, digest and replay receipt only for an exact match. Reject other uses of that key within the namespace, including extra context, changed targets or content. Do not recalculate recipients on retries.
+
+Preserve private local access, checkout identity checks, limits, original IDs, exact retry receipts, outstanding deliveries, ack cursors, out-of-order consumption and latest owner notices across restart and upgrade. User-message saturation cannot prevent ownership recovery. Require a verified recovery path before cutover. Establish a consistent cutoff under exclusive access. Fence every old writer across restart before copying any state or refuse the upgrade. A racing send or ack must either commit before the cutoff and survive exactly once, or fail explicitly without accepting the change. Verify parity before switching authority and keep old writers fenced thereafter. Refuse unsafe upgrades without modifying existing state. Do not silently upload, erase, reinterpret or mark legacy messages consumed.
+
+Inventory the command factory, executable tests, capability catalog, flag matrix, generated command pages, quality fixtures, installed skills, agent prompts, dependent scripts and published examples. Update all maintained consumers and publish the mapping. Check literal and argument-array invocations and the live command tree. Only historical references, migration guidance and negative tests may mention the retired spelling.
+
+Reconcile the proposed `wb message` work in [#981](https://github.com/sneat-dev/wb/pull/981), [#982](https://github.com/sneat-dev/wb/pull/982) and [#984](https://github.com/sneat-dev/wb/pull/984) against the actual target before shipping. Keep one public messaging surface. Any adopted relay must verify receipt identity and digest, distinguish transport handoff from consumption and never blindly retry an uncertain native wake. Sender labels are insufficient identity. The feature does not depend on these branches landing.
+
+## Acceptance Criteria
+
+### AC: delegation (verifies REQ:identity, REQ:enrollment, REQ:decisions)
+
+Pair two agents. Reject redemption twice, pairing from another space, and an agent trying to answer as its owner through a signed-in shell. Deny an unbound local caller. Reject replaying a confirmation for another choice. Verify a fresh human confirmation works once. Admit both sessions to a task, repository and effort. For each scope, verify the sender reaches only the other admitted session and that revocation stops access.
+
+### AC: audience-snapshot (verifies REQ:audience, REQ:identity)
+
+Given a sender and two peers joined to A, one offline, plus another checkout B of the same branch, a broadcast reaches exactly the two peers. Lose the response, join a third peer, retry and observe the original ID and two recipients. While the membership authority is unreachable a new send fails, even with cached names. Reject removal on offline status alone. After verifying the session is dead, remove it and have its newly registered replacement join. The replacement cannot retrieve the old broadcast, remaining peers can read but cannot reply, and a fresh broadcast uses the new roster. A private message about A reaches only its addressee. A spoofed sender, incomplete roster and unauthorized scope cause zero deliveries. Refuse local questions and a direct peer message scoped to B when the peers share only A. Reject removal of a live peer. Verify an enrolled checkout can broadcast across machines only with its complete authorized roster.
+
+### AC: private-history (verifies REQ:conversation, REQ:identity)
+
+After one user leaves a channel, an active wait stops and a search, deep link or reused cursor reveals nothing. Rejoining grants no earlier history. A mention cannot invite an outsider. A second session cannot read another session’s mail. A verified logical successor can read its agent's answer.
+
+### AC: answer-once (verifies REQ:decisions, REQ:cockpit)
+
+Ask from WB, clarify and dismiss in Cockpit. One pending blocker remains. Another joined peer with session visibility cannot discover Q7 in any view, link, wait or count. Race two distinct answers and a cancellation across clients. Exactly one terminal entry survives, all views agree after reconnect and the waiter sees the outcome. Repeat with the answer from WB, an invalid choice, a lost response and a revoked decider. A losing client renders the terminal result, and a disconnected one shows uncertainty until reconciliation. No operational action fires.
+
+### AC: recover (verifies REQ:persistence, REQ:conversation)
+
+Run the common peer mail and activity wait checks offline locally and through each supported shared DALgo backend. Send concurrent messages with equal timestamps, retry identical and changed requests and interrupt fan-out. After restart verify no lost or duplicate logical deliveries. Read bounded pages over 100,000 messages, resume a disconnected wait and acknowledge a newer item first. The earlier unacknowledged item remains. With old unacknowledged mail present, verify a fresh general wait blocks until a new message arrives. Deliver a message after an empty inbox snapshot but before waiting with its activity cursor. Verify immediate wake and resumability after timeout. Interleave A and B mail. Resume an A-only inbox cursor without restating the filter. Only new A activity wakes it, an explicit B filter fails and the unfiltered inbox still contains all pending B mail. On shared boards a targeted wait must return an already answered decision immediately. Locally it must report unsupported. Test timeout, cancellation, expired cursor and driver refusal.
+
+### AC: decommission (verifies REQ:cutover)
+
+With both boards available, prove every replacement uses local data only and that a missing shared board never falls back. Upgrade a fixture with unread and acknowledged peer mail, a retry key, a full inbox and an ownership change. Prove parity after restart, replay, owner transfer and rebind. Retry the old key through the new command and verify the same ID and digest. Reject changed bytes or recipient. Race legacy send and ack at the cutoff, inject failure, recover the original state and verify every accepted operation after restart. Refuse a writer that cannot be fenced. Prove zero maintained callers and zero registered old verbs, exercise all replacement forms including stdin and JSON, and verify successor input still requires a recorded handoff.
+
+## Open Questions
+
+- Which persistent local DALgo engine meets crash recovery, transaction and ordered query requirements at the measured workload?
+- What retention period, maximum broadcast size and storage budget should the owner approve after reviewing the costed layout?
