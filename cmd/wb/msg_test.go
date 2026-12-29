@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ func TestMsgIsolatedPilotRequiresOptInKeyAndRegisteredProcessBeforeOpeningBoard(
 	} {
 		t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", tc.selected)
 		t.Setenv(messageboardPilotKeyEnv, tc.key)
-		result := runWB(t, "msg", "inbox", "--projects-root", root, "--format", "json")
+		result := runMsgInProcess("msg", "inbox", "--projects-root", root, "--format", "json")
 		if result.exitCode == exitOK || !strings.Contains(result.stderr, tc.want) {
 			t.Fatalf("pilot opening refusal = %+v, want %q", result, tc.want)
 		}
@@ -50,12 +51,20 @@ func TestMsgIsolatedPilotRequiresOptInKeyAndRegisteredProcessBeforeOpeningBoard(
 	if _, err := session.Register(sessions, session.Record{PID: os.Getpid(), WBSessionID: "wbs-cli-fixture"}); err != nil {
 		t.Fatal(err)
 	}
-	result := runWB(t, "msg", "inbox", "--projects-root", root, "--format", "json")
+	result := runMsgInProcess("msg", "inbox", "--projects-root", root, "--format", "json")
 	if result.exitCode != exitOK || !strings.Contains(result.stdout, `"status":"empty"`) || !strings.Contains(result.stdout, `"cursor":`) {
 		t.Fatalf("authorized empty board = %+v", result)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("authorized board not opened with owner-only permissions: %v, %v", info, err)
+	}
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result = runMsgInProcess("msg", "inbox", "--projects-root", root, "--format", "json")
+	if result.exitCode == exitOK || !strings.Contains(result.stderr, "private regular file") {
+		t.Fatalf("shared-readable local board accepted: %+v", result)
 	}
 }
 
@@ -83,9 +92,15 @@ func TestMsgSharedFixtureRefusesLocalBroadcastBeforeConnecting(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		result := runWB(t, "msg", "send", "--projects-root", root, "--board", "fixture", "--to-worktree", ".", "private local message")
+		result := runMsgInProcess("msg", "send", "--projects-root", root, "--board", "fixture", "--to-worktree", ".", "private local message")
 		if result.exitCode == exitOK || !strings.Contains(result.stderr, test.want) || strings.Contains(result.stderr, "test-only-token") {
 			t.Fatalf("shared route did not fail before network dispatch: %+v", result)
 		}
 	}
+}
+
+func runMsgInProcess(args ...string) smokeResult {
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	return smokeResult{stdout: stdout.String(), stderr: stderr.String(), exitCode: code}
 }

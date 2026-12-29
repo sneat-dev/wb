@@ -207,3 +207,12 @@ func TestMessageFilesPreserveBytesAndRefuseUnsupportedInputsBeforeDispatch(t *te
 		}
 	}
 }
+
+func TestLegacyMessagingRefusesAnUnavailableAuthority(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("coordination authority unavailable")
+	result, err := Local(func() (LocalOperations, error) { return nil, failure })(context.Background(), Request{Verb: "inbox", Worktree: "checkout"})
+	if !errors.Is(err, failure) || result.JSON != nil || result.Text != "" {
+		t.Fatalf("unavailable authority produced result=%+v err=%v", result, err)
+	}
+}

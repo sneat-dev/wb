@@ -325,3 +325,38 @@ func TestPilotFenceFailureBeforePublicationLeavesSnapshotAbsent(t *testing.T) {
 		}
 	}
 }
+
+func TestPilotTakeoverByJoinedPeerKeepsItsOriginalGrant(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, caller, _ := pilotService(t)
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	before, err := service.Join(ctx, "worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := service.Take(ctx, "worktree", "owner", true, "fixture takeover")
+	if err != nil || after.Owner != "peer" || after.OwnerEpoch != before.OwnerEpoch+1 ||
+		after.Pilot.RosterRevision != before.Pilot.RosterRevision || after.Members["peer"] != before.Members["peer"] {
+		t.Fatalf("takeover by joined peer changed the participant grant: %+v err=%v", after, err)
+	}
+}
+
+func TestFreshLegacyEmptyTextCannotCreateDelivery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, _, _ := testService(t)
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, replay, err := service.Send(ctx, "worktree", "empty", []string{"owner"}, "   "); err == nil || replay {
+		t.Fatalf("fresh empty text survived admission: replay=%t err=%v", replay, err)
+	}
+	view, err := service.Inbox(ctx, "worktree")
+	if err != nil || len(view.Messages) != 0 {
+		t.Fatalf("declined fresh input produced delivery: %+v err=%v", view, err)
+	}
+}
