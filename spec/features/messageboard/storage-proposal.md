@@ -1,10 +1,10 @@
 # WB MessageBoard · DALgo storage proposal
 
-**For owner review · 29 December 2026 · no layout approved**
+**Owner approved the isolated pilot design on 29 December 2026.**
 
-This is an approval exhibit for the [draft feature](README.md). It proposes a layout for review. It grants no authority to implement, provision, migrate or delete anything. The feature remains unchanged. Examples use invented identities and shortened IDs.
+The [approval record](README.md#storage-approval-for-the-isolated-pilot) links to the exact reviewed proposal. Implementation, provisioning, migration and deletion remain outside this approval. Examples use invented identities and shortened IDs.
 
-## What the owner would be approving
+## What the owner approved
 
 A build agent asks Mira whether to keep an alias. She sees one blocker in Cockpit, reads the question, answers once and the agent's authorized successor sees the result. A worktree broadcast is a new message. It shares none of this private exchange by default.
 
@@ -23,7 +23,7 @@ The [Hub DALgo adapter](../../../api/githubapp/dalgostore/dalgostore.go) offers 
 
 Putting all replies and read flags on one thread would save reads on tiny threads but grow a contested document. Copying bodies into each inbox would make a 31-recipient broadcast of a 64 KiB body consume 2 MiB of text including the author's copy. A reference costs an extra lookup when displaying a message and keeps exactly one body.
 
-## Exact proposed records
+## Pilot records
 
 Hosted prefix **B** = `spaces/{spaceID}/ext/workbench`, e.g. `spaces/studio7/ext/workbench`. B is a path prefix, with no board-wide mutable document. The `workbench` prefix on each collection keeps its indexes and exemptions specific to this extension. Board identity includes deployment and space. Never resolve just an ID across boards.
 
@@ -145,7 +145,7 @@ These scenarios use ordinary group scopes, with no checkout permits. Assume 1.5 
 
 **Index exposure.** Entries have eleven logical index paths. At 3.2 million entries, a conservative one-direction ceiling is 35.2 million entries before other collections, automatic indexes or reverse mirrors. At an illustrative 150 bytes each that alone is about 4.92 GiB. Sparse fields can lower it. Measure the actual provider plan, including omitted fields, and disable unused automatic indexes. The logical allowance is not a cap on billed bytes or a price estimate.
 
-### Proposed pilot stop
+### Pilot stop conditions
 
 Seed 16 fixed allowance rows per board (16 initial writes), one for each slice of a server-assigned actor distribution. Pick the slice deterministically from the authenticated actor, never from untrusted client input. Each slice admits up to 6,250 message slots and 128 MiB of **charged** data over 30 days from the common start. Alert at 80%. For growth accounting a new entry always reserves its full 2 KiB. A mutable question reserves 96 KiB. Immutable messages use their actual encoded size. Maximum across the board is 100,000 slots and 2 GiB charged. A question reserves 96 + 160 + 4 + 2 KiB plus its rounded request receipt (1–16 KiB), or 263–278 KiB. That allows about 471–498 questions per slice before other use, roughly 7,500–8,000 across an evenly loaded board. Slots alone do not measure capacity. A busy slice can fill sooner. Do not spill into another. The larger scenarios above are stress models, not guaranteed capacity.
 
@@ -172,4 +172,4 @@ For a filtered local wait bind the cursor to actor sequence, checkout incarnatio
 
 ## Open Questions
 
-Does the owner approve this bounded layout and pilot policy for the draft feature? Record the owner's exact response and date separately in the feature after review. A change to the layout needs renewed approval.
+See the [remaining qualification and production questions](README.md#open-questions). Changes to this layout require renewed owner approval.

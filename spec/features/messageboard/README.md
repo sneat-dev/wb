@@ -111,7 +111,17 @@ Persist MessageBoard state through DALgo. Reuse [WB Hub's DALgo integration](../
 
 Treat repeated ack, read, join and leave as idempotent. Accept a caller-supplied `--idempotency-key` on mutations. Otherwise issue a stable key before submission and make it recoverable for an uncertain retry. Bind the key to board, authenticated actor, operation and immutable submitted input including audience selector, context, content and options. Detect replay before re-expanding a group. Reject changed input. Ensure concurrent duplicates have one effect. A durable receipt requires committed content and frozen audience. If delivery is asynchronous, distinguish pending, delivered and failed for each recipient, resume after a crash and never report partial delivery as complete. Processing acknowledgement and optional wake have distinct outcomes. No automatic wake or terminal input.
 
-Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board. No physical layout is approved here. Before committing to paths, keys, indexes or a migration, present example data, ownership, retention, bounded growth, per-action reads and writes at typical and peak scale and obtain explicit human approval. Record the dated approval in the spec. Inventory existing data on every affected installation before any proposed rewrite.
+Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board.
+
+#### Storage approval for the isolated pilot
+
+On 2026-12-29 Alex answered the question “Do you approve the proposed DALgo storage layout for an isolated WB MessageBoard pilot?” with the following exact response.
+
+> Approved
+
+This covers the [pilot layout and limits](storage-proposal.md) in the [reviewed proposal](https://github.com/sneat-dev/wb/blob/d80a86cd35407833f93584d8792605c1e5d1d9ef/spec/features/messageboard/storage-proposal.md). The design allows up to 32 participants including the sender. Each isolated board has a 30-day window, up to 100,000 message slots and 2 GiB of reserved logical capacity. A slice can fill sooner. The pilot preserves capacity to finish existing decisions and acknowledge mail.
+
+The feature remains Draft. This decision covers design only. Implementation, provisioning, changes to existing coordination records, migration, deletion and production use remain outside this approval. Inventory existing data on every affected installation before any proposed rewrite. Changes to the layout or pilot limits require renewed owner approval.
 
 ### REQ: cutover
 
@@ -160,5 +170,5 @@ With both boards available, prove every replacement uses local data only and tha
 
 ## Open Questions
 
-- Which persistent local DALgo engine meets crash recovery, transaction and ordered query requirements at the measured workload?
-- What retention period, maximum broadcast size and storage budget should the owner approve after reviewing the costed layout?
+- Does SQLite through DALgo meet the required crash recovery, transaction and ordered query guarantees at the measured workload?
+- What retention, erasure and capacity policy should apply before any production rollout?
