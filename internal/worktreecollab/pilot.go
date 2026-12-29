@@ -48,6 +48,27 @@ func (state State) needsPilotOwnerSlot(caller string) bool {
 	return state.Pilot != nil && !alreadyJoined && len(state.Members) >= maxPilotMembers
 }
 
+func (state *State) reclaimPilotOwnerSlot(caller string, provenGone bool) {
+	if provenGone && state.needsPilotOwnerSlot(caller) {
+		delete(state.Members, state.Owner)
+		delete(state.Notices, state.Owner)
+	}
+}
+
+// verifiedDeadPilotOwner returns the generation proof bound to the exact
+// recorded owner. Call it only while holding that checkout's coordination lock.
+func verifiedDeadPilotOwner(state *State, expected string, verify func(string, string) (bool, error)) (string, error) {
+	if state.Pilot == nil || state.Owner != expected || verify == nil {
+		return "", nil
+	}
+	fence := state.Members[expected].SessionFence
+	gone, err := verify(expected, fence)
+	if err != nil || !gone {
+		return "", err
+	}
+	return fence, nil
+}
+
 func (state *State) takeMember(id string, at time.Time) error {
 	member := Member{JoinedAt: at.UTC()}
 	if state.Pilot != nil {

@@ -135,15 +135,16 @@ type TakeRequest struct {
 type InactiveOwnerRecovery struct {
 	// HandoffApproval records explicit operator authority for unknown-owner
 	// recovery. It never admits a live owner or an unreadable status.
-	HandoffApproval  string
-	ExpectedRoot     string
-	ExpectedOwner    string
-	ExpectedEpoch    uint64
-	ExpectedRevision uint64
-	OwnerStatus      string
-	Actor            string
-	Reason           string
-	At               time.Time
+	HandoffApproval       string
+	ExpectedRoot          string
+	ExpectedOwner         string
+	ExpectedEpoch         uint64
+	ExpectedRevision      uint64
+	OwnerStatus           string
+	Actor                 string
+	Reason                string
+	At                    time.Time
+	replaceDeadPilotOwner bool
 }
 
 // coordinationBinding is the exact coordination tuple a transition compared or
@@ -270,6 +271,10 @@ func (state State) ValidateRebind(checkout Checkout, expectedRoot string) error 
 const maxCounter = ^uint64(0)
 
 func (recovery InactiveOwnerRecovery) validate() error {
+	return recovery.validateWithOwner(recovery.allowsOwnerStatus(recovery.OwnerStatus))
+}
+
+func (recovery InactiveOwnerRecovery) validateWithOwner(ownerAuthorized bool) error {
 	if !validID(recovery.Actor) || recovery.Actor == NoOwner || recovery.At.IsZero() {
 		return fmt.Errorf("inactive owner recovery requires a corroborated caller and timestamp")
 	}
@@ -282,7 +287,7 @@ func (recovery InactiveOwnerRecovery) validate() error {
 	if recovery.ExpectedEpoch == 0 || recovery.ExpectedRevision == 0 {
 		return fmt.Errorf("inactive owner recovery requires the exact recorded owner epoch and coordination revision")
 	}
-	if !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
+	if !ownerAuthorized {
 		return fmt.Errorf("inactive owner recovery requires a proven inactive owner; observed %q", recovery.OwnerStatus)
 	}
 	if strings.TrimSpace(recovery.Reason) == "" {
@@ -335,6 +340,7 @@ func (state *State) recoverInactiveOwner(checkout Checkout, recovery InactiveOwn
 	reason, err := recovery.auditReason(checkout)
 	if err == nil {
 		if _, joined := state.Members[recovery.Actor]; !joined {
+			state.reclaimPilotOwnerSlot(recovery.Actor, recovery.replaceDeadPilotOwner)
 			if err := state.takeMember(recovery.Actor, recovery.At); err != nil {
 				return err
 			}
@@ -407,13 +413,11 @@ func (state *State) Take(request TakeRequest) error {
 			return fmt.Errorf("live or uncertain owner takeover requires --force and --reason")
 		}
 	}
-	if request.replaceDeadPilotOwner && state.needsPilotOwnerSlot(request.Caller) {
-		if state.Pilot.RosterRevision == maxCounter || state.OwnerEpoch == maxCounter || state.Revision == maxCounter {
-			return fmt.Errorf("isolated MessageBoard custody counters are exhausted")
-		}
-		delete(state.Members, observed)
-		delete(state.Notices, observed)
+	if request.replaceDeadPilotOwner && state.needsPilotOwnerSlot(request.Caller) &&
+		(state.Pilot.RosterRevision == maxCounter || state.OwnerEpoch == maxCounter || state.Revision == maxCounter) {
+		return fmt.Errorf("isolated MessageBoard custody counters are exhausted")
 	}
+	state.reclaimPilotOwnerSlot(request.Caller, request.replaceDeadPilotOwner)
 	if err := state.takeMember(request.Caller, request.At); err != nil {
 		return err
 	}

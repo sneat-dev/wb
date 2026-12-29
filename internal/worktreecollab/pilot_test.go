@@ -515,3 +515,90 @@ func TestFullPilotCanReplaceOnlyAProvenDeadOwnerWithoutUnusedSlots(t *testing.T)
 		t.Fatal("new owner did not receive the audited notice")
 	}
 }
+
+func TestMovedFullPilotRecoversOnlyWithExactDeadOwnerProof(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service, caller, _ := pilotService(t)
+	original := testCheckout()
+	original.Root = filepath.Join(t.TempDir(), "former-root")
+	current := original
+	service.Ports.Resolve = func(context.Context, string) (Checkout, error) { return current, nil }
+	service.Ports.OwnerStatus = func(string) (string, error) { return "unknown", nil }
+
+	before, err := service.Take(ctx, "worktree", NoOwner, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < maxPilotMembers; i++ {
+		*caller = fmt.Sprintf("peer-%d", i)
+		before, err = service.Join(ctx, "worktree")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := recoverySnapshotBytes(t, service, original)
+	input := InactiveOwnerRecovery{
+		ExpectedRoot: original.Root, ExpectedOwner: before.Owner, ExpectedEpoch: before.OwnerEpoch,
+		ExpectedRevision: before.Revision, Reason: "verified exited pilot owner",
+	}
+	current.Root = filepath.Join(filepath.Dir(original.Root), "current-root")
+	*caller = "replacement"
+	var proofs []bool
+	var proofErr error
+	check, failAt := 0, 0
+	service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
+		if id != before.Owner || fence != before.Members[before.Owner].SessionFence {
+			t.Fatalf("recovery probed a different owner or generation")
+		}
+		check++
+		if proofErr != nil && check == failAt {
+			return false, proofErr
+		}
+		if len(proofs) == 0 {
+			t.Fatal("unexpected supplemental proof request")
+		}
+		answer := proofs[0]
+		proofs = proofs[1:]
+		return answer, nil
+	}
+	for _, probe := range [][]bool{{false}, {true, false}} {
+		proofs = probe
+		if _, err := service.RecoverInactiveOwner(ctx, "worktree", input); err == nil {
+			t.Fatalf("recovered moved checkout without durable proof: %v", probe)
+		}
+		if after := recoverySnapshotBytes(t, service, original); !bytes.Equal(snapshot, after) {
+			t.Fatalf("failed recovery changed original coordination state")
+		}
+	}
+	proofErr = errors.New("native liveness unavailable")
+	for _, fail := range []int{1, 2} {
+		check, failAt = 0, fail
+		proofs = []bool{true}
+		if _, err := service.RecoverInactiveOwner(ctx, "worktree", input); !errors.Is(err, proofErr) {
+			t.Fatalf("recovery ignored native liveness failure at check %d: %v", fail, err)
+		}
+		if after := recoverySnapshotBytes(t, service, original); !bytes.Equal(snapshot, after) {
+			t.Fatalf("unavailable proof changed original coordination state")
+		}
+	}
+	proofErr = nil
+	proofs = []bool{true, true}
+	after, err := service.RecoverInactiveOwner(ctx, "worktree", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proofs) != 0 || after.Checkout != current || after.Owner != "replacement" || len(after.Members) != maxPilotMembers ||
+		after.Pilot.CheckoutID != before.Pilot.CheckoutID || after.Pilot.RosterRevision != before.Pilot.RosterRevision+1 ||
+		len(after.CheckoutRebinds) != 1 || len(after.OwnerChanges) != len(before.OwnerChanges)+1 ||
+		after.OwnerChanges[len(after.OwnerChanges)-1].Previous != before.Owner {
+		t.Fatalf("audited recovery did not preserve checkout and owner history: %+v", after)
+	}
+	if _, stillJoined := after.Members[before.Owner]; stillJoined {
+		t.Fatal("dead former owner retained its previous join")
+	}
+	persisted, found, err := service.Store.Load(current)
+	if err != nil || !found || persisted.Owner != after.Owner || persisted.Pilot.CheckoutID != before.Pilot.CheckoutID {
+		t.Fatalf("reopened fenced checkout differs from recovery: %+v, %v, %v", persisted, found, err)
+	}
+}

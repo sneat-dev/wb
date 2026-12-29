@@ -24,6 +24,18 @@ func TestSharedPilotUsesOnlyTheOwnerPrivateConfigurationOfTheRegisteredActor(t *
 	if _, err := SharedPilot(root, "", "team"); err == nil || !strings.Contains(err.Error(), SharedPilotEnv) {
 		t.Fatalf("shared route did not require explicit configuration: %v", err)
 	}
+	if _, err := SharedPilot(root+"\x00", path, "team"); err == nil {
+		t.Fatal("invalid projects root reached credential lookup")
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SharedPilot(root, path, "team"); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Fatalf("shared configuration in a public root was accepted: %v", err)
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := SharedPilot(root, filepath.Join(filepath.Dir(root), "outside.json"), "team"); err == nil {
 		t.Fatal("foreign credential source was accepted")
 	}

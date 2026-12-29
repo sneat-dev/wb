@@ -183,6 +183,11 @@ func TestScopedPilotRosterKeepsHealthyCheckoutAccessibleWhenAnotherDisappears(t 
 	}); err != nil {
 		t.Fatalf("healthy scoped checkout unavailable: %v", err)
 	}
+	stale = false
+	authority.Service.Store.Ports.Read = func(*os.File, string, any) error { return missing }
+	if _, err := authority.Joined(ctx, "owner"); !errors.Is(err, messageboard.ErrResync) {
+		t.Fatalf("joined enumeration used a snapshot that became unavailable: %v", err)
+	}
 }
 
 // newPilotTestRoot uses the real system temporary directory. Caller-selected
@@ -203,4 +208,41 @@ func newPilotTestRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return actual
+}
+
+func TestLocalCollaborationServiceBindsPilotRootAndProcessAuthority(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pilot requires private POSIX state")
+	}
+	root := newPilotTestRoot(t)
+	if _, err := NewCollaborationService(root + "\x00"); err == nil {
+		t.Fatal("invalid local projects root reached collaboration")
+	}
+	t.Setenv(PilotRootEnv, root)
+	if _, err := NewCollaborationService(root); err == nil {
+		t.Fatal("activated a markerless pilot root")
+	}
+	home := filepath.Join(root, ".wb")
+	if err := os.MkdirAll(filepath.Join(home, "messageboard"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(home, session.DirName)
+	record, err := session.Register(directory, session.Record{PID: os.Getpid(), WBSessionID: "pilot-bound-current"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewCollaborationService(root)
+	if err != nil || service.Store.PilotFence == nil {
+		t.Fatalf("pilot collaboration authority missing: %v", err)
+	}
+	if record.ProcessStartedAt.IsZero() {
+		t.Skip("current platform does not corroborate native process generation")
+	}
+	fence, err := service.Ports.PilotMemberFence(record.WBSessionID)
+	if err != nil || fence != worktrees.PilotSessionGeneration(record.WBSessionID, record) {
+		t.Fatalf("pilot registration did not use native proof: %v", err)
+	}
+	if gone, err := service.Ports.PilotPeerGone(record.WBSessionID, fence); err != nil || gone {
+		t.Fatalf("registered live actor qualified for removal: %t, %v", gone, err)
+	}
 }

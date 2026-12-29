@@ -30,7 +30,8 @@ See the [command migration guide](https://github.com/sneat-dev/wb/blob/main/docs
 
 ### Isolated pilot
 
-The pilot uses a dedicated build and a disposable, owner-private projects root.
+Dedicate a copy of WB that includes `wb msg` to the pilot. Use a disposable,
+owner-private projects root under the system temporary directory.
 The root, its `.wb` directory and the `.wb/messageboard` directory must already
 exist and be accessible only to the OS owner. Use newly created WB worktrees
 with their Git metadata inside that root. Start the pilot sessions with

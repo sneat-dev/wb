@@ -42,6 +42,7 @@ type Store struct {
 	// PilotFence is set only for a separately verified disposable pilot root.
 	PilotFence       func(Checkout, string) (string, error)
 	pilotMemberFence func(string) (string, error)
+	pilotPeerGone    func(string, string) (bool, error)
 }
 
 func NewStore(home string) Store {
@@ -208,7 +209,15 @@ func requireAbsentPreviousRoot(root string) error {
 // the invoking session, the current checkout's Git identity, the retired root's
 // absence, and the old owner's permitted observed status after the CAS comparison.
 func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, recovery InactiveOwnerRecovery, revalidate func() error) (State, error) {
-	if err := recovery.validate(); err != nil {
+	var validate func(bool) error
+	if revalidate != nil {
+		validate = func(bool) error { return revalidate() }
+	}
+	return store.recoverInactiveOwner(ctx, checkout, recovery, validate)
+}
+
+func (store Store) recoverInactiveOwner(ctx context.Context, checkout Checkout, recovery InactiveOwnerRecovery, revalidate func(bool) error) (State, error) {
+	if err := recovery.validateWithOwner(store.pilotPeerGone != nil || recovery.allowsOwnerStatus(recovery.OwnerStatus)); err != nil {
 		return State{}, err
 	}
 	if err := checkout.Validate(); err != nil {
@@ -218,15 +227,25 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 		return State{}, fmt.Errorf("inactive owner recovery requires final revalidation")
 	}
 	var recovered *State
+	var ownerProof string
 	beforeWrite := func() error {
 		if err := requireAbsentPreviousRoot(recovery.ExpectedRoot); err != nil {
 			return err
 		}
-		if err := revalidate(); err != nil {
+		if err := revalidate(ownerProof != ""); err != nil {
 			return err
 		}
 		if _, err := verifyPilotActor(recovered, recovery.Actor, store.pilotMemberFence); err != nil {
 			return err
+		}
+		if ownerProof != "" {
+			gone, err := store.pilotPeerGone(recovery.ExpectedOwner, ownerProof)
+			if err != nil {
+				return err
+			}
+			if !gone {
+				return fmt.Errorf("recorded owner generation is no longer proven gone")
+			}
 		}
 		// The observations above take time, so the retired path can be recreated
 		// while they all succeed. Recheck its absence at the publication boundary:
@@ -241,6 +260,14 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 		fence, err := verifyPilotActor(state, recovery.Actor, store.pilotMemberFence)
 		if err != nil {
 			return err
+		}
+		ownerProof, err = verifiedDeadPilotOwner(state, recovery.ExpectedOwner, store.pilotPeerGone)
+		if err != nil {
+			return err
+		}
+		if ownerProof != "" {
+			recovery.OwnerStatus = "inactive"
+			recovery.replaceDeadPilotOwner = true
 		}
 		if err := state.recoverInactiveOwner(checkout, recovery, fence); err != nil {
 			return err

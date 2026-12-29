@@ -95,6 +95,10 @@ func TestE2EPilotRebindAndInactiveRecoveryPreserveCheckoutIncarnation(t *testing
 		t.Fatalf("rebind lost existing pilot mail: %q", inbox)
 	}
 	owner.stop()
+	requireCollaborationActorSuccess(t, "prune the exited owner registration", next.run(t, "session", "prune", "--projects-root", projects))
+	if _, found := session.LookupByWBSessionID(filepath.Join(projects, ".wb", session.DirName), rebound.Owner); found {
+		t.Fatal("dead owner registration remained available to the recovery process")
+	}
 	recovered := filepath.Join(projects, "recovered-checkout")
 	gcGit(t, canonical, "worktree", "move", moved, recovered)
 	requireCollaborationActorSuccess(t, "recover", next.run(t, "worktree", "rebind", recovered, "--expected-root", moved,

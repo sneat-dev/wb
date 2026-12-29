@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
 	"github.com/sneat-dev/wb/internal/messageboard"
@@ -17,21 +18,17 @@ const messageboardPilotKeyEnv = "WB_MESSAGEBOARD_PILOT_KEY"
 
 func newMsgCmd(inv *invocation) *cobra.Command {
 	return cmdmsg.NewWithShared(func(ctx context.Context, request cmdmsg.Request) (cmdmsg.Result, error) {
-		root, err := worktreerun.PilotRoot(inv.projectsRoot, os.Getenv(worktreerun.PilotRootEnv))
+		service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}
-		if root == "" {
+		if service.Store.PilotFence == nil {
 			run := cmdmsg.Local(func() (cmdmsg.LocalOperations, error) {
-				return worktreerun.NewCollaborationService(inv.projectsRoot)
+				return service, nil
 			})
 			return run(ctx, request)
 		}
 		if request.Verb == "remove" {
-			service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
-			if err != nil {
-				return cmdmsg.Result{}, err
-			}
 			if err := service.RemovePilotPeer(ctx, request.Worktree, request.Recipient); err != nil {
 				return cmdmsg.Result{}, err
 			}
@@ -42,16 +39,12 @@ func newMsgCmd(inv *invocation) *cobra.Command {
 		if err != nil || len(key) != 32 {
 			return cmdmsg.Result{}, fmt.Errorf("isolated MessageBoard requires a private 32-byte key in %s (hex)", messageboardPilotKeyEnv)
 		}
-		service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
-		if err != nil {
-			return cmdmsg.Result{}, err
-		}
 		actor, err := service.Ports.Caller()
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}
 		authority := worktreerun.PilotAuthority{Service: service, Actor: actor}
-		board, err := messageboard.Open(ctx, root, authority, key)
+		board, err := messageboard.Open(ctx, filepath.Dir(service.Store.Home), authority, key)
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}

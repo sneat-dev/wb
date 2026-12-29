@@ -3,6 +3,7 @@
 package worktreerun
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,21 +24,24 @@ func readSharedPilotConfiguration(root, name string) ([]byte, error) {
 	}
 	file := os.NewFile(uintptr(fd), "shared MessageBoard configuration")
 	defer func() { _ = file.Close() }()
-	const maxConfiguration = 8 << 10
 	var stat unix.Stat_t
-	if err := unix.Fstat(fd, &stat); err != nil {
-		return nil, err
+	statErr := unix.Fstat(fd, &stat)
+	if statErr != nil || int(stat.Uid) != os.Geteuid() || stat.Mode&0o177 != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG ||
+		stat.Nlink != 1 || stat.Size > maxPilotConfiguration {
+		return nil, errors.Join(fmt.Errorf("shared MessageBoard configuration must be an owner-only regular file"), statErr)
 	}
-	if int(stat.Uid) != os.Geteuid() || stat.Mode&0o177 != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		stat.Nlink != 1 || stat.Size > maxConfiguration {
-		return nil, fmt.Errorf("shared MessageBoard configuration must be an owner-only regular file")
-	}
-	bytes, err := io.ReadAll(io.LimitReader(file, maxConfiguration+1))
+	return readBoundedPilotConfiguration(file)
+}
+
+const maxPilotConfiguration = 8 << 10
+
+func readBoundedPilotConfiguration(input io.Reader) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(input, maxPilotConfiguration+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes) > maxConfiguration {
+	if len(content) > maxPilotConfiguration {
 		return nil, fmt.Errorf("shared MessageBoard configuration exceeds its size limit")
 	}
-	return bytes, nil
+	return content, nil
 }

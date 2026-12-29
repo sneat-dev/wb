@@ -159,10 +159,11 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 	if recovery.OwnerStatus, err = service.Ports.OwnerStatus(recovery.ExpectedOwner); err != nil {
 		return State{}, err
 	}
-	if !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
+	pilotProofAvailable := service.Store.PilotFence != nil && service.Ports.PilotPeerGone != nil
+	if !pilotProofAvailable && !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
 		return State{}, fmt.Errorf("inactive owner recovery requires the recorded owner to be proven inactive; observed %q", recovery.OwnerStatus)
 	}
-	revalidate := func() error {
+	revalidate := func(provenNative bool) error {
 		if current, err := service.caller(); err != nil {
 			return fmt.Errorf("recheck invoking session: %w", err)
 		} else if current != caller {
@@ -172,6 +173,9 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 			return fmt.Errorf("recheck current checkout: %w", err)
 		} else if fresh != checkout {
 			return fmt.Errorf("current checkout identity changed before recovery")
+		}
+		if provenNative {
+			return nil
 		}
 		status, err := service.Ports.OwnerStatus(recovery.ExpectedOwner)
 		if err != nil {
@@ -183,7 +187,10 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 		return nil
 	}
 	service.Store.pilotMemberFence = service.Ports.PilotMemberFence
-	return service.Store.RecoverInactiveOwner(ctx, checkout, recovery, revalidate)
+	if pilotProofAvailable {
+		service.Store.pilotPeerGone = service.Ports.PilotPeerGone
+	}
+	return service.Store.recoverInactiveOwner(ctx, checkout, recovery, revalidate)
 }
 
 func (service Service) Take(ctx context.Context, idOrPath, expected string, force bool, reason string) (State, error) {
@@ -233,12 +240,12 @@ func (service Service) Take(ctx context.Context, idOrPath, expected string, forc
 		if err != nil {
 			return err
 		}
-		if state.Owner == expected && state.needsPilotOwnerSlot(caller) && service.Ports.PilotPeerGone != nil {
-			gone, err := service.Ports.PilotPeerGone(state.Owner, state.Members[state.Owner].SessionFence)
+		if state.needsPilotOwnerSlot(caller) {
+			proof, err := verifiedDeadPilotOwner(state, expected, service.Ports.PilotPeerGone)
 			if err != nil {
 				return err
 			}
-			if gone {
+			if proof != "" {
 				request.OwnerStatus = "inactive"
 				request.replaceDeadPilotOwner = true
 			}

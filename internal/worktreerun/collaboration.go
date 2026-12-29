@@ -58,6 +58,10 @@ func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecol
 	if err != nil {
 		return worktreecollab.Service{}, err
 	}
+	return ports.serviceAt(projectsRoot, home), nil
+}
+
+func (ports collaborationSessionPorts) serviceAt(projectsRoot, home string) worktreecollab.Service {
 	directory := filepath.Join(home, session.DirName)
 	uniqueSession := func(id string) (bool, error) {
 		views, err := ports.listSessions(directory)
@@ -140,5 +144,5 @@ func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecol
 			return worktrees.ObserveCollaborationLegacyOwnerReadOnly(checkout.Root, directory)
 		},
 		Now: time.Now, NewMessageID: session.NewID,
-	}}, nil
+	}}
 }

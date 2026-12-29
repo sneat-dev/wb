@@ -50,10 +50,7 @@ func SharedPilot(projectsRoot, path, selectedBoard string) (SharedPilotConfigura
 	if selectedBoard == "local" || selectedBoard == "" || config.Board != selectedBoard {
 		return SharedPilotConfiguration{}, fmt.Errorf("shared MessageBoard selection does not match the isolated configuration")
 	}
-	service, err := defaultCollaborationSessionPorts().service(root)
-	if err != nil {
-		return SharedPilotConfiguration{}, err
-	}
+	service := defaultCollaborationSessionPorts().serviceAt(root, home)
 	actor, err := service.Ports.Caller()
 	if err != nil || actor != config.SessionID {
 		return SharedPilotConfiguration{}, fmt.Errorf("shared MessageBoard requires the exact registered fixture session")
