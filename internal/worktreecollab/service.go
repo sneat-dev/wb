@@ -132,6 +132,7 @@ func (service Service) Rebind(ctx context.Context, idOrPath, expectedRoot string
 	if err != nil {
 		return State{}, err
 	}
+	service.Store.pilotMemberFence = service.Ports.PilotMemberFence
 	return service.Store.Rebind(ctx, checkout, expectedRoot, caller, service.Ports.Now())
 }
 
@@ -181,6 +182,7 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 		}
 		return nil
 	}
+	service.Store.pilotMemberFence = service.Ports.PilotMemberFence
 	return service.Store.RecoverInactiveOwner(ctx, checkout, recovery, revalidate)
 }
 

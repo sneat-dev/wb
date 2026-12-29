@@ -256,7 +256,7 @@ func (state State) ValidateRebind(checkout Checkout, expectedRoot string) error 
 	if err := state.validateEnvelope(); err != nil {
 		return err
 	}
-	if state.Pilot != nil || expectedRoot == "" || !filepath.IsAbs(expectedRoot) || filepath.Clean(expectedRoot) != expectedRoot ||
+	if expectedRoot == "" || !filepath.IsAbs(expectedRoot) || filepath.Clean(expectedRoot) != expectedRoot ||
 		expectedRoot == checkout.Root || state.Checkout.Root != expectedRoot ||
 		state.Checkout.ID != checkout.ID || state.Checkout.GitDir != checkout.GitDir || state.Checkout.CommonDir != checkout.CommonDir {
 		return fmt.Errorf("coordination rebind does not match the exact prior and current checkout identities")
@@ -297,6 +297,10 @@ func (recovery InactiveOwnerRecovery) validate() error {
 // publishes a rebind bound to the old owner, and it refuses a repeated request
 // for the transition it already completed instead of advancing the epoch twice.
 func (state *State) RecoverInactiveOwner(checkout Checkout, recovery InactiveOwnerRecovery) error {
+	return state.recoverInactiveOwner(checkout, recovery, "")
+}
+
+func (state *State) recoverInactiveOwner(checkout Checkout, recovery InactiveOwnerRecovery, pilotFence string) error {
 	if state == nil {
 		return fmt.Errorf("inactive owner recovery requires coordination state")
 	}
@@ -321,14 +325,20 @@ func (state *State) RecoverInactiveOwner(checkout Checkout, recovery InactiveOwn
 	if state.OwnerEpoch == maxCounter || state.Revision == maxCounter {
 		return fmt.Errorf("coordination counters are exhausted; refusing to wrap an inactive owner recovery")
 	}
+	if state.Pilot != nil && !validID(pilotFence) {
+		return fmt.Errorf("inactive owner recovery requires the pilot session generation")
+	}
 	// Publish only once the canonical audit exists: when the audit cannot be
 	// encoded, nothing is applied and that error is the whole result, so a
 	// snapshot can never hold a transition without its exact CAS binding.
 	reason, err := recovery.auditReason(checkout)
 	if err == nil {
 		if _, joined := state.Members[recovery.Actor]; !joined {
-			state.Members[recovery.Actor] = Member{JoinedAt: recovery.At.UTC()}
+			if err := state.takeMember(recovery.Actor, recovery.At); err != nil {
+				return err
+			}
 		}
+		state.bindPilotActor(recovery.Actor, pilotFence)
 		state.Checkout = checkout
 		state.Owner = recovery.Actor
 		state.OwnerEpoch++

@@ -16,6 +16,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
+	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
 func TestPilotRootRequiresExplicitPrivateDisposableRoot(t *testing.T) {
@@ -31,7 +32,7 @@ func TestPilotRootRequiresExplicitPrivateDisposableRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := filepath.Join(root, ".wb")
-	marker := filepath.Join(home, pilotDirectory)
+	marker := filepath.Join(home, "messageboard")
 	if got, err := PilotRoot(root, ""); err != nil || got != "" {
 		t.Fatalf("ordinary root unexpectedly activated: %q, %v", got, err)
 	}
@@ -74,13 +75,13 @@ func TestPilotRootRequiresExplicitPrivateDisposableRoot(t *testing.T) {
 func TestPilotCheckoutFenceRequiresNewWorkbenchMetadataWithinRoot(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	if _, err := pilotCheckoutFence(root, worktreecollab.Checkout{Root: "/somewhere/else"}); err == nil {
+	if _, err := worktrees.PilotCheckoutFence(root, worktreecollab.Checkout{Root: "/somewhere/else"}, "/somewhere/else"); err == nil {
 		t.Fatal("out-of-root checkout became pilot")
 	}
 	checkout := worktreecollab.Checkout{
 		Root: filepath.Join(root, "worktree"), GitDir: filepath.Join(root, "git"), CommonDir: filepath.Join(root, "common"),
 	}
-	if _, err := pilotCheckoutFence(root, checkout); err == nil || !strings.Contains(err.Error(), "freshly created") {
+	if _, err := worktrees.PilotCheckoutFence(root, checkout, checkout.Root); err == nil || !strings.Contains(err.Error(), "freshly created") {
 		t.Fatalf("missing immutable Workbench creation metadata accepted: %v", err)
 	}
 	journal := filepath.Join(checkout.Root, ".wb", "local")
@@ -96,12 +97,12 @@ func TestPilotCheckoutFenceRequiresNewWorkbenchMetadataWithinRoot(t *testing.T) 
 	}
 	checkout.ID = "test-checkout"
 	write("first-claim")
-	first, err := pilotCheckoutFence(root, checkout)
+	first, err := worktrees.PilotCheckoutFence(root, checkout, checkout.Root)
 	if err != nil || len(first) != 64 {
 		t.Fatalf("created checkout fence=%q err=%v", first, err)
 	}
 	write("replacement-claim")
-	replacement, err := pilotCheckoutFence(root, checkout)
+	replacement, err := worktrees.PilotCheckoutFence(root, checkout, checkout.Root)
 	if err != nil || replacement == first {
 		t.Fatalf("same-path replacement did not rotate proof: %q err=%v", replacement, err)
 	}
@@ -110,7 +111,7 @@ func TestPilotCheckoutFenceRequiresNewWorkbenchMetadataWithinRoot(t *testing.T) 
 func TestPilotMemberFenceBindsOSProcessGeneration(t *testing.T) {
 	t.Parallel()
 	directory := filepath.Join(t.TempDir(), "sessions")
-	if _, err := pilotMemberFence(directory, "absent"); err == nil {
+	if _, err := worktrees.PilotMemberFence(directory, "absent"); err == nil {
 		t.Fatal("unregistered session gained a fence")
 	}
 	record, err := session.Register(directory, session.Record{PID: os.Getpid(), WBSessionID: "pilot-current"})
@@ -120,7 +121,7 @@ func TestPilotMemberFenceBindsOSProcessGeneration(t *testing.T) {
 	if record.ProcessStartedAt.IsZero() {
 		t.Skip("current platform does not corroborate native process generation")
 	}
-	fence, err := pilotMemberFence(directory, record.WBSessionID)
+	fence, err := worktrees.PilotMemberFence(directory, record.WBSessionID)
 	if err != nil || len(fence) != 64 {
 		t.Fatalf("verified session fence = %q, err=%v", fence, err)
 	}
@@ -137,7 +138,7 @@ func TestScopedPilotRosterKeepsHealthyCheckoutAccessibleWhenAnotherDisappears(t 
 	stale := false
 	missing := errors.New("retired checkout")
 	store := worktreecollab.NewStore(filepath.Join(root, ".wb"))
-	store.PilotFence = func(checkout worktreecollab.Checkout) (string, error) { return "fence-" + checkout.ID, nil }
+	store.PilotFence = func(checkout worktreecollab.Checkout, _ string) (string, error) { return "fence-" + checkout.ID, nil }
 	service := worktreecollab.Service{Store: store, Ports: worktreecollab.ServicePorts{
 		Resolve: func(_ context.Context, selector string) (worktreecollab.Checkout, error) {
 			if selector == first.ID || selector == first.Root {
@@ -203,7 +204,7 @@ func TestPilotPeerGoneProvesTheExactExitedProcessGeneration(t *testing.T) {
 	if err != nil || record.ProcessStartedAt.IsZero() {
 		t.Fatalf("native generation not available for live child: %v", err)
 	}
-	fence := pilotSessionGeneration(record)
+	fence := worktrees.PilotSessionGeneration(record.WBSessionID, record)
 	if gone, err := pilotPeerGone(directory, record.WBSessionID, fence); err != nil || gone {
 		t.Fatalf("live child qualified for removal: %t, %v", gone, err)
 	}
