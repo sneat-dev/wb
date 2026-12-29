@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -118,9 +119,26 @@ func TestCommandsMatchCockpitDecisionProtocolAndRetainSessionBoundCredential(t *
 					}
 				}
 				if tc.op == "wait" {
-					return response(http.StatusOK, `{"status":"answered","question":{"id":"q-id"}}`), nil
+					return response(http.StatusOK, `{"status":"answered","question":{"id":"q-id","state":"answered","answer":"yes"}}`), nil
 				}
-				return response(http.StatusCreated, `{"question":{"id":"q-id"}}`), nil
+				switch tc.op {
+				case "pending":
+					return response(200, `{"counts":{"open":0,"blocking":0}}`), nil
+				case "ask", "reply", "thread", "cancel", "answer", "read", "ack":
+					id, state, receipt := "q-id", "pending", "q-id"
+					if tc.op == "read" {
+						receipt = tc.mutation.Entry
+					}
+					if tc.op == "cancel" {
+						state = "cancelled"
+					}
+					if tc.op == "answer" {
+						state = "answered"
+					}
+					return response(200, fmt.Sprintf(`{"question":{"id":%q,"state":%q,"terminal":%q,"answer":"yes"},"receipt":{"id":%q}}`, id, state, receipt, receipt)), nil
+				default:
+					return response(200, `{}`), nil
+				}
 			})
 			got, err := c.Do(t.Context(), Request{Operation: tc.op, ID: tc.id, Session: tc.session, Page: tc.page, Timeout: tc.timeout, Mutation: tc.mutation})
 			if err != nil || len(got.Body) == 0 {
@@ -218,16 +236,16 @@ func TestResponseOutcomesDistinguishConflictsDenialUnavailableAndWait(t *testing
 		{"capacity", "ask", `{"error":"capacity"}`, "capacity", 429, ErrCapacity},
 		{"rate limit", "pending", `{"error":"rate_limited"}`, "unavailable", 429, ErrUnavailable},
 		{"stale", "pending", `{"error":"stale"}`, "resync", 409, ErrResync},
-		{"answered", "wait", `{"status":"answered"}`, "answered", 200, nil},
-		{"cancelled", "wait", `{"status":"cancelled"}`, "cancelled", 200, ErrCancelled},
-		{"timeout", "wait", `{"status":"timeout"}`, "timeout", 200, ErrTimeout},
+		{"answered", "wait", `{"status":"answered","question":{"id":"q","state":"answered","answer":"yes"}}`, "answered", 200, nil},
+		{"cancelled", "wait", `{"status":"cancelled","question":{"id":"q","state":"cancelled","answer":"yes"}}`, "cancelled", 200, ErrCancelled},
+		{"timeout", "wait", `{"status":"timeout","question":{"id":"q","state":"pending","answer":"yes"}}`, "timeout", 200, ErrTimeout},
 		{"bad wait", "wait", `{"status":"pending"}`, "", 200, ErrUnavailable},
 		{"bad body", "pending", `null`, "", 200, ErrUnavailable},
 		{"oversize", "pending", strings.Repeat("x", maxResponseBytes+1), "", 200, ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := decodeResponse(response(tc.code, tc.body), tc.op, Result{Key: "submitted"})
+			out, err := decodeResponse(response(tc.code, tc.body), Request{Operation: tc.op, ID: "q"}, Result{Key: "submitted"})
 			if !errors.Is(err, tc.err) || out.Status != tc.status || out.HTTPStatus != tc.code {
 				t.Fatalf("response %+v: %v", out, err)
 			}
@@ -240,7 +258,7 @@ func TestResponseOutcomesDistinguishConflictsDenialUnavailableAndWait(t *testing
 		})
 	}
 	broken := &http.Response{StatusCode: 200, Body: io.NopCloser(responseReadFailure{})}
-	if _, err := decodeResponse(broken, "history", Result{}); !errors.Is(err, ErrUnavailable) {
+	if _, err := decodeResponse(broken, Request{Operation: "history"}, Result{}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("response read failure: %v", err)
 	}
 }
@@ -264,7 +282,7 @@ func TestReadAndAckRetriesUseTheSamePrepaidEffectKeys(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&m); err != nil || m.Entry == "" || m.Key == "" {
 			t.Errorf("missing exact consumption identity %+v: %v", m, err)
 		}
-		return response(http.StatusOK, `{"receipt":{"id":"fixture"}}`), nil
+		return response(http.StatusOK, fmt.Sprintf(`{"question":{"id":"q"},"receipt":{"id":%q}}`, m.Entry)), nil
 	})
 	seen := map[string]string{}
 	for _, r := range []Request{
@@ -290,5 +308,24 @@ func TestReadAndAckRetriesUseTheSamePrepaidEffectKeys(t *testing.T) {
 			}
 		}
 		seen[identity] = got.Key
+	}
+}
+
+func TestIncompleteSuccessEnvelopePreservesTheRetryKey(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ op, body string }{
+		{"ask", `{}`}, {"ask", `{"error":"unavailable","question":{"id":"q","state":"pending"},"receipt":{"id":"q"}}`},
+		{"ask", `{"question":{"id":"q","state":"pending"}}`},
+		{"ask", `{"question":{"id":"other","state":"pending"},"receipt":{"id":"q"}}`},
+		{"answer", `{"question":{"id":"q","state":"answered","terminal":"another","answer":"yes"},"receipt":{"id":"terminal"}}`},
+		{"wait", `{"status":"answered","question":{"id":"other","state":"answered","answer":"yes"}}`},
+		{"wait", `{"status":"answered","question":{"id":"q","state":"answered"}}`},
+		{"wait", `{"status":"answered"}`},
+		{"ack", `{"question":{"id":"q"},"receipt":{"id":"other"}}`},
+	} {
+		got, err := decodeResponse(response(200, tc.body), Request{Operation: tc.op, ID: "q"}, Result{Key: "retry-me"})
+		if !errors.Is(err, ErrUnavailable) || got.Key != "retry-me" || len(got.Body) != 0 {
+			t.Errorf("%s: %+v %v", tc.op, got, err)
+		}
 	}
 }
