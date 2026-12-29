@@ -3,6 +3,8 @@ package worktreerun
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/worktrees"
+	"github.com/sneat-dev/wb/internal/worktreesecure"
 	"path/filepath"
 
 	"github.com/sneat-dev/wb/internal/wbhome"
@@ -31,10 +33,10 @@ func SharedPilot(projectsRoot, path, selectedBoard string) (SharedPilotConfigura
 	}
 	root := filepath.Dir(home)
 	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil || !filepath.IsAbs(path) || parent != root || !inTemporaryRoot(root) {
+	if err != nil || !filepath.IsAbs(path) || parent != root || !worktrees.IsPilotTemporaryRoot(root) {
 		return SharedPilotConfiguration{}, fmt.Errorf("shared MessageBoard configuration must be a file inside the disposable projects root")
 	}
-	if err := requirePrivatePilotDirectory(root); err != nil {
+	if err := worktreesecure.RequirePrivatePilotDirectory(root); err != nil {
 		return SharedPilotConfiguration{}, err
 	}
 	configBytes, err := readSharedPilotConfiguration(root, filepath.Base(path))

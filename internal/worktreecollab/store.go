@@ -40,7 +40,8 @@ type Store struct {
 	Home  string
 	Ports StorePorts
 	// PilotFence is set only for a separately verified disposable pilot root.
-	PilotFence func(Checkout) (string, error)
+	PilotFence       func(Checkout, string) (string, error)
+	pilotMemberFence func(string) (string, error)
 }
 
 func NewStore(home string) Store {
@@ -105,7 +106,7 @@ func (store Store) Load(checkout Checkout) (State, bool, error) {
 	if err := state.Validate(checkout); err != nil {
 		return State{}, false, err
 	}
-	if err := store.qualifyPilot(&state, true); err != nil {
+	if err := store.qualifyPilot(&state, true, checkout); err != nil {
 		return State{}, false, err
 	}
 	return state, true, nil
@@ -175,6 +176,9 @@ func (store Store) Rebind(ctx context.Context, checkout Checkout, expectedRoot, 
 		if state.Owner != actor {
 			return fmt.Errorf("checkout rebind requires the corroborated current owner")
 		}
+		if _, err := verifyPilotActor(state, actor, store.pilotMemberFence); err != nil {
+			return err
+		}
 		state.Checkout = checkout
 		state.Revision++
 		state.CheckoutRebinds = append(state.CheckoutRebinds, CheckoutRebind{
@@ -213,11 +217,15 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 	if revalidate == nil {
 		return State{}, fmt.Errorf("inactive owner recovery requires final revalidation")
 	}
+	var recovered *State
 	beforeWrite := func() error {
 		if err := requireAbsentPreviousRoot(recovery.ExpectedRoot); err != nil {
 			return err
 		}
 		if err := revalidate(); err != nil {
+			return err
+		}
+		if _, err := verifyPilotActor(recovered, recovery.Actor, store.pilotMemberFence); err != nil {
 			return err
 		}
 		// The observations above take time, so the retired path can be recreated
@@ -230,7 +238,15 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 		if !found {
 			return fmt.Errorf("coordination is not initialized")
 		}
-		return state.RecoverInactiveOwner(checkout, recovery)
+		fence, err := verifyPilotActor(state, recovery.Actor, store.pilotMemberFence)
+		if err != nil {
+			return err
+		}
+		if err := state.recoverInactiveOwner(checkout, recovery, fence); err != nil {
+			return err
+		}
+		recovered = state
+		return nil
 	})
 }
 
@@ -299,7 +315,7 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 			return State{}, rebindErr
 		}
 	}
-	if err := store.qualifyPilot(&state, found); err != nil {
+	if err := store.qualifyPilot(&state, found, checkout); err != nil {
 		return State{}, err
 	}
 	revision := state.Revision
@@ -312,7 +328,7 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 				return State{}, err
 			}
 		}
-		if err := store.qualifyPilot(&state, true); err != nil {
+		if err := store.qualifyPilot(&state, true, checkout); err != nil {
 			return State{}, err
 		}
 		if err := state.Validate(checkout); err != nil {

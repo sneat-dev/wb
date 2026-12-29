@@ -59,14 +59,18 @@ func (state *State) takeMember(id string, at time.Time) error {
 	return nil
 }
 
-func (store Store) qualifyPilot(state *State, found bool) error {
+func (store Store) qualifyPilot(state *State, found bool, checkout Checkout) error {
 	if found && (state.Pilot != nil) != (store.PilotFence != nil) {
 		return fmt.Errorf("coordination snapshot belongs to a different message authority")
 	}
 	if store.PilotFence == nil {
 		return nil
 	}
-	fence, err := store.PilotFence(state.Checkout)
+	creationRoot := state.Checkout.Root
+	if len(state.CheckoutRebinds) > 0 {
+		creationRoot = state.CheckoutRebinds[0].PreviousRoot
+	}
+	fence, err := store.PilotFence(checkout, creationRoot)
 	if err != nil {
 		return err
 	}
@@ -85,13 +89,17 @@ func (store Store) qualifyPilot(state *State, found bool) error {
 // roster change. An explicit session ID cannot inherit a different process's
 // join or act as its owner.
 func (service Service) pilotActor(state *State, id string) (string, error) {
+	return verifyPilotActor(state, id, service.Ports.PilotMemberFence)
+}
+
+func verifyPilotActor(state *State, id string, verify func(string) (string, error)) (string, error) {
 	if state.Pilot == nil {
 		return "", nil
 	}
-	if service.Ports.PilotMemberFence == nil {
+	if verify == nil {
 		return "", fmt.Errorf("isolated MessageBoard session proof is unavailable")
 	}
-	fence, err := service.Ports.PilotMemberFence(id)
+	fence, err := verify(id)
 	if err != nil {
 		return "", err
 	}

@@ -17,12 +17,14 @@ func TestRetireSnapshotRemoverDeletesTheResolvedCheckoutsSnapshot(t *testing.T) 
 	for _, tc := range []struct {
 		name       string
 		resolveErr error
+		prepareErr error
 		removeErr  error
 		wantRemove bool
 		wantWarn   string
 	}{
 		{name: "removes the snapshot", wantRemove: true},
 		{name: "unresolved identity warns", resolveErr: boom, wantWarn: "coordination snapshot of /wt not removed"},
+		{name: "verification failure warns", prepareErr: boom, wantWarn: "wt-a not removed"},
 		{name: "snapshot failure warns", removeErr: boom, wantRemove: true, wantWarn: "wt-a not removed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,9 +38,11 @@ func TestRetireSnapshotRemoverDeletesTheResolvedCheckoutsSnapshot(t *testing.T) 
 					}
 					return checkout, tc.resolveErr
 				},
-				func(_ context.Context, home string, got worktreecollab.Checkout) error {
-					removed = home == "/home" && got == checkout
-					return tc.removeErr
+				func(_ context.Context, home string, got worktreecollab.Checkout) (func() error, error) {
+					return func() error {
+						removed = home == "/home" && got == checkout
+						return tc.removeErr
+					}, tc.prepareErr
 				},
 				func(format string, args ...any) {
 					warning = fmt.Sprintf(format, args...)

@@ -43,11 +43,9 @@ func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error
 	if root != "" {
 		directory := filepath.Join(service.Store.Home, session.DirName)
 		service.Ports.PilotMemberFence = func(id string) (string, error) {
-			return pilotMemberFence(directory, id)
+			return worktrees.PilotMemberFence(directory, id)
 		}
-		service.Store.PilotFence = func(checkout worktreecollab.Checkout) (string, error) {
-			return pilotCheckoutFence(root, checkout)
-		}
+		service.Store = worktrees.PilotCollaborationStore(service.Store.Home, root)
 	}
 	return service, nil
 }

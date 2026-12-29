@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,7 @@ func TestE2ECollaborationPeerActor(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		command := exec.CommandContext(ctx, request.Binary, request.Args...)
+		command.Env = smokeCoverageChildEnvironment(os.Environ(), testing.CoverMode(), os.Getenv("WB_TEST_NATIVE_COVERDIR"))
 		output, err := command.CombinedOutput()
 		cancel()
 		result := collaborationActorResult{Output: string(output)}
@@ -65,6 +67,7 @@ type collaborationActor struct {
 	output  *json.Decoder
 	stderr  *bytes.Buffer
 	binary  string
+	stop    func()
 }
 
 func startCollaborationActor(t *testing.T, binary, root, id string) *collaborationActor {
@@ -84,13 +87,17 @@ func startCollaborationActor(t *testing.T, binary, root, id string) *collaborati
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = command.Process.Kill()
-		if err := command.Wait(); err != nil && !strings.Contains(err.Error(), "killed") {
-			t.Errorf("actor %s exited: %v: %s", id, err, stderr)
-		}
-	})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			_ = stdin.Close()
+			_ = command.Process.Kill()
+			if err := command.Wait(); err != nil && !strings.Contains(err.Error(), "killed") {
+				t.Errorf("actor %s exited: %v: %s", id, err, stderr)
+			}
+		})
+	}
+	t.Cleanup(stop)
 	if _, err := session.Register(filepath.Join(root, ".wb", session.DirName), session.Record{
 		PID: command.Process.Pid, WBSessionID: id, Runtime: "codex", NativeHarnessID: id,
 	}); err != nil {
@@ -99,7 +106,7 @@ func startCollaborationActor(t *testing.T, binary, root, id string) *collaborati
 	if exact, live, err := session.LookupExact(filepath.Join(root, ".wb", session.DirName), command.Process.Pid); err != nil || !live || exact.WBSessionID != id {
 		t.Fatalf("actor %s registration = %+v, live=%t, err=%v", id, exact, live, err)
 	}
-	return &collaborationActor{command: command, input: json.NewEncoder(stdin), output: json.NewDecoder(stdout), stderr: stderr, binary: binary}
+	return &collaborationActor{command: command, input: json.NewEncoder(stdin), output: json.NewDecoder(stdout), stderr: stderr, binary: binary, stop: stop}
 }
 
 func (actor *collaborationActor) run(t *testing.T, args ...string) collaborationActorResult {

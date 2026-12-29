@@ -1,9 +1,11 @@
 package worktreecollab
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -12,7 +14,7 @@ func pilotService(t *testing.T) (Service, *string, *string) {
 	t.Helper()
 	service, caller, _ := testService(t)
 	checkoutFence := "test-checkout-fence"
-	service.Store.PilotFence = func(Checkout) (string, error) { return checkoutFence, nil }
+	service.Store.PilotFence = func(Checkout, string) (string, error) { return checkoutFence, nil }
 	service.Ports.PilotMemberFence = func(id string) (string, error) { return "fence-" + id, nil }
 	resolve := service.Ports.Resolve
 	service.Ports.Resolve = func(ctx context.Context, selector string) (Checkout, error) {
@@ -105,7 +107,7 @@ func TestPilotRefusesLegacySnapshotAndAmbiguousRoster(t *testing.T) {
 	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	service.Store.PilotFence = func(Checkout) (string, error) { return "new-fence", nil }
+	service.Store.PilotFence = func(Checkout, string) (string, error) { return "new-fence", nil }
 	if _, err := service.Take(ctx, "worktree", "owner", false, ""); err == nil {
 		t.Fatal("converted existing checkout")
 	}
@@ -229,5 +231,96 @@ func TestPilotRejectsUncorroboratedCallerCheckoutAndMembership(t *testing.T) {
 	}
 	if err := service.WithPilotSnapshot(ctx, "worktree", "owner", func(State) error { return nil }); err == nil || !strings.Contains(err.Error(), "checkout changed") {
 		t.Fatalf("board callback used stale checkout authority: %v", err)
+	}
+}
+
+func TestPilotRebindAndRecoveryRefuseAReusedSessionGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service, caller, _ := pilotService(t)
+	original := testCheckout()
+	original.Root = filepath.Join(t.TempDir(), "original")
+	current := original
+	service.Ports.Resolve = func(context.Context, string) (Checkout, error) { return current, nil }
+	service.Ports.OwnerStatus = func(string) (string, error) { return "inactive", nil }
+	owner, err := service.Take(ctx, "worktree", NoOwner, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	joined, err := service.Join(ctx, "worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := InactiveOwnerRecovery{
+		ExpectedRoot: original.Root, ExpectedOwner: owner.Owner, ExpectedEpoch: owner.OwnerEpoch,
+		ExpectedRevision: joined.Revision, Reason: "recorded owner exited",
+	}
+	before := recoverySnapshotBytes(t, service, original)
+	current.Root = filepath.Join(filepath.Dir(original.Root), "current")
+	service.Ports.PilotMemberFence = func(string) (string, error) { return "reused-registration", nil }
+	*caller = owner.Owner
+	if _, err := service.Rebind(ctx, "worktree", original.Root); err == nil || !strings.Contains(err.Error(), "generation changed") {
+		t.Fatalf("reused session could rebind: %v", err)
+	}
+	*caller = "peer"
+	if _, err := service.RecoverInactiveOwner(ctx, "worktree", input); err == nil || !strings.Contains(err.Error(), "generation changed") {
+		t.Fatalf("reused session could recover: %v", err)
+	}
+	*caller = "new-successor"
+	calls := 0
+	service.Ports.PilotMemberFence = func(id string) (string, error) {
+		calls++
+		if calls > 1 {
+			return "changed-after-comparison", nil
+		}
+		return "fence-" + id, nil
+	}
+	if _, err := service.RecoverInactiveOwner(ctx, "worktree", input); err == nil || !strings.Contains(err.Error(), "generation changed") {
+		t.Fatalf("successor changed between comparison and publication: %v", err)
+	}
+	if after := recoverySnapshotBytes(t, service, original); !bytes.Equal(before, after) {
+		t.Fatal("refusal changed the exact snapshot")
+	}
+	state := joined
+	input.Actor, input.At, input.OwnerStatus = *caller, testNow, "inactive"
+	if err := state.RecoverInactiveOwner(current, input); err == nil || !strings.Contains(err.Error(), "pilot session generation") {
+		t.Fatalf("snapshot mutation bypassed pilot verification: %v", err)
+	}
+}
+
+func TestPilotRecoveryRefusesWhenNoFreshJoinCanBeAllocated(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service, caller, _ := pilotService(t)
+	original := testCheckout()
+	original.Root = filepath.Join(t.TempDir(), "original")
+	current := original
+	service.Ports.Resolve = func(context.Context, string) (Checkout, error) { return current, nil }
+	service.Ports.OwnerStatus = func(string) (string, error) { return "inactive", nil }
+	owner, err := service.Take(ctx, "worktree", NoOwner, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster := owner
+	for index := 1; index < maxPilotMembers; index++ {
+		*caller = fmt.Sprintf("member-%d", index)
+		roster, err = service.Join(ctx, "worktree")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := recoverySnapshotBytes(t, service, original)
+	current.Root = filepath.Join(filepath.Dir(original.Root), "current")
+	*caller = "extra"
+	_, err = service.RecoverInactiveOwner(ctx, "worktree", InactiveOwnerRecovery{
+		ExpectedRoot: original.Root, ExpectedOwner: owner.Owner, ExpectedEpoch: owner.OwnerEpoch,
+		ExpectedRevision: roster.Revision, Reason: "recorded owner exited",
+	})
+	if err == nil || !strings.Contains(err.Error(), "capacity") {
+		t.Fatalf("full roster accepted a new successor: %v", err)
+	}
+	if after := recoverySnapshotBytes(t, service, original); !bytes.Equal(before, after) {
+		t.Fatal("full roster refusal changed the exact snapshot")
 	}
 }

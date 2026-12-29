@@ -845,14 +845,12 @@ func retireTransactionOperation(options RetireOptions, projectsRoot, home string
 // The identity is not persisted for an interrupted retirement: a stale
 // snapshot is then recovered with `wb worktree rebind`.
 func retireSnapshotRemover(home string) func(context.Context, string) func() {
-	return retireSnapshotRemoverWith(home, ResolveCollaborationCheckout, func(ctx context.Context, home string, checkout worktreecollab.Checkout) error {
-		return worktreecollab.NewStore(home).Remove(ctx, checkout)
-	}, func(format string, args ...any) { fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...) })
+	return retireSnapshotRemoverWith(home, ResolveCollaborationCheckout, prepareRetireSnapshotRemoval, func(format string, args ...any) { fmt.Fprintf(os.Stderr, "warning: "+format+"\n", args...) })
 }
 
 func retireSnapshotRemoverWith(home string,
 	resolve func(context.Context, string, string) (worktreecollab.Checkout, error),
-	remove func(context.Context, string, worktreecollab.Checkout) error,
+	prepare func(context.Context, string, worktreecollab.Checkout) (func() error, error),
 	warn func(string, ...any)) func(context.Context, string) func() {
 	return func(ctx context.Context, worktree string) func() {
 		// A path resolves without the projects root.
@@ -860,8 +858,12 @@ func retireSnapshotRemoverWith(home string,
 		if err != nil {
 			return func() { warn("coordination snapshot of %s not removed: %v", worktree, err) }
 		}
+		remove, err := prepare(ctx, home, checkout)
+		if err != nil {
+			return func() { warn("coordination snapshot %s not removed: %v", checkout.ID, err) }
+		}
 		return func() {
-			if err := remove(ctx, home, checkout); err != nil {
+			if err := remove(); err != nil {
 				warn("coordination snapshot %s not removed: %v", checkout.ID, err)
 			}
 		}
