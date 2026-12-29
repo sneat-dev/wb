@@ -60,17 +60,15 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 			return result, nil
 		}
 		c, resume = next, true
-		select {
-		case <-ctx.Done():
-			result.Status = "cancelled"
-			return result, ctx.Err()
-		case err := <-watch.Errors:
-			return Page{}, fmt.Errorf("%w: activity watcher: %v", ErrResync, err)
-		case _, ok := <-watch.Events:
-			if !ok {
-				return Page{}, ErrResync
+		expired, err := b.awaitActivity(ctx, watch, timer.C)
+		if err != nil {
+			if ctx.Err() != nil {
+				result.Status = "cancelled"
+				return result, ctx.Err()
 			}
-		case <-timer.C:
+			return Page{}, err
+		}
+		if expired {
 			result, _, err := b.catchUp(ctx, c, selector, true)
 			if err == nil && result.Status == "empty" {
 				result.Status = "timeout"
@@ -78,6 +76,41 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 			return result, err
 		}
 	}
+}
+
+func (b *Board) awaitActivity(ctx context.Context, watch *fsnotify.Watcher, deadline <-chan time.Time) (bool, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline:
+			return true, nil
+		case err := <-watch.Errors:
+			return false, fmt.Errorf("%w: activity watcher: %v", ErrResync, err)
+		case event, ok := <-watch.Events:
+			if !ok {
+				return false, ErrResync
+			}
+			coord := filepath.Join(filepath.Dir(filepath.Dir(b.path)), "worktree-collaboration")
+			if event.Name == coord && event.Has(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) {
+				return false, ErrResync
+			}
+			if b.relevantEvent(event, coord) {
+				return false, nil
+			}
+		}
+	}
+}
+
+func (b *Board) relevantEvent(event fsnotify.Event, coordination string) bool {
+	if !event.Has(fsnotify.Create | fsnotify.Remove | fsnotify.Rename | fsnotify.Write) {
+		return false
+	}
+	switch event.Name {
+	case b.path, b.path + "-journal", b.path + "-wal":
+		return true
+	}
+	return filepath.Dir(event.Name) == coordination && filepath.Ext(event.Name) == ".json"
 }
 
 // A watcher on directories observes atomic replacement as well as native

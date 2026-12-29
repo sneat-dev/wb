@@ -12,7 +12,10 @@ func (a *testAuthority) Lock(_ context.Context, _ string, f func(Roster) error) 
 	return f(a.roster)
 }
 
-func (a *testAuthority) Joined(_ context.Context, _ string) ([]string, error) {
+func (a *testAuthority) Joined(_ context.Context, actor string) ([]string, error) {
+	if a.roster.Members[actor] == "" {
+		return nil, nil
+	}
 	return []string{a.roster.CheckoutID}, nil
 }
 
