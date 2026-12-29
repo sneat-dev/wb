@@ -10628,7 +10628,7 @@
                 "--worktree"
               ],
               "modes": [
-                "List pending messages and applicable owner notices."
+                "List pending messages and applicable owner notices. Page the unfiltered inbox of a configured isolated shared board."
               ]
             }
           ],
@@ -10665,6 +10665,11 @@
           "status": "Full",
           "references": [
             {
+              "path": "internal/cli/cmdmsg/shared_test.go",
+              "name": "TestSharedDecisionCommandsSelectOnlyNamedFixture",
+              "kind": "unit"
+            },
+            {
               "path": "internal/cli/cmdmsg/command_test.go",
               "name": "TestCommandsBindLocalMessageRequests",
               "kind": "unit"
@@ -10678,7 +10683,7 @@
           "limitation": null
         }
       },
-      "notes": "List pending messages and applicable owner notices."
+      "notes": "List pending messages and applicable owner notices. Page the unfiltered inbox of a configured isolated shared board."
     },
     {
       "id": "wb.msg.pending",
@@ -10792,6 +10797,61 @@
         }
       },
       "notes": "Mark an addressed message read within the isolated pilot."
+    },
+    {
+      "id": "wb.msg.remove",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Partial",
+          "commands": [
+            {
+              "path": "wb msg remove",
+              "flags": [
+                "--session",
+                "--worktree"
+              ],
+              "modes": [
+                "Remove a verified dead local pilot participant under the checkout coordination lock."
+              ]
+            }
+          ],
+          "limitation": "Requires the isolated local pilot, the current checkout owner and independently proven peer process exit."
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb msg remove --help",
+              "contains": [
+                "--session",
+                "--worktree"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Absent",
+          "skills": [],
+          "limitation": "Requires the isolated local pilot, the current checkout owner and independently proven peer process exit."
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/worktreecollab/pilot_test.go",
+              "name": "TestPilotOwnerRevokesOnlyIndependentlyProvenDeadPeer",
+              "kind": "integration"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "The removal advances the roster revision and revokes the departing peer\u2019s join without changing the owner or its audit history."
     },
     {
       "id": "wb.msg.reply",

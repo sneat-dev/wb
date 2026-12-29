@@ -135,3 +135,44 @@ func (service Service) WithPilotSnapshot(ctx context.Context, idOrPath, actor st
 	})
 	return err
 }
+
+// RemovePilotPeer revokes a dead peer's membership under the same lock used
+// by joins, ownership transfers and board commits. Older deliveries retain
+// their frozen join ID and can never authorize a later registration.
+func (service Service) RemovePilotPeer(ctx context.Context, idOrPath, target string) error {
+	if service.Store.PilotFence == nil || service.Ports.PilotPeerGone == nil {
+		return fmt.Errorf("peer removal requires an isolated MessageBoard pilot")
+	}
+	checkout, err := service.checkout(ctx, idOrPath)
+	if err != nil {
+		return err
+	}
+	_, err = service.Store.WithLocked(ctx, checkout, func(state *State, found bool) error {
+		if !found || state.Pilot == nil {
+			return fmt.Errorf("isolated MessageBoard coordination is not initialized")
+		}
+		actor, err := service.caller()
+		if err != nil {
+			return err
+		}
+		if actor != state.Owner || target == actor {
+			return fmt.Errorf("only the current worktree owner can remove another joined peer")
+		}
+		if _, err := service.pilotActor(state, actor); err != nil {
+			return err
+		}
+		member, joined := state.Members[target]
+		if !joined {
+			return fmt.Errorf("session is not a joined peer")
+		}
+		gone, err := service.Ports.PilotPeerGone(target, member.SessionFence)
+		if err != nil {
+			return err
+		}
+		if !gone {
+			return fmt.Errorf("joined peer is live or its death cannot be verified")
+		}
+		return state.Leave(target)
+	})
+	return err
+}

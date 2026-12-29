@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ func TestCommandsBindLocalMessageRequests(t *testing.T) {
 		{[]string{"inbox", "--worktree", ".", "--unread", "--page", "next"}, Request{Verb: "inbox", Worktree: ".", Unread: true, UnreadSet: true, Page: "next"}},
 		{[]string{"ack", "msg1", "--worktree", "."}, Request{Verb: "ack", Worktree: ".", ID: "msg1"}},
 		{[]string{"read", "msg1", "--worktree", "."}, Request{Verb: "read", Worktree: ".", ID: "msg1"}},
+		{[]string{"remove", "--worktree", ".", "--session", "peer"}, Request{Verb: "remove", Worktree: ".", Recipient: "peer"}},
 		{[]string{"thread", "msg1", "--page", "next"}, Request{Verb: "thread", ID: "msg1", Page: "next"}},
 		{[]string{"history", "--page", "next"}, Request{Verb: "history", Page: "next"}},
 		{[]string{"search", "status", "--page", "next"}, Request{Verb: "search", Page: "next", Text: "status"}},
@@ -64,6 +67,7 @@ func TestMessageCommandsRejectUnsupportedInputsWithoutOpeningBoard(t *testing.T)
 		{[]string{"send", "--to-session", "peer", "   "}, "UTF-8"},
 		{[]string{"send", "--to-session", "peer", "--message-file", "-"}, "read sentinel"},
 		{[]string{"reply", "msg1"}, "one text"},
+		{[]string{"remove", "--worktree", "."}, "--session"},
 		{[]string{"wait"}, "positive"},
 		{[]string{"answer", "msg1", "yes"}, "unknown command"},
 	} {
@@ -132,11 +136,12 @@ func TestLegacyMessagingLeavesPilotCommandsUnavailable(t *testing.T) {
 		{Verb: "send", Recipient: "peer"},
 		{Verb: "inbox"},
 		{Verb: "inbox", Worktree: ".", Page: "page"},
+		{Verb: "ack", Worktree: ".", Entry: "shared-only"},
 		{Verb: "ack"},
 		{Verb: "read", Worktree: ".", ID: "a"},
 	} {
 		execute := Local(func() (LocalOperations, error) { t.Fatal("selected legacy authority"); return nil, nil })
-		if _, err := execute(context.Background(), request); err == nil || !strings.Contains(err.Error(), "pilot") {
+		if _, err := execute(context.Background(), request); err == nil || (!strings.Contains(err.Error(), "pilot") && !strings.Contains(err.Error(), "shared board")) {
 			t.Fatalf("request=%+v err=%v", request, err)
 		}
 	}
@@ -162,6 +167,42 @@ func TestLegacyMessagingKeepsExactReceiptsAndSafelyRendersStoredText(t *testing.
 			if !errors.Is(err, sentinel) || (!fail && (!strings.Contains(got.Text, tc.want) || strings.Contains(got.Text, "\x1b") || got.JSON == nil)) {
 				t.Fatalf("request=%+v output=%+v err=%v", tc.req, got, err)
 			}
+		}
+	}
+}
+
+func TestMessageFilesPreserveBytesAndRefuseUnsupportedInputsBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	body := "literal text\ntrailing spaces  "
+	file := filepath.Join(directory, "body")
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	large := filepath.Join(directory, "oversize")
+	if err := os.WriteFile(large, make([]byte, worktreecollab.MaxMessageBodyBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ file, problem string }{
+		{file, ""},
+		{filepath.Join(directory, "missing"), "no such file"},
+		{directory, "directory"},
+		{large, "exceeds"},
+	} {
+		calls := 0
+		root := New(func(_ context.Context, req Request) (Result, error) {
+			calls++
+			if req.Text != body {
+				t.Fatalf("changed file bytes from %q to %q", body, req.Text)
+			}
+			return Result{}, nil
+		})
+		root.SetArgs([]string{"send", "--to-session", "peer", "--message-file", tc.file})
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		err := root.Execute()
+		if tc.problem == "" && (err != nil || calls != 1) || tc.problem != "" && (err == nil || !strings.Contains(err.Error(), tc.problem) || calls != 0) {
+			t.Fatalf("file=%s calls=%d err=%v expected=%q", tc.file, calls, err, tc.problem)
 		}
 	}
 }

@@ -32,15 +32,16 @@ func TestSharedDecisionCommandsSelectOnlyNamedFixture(t *testing.T) {
 		wire messageboardclient.Request
 	}{
 		{[]string{"ask", "keep?", "--to", "@owner", "--blocking", "--option", "Keep", "--option", "Remove",
-			"--recommend", "Keep", "--about-worktree", "checkout-id", "--about-repo", "demo/app", "--about-task", "task-id",
+			"--recommend", "Keep", "--about-worktree", "checkout-id", "--about-repo", "repo-id", "--about-task", "task-id",
 			"--about-effort", "effort-id", "--idempotency-key", "q1"},
 			messageboardclient.Request{Operation: "ask", Mutation: messageboardclient.Mutation{
 				Key: "q1", Body: "keep?", Assignee: "owner", Recommended: "Keep", Blocking: true, Choices: []string{"Keep", "Remove"},
-				Worktree: "checkout-id", Repo: "demo/app", Task: "task-id", Effort: "effort-id",
+				Worktree: "checkout-id", Repo: "repo-id", Task: "task-id", Effort: "effort-id",
 			}}},
 		{[]string{"answer", "qid", "--message-file", "-", "--idempotency-key", "answer-key"},
 			messageboardclient.Request{Operation: "answer", ID: "qid", Mutation: messageboardclient.Mutation{Body: "Keep\n", Key: "answer-key"}}},
 		{[]string{"pending", "--page", "p1"}, messageboardclient.Request{Operation: "pending", Page: "p1"}},
+		{[]string{"inbox", "--page", "p1"}, messageboardclient.Request{Operation: "inbox", Page: "p1"}},
 		{[]string{"history", "--page", "p1"}, messageboardclient.Request{Operation: "history", Page: "p1"}},
 		{[]string{"thread", "qid", "--page", "p1"}, messageboardclient.Request{Operation: "thread", ID: "qid", Page: "p1"}},
 		{[]string{"reply", "qid", "why?", "--idempotency-key", "reply-key"}, messageboardclient.Request{Operation: "reply", ID: "qid", Mutation: messageboardclient.Mutation{Body: "why?", Key: "reply-key"}}},
@@ -83,8 +84,10 @@ func TestSharedDecisionCommandsRejectLocalAudienceAndMissingExplicitOptIn(t *tes
 		{[]string{"--board", "wrong", "pending"}, "selection"},
 		{[]string{"--board", "fixture", "send", "--to-worktree", ".", "update"}, "unavailable"},
 		{[]string{"--board", "fixture", "ask", "why?"}, "assignee"},
-		{[]string{"--board", "fixture", "ask", "--to", "@peer", "--about-worktree", "/private/checkout", "why?"}, "shared checkout ID"},
+		{[]string{"--board", "fixture", "ask", "--to", "@peer", "--about-worktree", "/private/checkout", "why?"}, "opaque shared ID"},
 		{[]string{"--board", "fixture", "thread", "qid", "--worktree", "."}, "local messaging"},
+		{[]string{"--board", "fixture", "inbox", "--worktree", "."}, "local messaging"},
+		{[]string{"--board", "fixture", "inbox", "--unread"}, "local activity filters"},
 		{[]string{"--board", "fixture", "wait", "--timeout", "1s", "--cursor", "opaque-local-cursor"}, "local activity filters"},
 		{[]string{"--board", "fixture", "wait", "--timeout", "1s"}, "requires --id"},
 		{[]string{"--board", "fixture", "wait", "--timeout", "10m", "--id", "qid", "--until", "answered"}, "whole number"},
@@ -115,6 +118,12 @@ func TestSharedDecisionWaitAndRetryExposeBoundedOutcome(t *testing.T) {
 	result, err := Shared(record)(context.Background(), Request{Verb: "wait", ID: "qid", Until: "answered", Timeout: time.Second})
 	if err == nil || !strings.Contains(result.Text, `"status": "timeout"`) {
 		t.Fatalf("wait result=%+v err=%v", result, err)
+	}
+	for status, want := range map[string]string{"cancelled": "cancelled", "pending": "no answer"} {
+		record.result = messageboardclient.Result{Status: status}
+		if _, err := Shared(record)(context.Background(), Request{Verb: "wait", ID: "qid", Until: "answered", Timeout: time.Second}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("wait status=%s error=%v", status, err)
+		}
 	}
 	sentinel := errors.New("transport uncertain")
 	record.result = messageboardclient.Result{Status: "unavailable", Key: "stable-key"}

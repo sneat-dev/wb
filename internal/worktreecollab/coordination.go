@@ -510,6 +510,9 @@ func (state *State) Send(request SendRequest) (SendReceipt, bool, error) {
 		}
 		return prior, true, nil
 	}
+	if strings.TrimSpace(request.Body) == "" {
+		return SendReceipt{}, false, fmt.Errorf("new messages require non-empty text")
+	}
 	if len(state.Requests) >= MaxStoredMessages {
 		return SendReceipt{}, false, fmt.Errorf("message storage is full")
 	}

@@ -119,3 +119,18 @@ func TestPilotCommandsReportUnsuccessfulOutcomesWithoutSwitchingStores(t *testin
 		}
 	}
 }
+
+func TestLocalPilotDoesNotTreatSharedDecisionOptionsAsLocalRequests(t *testing.T) {
+	t.Parallel()
+	for _, request := range []Request{
+		{Verb: "ask", Text: "outside shared route"},
+		{Verb: "wait", ID: "question", Until: "answered"},
+		{Verb: "ack", ID: "question", Entry: "shared-entry"},
+	} {
+		p := &pilotRecording{}
+		result, err := Pilot(p, "actor")(context.Background(), request)
+		if !errors.Is(err, messageboard.ErrUsage) || p.op != "" || result.JSON.(map[string]string)["status"] != "usage" {
+			t.Fatalf("local decision request reached pilot store: req=%+v result=%+v err=%v", request, result, err)
+		}
+	}
+}

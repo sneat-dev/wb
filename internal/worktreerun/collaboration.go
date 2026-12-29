@@ -45,6 +45,9 @@ func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error
 		service.Ports.PilotMemberFence = func(id string) (string, error) {
 			return pilotMemberFence(directory, id)
 		}
+		service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
+			return pilotPeerGone(directory, id, fence)
+		}
 		service.Store.PilotFence = func(checkout worktreecollab.Checkout) (string, error) {
 			return pilotCheckoutFence(root, checkout)
 		}

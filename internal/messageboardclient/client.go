@@ -190,7 +190,7 @@ func (c *Client) Do(ctx context.Context, req Request) (Result, error) {
 		return result, ErrUnavailable
 	}
 	defer func() { _ = response.Body.Close() }()
-	return decodeResponse(response, req.Operation, result)
+	return decodeResponse(response, req, result)
 }
 
 func (c *Client) target(req Request, route endpoint) (string, error) {
@@ -246,21 +246,21 @@ func encodeMutation(req Request, route endpoint) ([]byte, error) {
 	return payload, nil
 }
 
-func decodeResponse(response *http.Response, operation string, result Result) (Result, error) {
+func decodeResponse(response *http.Response, req Request, result Result) (Result, error) {
 	result.HTTPStatus = response.StatusCode
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil || len(body) > maxResponseBytes {
 		return result, ErrUnavailable
 	}
-	var payload *struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
-	}
+	var payload *decisionEnvelope
 	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return result, ErrUnavailable
 	}
 	switch response.StatusCode {
 	case http.StatusOK, http.StatusCreated:
+		if !payload.valid(req) {
+			return result, ErrUnavailable
+		}
 		result.Body = body
 	case http.StatusBadRequest:
 		result.Status = "invalid"
@@ -287,20 +287,66 @@ func decodeResponse(response *http.Response, operation string, result Result) (R
 		return result, ErrUnavailable
 	}
 	result.Status = payload.Status
-	if operation != "wait" {
+	if req.Operation != "wait" {
 		if result.Status == "" {
 			result.Status = "ok"
 		}
 		return result, nil
 	}
 	switch result.Status {
-	case "answered":
-		return result, nil
 	case "cancelled":
 		return result, ErrCancelled
 	case "timeout":
 		return result, ErrTimeout
 	default:
-		return Result{HTTPStatus: response.StatusCode}, fmt.Errorf("%w: invalid wait outcome", ErrUnavailable)
+		return result, nil
+	}
+}
+
+type decisionEnvelope struct {
+	Status   string
+	Error    string
+	Question *struct{ ID, State, Terminal, Answer string }
+	Receipt  *struct{ ID string }
+	Counts   *struct{ Open, Blocking int }
+}
+
+func (p decisionEnvelope) valid(req Request) bool {
+	if p.Error != "" {
+		return false
+	}
+	q := p.Question
+	matches := q != nil && safeSegment(q.ID) && q.ID == req.ID
+	switch req.Operation {
+	case "history", "inbox":
+		// Cockpit omits empty collections.
+		return true
+	case "pending":
+		return p.Counts != nil
+	case "thread":
+		return matches
+	case "wait":
+		return matches && ((p.Status == "answered" && q.State == "answered" && strings.TrimSpace(q.Answer) != "") ||
+			(p.Status == "cancelled" && q.State == "cancelled") || (p.Status == "timeout" && q.State == "pending"))
+	}
+	if p.Receipt == nil || !safeSegment(p.Receipt.ID) {
+		return false
+	}
+	id := p.Receipt.ID
+	switch req.Operation {
+	case "ask":
+		return q != nil && q.ID == id && (q.State == "pending" || q.State == "answered" || q.State == "cancelled")
+	case "answer":
+		return matches && q.State == "answered" && q.Terminal == id && strings.TrimSpace(q.Answer) != ""
+	case "cancel":
+		return matches && q.State == "cancelled" && q.Terminal == id
+	case "read", "ack":
+		entry := req.Mutation.Entry
+		if entry == "" {
+			entry = req.ID
+		}
+		return matches && id == entry
+	default:
+		return matches
 	}
 }

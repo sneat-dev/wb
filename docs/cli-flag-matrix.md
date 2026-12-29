@@ -86,6 +86,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `msg inbox` | yes | rejected | rejected | yes |
 | `msg pending` | yes | rejected | rejected | yes |
 | `msg read` | yes | rejected | rejected | yes |
+| `msg remove` | yes | rejected | rejected | yes |
 | `msg reply` | yes | rejected | rejected | yes |
 | `msg search` | yes | rejected | rejected | yes |
 | `msg send` | yes | rejected | rejected | yes |

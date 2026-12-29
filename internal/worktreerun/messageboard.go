@@ -170,6 +170,28 @@ func pilotMemberFence(directory, id string) (string, error) {
 	if err != nil || !live || exact.WBSessionID != id || exact.Lifecycle != "" || exact.ProcessStartedAt.IsZero() {
 		return "", fmt.Errorf("isolated MessageBoard session generation is unavailable")
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %d %q", id, exact.PID, exact.ProcessStartedAt.UTC()))
-	return hex.EncodeToString(sum[:]), nil
+	return pilotSessionGeneration(exact), nil
+}
+
+func pilotSessionGeneration(record session.Record) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %d %q", record.WBSessionID, record.PID, record.ProcessStartedAt.UTC()))
+	return hex.EncodeToString(sum[:])
+}
+
+func pilotPeerGone(directory, id, expectedFence string) (bool, error) {
+	views, err := session.List(directory)
+	if err != nil {
+		return false, err
+	}
+	matches := 0
+	proven := false
+	for _, view := range views {
+		if view.WBSessionID != id {
+			continue
+		}
+		matches++
+		proven = view.State == session.StateGone && view.Lifecycle == "" && !view.ProcessStartedAt.IsZero() &&
+			pilotSessionGeneration(view.Record) == expectedFence
+	}
+	return matches == 1 && proven, nil
 }

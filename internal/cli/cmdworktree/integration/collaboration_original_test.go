@@ -3,7 +3,9 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
 	"github.com/sneat-dev/wb/internal/cli/cmdworktree"
 	"github.com/sneat-dev/wb/internal/cli/shared"
@@ -203,7 +205,7 @@ func TestCollaborationCommandBoundaryErrorsAndQuietInbox(t *testing.T) {
 	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "key", "--message-file", filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing body file accepted")
 	}
-	if command := newWorktreeMessageCmd(factory); len(command.Commands()) != 9 {
+	if command := newWorktreeMessageCmd(factory); len(command.Commands()) != 10 {
 		t.Fatalf("message commands = %d", len(command.Commands()))
 	}
 	// Actual root command registration stays in the root binding gate.
@@ -266,5 +268,52 @@ func TestCollaborationCommandsRefuseUnauthorizedEffectsAndBoundMessageInput(t *t
 	}
 	if _, err := executeCollaborationCommand(t, newWorktreeMessageSendCmd(factory), "--about-worktree", "worktree", "--to-session", "owner", "--idempotency-key", "sparse", "--message-file", largeFile); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("large file was not refused through bounded read: %v", err)
+	}
+}
+
+func TestMsgReplaysLegacyEmptyFileBytesAndRejectsFreshEmptySend(t *testing.T) {
+	t.Parallel()
+	factory, caller := collaborationCommandFixture(t)
+	service, err := factory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := service.Take(ctx, "worktree", "none", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	if _, err := service.Join(ctx, "worktree"); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "owner"
+	checkout, err := service.Ports.Resolve(ctx, "worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range []string{"", "\t \n"} {
+		key := fmt.Sprintf("legacy-%d", i)
+		id := fmt.Sprintf("legacy-message-%d", i)
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+		if _, err := service.Store.WithLocked(ctx, checkout, func(state *worktreecollab.State, _ bool) error {
+			state.Requests[key] = worktreecollab.SendReceipt{MessageID: id, Sender: "owner", Recipients: []string{"peer"},
+				Kind: "text", Body: body, Digest: digest, OwnerEpoch: state.OwnerEpoch}
+			state.Revision++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		run := func(retryKey string) (string, error) {
+			command := newWorktreeMessageSendCmd(factory)
+			command.SetIn(strings.NewReader(body))
+			return executeCollaborationCommand(t, command, "--about-worktree", "worktree", "--to-session", "peer",
+				"--idempotency-key", retryKey, "--message-file", "-")
+		}
+		if out, err := run(key); err != nil || !strings.Contains(out, "replay=true") || !strings.Contains(out, digest) || !strings.Contains(out, id) {
+			t.Fatalf("exact legacy receipt %q, err=%v", out, err)
+		}
+		if _, err := run(key + "-fresh"); err == nil || !strings.Contains(err.Error(), "non-empty") {
+			t.Fatalf("accepted fresh empty body: %v", err)
+		}
 	}
 }

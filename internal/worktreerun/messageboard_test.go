@@ -1,6 +1,12 @@
 package worktreerun
 
 import (
+	"context"
+	"errors"
+	"os/exec"
+	"time"
+
+	"github.com/sneat-dev/wb/internal/messageboard"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,5 +100,98 @@ func TestPilotMemberFenceBindsOSProcessGeneration(t *testing.T) {
 	fence, err := pilotMemberFence(directory, record.WBSessionID)
 	if err != nil || len(fence) != 64 {
 		t.Fatalf("verified session fence = %q, err=%v", fence, err)
+	}
+}
+
+func TestScopedPilotRosterKeepsHealthyCheckoutAccessibleWhenAnotherDisappears(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := worktreecollab.Checkout{ID: "first", Root: filepath.Join(root, "first"), GitDir: filepath.Join(root, "first-git"), CommonDir: filepath.Join(root, "common")}
+	second := worktreecollab.Checkout{ID: "second", Root: filepath.Join(root, "second"), GitDir: filepath.Join(root, "second-git"), CommonDir: filepath.Join(root, "common")}
+	stale := false
+	missing := errors.New("retired checkout")
+	store := worktreecollab.NewStore(filepath.Join(root, ".wb"))
+	store.PilotFence = func(checkout worktreecollab.Checkout) (string, error) { return "fence-" + checkout.ID, nil }
+	service := worktreecollab.Service{Store: store, Ports: worktreecollab.ServicePorts{
+		Resolve: func(_ context.Context, selector string) (worktreecollab.Checkout, error) {
+			if selector == first.ID || selector == first.Root {
+				return first, nil
+			}
+			if !stale && (selector == second.ID || selector == second.Root) {
+				return second, nil
+			}
+			return worktreecollab.Checkout{}, missing
+		},
+		Caller:      func() (string, error) { return "owner", nil },
+		Live:        func(string) (bool, error) { return true, nil },
+		OwnerStatus: func(string) (string, error) { return "live", nil },
+		ObserveLegacy: func(worktreecollab.Checkout) (worktreecollab.ObservedOwner, error) {
+			return worktreecollab.ObservedOwner{}, nil
+		},
+		ObserveLegacyForInspection: func(worktreecollab.Checkout) (worktreecollab.ObservedOwner, error) {
+			return worktreecollab.ObservedOwner{}, nil
+		},
+		Now:              time.Now,
+		NewMessageID:     func() (string, error) { return "unused", nil },
+		PilotMemberFence: func(id string) (string, error) { return "registered-" + id, nil },
+	}}
+	ctx := context.Background()
+	for _, checkout := range []worktreecollab.Checkout{first, second} {
+		if _, err := service.Take(ctx, checkout.ID, worktreecollab.NoOwner, false, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authority := PilotAuthority{Service: service, Actor: "owner"}
+	if ids, err := authority.Joined(ctx, "owner"); err != nil || len(ids) != 2 {
+		t.Fatalf("known rosters=%q err=%v", ids, err)
+	}
+	if ids, err := authority.Joined(ctx, "unjoined"); err != nil || len(ids) != 0 {
+		t.Fatalf("unjoined roster metadata=%q err=%v", ids, err)
+	}
+	stale = true
+	if _, err := authority.Joined(ctx, "owner"); !errors.Is(err, missing) {
+		t.Fatalf("unqualified listing guessed stale membership: %v", err)
+	}
+	if err := authority.Lock(ctx, first.ID, func(roster messageboard.Roster) error {
+		if roster.CheckoutID != first.ID || roster.OwnerEpoch != 1 || roster.Members["owner"] == "" || roster.Notices["owner"].Current != "owner" {
+			t.Fatalf("scoped lock returned incorrect roster: %+v", roster)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("healthy scoped checkout unavailable: %v", err)
+	}
+}
+
+func TestPilotPeerGoneProvesTheExactExitedProcessGeneration(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("pilot requires private POSIX state")
+	}
+	child := exec.Command("/bin/sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
+	directory := filepath.Join(t.TempDir(), "sessions")
+	record, err := session.Register(directory, session.Record{PID: child.Process.Pid, WBSessionID: "pilot-target"})
+	if err != nil || record.ProcessStartedAt.IsZero() {
+		t.Fatalf("native generation not available for live child: %v", err)
+	}
+	fence := pilotSessionGeneration(record)
+	if gone, err := pilotPeerGone(directory, record.WBSessionID, fence); err != nil || gone {
+		t.Fatalf("live child qualified for removal: %t, %v", gone, err)
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+	if gone, err := pilotPeerGone(directory, record.WBSessionID, fence); err != nil || !gone {
+		t.Fatalf("exact exited child denied: %t, %v", gone, err)
+	}
+	if gone, err := pilotPeerGone(directory, record.WBSessionID, "unrelated"); err != nil || gone {
+		t.Fatalf("unrelated fence matched exited child: %t, %v", gone, err)
 	}
 }

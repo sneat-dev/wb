@@ -231,3 +231,52 @@ func TestPilotRejectsUncorroboratedCallerCheckoutAndMembership(t *testing.T) {
 		t.Fatalf("board callback used stale checkout authority: %v", err)
 	}
 }
+
+func TestPilotOwnerRevokesOnlyIndependentlyProvenDeadPeer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, caller, _ := pilotService(t)
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	*caller = "peer"
+	first, err := service.Join(ctx, "worktree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proven := false
+	var proofError error
+	service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
+		if id != "peer" || fence != first.Members["peer"].SessionFence {
+			t.Fatalf("bound liveness check to another process generation")
+		}
+		return proven, proofError
+	}
+	if err := service.RemovePilotPeer(ctx, "worktree", "owner"); err == nil {
+		t.Fatal("joined non-owner removed current owner")
+	}
+	*caller = "owner"
+	for _, denied := range []string{"owner", "outsider", "peer"} {
+		if err := service.RemovePilotPeer(ctx, "worktree", denied); err == nil {
+			t.Fatalf("removed live or ineligible session %s", denied)
+		}
+	}
+	proofError = errors.New("registry unavailable")
+	if err := service.RemovePilotPeer(ctx, "worktree", "peer"); !errors.Is(err, proofError) {
+		t.Fatalf("removed a peer without proof: %v", err)
+	}
+	proofError, proven = nil, true
+	if err := service.RemovePilotPeer(ctx, "worktree", "peer"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, found, err := service.Store.Load(testCheckout())
+	if err != nil || !found || len(snapshot.Members) != 1 || snapshot.Pilot.RosterRevision != first.Pilot.RosterRevision+1 ||
+		len(snapshot.OwnerChanges) != len(first.OwnerChanges) || snapshot.OwnerEpoch != first.OwnerEpoch {
+		t.Fatalf("removal changed custody or failed to revoke the old grant: %+v, %v", snapshot, err)
+	}
+	*caller = "peer"
+	rejoined, err := service.Join(ctx, "worktree")
+	if err != nil || rejoined.Members["peer"].JoinID == first.Members["peer"].JoinID {
+		t.Fatalf("rejoin inherited revoked grant: %+v, %v", rejoined, err)
+	}
+}

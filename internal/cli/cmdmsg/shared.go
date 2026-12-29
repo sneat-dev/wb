@@ -22,8 +22,8 @@ func Shared(client SharedOperations) Execute {
 	return func(ctx context.Context, request Request) (Result, error) {
 		wire := messageboardclient.Request{Operation: request.Verb, ID: request.ID, Page: request.Page, Timeout: request.Timeout}
 		wire.Mutation = messageboardclient.Mutation{Key: request.Key, Body: request.Text, Entry: request.Entry}
-		if request.Cursor != "" || request.UnreadSet {
-			return Result{}, fmt.Errorf("local activity filters do not apply to a shared decision wait")
+		if request.Cursor != "" || request.Unread || request.UnreadSet {
+			return Result{}, fmt.Errorf("local activity filters do not apply to the shared MessageBoard")
 		}
 		switch request.Verb {
 		case "ask":
@@ -31,8 +31,10 @@ func Shared(client SharedOperations) Execute {
 			if question == nil || strings.TrimPrefix(question.Assignee, "@") == "" {
 				return Result{}, fmt.Errorf("--to must specify the shared question assignee")
 			}
-			if request.Worktree == "." || request.Worktree == ".." || strings.ContainsAny(request.Worktree, "/\\") {
-				return Result{}, fmt.Errorf("--about-worktree requires the shared checkout ID")
+			for _, contextID := range []string{request.Worktree, question.Repo, question.Task, question.Effort} {
+				if !validSharedContextID(contextID) {
+					return Result{}, fmt.Errorf("shared question context requires an opaque shared ID")
+				}
 			}
 			wire.Mutation.Assignee, wire.Mutation.Recommended = strings.TrimPrefix(question.Assignee, "@"), question.Recommended
 			wire.Mutation.Choices, wire.Mutation.Blocking = question.Choices, question.Blocking
@@ -45,12 +47,12 @@ func Shared(client SharedOperations) Execute {
 			if request.Timeout < time.Second || request.Timeout > sharedMaxWait || request.Timeout%time.Second != 0 {
 				return Result{}, fmt.Errorf("shared wait timeout must be a whole number of seconds from 1s through 25s")
 			}
-		case "pending", "thread", "history", "reply", "answer", "cancel", "read", "ack":
+		case "inbox", "pending", "thread", "history", "reply", "answer", "cancel", "read", "ack":
 		default:
 			return Result{}, fmt.Errorf("%s is unavailable on the isolated shared MessageBoard", request.Verb)
 		}
 		if request.Worktree != "" && request.Verb != "ask" {
-			return Result{}, fmt.Errorf("--worktree applies to local messaging; choose the shared question by ID")
+			return Result{}, fmt.Errorf("--worktree applies to local messaging")
 		}
 		switch request.Verb {
 		case "ask", "reply", "answer", "cancel":
@@ -81,4 +83,9 @@ func Shared(client SharedOperations) Execute {
 		}
 		return Result{Text: safeJSONText(payload), JSON: payload}, err
 	}
+}
+
+func validSharedContextID(id string) bool {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+	return len(id) <= 128 && strings.Trim(id, alphabet) == ""
 }

@@ -27,6 +27,17 @@ func newMsgCmd(inv *invocation) *cobra.Command {
 			})
 			return run(ctx, request)
 		}
+		if request.Verb == "remove" {
+			service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
+			if err != nil {
+				return cmdmsg.Result{}, err
+			}
+			if err := service.RemovePilotPeer(ctx, request.Worktree, request.Recipient); err != nil {
+				return cmdmsg.Result{}, err
+			}
+			return cmdmsg.Result{Text: "removed " + request.Recipient + "\n",
+				JSON: map[string]string{"status": "removed", "session": request.Recipient}}, nil
+		}
 		key, err := hex.DecodeString(os.Getenv(messageboardPilotKeyEnv))
 		if err != nil || len(key) != 32 {
 			return cmdmsg.Result{}, fmt.Errorf("isolated MessageBoard requires a private 32-byte key in %s (hex)", messageboardPilotKeyEnv)
@@ -40,9 +51,6 @@ func newMsgCmd(inv *invocation) *cobra.Command {
 			return cmdmsg.Result{}, err
 		}
 		authority := worktreerun.PilotAuthority{Service: service, Actor: actor}
-		if _, err := authority.Joined(ctx, actor); err != nil {
-			return cmdmsg.Result{}, err
-		}
 		board, err := messageboard.Open(ctx, root, authority, key)
 		if err != nil {
 			return cmdmsg.Result{}, err

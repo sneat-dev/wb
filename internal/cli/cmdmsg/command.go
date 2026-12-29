@@ -191,6 +191,18 @@ func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra
 	wait.Flags().StringVar(&waitID, "id", "", "question ID to watch on an isolated shared board")
 	wait.Flags().StringVar(&until, "until", "", "shared decision outcome to await (answered)")
 
+	var removeCheckout, removeSession string
+	remove := add("remove", "Remove an independently verified dead peer from the local pilot", cobra.NoArgs,
+		func(_ *cobra.Command, _ []string, request *Request) error {
+			if removeCheckout == "" || removeSession == "" {
+				return fmt.Errorf("--worktree and --session are required")
+			}
+			request.Worktree, request.Recipient = removeCheckout, removeSession
+			return nil
+		})
+	addWorktreeFlag(remove, &removeCheckout)
+	remove.Flags().StringVar(&removeSession, "session", "", "exact dead joined session ID")
+
 	if shared != nil {
 		var question Question
 		var aboutCheckout, askKey, askFile string
@@ -282,7 +294,10 @@ func messageText(cmd *cobra.Command, args []string, file string) (string, error)
 	if len(text) > worktreecollab.MaxMessageBodyBytes {
 		return "", fmt.Errorf("message exceeds %d bytes", worktreecollab.MaxMessageBodyBytes)
 	}
-	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" {
+	// Exact retries of preexisting local file requests may be empty.
+	// The store checks the earlier request before rejecting any fresh send.
+	legacyFileRetry := cmd.Name() == "send" && file != ""
+	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" && !legacyFileRetry {
 		return "", fmt.Errorf("message must contain non-empty UTF-8 text")
 	}
 	return text, nil

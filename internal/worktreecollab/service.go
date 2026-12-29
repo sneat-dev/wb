@@ -21,6 +21,7 @@ type ServicePorts struct {
 	Now                        func() time.Time
 	NewMessageID               func() (string, error)
 	PilotMemberFence           func(string) (string, error)
+	PilotPeerGone              func(string, string) (bool, error)
 }
 
 type Service struct {
