@@ -27,6 +27,7 @@ type Roster struct {
 	CheckoutID, Incarnation string
 	Revision, OwnerEpoch    uint64
 	Members                 map[string]string // exact session ID to its current join ID
+	Notices                 map[string]OwnerNotice
 }
 
 // Authority verifies checkout identity and serializes access with roster changes.
@@ -73,11 +74,24 @@ type ListRequest struct {
 	Inbox, Unread, UnreadSet               bool
 }
 
+// OwnerNotice is the latest applicable custody transition in the roster.
+type OwnerNotice struct {
+	Checkout string    `json:"checkout"`
+	Previous string    `json:"previous"`
+	Current  string    `json:"current"`
+	Actor    string    `json:"actor"`
+	Reason   string    `json:"reason,omitempty"`
+	Epoch    uint64    `json:"epoch"`
+	Forced   bool      `json:"forced,omitempty"`
+	At       time.Time `json:"at"`
+}
+
 type Page struct {
-	Messages []Message `json:"messages"`
-	NextPage string    `json:"next_page,omitempty"`
-	Cursor   string    `json:"cursor,omitempty"`
-	Status   string    `json:"status"`
+	Messages []Message     `json:"messages"`
+	Notices  []OwnerNotice `json:"notices,omitempty"`
+	NextPage string        `json:"next_page,omitempty"`
+	Cursor   string        `json:"cursor,omitempty"`
+	Status   string        `json:"status"`
 	covered  int64
 	more     bool
 }

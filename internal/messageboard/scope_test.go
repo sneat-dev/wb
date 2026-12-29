@@ -112,8 +112,11 @@ func TestOwnerEpochChangesWakeAResumedWatcherWithoutMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth.roster.OwnerEpoch++
+	auth.roster.Notices = map[string]OwnerNotice{
+		"bob": {Previous: "alice", Current: "bob", Epoch: auth.roster.OwnerEpoch},
+	}
 	resumed, err := board.Wait(t.Context(), "bob", ListRequest{Cursor: before.Cursor}, time.Second)
-	if err != nil || resumed.Status != "owner_changed" || len(resumed.Messages) != 0 || resumed.Cursor == "" {
+	if err != nil || resumed.Status != "owner_changed" || len(resumed.Messages) != 0 || resumed.Cursor == "" || len(resumed.Notices) != 1 || resumed.Notices[0].Current != "bob" {
 		t.Fatalf("owner event %+v: %v", resumed, err)
 	}
 }

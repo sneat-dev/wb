@@ -21,7 +21,7 @@ func (b *Board) List(ctx context.Context, actor string, req ListRequest) (Page, 
 		if err != nil {
 			return Page{}, err
 		}
-		if c.Thread != previous.Thread || c.Search != previous.Search || c.Inbox != previous.Inbox || c.Unread != previous.Unread {
+		if c.Thread != previous.Thread || c.Search != previous.Search || c.Inbox != previous.Inbox || c.Unread != previous.Unread || req.Worktree != "" && previous.Worktree == "" {
 			return Page{}, ErrResync
 		}
 		c = previous
@@ -58,6 +58,9 @@ func (b *Board) List(ctx context.Context, actor string, req ListRequest) (Page, 
 			}
 			var err error
 			result, err = b.page(ctx, tx, c, false)
+			if err == nil && c.Inbox && !resume {
+				result.Notices = noticesAfter(nil, members)
+			}
 			return err
 		})
 	})
@@ -115,7 +118,26 @@ func observedMembership(roster Roster, actor string) (membership, error) {
 	if !validID(roster.CheckoutID) || !validID(roster.Incarnation) || !validID(join) {
 		return membership{}, ErrDenied
 	}
-	return membership{Checkout: roster.CheckoutID, Incarnation: roster.Incarnation, Join: join, Epoch: roster.OwnerEpoch}, nil
+	member := membership{Checkout: roster.CheckoutID, Incarnation: roster.Incarnation, Join: join, Epoch: roster.OwnerEpoch}
+	if notice := roster.Notices[actor]; notice.Epoch != 0 && notice.Epoch <= roster.OwnerEpoch {
+		notice.Checkout = roster.CheckoutID
+		member.notice = notice
+	}
+	return member, nil
+}
+
+func noticesAfter(previous, current []membership) []OwnerNotice {
+	var notices []OwnerNotice
+	for i, m := range current {
+		last := uint64(0)
+		if i < len(previous) {
+			last = previous[i].Epoch
+		}
+		if m.notice.Epoch > last {
+			notices = append(notices, m.notice)
+		}
+	}
+	return notices
 }
 
 func sameMemberships(first, second []membership) bool {

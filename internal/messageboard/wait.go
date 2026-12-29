@@ -152,7 +152,8 @@ func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, re
 		if resume && !sameMemberships(c.Memberships, members) {
 			return ErrResync
 		}
-		ownerChanged := resume && !slices.Equal(c.Memberships, members)
+		previous := c.Memberships
+		ownerChanged := resume && !slices.EqualFunc(previous, members, func(a, b membership) bool { return a.Epoch == b.Epoch })
 		c.Memberships = members
 		if selector != "" {
 			c.Worktree = members[0].Checkout
@@ -168,8 +169,11 @@ func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, re
 			}
 			result, err = b.page(ctx, tx, c, true)
 			c.High = result.covered
-			if err == nil && ownerChanged && result.Status == "empty" {
-				result.Status = "owner_changed"
+			if err == nil && ownerChanged {
+				result.Notices = noticesAfter(previous, members)
+				if result.Status == "empty" {
+					result.Status = "owner_changed"
+				}
 			}
 			return err
 		})

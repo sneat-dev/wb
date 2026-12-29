@@ -11,6 +11,7 @@ import (
 type membership struct {
 	Checkout, Incarnation, Join string
 	Epoch                       uint64
+	notice                      OwnerNotice
 }
 
 type streamCursor struct {
