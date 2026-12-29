@@ -93,7 +93,7 @@ Only the assigned actor may `answer` a pending question with a valid choice or f
 
 ### REQ: cockpit
 
-Use one authoritative conversation for WB and [Sneat Dev Cockpit](https://github.com/sneat-dev/cockpit/blob/d5cbc6a2796167ccc277aa4b29a61ecfc9e70893/web/apps/cockpit-app/src/app/home/cockpit-home-page.component.html#L198-L203). The shared API exposes authorized list, thread, pending, wait, reply, answer, cancel, read and ack operations with the same IDs, visibility, conflict and retry contracts as the CLI.
+Use one authoritative conversation for WB and [Sneat Dev Cockpit](https://github.com/sneat-dev/cockpit/tree/d5cbc6a2796167ccc277aa4b29a61ecfc9e70893/web/apps/cockpit-app/src/app/home) (`cockpit-home-page.component.html`). The shared API exposes authorized list, thread, pending, wait, reply, answer, cancel, read and ack operations with the same IDs, visibility, conflict and retry contracts as the CLI.
 
 | Cockpit surface | Behavior |
 | --- | --- |
