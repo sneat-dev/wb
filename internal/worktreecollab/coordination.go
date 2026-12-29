@@ -115,13 +115,14 @@ type State struct {
 }
 
 type TakeRequest struct {
-	Caller        string
-	ExpectedOwner string
-	Legacy        ObservedOwner
-	OwnerStatus   string
-	Force         bool
-	Reason        string
-	At            time.Time
+	Caller                string
+	ExpectedOwner         string
+	Legacy                ObservedOwner
+	OwnerStatus           string
+	Force                 bool
+	Reason                string
+	At                    time.Time
+	replaceDeadPilotOwner bool
 }
 
 // InactiveOwnerRecovery is one explicit, exactly-bound repair of a stale
@@ -405,6 +406,13 @@ func (state *State) Take(request TakeRequest) error {
 		if !request.Force || strings.TrimSpace(request.Reason) == "" {
 			return fmt.Errorf("live or uncertain owner takeover requires --force and --reason")
 		}
+	}
+	if request.replaceDeadPilotOwner && state.needsPilotOwnerSlot(request.Caller) {
+		if state.Pilot.RosterRevision == maxCounter || state.OwnerEpoch == maxCounter || state.Revision == maxCounter {
+			return fmt.Errorf("isolated MessageBoard custody counters are exhausted")
+		}
+		delete(state.Members, observed)
+		delete(state.Notices, observed)
 	}
 	if err := state.takeMember(request.Caller, request.At); err != nil {
 		return err

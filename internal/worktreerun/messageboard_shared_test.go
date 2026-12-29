@@ -16,10 +16,7 @@ func TestSharedPilotUsesOnlyTheOwnerPrivateConfigurationOfTheRegisteredActor(t *
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}

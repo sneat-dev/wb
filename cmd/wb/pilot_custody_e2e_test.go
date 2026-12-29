@@ -52,7 +52,7 @@ func pilotCustodySnapshot(t *testing.T, service worktreecollab.Service, worktree
 
 //nolint:paralleltest // The Git and collaboration actor fixtures configure process-wide environment.
 func TestE2EPilotRebindAndInactiveRecoveryPreserveCheckoutIncarnation(t *testing.T) {
-	projects, _, worktree := initGCFixture(t)
+	projects, _, worktree := initGCFixtureAt(t, newPilotTestRoot(t))
 	projects = enablePilotCustodyFixture(t, projects)
 	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("3a", 32))
 	service, err := newCollaborationService(&invocation{projectsRoot: projects})
@@ -119,7 +119,7 @@ func TestE2EPilotRebindAndInactiveRecoveryPreserveCheckoutIncarnation(t *testing
 //nolint:paralleltest // The retirement CLI fixture configures process-wide Git and WB environment.
 func TestE2EPilotRetirementRemovesOnlyTheVerifiedCoordinationSnapshot(t *testing.T) {
 	setGitIdentity(t)
-	projects := enablePilotCustodyFixture(t, setUpRenameCLIFixture(t))
+	projects := enablePilotCustodyFixture(t, setUpRenameCLIFixtureAt(t, newPilotTestRoot(t)))
 	configureLocalRetireRemotes(t)
 	prompt := writeOriginalPromptFixture(t, "retire disposable pilot checkout")
 	var stdout, stderr bytes.Buffer

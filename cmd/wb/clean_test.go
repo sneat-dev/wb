@@ -15,7 +15,11 @@ import (
 // is dirty, so the sweep has exactly one thing to refuse and nothing to remove.
 func initGCFixture(t *testing.T) (projectsRoot, home, worktree string) {
 	t.Helper()
-	root := t.TempDir()
+	return initGCFixtureAt(t, t.TempDir())
+}
+
+func initGCFixtureAt(t *testing.T, root string) (projectsRoot, home, worktree string) {
+	t.Helper()
 	home = filepath.Join(root, "projects", ".wb")
 	remote := filepath.Join(root, "remote.git")
 	projectsRoot = filepath.Join(root, "projects")

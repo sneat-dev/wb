@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
@@ -18,10 +19,7 @@ func TestPilotRootRequiresExplicitPrivateDisposableRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +92,23 @@ func TestPilotMemberFenceBindsOSProcessGeneration(t *testing.T) {
 		t.Skip("current platform does not corroborate native process generation")
 	}
 	fence, err := PilotMemberFence(directory, record.WBSessionID)
-	if err != nil || len(fence) != 64 {
+	if err != nil || !strings.HasPrefix(fence, "proc:") {
 		t.Fatalf("verified session fence = %q, err=%v", fence, err)
 	}
+	if PilotPeerGone(record.WBSessionID, fence) {
+		t.Fatal("live native generation was classified as gone")
+	}
+	older := record
+	older.ProcessStartedAt = older.ProcessStartedAt.Add(-time.Millisecond)
+	if !PilotPeerGone(record.WBSessionID, PilotSessionGeneration(record.WBSessionID, older)) {
+		t.Fatal("PID reuse did not prove the older generation gone")
+	}
+	for _, rejected := range []string{"unstructured", "proc:0:1:wrong", "proc:1:bad:wrong"} {
+		if PilotPeerGone(record.WBSessionID, rejected) {
+			t.Fatalf("malformed evidence qualified a peer as dead")
+		}
+	}
+
 	if err := os.Chmod(filepath.Join(directory, strconv.Itoa(record.PID)+".json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -111,10 +123,7 @@ func TestPilotRootRefusesUnreadableCheckoutAuthority(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if _, err := PilotRoot(root+"\x00", root); err == nil {
 		t.Fatal("invalid projects root became an eligible pilot")
 	}
@@ -226,4 +235,24 @@ func TestPilotSnapshotRemovalRequiresIntactVerifiedEvidence(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(raw) {
 		t.Fatalf("refusal changed snapshot: %s, %v", got, err)
 	}
+}
+
+// newPilotTestRoot uses the real system temporary directory. Caller-selected
+// TMPDIR is not an authority for the pilot's isolation boundary.
+func newPilotTestRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "wb-messageboard-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove isolated pilot test root: %v", err)
+		}
+	})
+	actual, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actual
 }

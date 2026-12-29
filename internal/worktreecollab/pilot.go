@@ -43,6 +43,11 @@ func (state State) validatePilot() error {
 	return nil
 }
 
+func (state State) needsPilotOwnerSlot(caller string) bool {
+	_, alreadyJoined := state.Members[caller]
+	return state.Pilot != nil && !alreadyJoined && len(state.Members) >= maxPilotMembers
+}
+
 func (state *State) takeMember(id string, at time.Time) error {
 	member := Member{JoinedAt: at.UTC()}
 	if state.Pilot != nil {

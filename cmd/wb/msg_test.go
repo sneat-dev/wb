@@ -16,10 +16,7 @@ func TestMsgIsolatedPilotRequiresOptInKeyAndRegisteredProcessBeforeOpeningBoard(
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +69,7 @@ func TestMsgSharedFixtureRefusesLocalBroadcastBeforeConnecting(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -103,4 +97,24 @@ func runMsgInProcess(args ...string) smokeResult {
 	var stdout, stderr bytes.Buffer
 	code := run(args, &stdout, &stderr)
 	return smokeResult{stdout: stdout.String(), stderr: stderr.String(), exitCode: code}
+}
+
+// newPilotTestRoot uses the real system temporary directory. Caller-selected
+// TMPDIR is not an authority for the pilot's isolation boundary.
+func newPilotTestRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "wb-messageboard-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove isolated pilot test root: %v", err)
+		}
+	})
+	actual, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actual
 }

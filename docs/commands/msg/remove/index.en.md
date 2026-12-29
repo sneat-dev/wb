@@ -10,8 +10,9 @@ Remove a verified dead peer from the joined roster of an isolated local pilot ch
 ## When to use it
 <!-- section: when-to-use-it -->
 
-The current owner can remove a joined peer after the registry independently
-confirms the exact enrolled process generation has exited.
+The current owner can remove a joined peer after the native process observer
+confirms the exact enrolled process generation has exited. Pruning the registry
+leaves the pilot’s member fence available.
 
 ## Example
 <!-- section: example -->

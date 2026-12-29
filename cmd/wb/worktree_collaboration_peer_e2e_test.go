@@ -234,7 +234,7 @@ func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	projects, home, worktree := initGCFixture(t)
+	projects, home, worktree := initGCFixtureAt(t, newPilotTestRoot(t))
 	for _, path := range []string{projects, home} {
 		if err := os.Chmod(path, 0o700); err != nil {
 			t.Fatal(err)
@@ -303,6 +303,10 @@ func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
 	out = requireCollaborationActorSuccess(t, "thread shows reply", owner.run(t, "msg", "thread", receipt.ID, "--worktree", worktree))
 	if !strings.Contains(out, "review complete") {
 		t.Fatalf("thread result = %q", out)
+	}
+	requireCollaborationActorSuccess(t, "prune the dead session registration", owner.run(t, "session", "prune", "--projects-root", projects))
+	if _, found := session.LookupByWBSessionID(filepath.Join(home, session.DirName), "wbs-pilot-offline"); found {
+		t.Fatal("dead session registry entry was not pruned before removal")
 	}
 	if result := owner.run(t, "msg", "remove", "--worktree", worktree, "--session", "wbs-pilot-other"); result.Error == "" {
 		t.Fatalf("pilot owner removed a live peer: %q", result.Output)

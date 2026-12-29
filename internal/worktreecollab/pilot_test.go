@@ -453,3 +453,65 @@ func TestPilotRecoveryRefusesWhenNoFreshJoinCanBeAllocated(t *testing.T) {
 		t.Fatal("full roster refusal changed the exact snapshot")
 	}
 }
+
+func TestFullPilotCanReplaceOnlyAProvenDeadOwnerWithoutUnusedSlots(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, caller, _ := pilotService(t)
+	origin, err := service.Take(ctx, "worktree", NoOwner, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 1; n < maxPilotMembers; n++ {
+		*caller = fmt.Sprintf("left-behind-%d", n)
+		if _, err := service.Join(ctx, "worktree"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	*caller = "replacement"
+	service.Ports.OwnerStatus = func(string) (string, error) { return "unknown", nil }
+	proven := false
+	var proofError error
+	service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
+		if id != origin.Owner || fence != origin.Members[origin.Owner].SessionFence {
+			t.Fatalf("takeover did not revalidate the exact old owner")
+		}
+		return proven, proofError
+	}
+	if _, err := service.Take(ctx, "worktree", "owner", true, "unknown owner"); err == nil {
+		t.Fatal("forced takeover evicted a still uncertain owner at capacity")
+	}
+	proofError = errors.New("generation probe unavailable")
+	if _, err := service.Take(ctx, "worktree", "owner", true, "probe failed"); !errors.Is(err, proofError) {
+		t.Fatalf("takeover ignored unavailable owner proof: %v", err)
+	}
+	before, found, err := service.Store.Load(testCheckout())
+	if err != nil || !found || len(before.Members) != maxPilotMembers || before.Owner != "owner" {
+		t.Fatalf("failed takeover changed a full roster: %+v err=%v", before, err)
+	}
+	exhausted := before
+	exhaustedPilot := *before.Pilot
+	exhaustedPilot.RosterRevision = maxCounter
+	exhausted.Pilot = &exhaustedPilot
+	if err := exhausted.Take(TakeRequest{Caller: "replacement", ExpectedOwner: "owner", OwnerStatus: "inactive",
+		At: testNow, replaceDeadPilotOwner: true}); err == nil || !strings.Contains(err.Error(), "counters") ||
+		exhausted.Owner != "owner" || len(exhausted.Members) != maxPilotMembers {
+		t.Fatalf("exhausted roster counter allowed slot mutation: %+v err=%v", exhausted, err)
+	}
+	proven, proofError = true, nil
+	after, err := service.Take(ctx, "worktree", "owner", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Owner != "replacement" || len(after.Members) != maxPilotMembers ||
+		after.OwnerEpoch != before.OwnerEpoch+1 || after.Pilot.RosterRevision != before.Pilot.RosterRevision+1 ||
+		len(after.OwnerChanges) != len(before.OwnerChanges)+1 || after.OwnerChanges[len(before.OwnerChanges)].Previous != "owner" {
+		t.Fatalf("atomic full-roster takeover did not preserve ownership history: %+v", after)
+	}
+	if _, present := after.Members["owner"]; present {
+		t.Fatal("proven dead owner still has its original membership grant")
+	}
+	if after.Notices["replacement"].Previous != "owner" {
+		t.Fatal("new owner did not receive the audited notice")
+	}
+}

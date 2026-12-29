@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/sneat-dev/wb/internal/messageboard"
-	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -59,22 +58,4 @@ func (authority PilotAuthority) Joined(ctx context.Context, actor string) ([]str
 		return nil
 	})
 	return joined, err
-}
-
-func pilotPeerGone(directory, id, expectedFence string) (bool, error) {
-	views, err := session.List(directory)
-	if err != nil {
-		return false, err
-	}
-	matches := 0
-	proven := false
-	for _, view := range views {
-		if view.WBSessionID != id {
-			continue
-		}
-		matches++
-		proven = view.State == session.StateGone && view.Lifecycle == "" && !view.ProcessStartedAt.IsZero() &&
-			worktrees.PilotSessionGeneration(id, view.Record) == expectedFence
-	}
-	return matches == 1 && proven, nil
 }

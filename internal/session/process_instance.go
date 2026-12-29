@@ -8,6 +8,13 @@ func state(record Record) string {
 	return recordProcessState(record, processAlive, processStartTime)
 }
 
+// NativeProcessGenerationGone checks an independently recorded kernel process
+// generation without consulting the prunable session registry.
+func NativeProcessGenerationGone(pid int, startedAt time.Time) bool {
+	return pid > 0 && !startedAt.IsZero() &&
+		state(Record{PID: pid, ProcessStartedAt: startedAt}) == StateGone
+}
+
 func recordProcessState(record Record, alive func(int) bool, start func(int) (time.Time, bool)) string {
 	if !alive(record.PID) {
 		return StateGone

@@ -233,6 +233,16 @@ func (service Service) Take(ctx context.Context, idOrPath, expected string, forc
 		if err != nil {
 			return err
 		}
+		if state.Owner == expected && state.needsPilotOwnerSlot(caller) && service.Ports.PilotPeerGone != nil {
+			gone, err := service.Ports.PilotPeerGone(state.Owner, state.Members[state.Owner].SessionFence)
+			if err != nil {
+				return err
+			}
+			if gone {
+				request.OwnerStatus = "inactive"
+				request.replaceDeadPilotOwner = true
+			}
+		}
 		if err := state.Take(request); err != nil {
 			return err
 		}

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/session"
@@ -134,10 +136,29 @@ func PilotMemberFence(directory, id string) (string, error) {
 	return PilotSessionGeneration(id, exact), nil
 }
 
-// PilotSessionGeneration identifies the process attached to a pilot join.
+// PilotSessionGeneration binds a pilot join to its native process generation.
+// Keep the PID and native start evidence in the existing member fence so
+// independent liveness checks continue to work after session registry pruning.
 func PilotSessionGeneration(id string, record session.Record) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q %d %q", id, record.PID, record.ProcessStartedAt.UTC()))
-	return hex.EncodeToString(sum[:])
+	start := record.ProcessStartedAt.UnixNano()
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %d %d", id, record.PID, start))
+	return fmt.Sprintf("proc:%d:%d:%s", record.PID, start, hex.EncodeToString(sum[:]))
+}
+
+// PilotPeerGone verifies the stored proof binds the exact joined session,
+// then asks the kernel whether that process has exited or its PID was reused.
+func PilotPeerGone(id, fence string) bool {
+	parts := strings.Split(fence, ":")
+	if len(parts) != 4 || parts[0] != "proc" {
+		return false
+	}
+	pid, pidErr := strconv.ParseUint(parts[1], 10, 31)
+	start, startErr := strconv.ParseInt(parts[2], 10, 64)
+	if pidErr != nil || startErr != nil || pid == 0 || start <= 0 {
+		return false
+	}
+	record := session.Record{PID: int(pid), ProcessStartedAt: time.Unix(0, start).UTC()}
+	return fence == PilotSessionGeneration(id, record) && session.NativeProcessGenerationGone(record.PID, record.ProcessStartedAt)
 }
 
 // PilotCollaborationStore binds a store to verified disposable pilot metadata.

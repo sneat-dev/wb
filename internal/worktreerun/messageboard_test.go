@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/messageboard"
@@ -24,10 +23,7 @@ func TestPilotRootRequiresExplicitPrivateDisposableRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := newPilotTestRoot(t)
 	if err := os.Chmod(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +118,7 @@ func TestPilotMemberFenceBindsOSProcessGeneration(t *testing.T) {
 		t.Skip("current platform does not corroborate native process generation")
 	}
 	fence, err := worktrees.PilotMemberFence(directory, record.WBSessionID)
-	if err != nil || len(fence) != 64 {
+	if err != nil || !strings.HasPrefix(fence, "proc:") {
 		t.Fatalf("verified session fence = %q, err=%v", fence, err)
 	}
 }
@@ -189,33 +185,22 @@ func TestScopedPilotRosterKeepsHealthyCheckoutAccessibleWhenAnotherDisappears(t 
 	}
 }
 
-func TestPilotPeerGoneProvesTheExactExitedProcessGeneration(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("pilot requires private POSIX state")
-	}
-	child := exec.Command("/bin/sleep", "30")
-	if err := child.Start(); err != nil {
+// newPilotTestRoot uses the real system temporary directory. Caller-selected
+// TMPDIR is not an authority for the pilot's isolation boundary.
+func newPilotTestRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "wb-messageboard-")
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
-	directory := filepath.Join(t.TempDir(), "sessions")
-	record, err := session.Register(directory, session.Record{PID: child.Process.Pid, WBSessionID: "pilot-target"})
-	if err != nil || record.ProcessStartedAt.IsZero() {
-		t.Fatalf("native generation not available for live child: %v", err)
-	}
-	fence := worktrees.PilotSessionGeneration(record.WBSessionID, record)
-	if gone, err := pilotPeerGone(directory, record.WBSessionID, fence); err != nil || gone {
-		t.Fatalf("live child qualified for removal: %t, %v", gone, err)
-	}
-	if err := child.Process.Kill(); err != nil {
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove isolated pilot test root: %v", err)
+		}
+	})
+	actual, err := filepath.EvalSymlinks(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = child.Wait()
-	if gone, err := pilotPeerGone(directory, record.WBSessionID, fence); err != nil || !gone {
-		t.Fatalf("exact exited child denied: %t, %v", gone, err)
-	}
-	if gone, err := pilotPeerGone(directory, record.WBSessionID, "unrelated"); err != nil || gone {
-		t.Fatalf("unrelated fence matched exited child: %t, %v", gone, err)
-	}
+	return actual
 }

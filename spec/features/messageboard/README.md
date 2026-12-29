@@ -131,7 +131,7 @@ On 2026-12-29 Alex answered the following exact question.
 
 > Approve for new isolated pilot checkouts only
 
-This authorizes a distinct pilot coordination snapshot for newly created isolated checkouts. Existing everyday coordination snapshots and mail keep their existing storage authority.
+This authorizes a distinct pilot coordination snapshot for newly created isolated checkouts. Existing everyday coordination snapshots and mail keep their existing storage authority. The pilot member fence retains the registered PID and kernel-observed process generation so removing an exited peer does not rely on an unpruned registry entry. At roster capacity, an audited takeover can replace the proven-dead owner’s slot without removing the ownership history.
 
 ### REQ: cutover
 
