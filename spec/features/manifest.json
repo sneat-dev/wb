@@ -162,6 +162,10 @@
       "status": "Stable"
     },
     {
+      "id": "messageboard",
+      "status": "Draft"
+    },
+    {
       "id": "modern-cli-help-discovery",
       "status": "Stable"
     },
