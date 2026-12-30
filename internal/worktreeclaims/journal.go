@@ -416,6 +416,7 @@ func (p Ports) ListPromptsIn(directory *os.File) ([]PromptHeader, error) {
 }
 
 type CreationResult struct {
+	MessageBoard                                   bool
 	Repository, WorktreeDir, Branch, Base, BaseSHA string
 }
 
@@ -444,6 +445,7 @@ func (p Ports) WriteCreationJournal(effort, run, claimID string, result Creation
 		ClaimID:      claimID,
 		Umbrella:     strings.TrimSpace(options.Umbrella),
 		Provenance:   ProvenanceCreated,
+		MessageBoard: result.MessageBoard,
 	}
 	if err := p.WriteManifest(result.WorktreeDir, manifest); err != nil {
 		// A worktree resumed onto an existing journal already carries its

@@ -133,6 +133,26 @@ On 2026-12-29 Alex answered the following exact question.
 
 This authorizes a distinct pilot coordination snapshot for newly created isolated checkouts. Existing everyday coordination snapshots and mail keep their existing storage authority. The pilot member fence retains the registered PID and kernel-observed process generation so removing an exited peer does not rely on an unpruned registry entry. At roster capacity, an audited takeover can replace the proven-dead owner’s slot without removing the ownership history.
 
+#### Default local access for newly created checkouts
+
+On 2026-12-30 Alex answered the proposal to “enable MessageBoard for all newly created worktrees in your normal workspace, leaving existing worktrees and inboxes untouched” with the following exact response.
+
+> Ok, enable
+
+Apply the established local MessageBoard limits to the new checkouts: up to 32 participants per checkout, a 30-day board window, 100,000 message slots and 2 GiB reserved logical capacity. Existing worktrees retain their legacy local inbox, including those that have yet to publish an ownership snapshot. Scope legacy operations to the checkout explicitly. Unscoped MessageBoard operations inspect only the registered session's MessageBoard worktrees. A shared board continues to require explicit selection and authorization. A resumed checkout preserves
+its original authority. If interrupted creation leaves a checkout without a
+durable creation marker, recovery preserves legacy authority instead of
+inferring eligibility and migrating the checkout.
+
+On 2026-12-30 Alex approved the optional creation-only `messageboard: true` field
+in the existing `.wb/local/manifest.yaml` and an owner-only 32-byte
+`.wb/messageboard/cursor.key` per workspace. The exact response was:
+
+> Approved both. Go, implement, release, install and verify.
+
+The key is generated once and authenticates opaque local activity and page
+cursors. Neither it nor local messages go to Cockpit.
+
 ### REQ: cutover
 
 Replace the entire `wb worktree message` command family. Keep worktree ownership, join, leave, rebind, audit and owner notices. The [existing contract](../shared-worktree-coordination/README.md) governs until cutover. At cutover update it and remove the old command registration and implementation with no callable compatibility alias. Retain the distinct [successor input](../agent-session-move/README.md#req-successor-messaging) path `wb session send`.

@@ -161,14 +161,9 @@ func corroborateRetireCustodySessionWith(home, sessionID string, ports retireCus
 // retireCollaborationStore is restricted to snapshot custody and cleanup.
 // It uses the same root and immutable creation evidence as pilot admission.
 func retireCollaborationStore(home string) (worktreecollab.Store, error) {
-	root, err := PilotRoot(filepath.Dir(home), os.Getenv(PilotRootEnv))
-	if err != nil {
-		return worktreecollab.Store{}, err
-	}
-	if root == "" {
-		return worktreecollab.NewStore(home), nil
-	}
-	return PilotCollaborationStore(home, root), nil
+	// Retirement already holds the task lock and can only inspect or remove
+	// an existing snapshot. It never initializes legacy authority.
+	return messageCollaborationStore(home, os.Getenv(PilotRootEnv), localMessageBoardSupported(), nil)
 }
 
 func prepareRetireSnapshotRemoval(ctx context.Context, home string, checkout worktreecollab.Checkout) (func() error, error) {
@@ -187,6 +182,9 @@ func prepareRetireSnapshotRemoval(ctx context.Context, home string, checkout wor
 		// Git removes both the manifest and the linked Git directory. Capture
 		// the verified fence now and compare it to the locked snapshot later.
 		store.PilotFence = func(worktreecollab.Checkout, string) (string, error) {
+			if state.Pilot == nil {
+				return "", nil
+			}
 			return state.Pilot.Fence, nil
 		}
 	}

@@ -82,18 +82,66 @@ func custodySessionStatus(directory, id string) (string, error) {
 	return status, nil
 }
 
+func custodyFixtureStore(t *testing.T, home string) worktreecollab.Store {
+	t.Helper()
+	store, err := MessageCollaborationStore(home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func custodyFixtureLegacy(t *testing.T, worktree string) {
+	t.Helper()
+	// Represent a manifest emitted before MessageBoard was available. This
+	// worktree is disposable test data and has no coordination snapshot yet.
+	manifest, err := ReadManifest(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.MessageBoard {
+		p := filepath.Join(worktree, ".wb", "local", "manifest.yaml")
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(data), "messageboard: true\n", "", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func requireCustodyFixtureMarker(t *testing.T, worktree string, legacy bool) {
+	t.Helper()
+	manifest, err := ReadManifest(worktree)
+	if err != nil || manifest.MessageBoard != (localMessageBoardSupported() && !legacy) {
+		t.Fatalf("unexpected creation marker for %s (legacy=%t): %t, %v", worktree, legacy, manifest.MessageBoard, err)
+	}
+}
+
+func requireRetiredCustodyFixtureGone(t *testing.T, worktree string) {
+	t.Helper()
+	if _, err := os.Lstat(worktree); !os.IsNotExist(err) {
+		t.Fatalf("removed checkout still exists: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(worktree, ".wb", "local", "manifest.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("removed checkout's creation manifest still exists: %v", err)
+	}
+}
+
 func custodyTakeover(t *testing.T, fixture *gitFixture, worktree, caller, expected string) worktreecollab.State {
 	t.Helper()
 	directory := filepath.Join(fixture.home, session.DirName)
 	service := worktreecollab.Service{
-		Store: worktreecollab.NewStore(fixture.home),
+		Store: custodyFixtureStore(t, fixture.home),
 		Ports: worktreecollab.ServicePorts{
 			Resolve: func(ctx context.Context, idOrPath string) (worktreecollab.Checkout, error) {
 				return ResolveCollaborationCheckout(ctx, fixture.projectsRoot, idOrPath)
 			},
-			Caller:      func() (string, error) { return caller, nil },
-			Live:        func(id string) (bool, error) { return custodySessionLive(directory, id) },
-			OwnerStatus: func(id string) (string, error) { return custodySessionStatus(directory, id) },
+			Caller:           func() (string, error) { return caller, nil },
+			Live:             func(id string) (bool, error) { return custodySessionLive(directory, id) },
+			OwnerStatus:      func(id string) (string, error) { return custodySessionStatus(directory, id) },
+			PilotMemberFence: func(id string) (string, error) { return PilotMemberFence(directory, id) },
 			ObserveLegacy: func(checkout worktreecollab.Checkout) (worktreecollab.ObservedOwner, error) {
 				return ObserveCollaborationLegacyOwner(checkout.Root, directory)
 			},
@@ -138,6 +186,8 @@ func TestE2ERetireAcceptsAuditedTakeoverOfLiveLegacyCustody(t *testing.T) {
 		t.Fatal(err)
 	}
 	worktree := created[0].WorktreeDir
+	custodyFixtureLegacy(t, worktree)
+	requireCustodyFixtureMarker(t, worktree, true)
 	legacyPID := custodyLiveProcess(t)
 	if _, err := recordOwner(worktree, "legacy-effort", "codex/legacy", "legacy-model", legacyPID); err != nil {
 		t.Fatal(err)
@@ -314,15 +364,17 @@ func TestE2ERetireCustodyRefusesAuthorityChangesUnderLock(t *testing.T) {
 					custodyTakeover(t, fixture, worktree, intruder.WBSessionID, current.WBSessionID)
 					SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(intruder), true })
 				case "revision":
+					custodyRegisterSession(t, directory, "wbs-member", custodyLiveProcess(t))
 					service := worktreecollab.Service{
-						Store: worktreecollab.NewStore(fixture.home),
+						Store: custodyFixtureStore(t, fixture.home),
 						Ports: worktreecollab.ServicePorts{
 							Resolve: func(ctx context.Context, idOrPath string) (worktreecollab.Checkout, error) {
 								return ResolveCollaborationCheckout(ctx, fixture.projectsRoot, idOrPath)
 							},
-							Caller:      func() (string, error) { return "wbs-member", nil },
-							Live:        func(string) (bool, error) { return true, nil },
-							OwnerStatus: func(string) (string, error) { return "live", nil },
+							Caller:           func() (string, error) { return "wbs-member", nil },
+							Live:             func(string) (bool, error) { return true, nil },
+							OwnerStatus:      func(string) (string, error) { return "live", nil },
+							PilotMemberFence: func(id string) (string, error) { return PilotMemberFence(directory, id) },
 							ObserveLegacy: func(checkout worktreecollab.Checkout) (worktreecollab.ObservedOwner, error) {
 								return ObserveCollaborationLegacyOwner(checkout.Root, directory)
 							},
@@ -470,6 +522,8 @@ func TestE2ERetireCustodyRefusesAmbiguousRegisteredSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	worktree := created[0].WorktreeDir
+	custodyFixtureLegacy(t, worktree)
+	requireCustodyFixtureMarker(t, worktree, true)
 	directory := filepath.Join(fixture.home, session.DirName)
 	current := custodyRegisterSession(t, directory, "wbs-ambiguous", os.Getpid())
 	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
@@ -488,6 +542,14 @@ func TestE2ERetireCustodyRefusesAmbiguousRegisteredSession(t *testing.T) {
 //
 //nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
 func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("legacy", func(t *testing.T) { testSnapshotRetire(t, true) })
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("messageboard", func(t *testing.T) { testSnapshotRetire(t, false) })
+}
+
+func testSnapshotRetire(t *testing.T, legacy bool) {
+	t.Helper()
 	fixture := newGitFixture(t)
 	created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: "retire-snapshot-a", WorkLog: WorkLogOptions{Model: "unknown"},
@@ -496,11 +558,18 @@ func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing
 		t.Fatal(err)
 	}
 	worktree := created[0].WorktreeDir
+	if legacy {
+		custodyFixtureLegacy(t, worktree)
+	}
+	requireCustodyFixtureMarker(t, worktree, legacy)
 	directory := filepath.Join(fixture.home, session.DirName)
 	current := custodyRegisterSession(t, directory, "wbs-snapshot", os.Getpid())
 	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
 	t.Cleanup(func() { SetSessionResolver(nil) })
-	custodyTakeover(t, fixture, worktree, current.WBSessionID, custodyLegacyExpected(t, fixture, worktree))
+	state := custodyTakeover(t, fixture, worktree, current.WBSessionID, custodyLegacyExpected(t, fixture, worktree))
+	if (state.Pilot != nil) != (localMessageBoardSupported() && !legacy) {
+		t.Fatalf("wrong coordination layout for fixture: legacy=%t, state=%+v", legacy, state)
+	}
 	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, worktree)
 	if err != nil {
 		t.Fatal(err)
@@ -528,12 +597,15 @@ func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing
 		t.Fatalf("snapshot of the retired checkout remains: %v", err)
 	}
 
+	requireRetiredCustodyFixtureGone(t, worktree)
+
 	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: "retire-snapshot-b", WorkLog: WorkLogOptions{Model: "unknown"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCustodyFixtureMarker(t, next[0].WorktreeDir, false)
 	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
 	if err != nil {
 		t.Fatal(err)
@@ -541,8 +613,8 @@ func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing
 	if reused.ID != checkout.ID || reused.Root == checkout.Root {
 		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
 	}
-	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
-		t.Fatalf("coordination read of the reused name: %v", err)
+	if _, found, err := custodyFixtureStore(t, fixture.home).Load(reused); err != nil || found {
+		t.Fatalf("coordination read of the reused name: found=%t, %v", found, err)
 	}
 }
 
@@ -551,12 +623,27 @@ func TestE2ERetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing
 //
 //nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
 func TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("legacy", func(t *testing.T) { testSnapshotSavedRetire(t, true) })
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("messageboard", func(t *testing.T) { testSnapshotSavedRetire(t, false) })
+}
+
+func testSnapshotSavedRetire(t *testing.T, legacy bool) {
+	t.Helper()
 	fixture, two, options := savedStack(t)
+	if legacy {
+		custodyFixtureLegacy(t, two.WorktreeDir)
+	}
+	requireCustodyFixtureMarker(t, two.WorktreeDir, legacy)
 	directory := filepath.Join(fixture.home, session.DirName)
 	current := custodyRegisterSession(t, directory, "wbs-saved-snapshot", os.Getpid())
 	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
 	t.Cleanup(func() { SetSessionResolver(nil) })
-	custodyTakeover(t, fixture, two.WorktreeDir, current.WBSessionID, custodyLegacyExpected(t, fixture, two.WorktreeDir))
+	state := custodyTakeover(t, fixture, two.WorktreeDir, current.WBSessionID, custodyLegacyExpected(t, fixture, two.WorktreeDir))
+	if (state.Pilot != nil) != (localMessageBoardSupported() && !legacy) {
+		t.Fatalf("wrong coordination layout: legacy=%t, state=%+v", legacy, state)
+	}
 	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, two.WorktreeDir)
 	if err != nil {
 		t.Fatal(err)
@@ -571,12 +658,15 @@ func TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *te
 	if _, err := os.Stat(snapshot); !os.IsNotExist(err) {
 		t.Fatalf("snapshot of the saved-retired checkout remains: %v", err)
 	}
+	requireRetiredCustodyFixtureGone(t, two.WorktreeDir)
+
 	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: "saved-snapshot-next", WorkLog: WorkLogOptions{Model: "unknown"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCustodyFixtureMarker(t, next[0].WorktreeDir, false)
 	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
 	if err != nil {
 		t.Fatal(err)
@@ -584,7 +674,7 @@ func TestE2ESavedRetireDeletesCollaborationSnapshotSoReusedGitNameResolves(t *te
 	if reused.ID != checkout.ID {
 		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
 	}
-	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
-		t.Fatalf("coordination read of the reused name: %v", err)
+	if _, found, err := custodyFixtureStore(t, fixture.home).Load(reused); err != nil || found {
+		t.Fatalf("coordination read of the reused name: found=%t, %v", found, err)
 	}
 }

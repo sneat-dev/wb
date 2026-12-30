@@ -141,7 +141,7 @@ func TestLegacyMessagingLeavesPilotCommandsUnavailable(t *testing.T) {
 		{Verb: "read", Worktree: ".", ID: "a"},
 	} {
 		execute := Local(func() (LocalOperations, error) { t.Fatal("selected legacy authority"); return nil, nil })
-		if _, err := execute(context.Background(), request); err == nil || (!strings.Contains(err.Error(), "pilot") && !strings.Contains(err.Error(), "shared board")) {
+		if _, err := execute(context.Background(), request); err == nil || (!strings.Contains(err.Error(), "MessageBoard worktree") && !strings.Contains(err.Error(), "legacy worktree") && !strings.Contains(err.Error(), "shared board")) {
 			t.Fatalf("request=%+v err=%v", request, err)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 
 	"github.com/dal-go/dalgo/dal"
@@ -33,8 +34,20 @@ func Open(ctx context.Context, root string, authority Authority, key []byte) (*B
 	return open(ctx, root, authority, key, dalgo2sqlite.NewDatabaseWithOptions)
 }
 
+// OpenLocal opens the default board without changing existing directory modes.
+func OpenLocal(ctx context.Context, root string, authority Authority, key []byte) (*Board, error) {
+	return openWithDirectory(ctx, root, authority, key, dalgo2sqlite.NewDatabaseWithOptions, openLocalDirectory, true)
+}
+
 func open(ctx context.Context, root string, authority Authority, key []byte,
 	connect func(string, dal.Schema, dalgo2sql.DbOptions) (*dalgo2sqlite.Database, error),
+) (*Board, error) {
+	return openWithDirectory(ctx, root, authority, key, connect, openPilotDirectory, false)
+}
+
+func openWithDirectory(ctx context.Context, root string, authority Authority, key []byte,
+	connect func(string, dal.Schema, dalgo2sql.DbOptions) (*dalgo2sqlite.Database, error),
+	openDirectory func(string) (*os.File, error), local bool,
 ) (*Board, error) {
 	if !filepath.IsAbs(root) || authority == nil {
 		return nil, ErrUsage
@@ -43,30 +56,26 @@ func open(ctx context.Context, root string, authority Authority, key []byte,
 	if err != nil {
 		return nil, err
 	}
-	base, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(root, false)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = base.Close() }()
-	validate := func(name string) bool { return name == ".wb" || name == "messageboard" }
-	state, err := worktreesecure.OpenPrivateChild(base, ".wb", true, validate)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = state.Close() }()
-	dir, err := worktreesecure.OpenPrivateChild(state, "messageboard", true, validate)
+	dir, err := openDirectory(root)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
 
 	path := filepath.Join(root, ".wb", "messageboard", "board.sqlite")
-	if err := preparePrivateFile(dir, path); err != nil {
-		return nil, err
-	}
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)&_txlock=immediate"}).String()
-	if err := initialize(ctx, dsn, sql.Open); err != nil {
-		return nil, fmt.Errorf("%w: initialize SQLite: %w", ErrUnavailable, err)
+	dsn := boardDSN(path)
+	if local {
+		if err := verifyExistingLocalBoard(ctx, dir, dsn); err != nil {
+			return nil, err
+		}
+		dsn += "&mode=rw"
+	} else {
+		if err := preparePrivateFile(dir, path); err != nil {
+			return nil, err
+		}
+		if err := initialize(ctx, dsn, sql.Open); err != nil {
+			return nil, fmt.Errorf("%w: initialize SQLite: %w", ErrUnavailable, err)
+		}
 	}
 
 	options := dalgo2sql.DbOptions{Recordsets: map[string]*dalgo2sql.Recordset{}}
@@ -85,6 +94,10 @@ func open(ctx context.Context, root string, authority Authority, key []byte,
 		return nil, err
 	}
 	return &Board{db: db, authority: authority, path: path, cursor: cursor}, nil
+}
+
+func boardDSN(path string) string {
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)&_txlock=immediate"}).String()
 }
 
 func (b *Board) Close() error { return b.db.Close() }
@@ -154,4 +167,19 @@ func query(ctx context.Context, tx dal.ReadSession, text string, args ...any) ([
 		}
 		result = append(result, values)
 	}
+}
+
+func openPilotDirectory(root string) (*os.File, error) {
+	base, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(root, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = base.Close() }()
+	validate := func(name string) bool { return name == ".wb" || name == "messageboard" }
+	state, err := worktreesecure.OpenPrivateChild(base, ".wb", true, validate)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = state.Close() }()
+	return worktreesecure.OpenPrivateChild(state, "messageboard", true, validate)
 }

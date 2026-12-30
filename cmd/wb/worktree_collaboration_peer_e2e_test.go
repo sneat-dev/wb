@@ -130,10 +130,37 @@ func requireCollaborationActorSuccess(t *testing.T, phase string, result collabo
 	return result.Output
 }
 
+func markFixtureAsLegacy(t *testing.T, worktree string) {
+	t.Helper()
+	path := filepath.Join(worktree, ".wb", "local", "manifest.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model the immutable manifest emitted by the pre-MessageBoard binary
+	// in this disposable fixture.
+	data = bytes.Replace(data, []byte("messageboard: true\n"), nil, 1)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func createIsolatedPilotFixture(t *testing.T) (string, string, string) {
+	t.Helper()
+	root := newPilotTestRoot(t)
+	projects := filepath.Join(root, "projects")
+	if err := os.MkdirAll(filepath.Join(projects, ".wb", "messageboard"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", projects)
+	return initGCFixtureAt(t, root)
+}
+
 func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testing.T) {
 	// initGCFixture uses t.Setenv and a real local Git remote; the two actor
 	// processes below remain live until all CLI calls have completed.
 	projects, home, worktree := initGCFixture(t)
+	markFixtureAsLegacy(t, worktree)
 	binary := buildWB(t)
 	claimPaths, err := filepath.Glob(filepath.Join(home, "worklogs", "*", "runs", "*", "claims", "*.json"))
 	if err != nil || len(claimPaths) == 0 {
@@ -244,16 +271,21 @@ func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pilot requires private POSIX state")
 	}
-	projects, home, worktree := initGCFixtureAt(t, newPilotTestRoot(t))
+	projects, home, worktree := createIsolatedPilotFixture(t)
 	for _, path := range []string{projects, home} {
 		if err := os.Chmod(path, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(home, "messageboard"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "messageboard"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", projects)
+	t.Setenv(messageboardPilotKeyEnv, "invalid")
+	invalid := runWB(t, "msg", "inbox", "--worktree", worktree)
+	if invalid.exitCode == exitOK || !strings.Contains(invalid.stderr, messageboardPilotKeyEnv) {
+		t.Fatalf("invalid isolated key: %+v", invalid)
+	}
 	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("b4", 32))
 	binary := buildWB(t)
 	owner := startCollaborationActor(t, binary, projects, "wbs-pilot-owner")
@@ -351,4 +383,68 @@ func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
 		!strings.Contains(result.stderr, "WB_MESSAGEBOARD_PILOT_ROOT") {
 		t.Fatalf("missing opt-in fell back to legacy authority: %+v", result)
 	}
+}
+
+//nolint:paralleltest // Repository fixtures select the WB configuration through environment variables.
+func TestE2EDefaultBoardCoexistsWithLegacyCheckouts(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	projects, home, fresh := initGCFixture(t)
+	for _, task := range []string{"older", "uninitialized"} {
+		result := runWB(t, "worktree", "create", task, "acme/app", "--projects-root", projects,
+			"--model", "unknown", "--mode", "manual", "--initiator", "wb-test",
+			"--original-prompt-file", writeOriginalPromptFixture(t, "legacy checkout fixture"))
+		if result.exitCode != exitOK {
+			t.Fatalf("create %s: %v", task, result)
+		}
+		markFixtureAsLegacy(t, filepath.Join(projects, "acme", "app", ".worktrees", task))
+	}
+	older := filepath.Join(projects, "acme", "app", ".worktrees", "older")
+	uninitialized := filepath.Join(projects, "acme", "app", ".worktrees", "uninitialized")
+	binary := buildWB(t)
+	owner := startCollaborationActor(t, binary, projects, "wbs-default-owner")
+	peer := startCollaborationActor(t, binary, projects, "wbs-default-peer")
+	service, err := newCollaborationService(&invocation{projectsRoot: projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{fresh, older} {
+		checkout, err := service.Ports.Resolve(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy, err := service.Ports.ObserveLegacy(checkout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireCollaborationActorSuccess(t, "take", owner.run(t, "worktree", "take-ownership", path,
+			"--expected-owner", legacy.ID, "--force", "--reason", "default board fixture"))
+		requireCollaborationActorSuccess(t, "join", peer.run(t, "worktree", "join", path))
+	}
+	requireCollaborationActorSuccess(t, "broadcast", owner.run(t, "msg", "send", "--to-worktree", fresh, "new board delivery"))
+	legacyReceipt := requireCollaborationActorSuccess(t, "legacy send", owner.run(t, "msg", "send", "--about-worktree", older,
+		"--to-session", "wbs-default-peer", "legacy delivery"))
+	legacyID := strings.Fields(legacyReceipt)[1]
+	boardInbox := requireCollaborationActorSuccess(t, "unscoped board inbox", peer.run(t, "msg", "inbox"))
+	if !strings.Contains(boardInbox, "new board delivery") || strings.Contains(boardInbox, "legacy delivery") {
+		t.Fatalf("mixed inbox crossed authorities: %s", boardInbox)
+	}
+	empty := peer.run(t, "msg", "inbox", "--worktree", uninitialized)
+	if empty.Error == "" || !strings.Contains(empty.Output, "not initialized") {
+		t.Fatalf("uninitialized legacy inbox: %+v", empty)
+	}
+	key := filepath.Join(home, "messageboard", "cursor.key")
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	lost := peer.run(t, "msg", "inbox", "--worktree", fresh)
+	if lost.Error == "" {
+		t.Fatalf("marked checkout without key downgraded: %+v", lost)
+	}
+	legacyInbox := requireCollaborationActorSuccess(t, "legacy inbox after unrelated key loss", peer.run(t, "msg", "inbox", "--worktree", older))
+	if !strings.Contains(legacyInbox, legacyID) {
+		t.Fatalf("legacy delivery was lost: %s", legacyInbox)
+	}
+	requireCollaborationActorSuccess(t, "legacy ack", peer.run(t, "msg", "ack", legacyID, "--worktree", older))
 }

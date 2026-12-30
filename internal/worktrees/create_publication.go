@@ -3,18 +3,26 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/sneat-dev/wb/internal/messageboard"
 )
 
 // createPublicationPorts are invocation-local boundaries for the physical
 // checkout, immutable claim, and compensation phases. Zero values use the
 // existing production services.
 type createPublicationPorts struct {
-	addWorktree   func(context.Context, securePublicationRequest) error
-	recordWorkLog func(string, string, CreateResult, WorkLogOptions, workLogPublicationHooks) (WorkLogPublicationOutcome, error)
-	recover       func(context.Context, string, CreateOptions, []createAttempt, error) ([]CreateRecoveryOutcome, error)
+	initializeBoard func(string, bool) ([]byte, error)
+	addWorktree     func(context.Context, securePublicationRequest) error
+	recordWorkLog   func(string, string, CreateResult, WorkLogOptions, workLogPublicationHooks) (WorkLogPublicationOutcome, error)
+	recover         func(context.Context, string, CreateOptions, []createAttempt, error) ([]CreateRecoveryOutcome, error)
 }
 
 func (ports createPublicationPorts) withDefaults() createPublicationPorts {
+	if ports.initializeBoard == nil {
+		ports.initializeBoard = messageboard.LocalKey
+	}
 	if ports.addWorktree == nil {
 		ports.addWorktree = addWorktreeAtSecureDestination
 	}
@@ -37,11 +45,31 @@ func publishCreatePlans(
 ) ([]createAttempt, error) {
 	ports = ports.withDefaults()
 	attempts := make([]createAttempt, 0, len(plans))
+	configured := os.Getenv(PilotRootEnv)
+	boardReady := false
 	for index := range plans {
 		plan := &plans[index]
 		if plan.resumed && plan.resumeClaim != nil {
 			continue
 		}
+		qualifies := plan.result.Action == "created" && options.restore == nil && localMessageBoardSupported()
+		if qualifies && !boardReady {
+			root := filepath.Dir(home)
+			var err error
+			if configured != "" {
+				_, err = PilotRoot(root, configured)
+			} else {
+				_, err = ports.initializeBoard(root, true)
+			}
+			if err != nil {
+				if len(attempts) == 0 {
+					return attempts, fmt.Errorf("initialize local MessageBoard: %w", err)
+				}
+				return attempts, createPublicationFailure(ctx, home, options, attempts, plan.result.Repository, "initialize local MessageBoard", err, ports.recover)
+			}
+			boardReady = true
+		}
+		plan.result.messageBoard = qualifies && configured == ""
 		var publication *createdWorktreePublication
 		physicalOperation := operation
 		if !plan.resumed && !plan.recoveredStage {

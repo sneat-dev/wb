@@ -10,7 +10,7 @@ Deliver a private update to one joined worktree session.
 ## When to use it
 <!-- section: when-to-use-it -->
 
-Send a peer an update when a check finishes or when the next action changes. A worktree broadcast requires an isolated pilot.
+Send a peer an update when a check finishes or when the next action changes. A worktree broadcast requires a MessageBoard worktree.
 
 Because local messages are private, invoke this command from a live registered WB session.
 

@@ -19,6 +19,7 @@ import (
 
 func TestE2ECollaborationCLIRegistersAndJoinsRealLinkedWorktree(t *testing.T) {
 	projects, _, worktree := initGCFixture(t)
+	markFixtureAsLegacy(t, worktree)
 	canonical := filepath.Join(projects, "acme", "app")
 	inv := &invocation{projectsRoot: projects}
 	canonicalInfo, _, err := cwCovExec(t, projects, func() *cobra.Command { return newWorktreeInfoCmd(inv) }, canonical, "--format", "json")

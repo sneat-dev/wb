@@ -14,30 +14,30 @@ type LocalOperations interface {
 	Ack(context.Context, string, string) (uint64, error)
 }
 
-// Local wraps the everyday coordination authority during the isolated pilot.
-// It never consults or modifies pilot storage.
+// Local wraps the legacy coordination authority.
+// It never consults or modifies MessageBoard storage.
 func Local(factory func() (LocalOperations, error)) Execute {
 	return func(ctx context.Context, request Request) (Result, error) {
 		switch request.Verb {
 		case "send":
 			if request.Broadcast {
-				return Result{}, fmt.Errorf("worktree broadcasts are available only in the isolated pilot")
+				return Result{}, fmt.Errorf("worktree broadcasts are available only on a MessageBoard worktree")
 			}
 			if request.Worktree == "" {
-				return Result{}, fmt.Errorf("--about-worktree is required outside the isolated pilot")
+				return Result{}, fmt.Errorf("--about-worktree is required for a legacy worktree send")
 			}
 		case "inbox", "ack":
 			if request.Entry != "" {
 				return Result{}, fmt.Errorf("--entry requires an isolated shared board")
 			}
 			if request.Page != "" {
-				return Result{}, fmt.Errorf("pagination is available only in the isolated pilot")
+				return Result{}, fmt.Errorf("pagination is available only on a MessageBoard worktree")
 			}
 			if request.Worktree == "" {
-				return Result{}, fmt.Errorf("--worktree is required outside the isolated pilot")
+				return Result{}, fmt.Errorf("--worktree is required for a legacy worktree inbox")
 			}
 		default:
-			return Result{}, fmt.Errorf("%s is available only in the isolated pilot", request.Verb)
+			return Result{}, fmt.Errorf("%s is available only on a MessageBoard worktree", request.Verb)
 		}
 		service, err := factory()
 		if err != nil {

@@ -40,7 +40,13 @@ type Store struct {
 	Home  string
 	Ports StorePorts
 	// PilotFence is set only for a separately verified disposable pilot root.
-	PilotFence       func(Checkout, string) (string, error)
+	PilotFence func(Checkout, string) (string, error)
+	// AllowLegacy permits existing legacy snapshots alongside MessageBoard
+	// snapshots. A fence verifier can return an empty fence for a checkout
+	// without a MessageBoard creation marker.
+	AllowLegacy bool
+	// CheckSelection revalidates the scoped CLI selection under the checkout lock.
+	CheckSelection   func(Checkout, State, bool) error
 	pilotMemberFence func(string) (string, error)
 	pilotPeerGone    func(string, string) (bool, error)
 }
@@ -344,6 +350,11 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 	}
 	if err := store.qualifyPilot(&state, found, checkout); err != nil {
 		return State{}, err
+	}
+	if store.CheckSelection != nil {
+		if err := store.CheckSelection(checkout, state, found); err != nil {
+			return State{}, err
+		}
 	}
 	revision := state.Revision
 	if err := change(directory, &state, found); err != nil {

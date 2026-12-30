@@ -7,9 +7,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/messageboard"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
 )
@@ -168,7 +170,7 @@ func TestPilotSnapshotVisitorPreservesDirectoryAndReadFailures(t *testing.T) {
 	if err := directory.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := visitPilotSnapshotDirectory(directory, nil); err == nil {
+	if err := visitPilotSnapshotDirectory(directory, nil, false); err == nil {
 		t.Fatal("visitor accepted an unreadable directory descriptor")
 	}
 
@@ -180,6 +182,23 @@ func TestPilotSnapshotVisitorPreservesDirectoryAndReadFailures(t *testing.T) {
 		t.Fatal("visitor skipped an unreadable snapshot")
 	}
 	if err := os.WriteFile(path, []byte(`{"checkout":{"id":"pilot"},"messageboard_pilot":{"checkout_id":"incarnation"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(snapshots, "legacy.json")
+	if err := os.WriteFile(legacy, []byte(`{"checkout":{"id":"legacy"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VisitPilotSnapshots(home, nil); err == nil {
+		t.Fatal("isolated pilot accepted a legacy snapshot")
+	}
+	var visited []string
+	if err := VisitLocalBoardSnapshots(home, func(state worktreecollab.State) error {
+		visited = append(visited, state.Checkout.ID)
+		return nil
+	}); err != nil || len(visited) != 1 || visited[0] != "pilot" {
+		t.Fatalf("mixed workspace visited %v, error %v", visited, err)
+	}
+	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
 	refusal := errors.New("roster inspection refused")
@@ -252,4 +271,305 @@ func newPilotTestRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return actual
+}
+
+func TestBoardCreationClaimBindsTheExactWorkspaceAndCheckout(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{EffortID: "feature", RunID: "run", ClaimID: "claim",
+		Worktree: filepath.Join(home, "checkout"), Repository: "example/app", Branch: "feature", BaseSHA: "base"}
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("workspace without a claim run was accepted")
+	}
+	directory := filepath.Join(home, "worklogs", "feature", "runs", "run", "claims")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("workspace without the exact claim was accepted")
+	}
+	data := []byte(`{"effort_id":"feature","run_id":"run","claim_id":"claim","repository":"example/app","branch":"feature","base_sha":"base","worktree":` +
+		strconv.Quote(manifest.Worktree) + `}`)
+	if err := os.WriteFile(filepath.Join(directory, "claim.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBoardCreationClaim(home, manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Worktree = filepath.Join(home, "mismatched-checkout")
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("claim from another checkout was accepted")
+	}
+}
+
+func TestPendingCreationCannotInitializeALegacySnapshot(t *testing.T) {
+	t.Parallel()
+	if !localMessageBoardSupported() {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, ".wb")
+	taskDirectory := filepath.Join(home, "worktrees", "sample")
+	worktree := filepath.Join(root, ".worktrees", "sample", "github.com", "example", "repo")
+	for _, path := range []string{taskDirectory, worktree} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directory, err := os.Open(taskDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = directory.Close() })
+	store := localMessageCollaborationStore(home, rejectCheckoutCreationInProgress)
+	checkout := worktreecollab.Checkout{ID: "checkout", Root: worktree,
+		GitDir: filepath.Join(root, "git"), CommonDir: filepath.Join(root, "common")}
+	// Establish the manifest-less legacy state before a task lock exists.
+	if _, err := store.WithLocked(t.Context(), checkout, func(state *worktreecollab.State, _ bool) error {
+		return state.Take(worktreecollab.TakeRequest{Caller: "owner", ExpectedOwner: worktreecollab.NoOwner, At: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquireLockAt(directory, "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceValue(lock.release)
+	t.Cleanup(func() { _ = release() })
+
+	_, err = store.WithLocked(t.Context(), checkout, func(*worktreecollab.State, bool) error {
+		t.Fatal("a checkout being published reached the legacy mutation")
+		return nil
+	})
+	if !errors.Is(err, errOperationLockHeld) {
+		t.Fatalf("pending creation was not fenced: %v", err)
+	}
+	remove, err := prepareRetireSnapshotRemoval(t.Context(), home, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(); err != nil {
+		t.Fatalf("retirement under task lock: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	// A dead creator can leave the task's lock entry behind. An unlocked
+	// stale entry and an absent immutable manifest do not prove creation.
+	if err := os.WriteFile(filepath.Join(taskDirectory, ".lock"), []byte("interrupted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WithLocked(t.Context(), checkout, func(state *worktreecollab.State, found bool) error {
+		if found || state.Pilot != nil {
+			t.Fatalf("legacy worktree with no snapshot = %+v, %v", state, found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckoutFinishingManifestPublicationDoesNotFallBackToLegacy(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, ".wb")
+	worktree := filepath.Join(root, "checkout")
+	directory := filepath.Join(worktree, ".wb", "local")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checked := false
+	store := localMessageCollaborationStore(home, func(string, string) error {
+		checked = true
+		return os.WriteFile(filepath.Join(directory, "manifest.yaml"), []byte(
+			"version: 1\neffort_id: sample\neffort_kind: task\nrepository: example/repo\nbranch: sample\nprovenance: created\nmessageboard: true\n"), 0o600)
+	})
+	checkout := worktreecollab.Checkout{ID: "checkout", Root: worktree,
+		GitDir: filepath.Join(root, "git"), CommonDir: filepath.Join(root, "common")}
+	_, err = store.WithLocked(t.Context(), checkout, func(*worktreecollab.State, bool) error {
+		t.Fatal("late creation manifest was ignored and legacy mutation began")
+		return nil
+	})
+	if !checked || err == nil || !strings.Contains(err.Error(), "MessageBoard creation claim run") {
+		t.Fatalf("late manifest result: lock checked %t, %v", checked, err)
+	}
+}
+
+func TestLocalBoardBindsExternalSharedCheckoutToItsCreationWorkspace(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "projects")
+	home := filepath.Join(root, ".wb")
+	worktree := filepath.Join(base, "shared", "sample", "github.com", "example", "repo")
+	journal := filepath.Join(worktree, ".wb", "local")
+	claims := filepath.Join(home, "worklogs", "sample", "runs", "run", "claims")
+	for _, path := range []string{journal, claims} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := "version: 1\neffort_id: sample\neffort_kind: task\nrepository: example/repo\nbranch: sample\nbase_sha: base\n" +
+		"provenance: created\nmessageboard: true\nrun_id: run\nclaim_id: claim\ncreated_at: 2026-12-30T00:00:00Z\nworktree: " +
+		strconv.Quote(worktree) + "\n"
+	if err := os.WriteFile(filepath.Join(journal, "manifest.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claim := `{"effort_id":"sample","run_id":"run","claim_id":"claim","repository":"example/repo","branch":"sample","base_sha":"base","worktree":` +
+		strconv.Quote(worktree) + `}`
+	if err := os.WriteFile(filepath.Join(claims, "claim.json"), []byte(claim), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkout := worktreecollab.Checkout{ID: "checkout", Root: worktree,
+		GitDir: filepath.Join(root, "git"), CommonDir: filepath.Join(root, "common")}
+	store := localMessageCollaborationStore(home, nil)
+	if enabled, _, err := store.MessageBoardSelection(checkout); err != nil || !enabled {
+		t.Fatalf("shared checkout board authority: %t, %v", enabled, err)
+	}
+	if _, _, err := localMessageCollaborationStore(filepath.Join(base, ".wb"), nil).MessageBoardSelection(checkout); err == nil {
+		t.Fatal("ancestor workspace selected another workspace's shared checkout")
+	}
+	checkout.GitDir = filepath.Join(base, "other-git")
+	if _, _, err := store.MessageBoardSelection(checkout); err == nil {
+		t.Fatal("authorized claim admitted Git metadata outside the workspace")
+	}
+}
+
+func TestDefaultBoardWithMissingKeyCannotBecomeAnIsolatedPilot(t *testing.T) {
+	t.Parallel()
+	if !localMessageBoardSupported() {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	root := newPilotTestRoot(t)
+	home := filepath.Join(root, ".wb")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := messageboard.LocalKey(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PilotRoot(root, root); err == nil {
+		t.Fatal("explicit pilot reopened a default workspace")
+	}
+	key := filepath.Join(home, pilotDirectory, "cursor.key")
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PilotRoot(root, root); err == nil {
+		t.Fatal("explicit pilot reopened a default workspace with missing key")
+	}
+	if store, err := MessageCollaborationStore(home, ""); err != nil || !store.AllowLegacy {
+		t.Fatalf("default board header failed to preserve workspace scope: %+v, %v", store, err)
+	}
+	if err := os.Chmod(filepath.Join(home, pilotDirectory, "board.sqlite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PilotRoot(root, root); err == nil {
+		t.Fatal("explicit pilot reopened an unreadable workspace format")
+	}
+}
+
+func TestWorkspaceBoardAdmissionReportsUnsafeCoordinationPaths(t *testing.T) {
+	t.Parallel()
+	if !localMessageBoardSupported() {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, ".wb")
+	if store, err := messageCollaborationStore(home, "", false, nil); err != nil || store.PilotFence != nil {
+		t.Fatalf("unsupported native platform did not preserve legacy scope: %+v, %v", store, err)
+	}
+	if err := os.Symlink(home, home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MessageCollaborationStore(home, ""); err == nil {
+		t.Fatal("cyclic workspace home accepted")
+	}
+	if err := os.Remove(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, pilotDirectory), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MessageCollaborationStore(home, ""); err == nil {
+		t.Fatal("regular file accepted as board directory")
+	}
+	worktree := filepath.Join(root, "org", "repo", ".worktrees", "sample")
+	if err := rejectCheckoutCreationInProgress(home, worktree); err != nil {
+		t.Fatalf("absent task directory treated as active creation: %v", err)
+	}
+	if err := rejectCheckoutCreationInProgress(home, filepath.Join(root, "unmanaged")); err != nil {
+		t.Fatal(err)
+	}
+	task := filepath.Join(home, "worktrees", "sample")
+	if err := os.MkdirAll(filepath.Dir(task), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(task, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectCheckoutCreationInProgress(home, worktree); err == nil {
+		t.Fatal("symlinked task directory accepted")
+	}
+	if err := os.Remove(task); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(task, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(task, filepath.Join(task, ".lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectCheckoutCreationInProgress(home, worktree); err == nil {
+		t.Fatal("symlinked task lock accepted")
+	}
+	checkout := worktreecollab.Checkout{ID: "checkout", Root: worktree,
+		GitDir: filepath.Join(root, "git"), CommonDir: filepath.Join(root, "common")}
+	manifestDir := filepath.Join(worktree, ".wb", "local")
+	if err := os.MkdirAll(manifestDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(manifestDir, "manifest.yaml"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := localMessageCollaborationStore(home, nil)
+	if _, _, err := store.MessageBoardSelection(checkout); err == nil {
+		t.Fatal("corrupt durable manifest selected legacy scope")
+	}
+	if _, err := messageBoardCheckoutFence(checkout, worktree, Manifest{}); err == nil {
+		t.Fatal("missing creation generation accepted")
+	}
+}
+
+//nolint:paralleltest // Configured placement is selected through XDG_CONFIG_HOME.
+func TestPendingCreationRefusesInvalidSharedPlacementPolicy(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config", "wb")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "worktrees.yaml"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(config))
+	if err := rejectCheckoutCreationInProgress(filepath.Join(root, "projects", ".wb"), filepath.Join(root, "shared", "sample", "org", "repo")); err == nil {
+		t.Fatal("invalid placement policy allowed legacy fallback")
+	}
 }
