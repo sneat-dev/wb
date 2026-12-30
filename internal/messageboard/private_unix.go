@@ -31,29 +31,60 @@ func checkBoardFiles(dir *os.File, name string, createFlag int) error {
 		return err
 	}
 	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		sidecar, err := unix.Openat(int(dir.Fd()), name+suffix, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		if err == unix.ENOENT {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		err = checkPrivateFile(sidecar)
-		_ = unix.Close(sidecar)
-		if err != nil {
+		if err := checkPrivateSidecar(dir, name+suffix, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkPrivateFile(fd int) error {
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
+func checkPrivateSidecar(dir *os.File, name string, afterOpen func()) error {
+	parent := int(dir.Fd())
+	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err == unix.ENOENT {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if int(info.Uid) != os.Geteuid() || info.Mode&0o177 != 0 || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Nlink != 1 {
+	defer func() { _ = unix.Close(fd) }()
+	if afterOpen != nil {
+		afterOpen()
+	}
+	info, err := privateFileInfo(fd)
+	if err != nil || info.Nlink == 1 {
+		return err
+	}
+	if info.Nlink == 0 {
+		// SQLite can finish a DELETE-mode transaction and unlink its
+		// journal while our descriptor is open. Do not ignore a name
+		// that has already been reused for a different file.
+		var current unix.Stat_t
+		if err := unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW); err == unix.ENOENT {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: SQLite sidecar must be a private regular file", ErrDenied)
+}
+
+func checkPrivateFile(fd int) error {
+	info, err := privateFileInfo(fd)
+	if err != nil {
+		return err
+	}
+	if info.Nlink != 1 {
 		return fmt.Errorf("%w: SQLite file must be a private regular file", ErrDenied)
 	}
 	return nil
+}
+
+func privateFileInfo(fd int) (unix.Stat_t, error) {
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		return info, err
+	}
+	if int(info.Uid) != os.Geteuid() || info.Mode&0o177 != 0 || info.Mode&unix.S_IFMT != unix.S_IFREG {
+		return info, fmt.Errorf("%w: SQLite file must be a private regular file", ErrDenied)
+	}
+	return info, nil
 }

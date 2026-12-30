@@ -92,3 +92,68 @@ func TestBoardRefusesSymlinkedMessageBoardDirectory(t *testing.T) {
 		t.Fatalf("target changed: %v, %v", entries, err)
 	}
 }
+
+func TestSQLiteSidecarCanVanishWithoutRelaxingFileProtection(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	held, err := os.Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	const name = "board.sqlite-journal"
+	path := filepath.Join(directory, name)
+	write := func() {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("journal"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := checkPrivateSidecar(held, name, nil); err != nil {
+		t.Fatalf("absent sidecar: %v", err)
+	}
+	write()
+	if err := checkPrivateSidecar(held, name, nil); err != nil {
+		t.Fatalf("private sidecar: %v", err)
+	}
+	if err := checkPrivateSidecar(held, name, remove); err != nil {
+		t.Fatalf("unlinked SQLite journal: %v", err)
+	}
+	write()
+	if err := checkPrivateSidecar(held, name, func() { remove(); write() }); !errors.Is(err, ErrDenied) {
+		t.Fatalf("replacement sidecar: %v", err)
+	}
+	primary := filepath.Join(directory, "board.sqlite")
+	if err := os.WriteFile(primary, []byte("primary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	database, err := os.Open(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	if err := os.Remove(primary); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivateFile(int(database.Fd())); !errors.Is(err, ErrDenied) {
+		t.Fatalf("unlinked primary database: %v", err)
+	}
+	if err := os.Link(path, filepath.Join(directory, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivateSidecar(held, name, nil); !errors.Is(err, ErrDenied) {
+		t.Fatalf("hard-linked sidecar: %v", err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrivateSidecar(held, name, nil); !errors.Is(err, ErrDenied) {
+		t.Fatalf("public sidecar: %v", err)
+	}
+}
