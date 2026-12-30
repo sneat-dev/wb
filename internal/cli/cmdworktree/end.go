@@ -17,8 +17,11 @@ func NewEnd(runtime shared.Runtime, factory func(string, io.Writer) (*worktreeen
 	command := &cobra.Command{
 		Use:   "end <task>",
 		Short: "Close a task: capture uncommitted work, seal a note, retire the worktrees, release the claim",
-		Long: `End is how an agent finishes. It is the closing half of 'wb worktree create'
-and the last line of every lane contract.
+		Long: `End closes a task without landing it: it retires the worktrees that
+'wb worktree create' made and merges nothing. To land finished work, use
+'wb land <worktree...>', or 'wb pr land <owner/repo#n>' when its pull request
+is already open; both retire eligible worktrees by default. End is the closing
+line of the lane contract.
 
 In order, and the order is the contract:
 

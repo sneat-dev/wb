@@ -6,8 +6,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/umbrella"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreerun"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"github.com/spf13/cobra"
@@ -32,6 +34,55 @@ func NewCreate(environment shared.Runtime, dependencies CreateDependencies) *cob
 	var mode string
 	var resume, noClaim bool
 	var effortID, runID, initiator, agentID, agentRuntime, model, cli, provider, taskSummary, umbrellaFlag, originalPrompt, briefFile string
+	agentMode := func() bool {
+		return mode == "agent" || (mode == "auto" && (strings.TrimSpace(agentID) != "" || strings.TrimSpace(agentRuntime) != ""))
+	}
+	// requireInputs names every missing mandatory input in one coded refusal. It
+	// says what to add to the command that was typed, so its other options are
+	// kept, and shows the general form after that. A missing session is named
+	// with them; on its own it is a finding, not a rejected call.
+	requireInputs := func(args []string) error {
+		var missing, add []string
+		general := checkoutmarker.StartCommand
+		if len(args) == 0 {
+			missing = append(missing, "requires at least 1 arg(s): name the task")
+			add = append(add, checkoutmarker.StartTask)
+		}
+		switch mode {
+		case "manual":
+			general += " --mode manual " + startInitiator
+			if strings.TrimSpace(initiator) == "" {
+				missing = append(missing, "manual execution mode requires --initiator so the non-agent mutation is auditable")
+				add = append(add, startInitiator)
+			}
+		case "agent":
+			general += " --mode agent"
+		}
+		if strings.TrimSpace(model) == "" {
+			add = append(add, checkoutmarker.StartModel)
+		}
+		if strings.TrimSpace(originalPrompt) == "" {
+			add = append(add, checkoutmarker.StartPrompt)
+		}
+		if err := (worktreeclaims.Options{Model: model, OriginalPrompt: originalPrompt, RequireOriginalPrompt: true}).RequireInputs(); err != nil {
+			missing = append(missing, err.Error())
+		}
+		var session error
+		if agentMode() {
+			if _, ok := dependencies.RegisteredIdentity(); !ok {
+				session = fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
+			}
+		}
+		if len(missing) == 0 {
+			return session
+		}
+		if session != nil {
+			missing = append(missing, session.Error())
+		}
+		return environment.ExitError(shared.ExitUsage, strings.Join(missing, "; ")+
+			"\nadd to your command: "+strings.Join(add, " ")+
+			"\ngeneral form: "+general)
+	}
 	command := &cobra.Command{
 		Use:   "create <task> [owner/repository...]",
 		Short: "Create isolated feature branches in the selected checkout root",
@@ -104,23 +155,29 @@ archives its exact bytes privately beside the original prompt and records
 their sha256 on the claim, so the worktree leads to its brief and the brief's
 sha256 leads to every 'wb brief check' of it. No check is required.
 
-When the worktree is ready to merge and no conflict or behavioral judgment is
-needed, use 'wb worktree merge <worktree...> --route auto --cleanup'. It is the
-normal completion counterpart to create: WB selects a permitted direct or PR
-route, waits for exact checks, verifies the remote target, synchronizes an
-eligible canonical checkout, and cleans the finished branch/worktree.`,
-		Example: `# Start one isolated agent task; prompt bytes stay off argv
-printf '%s\n' 'the exact task request' | \
-  wb worktree create improve-login owner/repository \
-  --agent agent-1 --agent-runtime codex --model unknown \
-  --original-prompt-file -
+Both --model and --original-prompt-file are mandatory, also with --resume; a
+session's own model does not fill in for --model, because the child can run on
+another one.
+
+When the work is ready, finish it with 'wb land <worktree...>', or with
+'wb pr land <owner/repo#n>' when its pull request is already open. 'wb land'
+runs the whole journey of
+'wb worktree merge <worktree...> --route auto --cleanup': WB selects a permitted
+direct or PR route, waits for exact checks, verifies the remote target,
+synchronizes an eligible canonical checkout, and cleans the finished
+branch/worktree.
+'wb worktree end <task>' closes a task without landing it.`,
+		Example: `# Start one isolated task; the request is read from stdin, so it stays off
+# argv and out of the shell history
+wb worktree create improve-login owner/repository \
+  --model unknown --original-prompt-file - < /private/path/to/original-prompt
 
 # Resume only the exact registered task and branch
 wb worktree create improve-login owner/repository --resume \
-  --original-prompt-file /private/path/to/original-prompt`,
+  --model unknown --original-prompt-file /private/path/to/original-prompt`,
 		Args: func(command *cobra.Command, args []string) error {
-			if err := cobra.MinimumNArgs(1)(command, args); err != nil {
-				return err
+			if len(args) == 0 {
+				return requireInputs(args)
 			}
 			return shared.ValidateBranchChoice(branch, command.Flags().Changed("branch"), command.Flags().Changed("branch-prefix"))
 		},
@@ -131,14 +188,14 @@ wb worktree create improve-login owner/repository --resume \
 			if mode != "" && mode != "auto" && mode != "agent" && mode != "manual" {
 				return fmt.Errorf("unsupported execution mode %q; use auto, agent, or manual", mode)
 			}
-			agentMode := mode == "agent" || (mode == "auto" && (strings.TrimSpace(agentID) != "" || strings.TrimSpace(agentRuntime) != ""))
-			if mode == "manual" && strings.TrimSpace(initiator) == "" {
-				return fmt.Errorf("manual execution mode requires --initiator so the non-agent mutation is auditable")
-			}
-			if agentMode {
-				if _, ok := dependencies.RegisteredIdentity(); !ok {
-					return fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
+			repositories := args[1:]
+			if len(repositories) != 0 {
+				if _, err := worktrees.ValidateRepositories(repositories); err != nil {
+					return err
 				}
+			}
+			if err := requireInputs(args); err != nil {
+				return err
 			}
 			workLog := worktrees.WorkLogOptions{
 				EffortID: effortID, RunID: runID, Initiator: initiator, AgentID: agentID,
@@ -153,7 +210,6 @@ wb worktree create improve-login owner/repository --resume \
 			if workLog.Brief, err = readBriefFile(dependencies.ReadFile, briefFile); err != nil {
 				return err
 			}
-			repositories := args[1:]
 			if len(repositories) == 0 {
 				repository, err := dependencies.OriginSlug(command.Context(), ".")
 				if err != nil {
@@ -209,7 +265,7 @@ wb worktree create improve-login owner/repository --resume \
 				BranchPrefixChosen: command.Flags().Changed("branch-prefix"),
 				Base:               base,
 				Resume:             resume,
-				SessionRequired:    agentMode,
+				SessionRequired:    agentMode(),
 				WorkLog:            workLog,
 			})
 			if err != nil {
@@ -253,6 +309,9 @@ wb worktree create improve-login owner/repository --resume \
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	return command
 }
+
+// startInitiator is the input that manual mode needs besides the general ones.
+const startInitiator = "--initiator <human>"
 
 // maxBriefBytes matches the largest brief `wb brief check` accepts.
 const maxBriefBytes = 1 << 20

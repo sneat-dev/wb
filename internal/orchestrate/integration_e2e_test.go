@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/quality"
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktrees"
@@ -490,6 +491,9 @@ func TestE2EIntegrationMergeNeverForcePushesOverAMovedBranch(t *testing.T) {
 	// before any push.
 	if result.RefusalCode != BatchRefusalWorktree {
 		t.Fatalf("result = %+v", result)
+	}
+	if want := checkoutmarker.StartCommandFor("acme/app") + " --base public-demo"; !strings.Contains(result.Reason, want) {
+		t.Fatalf("reason %q does not carry the complete start command %q", result.Reason, want)
 	}
 	if igit(t, fixture.origin, "rev-parse", "public-demo") != moved {
 		t.Fatal("origin was overwritten")

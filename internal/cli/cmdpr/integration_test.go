@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/orchestrate"
 	"github.com/sneat-dev/wb/internal/quality"
 )
@@ -33,7 +34,7 @@ func TestIntegrationVerbsAreWiredUnderPRBatchAndIntegration(t *testing.T) {
 	if err != nil || merge.Flags().Lookup("checks") == nil || merge.Flags().Lookup("target") != nil {
 		t.Fatalf("wb integration merge flags wrong: %v", err)
 	}
-	for _, want := range []string{"commitcomment", "git commit --no-edit", "no ruleset", "--base <integration>"} {
+	for _, want := range []string{"commitcomment", "git commit --no-edit", "no ruleset", checkoutmarker.StartCommand + " --base <integration>"} {
 		if !strings.Contains(strings.ReplaceAll(merge.Long, "\n", " "), want) {
 			t.Errorf("integration help lacks %q", want)
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/githubobserver/testfixture"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/landinglane"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/testenv"
@@ -247,6 +248,16 @@ func TestCreateRefusesTheCanonicalClone(t *testing.T) {
 	}
 	if result.ExitCode() != 2 {
 		t.Fatalf("exit code = %d, want 2", result.ExitCode())
+	}
+	if result.SanctionedCommand != checkoutmarker.StartCommand {
+		t.Fatalf("command = %q, want the complete start command %q", result.SanctionedCommand, checkoutmarker.StartCommand)
+	}
+	// A pull request into another branch needs a worktree cut from it.
+	result, err = CreatePullRequest(context.Background(), PullRequestCreateOptions{
+		Worktree: fixture.canonical, ProjectsRoot: fixture.projects, Base: "develop",
+	})
+	if err != nil || result.SanctionedCommand != checkoutmarker.StartCommand+" --base develop" {
+		t.Fatalf("command = %q, err = %v, want the typed base kept", result.SanctionedCommand, err)
 	}
 }
 

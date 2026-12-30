@@ -50,7 +50,7 @@ var executionIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,12
 func ValidateNewExecutionIdentity(identity ClaimExecutionIdentity) error {
 	model := strings.TrimSpace(identity.Model)
 	if model == "" {
-		return fmt.Errorf("--model is required for every new Work Log claim; pass the exact child model or the explicit value unknown")
+		return errors.New(modelRequired)
 	}
 	if !ValidExecutionIdentifier(model, true) {
 		return fmt.Errorf("model %q must be a non-secret execution identifier or explicit unknown", model)
