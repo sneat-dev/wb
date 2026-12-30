@@ -96,6 +96,9 @@ func TestMergeAgentHookSettingsWidensAStaleMatcher(t *testing.T) {
 	if !strings.Contains(string(document), AgentMatcher) {
 		t.Fatalf("the widened matcher is missing from %s", document)
 	}
+	if !strings.Contains(AgentMatcher, "Bash|Monitor|") {
+		t.Fatalf("the matcher %q leaves out Monitor, which runs shell commands", AgentMatcher)
+	}
 
 	var settings map[string]any
 	if err := json.Unmarshal(document, &settings); err != nil {

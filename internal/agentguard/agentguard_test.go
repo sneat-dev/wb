@@ -269,7 +269,7 @@ func TestBashRefusesWritesIntoACanonicalClone(t *testing.T) {
 			if !decision.Deny {
 				t.Fatalf("Inspect(%q) allowed the call; want deny", testCase.command)
 			}
-			for _, expected := range []string{"canonical clone", "wb worktree create", "sneat-co/backstage"} {
+			for _, expected := range []string{"canonical clone", "wb create <task>", "sneat-co/backstage"} {
 				if !strings.Contains(decision.Reason, expected) {
 					t.Fatalf("refusal for %q does not name %q:\n%s", testCase.command, expected, decision.Reason)
 				}
@@ -478,7 +478,7 @@ func TestHooksAreNeverBypassedInAnyManagedWorktree(t *testing.T) {
 			if !decision.Deny {
 				t.Fatalf("Inspect(%q) allowed a hook bypass", testCase.command)
 			}
-			for _, expected := range []string{"hooks-are-never-bypassed", "managed hooks", "wb worktree rescue --push"} {
+			for _, expected := range []string{"hooks-are-never-bypassed", "managed hooks", "again without the bypass"} {
 				if !strings.Contains(decision.Reason, expected) {
 					t.Fatalf("refusal for %q does not name %q:\n%s", testCase.command, expected, decision.Reason)
 				}
@@ -2131,7 +2131,7 @@ func TestRefusalNamesTheRemedy(t *testing.T) {
 	}
 	for _, expected := range []string{
 		repositories.Canonical,
-		"wb worktree create <task> sneat-co/backstage",
+		"wb create <task> sneat-co/backstage",
 		"wb worktree rescue",
 		"git reset",
 	} {

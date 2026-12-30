@@ -29,9 +29,8 @@ type segment struct {
 	// `cmd | other` (a pipeline).
 	Separator string
 
-	// The fields below are read only by the masked-pipeline policy
-	// (pipeline.go); every other policy ignores them and keeps reading
-	// Words, RedirectTargets and Separator exactly as before.
+	// The fields below say which shell the command runs in and what is hidden
+	// in its words.
 
 	// Scope lists the ( ) and { } groups and $( ) substitutions the command
 	// sits in, outermost first.
@@ -82,8 +81,17 @@ type scopeFrame struct {
 // heredoc bodies are skipped entirely so a Python script embedded in one is
 // never read as shell.
 func splitSegments(command string) []segment {
+	segments, _ := locateSegments(command)
+	return segments
+}
+
+// locateSegments is splitSegments that also reports, for every segment, the
+// offset in command at which each of its Words starts, so a caller can put
+// text in front of a word without rebuilding the line.
+func locateSegments(command string) (segments []segment, starts [][]int) {
 	reader := &shellReader{input: command}
-	return reader.read()
+	segments = reader.read()
+	return segments, reader.starts
 }
 
 type shellReader struct {
@@ -94,6 +102,13 @@ type shellReader struct {
 	current  segment
 	word     strings.Builder
 	hasWord  bool
+
+	// wordStart is where the word being read starts in input, wordStarts the
+	// same for the current command's finished words, and starts for the words
+	// of every finished segment.
+	wordStart  int
+	wordStarts []int
+	starts     [][]int
 
 	// heredocDelimiters queues the terminators of heredocs opened on the
 	// current line; their bodies begin after the next newline.
@@ -120,6 +135,9 @@ type shellReader struct {
 func (r *shellReader) read() []segment {
 	for r.index < len(r.input) {
 		character := r.input[r.index]
+		if !r.hasWord {
+			r.wordStart = r.index
+		}
 		switch character {
 		case '\\':
 			r.readEscape()
@@ -673,6 +691,7 @@ func (r *shellReader) endWord() {
 	r.word.Reset()
 	r.hasWord = false
 	r.current.Words = append(r.current.Words, word)
+	r.wordStarts = append(r.wordStarts, r.wordStart)
 	r.closed = nil
 }
 
@@ -682,7 +701,9 @@ func (r *shellReader) endSegment(separator string) {
 		r.current.Scope = append([]*scopeFrame(nil), r.stack...)
 		r.current.Substitutions = r.substitutions
 		r.segments = append(r.segments, r.current)
+		r.starts = append(r.starts, r.wordStarts)
 	}
+	r.wordStarts = nil
 	r.substitutions = nil
 	r.current = segment{Separator: separator}
 }

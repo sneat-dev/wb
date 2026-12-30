@@ -29,7 +29,7 @@ type ToolCall struct {
 }
 
 // toolInput holds the tool-specific keys the guard understands. Claude Code
-// documents `command` for Bash and `file_path` for Write and Edit;
+// documents `command` for Bash and Monitor and `file_path` for Write and Edit;
 // `notebook_path` covers NotebookEdit; `model` and `prompt` cover the `Agent`
 // (subagent dispatch) tool, and `run_in_background` covers Bash.
 type toolInput struct {
@@ -103,7 +103,7 @@ func inspect(call ToolCall, options Options) Decision {
 		// shape, leaves every field empty and therefore allows.
 		_ = json.Unmarshal(call.ToolInput, &input)
 	}
-	if call.ToolName == "Bash" {
+	if call.ToolName == "Bash" || call.ToolName == "Monitor" {
 		return inspectBashCall(call, input, options)
 	}
 	var result *finding
@@ -158,6 +158,7 @@ func inspectBashCallWithInspector(call ToolCall, input toolInput, options Option
 		}
 		simple, ok := simpleGovernedRewrite(command, options.WBExecutable)
 		if !ok {
+			result.Suggestion = governedSuggestion(command, call.CWD, options.ProjectsRoot)
 			return Decision{Deny: true, Reason: refusal(*result)}
 		}
 		rewritten = simple
@@ -171,6 +172,32 @@ func inspectBashCallWithInspector(call ToolCall, input toolInput, options Option
 		return Decision{}
 	}
 	return Decision{RewriteCommand: rewritten}
+}
+
+const (
+	// maxSuggestionLength is the longest command line a refusal repeats.
+	maxSuggestionLength = 1000
+	// maxGovernedSplices bounds how many commands of one line are rewritten in
+	// a suggestion.
+	maxGovernedSplices = 16
+)
+
+// governedSuggestion returns command with `wb run -- ` in front of every
+// governed command on it, and nothing else changed, so the environment, a time
+// limit, a pipe and the exit behaviour stay as the agent wrote them. It returns
+// "" for a line too long to repeat.
+func governedSuggestion(command, sessionCwd, projectsRoot string) string {
+	for range maxGovernedSplices {
+		if len(command) > maxSuggestionLength {
+			return ""
+		}
+		result := inspectBash(command, sessionCwd, projectsRoot)
+		if result == nil {
+			return command
+		}
+		command = command[:result.GovernedOffset] + "wb run -- " + command[result.GovernedOffset:]
+	}
+	return ""
 }
 
 // isFileWriteTool names the tools that write the file they point at.
@@ -242,30 +269,48 @@ func refusal(result finding) string {
 	message.WriteString("Every linked worktree in the fleet is cut from this clone, so uncommitted\n")
 	message.WriteString("work left here is invisible to WB and one routine checkout away from being\n")
 	message.WriteString("destroyed.\n\n")
-	fmt.Fprintf(&message, "Run: wb worktree create <task> %s\n", slug)
+	if result.Detail == "git pull" || result.Detail == "git merge" {
+		fmt.Fprintf(&message, "To update this clone, run: git -C %s pull --ff-only\n", shellQuote(result.Location.Root))
+		message.WriteString("To change files instead, start a worktree:\n")
+	}
+	fmt.Fprintf(&message, "Run: wb create <task> %s --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>\n", slug)
 	message.WriteString("Then work in the printed worktree path.\n\n")
-	message.WriteString("If this clone already holds uncommitted work, rescue it first:\n")
-	fmt.Fprintf(&message, "  wb worktree rescue %s\n", result.Location.Root)
+	message.WriteString("If this clone already holds uncommitted work, rescue it first (without --apply it only prints a report):\n")
+	fmt.Fprintf(&message, "  wb worktree rescue %s --apply\n", shellQuote(result.Location.Root))
 	return message.String()
 }
 
 // governedCommandRefusal is the pre-PR refusal for a governed-validation
 // command this call cannot rewrite — either a real deny elsewhere on the line
 // outranked the rewrite, or the command did not match the narrow "simple
-// command" shape simpleGovernedRewrite requires (wb#645 review). It names the
-// exact command the agent should submit through `wb run --` itself.
+// command" shape simpleGovernedRewrite requires (wb#645 review). It prints the
+// agent's own line with `wb run --` in it (see governedSuggestion). For a line
+// too long to repeat it prints only the validation command, with its
+// environment and wrappers, and says that the rest was left out.
 func governedCommandRefusal(result finding) string {
 	var message strings.Builder
 	message.WriteString("CPU-heavy validation in a managed worktree must run through WB.\n")
 	fmt.Fprintf(&message, "Refused: %s.\n\n", result.Detail)
 	message.WriteString("This gives the operation a durable ID and timing receipt, and lets WB queue\n")
 	message.WriteString("or coalesce equivalent work when several agents share a constrained machine.\n")
-	message.WriteString("Run: wb run --")
-	for _, word := range result.GovernedCommand {
-		message.WriteByte(' ')
-		message.WriteString(shellQuote(word))
+	switch {
+	case strings.Contains(result.Suggestion, "\n"):
+		message.WriteString("Run:\n" + result.Suggestion + "\n")
+	case result.Suggestion != "":
+		message.WriteString("Run: " + result.Suggestion + "\n")
+	default:
+		message.WriteString("Run: ")
+		for _, word := range result.GovernedPrefix {
+			if prefix := transparentCommandPrefixes[word]; !prefix.keyword {
+				message.WriteString(quoteCommandWord(word) + " ")
+			}
+		}
+		message.WriteString("wb run --")
+		for _, word := range result.GovernedCommand {
+			message.WriteString(" " + shellQuote(word))
+		}
+		message.WriteString("\nOnly this one command is shown. Keep the rest of your line, pipes included, as it is.\n")
 	}
-	message.WriteByte('\n')
 	message.WriteString("Run gofmt or Prettier directly after edits; they are intentionally not queued.\n")
 	return message.String()
 }
@@ -282,6 +327,16 @@ func shellQuote(value string) string {
 		return value
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+// quoteCommandWord is shellQuote for a word in front of a command: only the
+// value of a VAR=value word is quoted, because a quoted name is no assignment.
+func quoteCommandWord(word string) string {
+	if !isEnvironmentAssignment(word) {
+		return shellQuote(word)
+	}
+	name, value := splitAssignment(word)
+	return name + "=" + shellQuote(value)
 }
 
 // hookResponse is the PreToolUse response document.

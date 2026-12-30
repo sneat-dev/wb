@@ -322,13 +322,20 @@ var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
 var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
 
 // gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
-// deletes a tag. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
+// deletes a tag.
+func gitTagChangesTags(arguments []string) bool {
+	creates, deletes := gitTagEffect(arguments)
+	return creates || deletes
+}
+
+// gitTagEffect reports whether `git tag <arguments>` creates (or moves) a tag,
+// or deletes one. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
 // verify; a tag name with none of them creates one; `-d` deletes. -h or
 // --help anywhere among the options (`git tag -d --help`, `-dh`) only prints
 // help.
-func gitTagChangesTags(arguments []string) bool {
+func gitTagEffect(arguments []string) (creates, deletes bool) {
 	if gitTagOptions.has(arguments, setOf("--help"), "h") {
-		return false
+		return false, false
 	}
 	named, listing := false, false
 	for index := 0; index < len(arguments); index++ {
@@ -336,9 +343,9 @@ func gitTagChangesTags(arguments []string) bool {
 		long, _, _ := strings.Cut(word, "=")
 		switch {
 		case word == "--":
-			return index+1 < len(arguments) && !listing
+			return index+1 < len(arguments) && !listing, false
 		case word == "--delete":
-			return true
+			return false, true
 		case gitTagListFlags[long]:
 			listing = true
 		case gitTagValueFlags[word]:
@@ -347,7 +354,7 @@ func gitTagChangesTags(arguments []string) bool {
 		case strings.HasPrefix(word, "-") && len(word) > 1:
 			deletes, lists, takesNext := gitTagShortCluster(word[1:])
 			if deletes {
-				return true
+				return false, true
 			}
 			listing = listing || lists
 			if takesNext {
@@ -357,7 +364,7 @@ func gitTagChangesTags(arguments []string) bool {
 			named = true
 		}
 	}
-	return named && !listing
+	return named && !listing, false
 }
 
 // gitTagShortCluster reads one git tag short-option cluster: -d deletes; -l,
@@ -428,18 +435,18 @@ func inspectMaskedPipelines(command string) *finding {
 	return inspectMaskedPipelinesDepth(command, false, 0)
 }
 
-// openScope is a group the walk is inside, with the pipefail state it was
-// opened in.
-type openScope struct {
+// openScope is a group a walk is inside, with the shell state it was opened
+// in: whether pipefail is on, or the working directory.
+type openScope[State any] struct {
 	frame  *scopeFrame
-	before bool
+	before State
 }
 
 // pipelineWalk is the state of a walk over one command line's simple commands:
 // the groups and compound commands it is inside, the pipefail state the shell
 // has at the command being read, and how many shell -c payloads deep it is.
 type pipelineWalk struct {
-	open     []openScope
+	open     []openScope[bool]
 	loops    []openCompound
 	pipefail bool
 	depth    int
@@ -617,23 +624,30 @@ func firstWatchedVerb(commands []string, depth int) (verbMatch, bool) {
 
 // syncScopes brings the walk's open groups in line with the groups segment
 // scope says the next command is in. Leaving a subshell (or a substitution)
-// discards the options set inside it, so the pipefail state from before it
-// opened comes back; leaving a brace group keeps them.
-func syncScopes(open []openScope, scope []*scopeFrame, pipefail bool) ([]openScope, bool) {
+// discards the options set inside it and any directory change, so the state
+// from before it opened comes back; leaving a brace group keeps it.
+func syncScopes[State any](open []openScope[State], scope []*scopeFrame, state State) ([]openScope[State], State) {
 	keep := 0
 	for keep < len(open) && keep < len(scope) && open[keep].frame == scope[keep] {
 		keep++
 	}
 	for index := len(open) - 1; index >= keep; index-- {
 		if open[index].frame.Subshell {
-			pipefail = open[index].before
+			state = open[index].before
 		}
 	}
 	open = open[:keep]
 	for _, frame := range scope[keep:] {
-		open = append(open, openScope{frame: frame, before: pipefail})
+		open = append(open, openScope[State]{frame: frame, before: state})
 	}
-	return open, pipefail
+	return open, state
+}
+
+// movesThisShell reports whether a `cd` in current moves the shell that goes on
+// to read the next command. One side of a pipe, and a backgrounded command,
+// run in a child shell, so their cd never does.
+func movesThisShell(current segment) bool {
+	return !current.Piped && !current.Background && current.Separator != "|" && current.Separator != "|&"
 }
 
 // segmentRunsUnconditionally reports whether a command is certain to run in the
@@ -662,7 +676,7 @@ func segmentRunsUnconditionally(current segment, inCompound bool) bool {
 // hides its exit status: a pipe right after it, or one after a group around it,
 // without pipefail in the shell that runs that pipeline. A group's own pipeline
 // runs in the shell that opened it, so the state it was opened in decides.
-func statusIsMasked(current segment, open []openScope, pipefail bool) bool {
+func statusIsMasked(current segment, open []openScope[bool], pipefail bool) bool {
 	if current.Piped && !pipefail {
 		return true
 	}

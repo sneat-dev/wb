@@ -128,6 +128,38 @@ func Classify(projectsRoot, path string) Location {
 	return Location{Kind: KindCanonical, Root: root, Host: host, Owner: owner, Repository: repository}
 }
 
+// managedRepository names the repository a canonical clone or a linked worktree
+// belongs to, and the clone every worktree of it is cut from. It reports false
+// for a repository WB does not manage.
+//
+// A linked worktree's `.git` file holds `gitdir: <clone>/.git/worktrees/<name>`,
+// so this reads one small file and spawns no process, like Classify.
+func managedRepository(location Location, projectsRoot string) (clone, owner, repository string, ok bool) {
+	clone = location.Root
+	if location.Kind == KindLinked {
+		raw, _ := os.ReadFile(filepath.Join(location.Root, ".git"))
+		pointer, _ := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
+		gitDirectory, _ := resolveAgainst(location.Root, pointer)
+		clone, _, ok = strings.Cut(filepath.ToSlash(gitDirectory), "/.git/worktrees/")
+		if !ok {
+			return "", "", "", false
+		}
+	}
+	_, owner, repository, ok = canonicalCoordinates(projectsRoot, clone)
+	return clone, owner, repository, ok
+}
+
+// hasLocalBranch reports whether the repository whose primary checkout is clone
+// has a local branch called name.
+func hasLocalBranch(clone, name string) bool {
+	gitDirectory := filepath.Join(clone, ".git")
+	if info, err := os.Stat(filepath.Join(gitDirectory, "refs", "heads", name)); err == nil && !info.IsDir() {
+		return true
+	}
+	packed, _ := os.ReadFile(filepath.Join(gitDirectory, "packed-refs"))
+	return strings.Contains(string(packed), " refs/heads/"+name+"\n")
+}
+
 // enclosingCheckout walks up from path and reports the first directory holding
 // a `.git` entry, and whether that entry is a directory (a primary checkout)
 // rather than a file (a linked worktree).

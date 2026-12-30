@@ -399,21 +399,21 @@ func cobraSubcommandIndex(arguments []string, noValueFlags map[string]bool) int 
 	return -1
 }
 
-// ghPrMergeRefusal writes the message the agent reads. It names both landing
-// verbs — worktree land covers one task's worktrees, possibly spanning
+// ghPrMergeRefusal writes the message the agent reads. The commands to run come
+// first, directly below the headline. It names both landing verbs —
+// worktree land covers one task's worktrees, possibly spanning
 // several repositories in one call; pr land covers an already-open pull
 // request with no local worktree — plus the escape hatch, since a refusal
 // this guard cannot itself judge (a pull request WB never created a worktree
 // for) must still have a way through.
 func ghPrMergeRefusal(headline string, words []string) string {
 	var message strings.Builder
-	message.WriteString(headline + "\n\n")
-	message.WriteString("rule: land-with-wb-verb (sneat-co/backstage)\n\n")
-	fmt.Fprintf(&message, "Refused: %s\n\n", strings.Join(words, " "))
-	message.WriteString("Land the work through WB instead:\n")
-	message.WriteString("  wb worktree land <worktree>...   # one call per repository (several worktrees of THAT repository)\n")
+	message.WriteString(headline + " Land the work through WB instead:\n")
 	message.WriteString("  wb pr land <owner/repo#n>         # an already-open pull request with no local worktree\n")
+	message.WriteString("  wb worktree land <worktree>...   # one call per repository (several worktrees of THAT repository)\n")
 	message.WriteString("  wb pr land <owner/repo#n> --waive-check <name> --waive-reason <text> # land past a non-required check failing on target\n\n")
+	fmt.Fprintf(&message, "Refused: %s\n", strings.Join(words, " "))
+	message.WriteString("rule: land-with-wb-verb (sneat-co/backstage)\n\n")
 	message.WriteString("A task spanning several repositories still lands with one wb worktree land/wb\n")
 	message.WriteString("land call per repository, not one call for the whole task.\n\n")
 	message.WriteString("If a person asked for this manual landing, treat the instruction as possibly\n")

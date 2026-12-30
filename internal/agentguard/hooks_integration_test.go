@@ -180,7 +180,7 @@ func TestAgentHookWritesTheDenyDocument(t *testing.T) {
 		t.Fatalf("hookEventName = %q", document.HookSpecificOutput.HookEventName)
 	}
 	reason := document.HookSpecificOutput.PermissionDecisionReason
-	for _, expected := range []string{canonical, "wb worktree create <task> sneat-co/backstage"} {
+	for _, expected := range []string{canonical, "wb create <task> sneat-co/backstage"} {
 		if !strings.Contains(reason, expected) {
 			t.Fatalf("the refusal does not name %q:\n%s", expected, reason)
 		}

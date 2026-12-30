@@ -61,7 +61,7 @@ func inspectUnpinnedGitWrites(command, workingDirectory, projectsRoot string) *f
 // the first watched git write that runs with none. pinned is the state at the
 // start of command.
 func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
-	var open []openScope
+	var open []openScope[bool]
 	for _, current := range splitSegments(command) {
 		// Leaving a subshell or a $( ) drops a cd made inside it, the same
 		// way it drops an option.
@@ -80,9 +80,7 @@ func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
 		}
 		switch name := programName(words[0]); name {
 		case "cd", "pushd":
-			// One side of a pipe, and a backgrounded command, run in a
-			// child shell: their cd never moves this one.
-			if !current.Piped && !current.Background && current.Separator != "|" && current.Separator != "|&" {
+			if movesThisShell(current) {
 				pinned = pinned || changeDirectoryPins(name, words[1:])
 			}
 		case "git":

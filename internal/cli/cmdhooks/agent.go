@@ -35,17 +35,26 @@ document, or a rewrite document with no permission decision, on stdout when
 the call matches one of the policies below. It writes nothing at all for
 every other outcome.
 
-Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
+Policies (Bash/Monitor/Write/Edit/MultiEdit/NotebookEdit, unless noted; a
+Monitor command is judged like a Bash command):
 
   - Canonical-clone write: refuses a write inside <projects-root>/<owner>/
     <repository> — the canonical clone every linked worktree in the fleet is
-    cut from.
+    cut from. The clone is found through 'cd', 'git -C', '--git-dir',
+    '--work-tree', GIT_DIR, GIT_WORK_TREE, '--chdir' of env and sudo, 'go -C'
+    and the directory option of npm, pnpm, yarn and bun. A 'cd' inside '( )'
+    or a substitution ends with it. A tool run by npx, bunx, a package
+    manager's exec or dlx, or 'find -exec' is judged like the tool itself.
+    Help, dry runs and other forms that only print are allowed.
   - Hook bypass: refuses '--no-verify'/'-n' on git commit/push/merge,
-    'git -c core.hooksPath=...', and 'git config core.hooksPath', in any
-    WB-managed checkout (canonical clone or linked worktree). See
+    'git -c core.hooksPath=...', and 'git config core.hooksPath' (also 'git
+    config get|set|unset core.hooksPath'), in any WB-managed checkout
+    (canonical clone or linked worktree). A letter or word that belongs to
+    another option's value ('git commit -m"add one line"') is not a flag. See
     lesson work-preservation-is-never-grounds-to-bypass-a-hook.
   - Auto-tagging: refuses a hand-pushed 'git tag'/'git push --tags'/
-    'git push origin <tag>' in a repository whose own CI already tags it
+    'git push origin <tag>' in a repository whose own CI already tags it, in
+    the canonical clone and in its linked worktrees
     (an explicit 'agent.autoTags: true' in '.wb/hooks.yaml', or a
     strongo/cicd reusable workflow with no 'disable-version-bumping: true').
     See lessons l3/l11.
@@ -59,8 +68,11 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
     'GOOS=windows wb run -- go build ./...'), and a leading 'cd' stays
     outside 'wb run --' so it still changes the shell's directory. Any other
     compound command ('&&' twice, ';', a pipeline, '||', a subshell, a
-    heredoc) is never rewritten; it falls back to the pre-PR refusal that
-    names the command to submit through 'wb run --' yourself. There is no
+    heredoc) is never rewritten; it is refused, and the refusal prints the
+    same line with 'wb run --' in front of each validation command, so its
+    environment, time limit, pipes and exit behaviour stay as written. A
+    command that only prints ('golangci-lint --version', 'go doc build') is
+    not validation. There is no
     'sh -c' wrapping anywhere: it hid the inner command from the user's own
     Bash permission rules, changed semantics under a non-bash /bin/sh, and
     could let a governed command hide a chained deny. Outside a managed
@@ -116,7 +128,7 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
     merge'), while 'gh help pr merge', 'gh search issues pr merge' and
     'gh pr merge --help' are allowed. The call is found:
       - chained with '&&', '||', ';', '|' or a newline, or inside '( )',
-        '{ }' or an unquoted '$( )';
+        '{ }', '$( )' or backticks, also in double quotes;
       - in an if/elif/while/until condition, a then/else branch, a loop's
         'do' body, or after '!' or 'coproc';
       - behind VAR=value assignments, and behind sudo, env, nice, nohup,
@@ -138,13 +150,13 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
     Not inspected, so still allowed:
       - gh aliases and extensions, and a GraphQL mutation read from
         'gh api --input <file>';
-      - scripts run from files, eval, here-strings, backticks, a quoted
-        "$( )", ANSI-C $'...' quoting and 'env -S';
+      - scripts run from files, eval, here-strings, ANSI-C $'...' quoting
+        and 'env -S';
       - a word the shell builds by parameter or glob expansion
         ('gh pr ${X:-merge} 1', 'gh pr merge$X 1'): words are read
         literally, brace lists excepted;
       - other interpreters ('python3 -c', 'node -e') and wrappers not
-        listed above ('ssh', 'watch', 'doas', 'parallel', 'find -exec');
+        listed above ('ssh', 'watch', 'doas', 'parallel');
       - 'git push' to the base branch, and 'hub merge'.
     Escape hatch: put WB_AGENTGUARD_ALLOW_GH_PR_MERGE="<reason>" on that
     exact call, where the shell really puts it into gh's environment: at
@@ -182,6 +194,16 @@ Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
     calls, and a sibling call's cd once sent a 'git push' to the wrong
     worktree (lesson worktree-isolation-includes-ambient-resources). A
     variable or '~' target counts as pinned; help and dry runs are allowed.
+
+Gaps that stay open on purpose, in every policy:
+  - a clone or a command held in a shell variable ('cd "$REPO"', 'rm
+    "$CLONE/x"'), because the guard expands nothing;
+  - scripts run from files, eval, and inline programs of other interpreters
+    ('python3 -c', 'node -e');
+  - 'git --config-env' and other spellings that only an agent set on evading
+    the guard would write;
+  - heavy validation inside a quoted "$( )" or backticks;
+  - a 'cd' in a '{ }' group that is piped is read as if it moved this shell.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for
 naming a write verb when its own words are shaped as a genuine help request

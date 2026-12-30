@@ -625,10 +625,9 @@ func TestGpCovInspectGitTaggingFailsOpenOutsideManagedCheckouts(t *testing.T) {
 	if finding := inspectGitTagging("tag", []string{"v1.2.3"}, repositories.Foreign, repositories.ProjectsRoot); finding != nil {
 		t.Fatalf("tag policy judged a foreign checkout:\n%s", finding.Message)
 	}
-	// A linked worktree has a root but no owner/repository coordinates, so
-	// there is no `<owner>/<repository>` to read repository files against.
+	// Nothing in this linked worktree says that its repository tags itself.
 	if finding := inspectGitTagging("tag", []string{"v1.2.3"}, repositories.Worktree, repositories.ProjectsRoot); finding != nil {
-		t.Fatalf("tag policy judged a linked worktree with no repository slug:\n%s", finding.Message)
+		t.Fatalf("tag policy judged a linked worktree of a repository that does not tag itself:\n%s", finding.Message)
 	}
 }
 
@@ -640,7 +639,8 @@ func TestGpCovLooksLikeTagCreation(t *testing.T) {
 		arguments  []string
 		want       bool
 	}{
-		{"tag", nil, true},
+		{"tag", nil, false},
+		{"tag", []string{"v1.2.3"}, true},
 		{"tag", []string{"-n5"}, false},
 		{"tag", []string{"--list"}, false},
 		{"push", []string{"--tags"}, true},
@@ -1061,7 +1061,7 @@ func TestGpCovEnclosingCheckoutWalkIsBounded(t *testing.T) {
 func TestGpCovRefusalWordingFallbacks(t *testing.T) {
 	t.Parallel()
 	message := refusal(finding{Location: Location{Root: "/projects/acme/widget"}, Detail: "writing a file"})
-	for _, expected := range []string{"<owner/repository>", "wb worktree create <task>", "/projects/acme/widget"} {
+	for _, expected := range []string{"<owner/repository>", "wb create <task>", "/projects/acme/widget"} {
 		if !strings.Contains(message, expected) {
 			t.Fatalf("refusal is missing %q:\n%s", expected, message)
 		}

@@ -28,43 +28,53 @@ func inspectGitTagging(subcommand string, arguments []string, workingDirectory, 
 		return nil
 	}
 	location, ok := managedGitLocation(workingDirectory, projectsRoot)
-	if !ok || location.Slug() == "" {
-		// The heuristic reads repository-local files (.wb/hooks.yaml,
-		// .github/workflows/*.yml); outside a recognised canonical/linked
-		// checkout there is nothing to read, so this fails open.
+	if !ok {
+		return nil
+	}
+	// The heuristic reads repository-local files (.wb/hooks.yaml,
+	// .github/workflows/*.yml) from the checkout itself. A checkout whose
+	// repository is not one WB manages is not judged.
+	clone, owner, repository, ok := managedRepository(location, projectsRoot)
+	if !ok {
+		return nil
+	}
+	if subcommand == "push" && !looksLikeTagCreation("push", withoutLocalBranches(arguments, clone)) {
+		// `git push origin release/1.2` pushes a branch of that name.
 		return nil
 	}
 	reason, autoTagging := autoTaggingRepository(location.Root, projectsRoot)
 	if !autoTagging {
 		return nil
 	}
-	return &finding{Message: autoTaggingRefusal(location.Slug(), subcommand, reason)}
+	return &finding{Message: autoTaggingRefusal(owner+"/"+repository, subcommand, reason)}
+}
+
+// withoutLocalBranches drops the words that name a branch of the repository
+// whose primary checkout is clone.
+func withoutLocalBranches(arguments []string, clone string) []string {
+	var kept []string
+	for _, argument := range arguments {
+		if !hasLocalBranch(clone, argument) {
+			kept = append(kept, argument)
+		}
+	}
+	return kept
 }
 
 // looksLikeTagCreation reports whether the invocation would create or move a
 // tag (`git tag <name>`) or push one (`git push --tags`, `git push origin
-// <tag>`). Read-only tag inspection — `git tag -l`, `--list`, `--contains`,
-// `-n<N>` (annotation lines), and deletion (`-d`/`--delete`, which removes
-// rather than creates a tag and is not the construct either lesson is
-// about) — is left alone.
+// <tag>`). Listing and verifying tags (see gitTagEffect), a dry run of a push,
+// and deletion (`-d`/`--delete`, which removes rather than creates a tag and is
+// not the construct either lesson is about) are left alone.
 func looksLikeTagCreation(subcommand string, arguments []string) bool {
 	switch subcommand {
 	case "tag":
-		for _, argument := range arguments {
-			switch {
-			case argument == "-l", argument == "--list",
-				argument == "-d", argument == "--delete",
-				argument == "--contains", argument == "--no-contains",
-				argument == "--points-at", argument == "--merged", argument == "--no-merged":
-				return false
-			case strings.HasPrefix(argument, "-n") && argument != "-n":
-				// `-n<N>` (e.g. -n5) shows N lines of annotation; it is not
-				// the bare `-n` shorthand that exists nowhere in `git tag`.
-				return false
-			}
-		}
-		return true
+		creates, _ := gitTagEffect(arguments)
+		return creates
 	case "push":
+		if gitWriteOnlyPrints("push", arguments) {
+			return false
+		}
 		if containsWord(arguments, "--tags") {
 			return true
 		}
