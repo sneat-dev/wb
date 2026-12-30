@@ -105,7 +105,6 @@ wb git commit
 wb git push
 wb hooks
 wb hooks agent
-wb hooks agent install
 wb hooks agent pre-tool-use
 wb hooks check
 wb hooks install

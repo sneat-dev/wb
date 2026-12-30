@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/sneat-dev/wb/internal/buildinfo"
 	"github.com/sneat-dev/wb/internal/filewrite"
 )
@@ -124,6 +125,29 @@ func ProcessAlive(pid int) bool { return processAlive(pid) }
 // Re-registering is deliberately allowed: a session that restarts its harness
 // or corrects its model should not have to find and delete the old file.
 func Register(dir string, record Record) (Record, error) {
+	return RegisterWithThread(dir, record, "")
+}
+
+// RegisterWithThread applies an inferred Codex ID only to a new registration.
+// Serialize all Codex writers through publication: two app-server threads may
+// both start with no record, but must never bind the same WB identity twice.
+func RegisterWithThread(dir string, record Record, thread string) (Record, error) {
+	if strings.TrimSpace(record.Runtime) == "codex" && record.PID > 0 {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return Record{}, fmt.Errorf("create session directory: %w", err)
+		}
+		// The registry directory contains only session records.
+		lock := flock.New(filepath.Clean(dir) + ".codex-register.lock")
+		if err := lock.Lock(); err != nil {
+			return Record{}, err
+		}
+		defer func() { _ = lock.Unlock() }()
+		if thread != "" && record.NativeHarnessID == "" && record.AgentID == "" {
+			if _, live := Lookup(dir, record.PID); !live {
+				record.NativeHarnessID = thread
+			}
+		}
+	}
 	return registerWithMachineAndMode(dir, record, os.Hostname, os.Chmod)
 }
 
@@ -172,6 +196,9 @@ func registerWithProcessObservation(dir string, record Record, hostnameForMachin
 			record.WBSessionID = previous.WBSessionID
 		}
 		if sameSession {
+			if previous.Runtime == "codex" && previous.NativeHarnessID != "" && record.NativeHarnessID != "" && record.NativeHarnessID != previous.NativeHarnessID {
+				return Record{}, fmt.Errorf("cannot rebind a live WB session to another Codex thread")
+			}
 			if record.Lifecycle == "" {
 				record.Lifecycle = previous.Lifecycle
 			}

@@ -9,6 +9,7 @@ type SyncDependencies struct {
 }
 
 type HookDependencies struct {
+	LockInstall   func(string) (func(), error)
 	Quote         func(string) string
 	Executable    func() string
 	Home          func() (string, error)
