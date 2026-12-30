@@ -70,6 +70,15 @@ the toolchain's export data, or the check ran past its deadline; those are
 reported and left to CI. A linter that cannot be built offline, and missing
 JS dependencies (`node_modules`), skip lint with a note.
 
+A module in which Go selects no package at all — every Go file is behind a
+build tag, or there is none — is not a failure. The hook MUST then run `go vet`
+again with the `run.build-tags` of the golangci-lint configuration nearest the
+module (golangci-lint applies them itself), and any non-zero exit of that run
+MUST block; with no declared tags, or tags that select nothing either, it MUST
+skip the module and say so. A configuration it cannot read MUST block. The hook
+MUST NOT add build tags to a module in which the plain `go vet ./...` selects a
+package.
+
 The managed pre-commit hook MUST additionally run that pinned golangci-lint
 over the staged Go packages only, reporting issues on new or changed lines
 (`--new-from-rev=HEAD`), and MUST never build a linter.

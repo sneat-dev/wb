@@ -91,6 +91,13 @@ its deadline (`wb run --timeout`; on Darwin and Linux the whole process group
 is stopped). A linter that cannot be built offline, and missing
 `node_modules`, also skip with a note.
 
+A module whose Go files are all behind a build tag (an emulator or e2e test
+module) holds nothing for the plain `go vet ./...`. List its tags under
+`run.build-tags` in the golangci-lint configuration nearest the module, and
+both `go vet` and golangci-lint check it with them; without that, both skip it
+with a note. Never set `GOFLAGS=-tags=...` to get a push through. A module with
+any ordinary Go file is always vetted without extra tags.
+
 The Go pre-commit block also runs that linter over the staged packages only,
 reporting issues on new or changed lines (`--new-from-rev=HEAD`). It never
 builds the linter: until the first pre-push has, it says so and skips.

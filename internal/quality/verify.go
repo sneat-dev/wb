@@ -14,6 +14,7 @@ import (
 
 	"github.com/sneat-dev/wb/internal/envguard"
 	"github.com/sneat-dev/wb/internal/filewrite"
+	"github.com/sneat-dev/wb/internal/gobuildtags"
 	"github.com/sneat-dev/wb/internal/process"
 )
 
@@ -108,6 +109,9 @@ type RunOptions struct {
 	// how a caller states the environment a run must carry (GOWORK=off,
 	// NX_DAEMON=false) rather than leaving it to the shell that invoked wb.
 	Env []string
+	// emptyVetIsSkipped is set only by runGoCheck, for the go vet commands WB
+	// itself composes: Go finding no package to vet is then a skipped check.
+	emptyVetIsSkipped bool
 	// Progress receives lifecycle events for external checks. Callers may use it
 	// for terminal diagnostics; reports remain the authoritative output.
 	Progress func(Progress)
@@ -190,8 +194,7 @@ func VerifyWithOptions(ctx context.Context, repository, path string, checks []Ch
 				continue
 			}
 			for _, command := range goCommands(check, options) {
-				entry := runVerification(ctx, options, "go", relativePath(path, module), check, module, command...)
-				report.Results = append(report.Results, entry)
+				report.Results = append(report.Results, runGoCheck(ctx, options, path, module, check, command))
 			}
 		}
 	}
@@ -561,6 +564,14 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		err = fmt.Errorf("check timed out after %s", options.CheckTimeout)
 	}
 	entry.Attempts = attempts
+	if err != nil && options.emptyVetIsSkipped && err.Error() == "exit status 1" && gobuildtags.NoPackages(output) {
+		entry.Status = StatusSkipped
+		reportQualityProgress(options, Progress{
+			Language: language, Module: module, Check: check, Command: entry.Command,
+			State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
+		})
+		return entry
+	}
 	if err != nil {
 		entry.Status = StatusFailed
 		entry.Detail = commandError(entry.Command, output, err)
