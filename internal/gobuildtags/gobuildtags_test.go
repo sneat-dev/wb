@@ -4,37 +4,25 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestNoPackagesAcceptsOnlyGosOwnLine(t *testing.T) {
-	t.Parallel()
-	for name, test := range map[string]struct {
-		output string
-		want   bool
-	}{
-		"tagged-only module": {"go: warning: \"./...\" matched no packages\nno packages to vet\n", true},
-		"CRLF":               {"no packages to vet\r\n", true},
-		"nothing printed":    {"", false},
-		"warning alone":      {"go: warning: \"./...\" matched no packages\n", false},
-		"a finding quoting it": {
-			"p/p.go:5:2: fmt.Println arg list ends with redundant newline: no packages to vet\n", false},
-	} {
-		if got := NoPackages(test.output); got != test.want {
-			t.Errorf("%s: NoPackages(%q) = %v", name, test.output, got)
-		}
-	}
-}
-
-func TestVetCommandCarriesTheTagsAsOneArgument(t *testing.T) {
+func TestVetAndListSelectTheSamePackages(t *testing.T) {
 	t.Parallel()
 	if got, want := (Tags{}).VetCommand(), []string{"go", "vet", "./..."}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("plain: %q", got)
+		t.Fatalf("plain vet: %q", got)
+	}
+	if got, want := (Tags{}).ListArgs(), []string{"list", "./..."}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("plain list: %q", got)
 	}
 	tags := Tags{Names: []string{"emulator", "slow"}, Source: "svc/.golangci.yml"}
 	if got, want := tags.VetCommand(), []string{"go", "vet", "-tags=emulator,slow", "./..."}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("tagged: %q", got)
+		t.Fatalf("tagged vet: %q", got)
+	}
+	if got, want := tags.ListArgs(), []string{"list", "-tags=emulator,slow", "./..."}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("tagged list: %q", got)
 	}
 	if got, want := tags.String(), "-tags=emulator,slow (svc/.golangci.yml)"; got != want {
 		t.Fatalf("String() = %q, want %q", got, want)
@@ -66,6 +54,9 @@ func TestDeclaredReadsTheConfigurationGolangciLintWouldUse(t *testing.T) {
 			want:  Tags{Names: []string{"emulator", "slow", "a", "b"}, Source: ".golangci.yml"}},
 		"the nearest file wins, tags or not": {module: "svc",
 			files: map[string]string{"svc/.golangci.yml": "version: \"2\"\n", ".golangci.yml": "run:\n  build-tags: [emulator]\n"}},
+		"a directory with a configuration's name is not one": {module: "svc",
+			files: map[string]string{"svc/.golangci.json/README": "x", "svc/.golangci.yml": "run:\n  build-tags: [emulator]\n"},
+			want:  Tags{Names: []string{"emulator"}, Source: "svc/.golangci.yml"}},
 		"a sibling module's file does not count": {module: "svc",
 			files: map[string]string{"other/.golangci.yml": "run:\n  build-tags: [emulator]\n"}},
 		"a module outside the repository": {module: "../elsewhere",
@@ -90,7 +81,6 @@ func TestDeclaredFailsClosedOnAConfigurationItCannotRead(t *testing.T) {
 		want  string
 	}{
 		"malformed":       {map[string]string{"svc/.golangci.yml": "run: [\n"}, "svc/.golangci.yml: "},
-		"not a file":      {map[string]string{".golangci.toml/README": "x"}, ".golangci.toml: "},
 		"tags not a list": {map[string]string{".golangci.yml": "run:\n  build-tags: {a: b}\n"}, ".golangci.yml: "},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -102,6 +92,22 @@ func TestDeclaredFailsClosedOnAConfigurationItCannotRead(t *testing.T) {
 				t.Fatalf("Declared = %+v, %v; want an error starting %q", got, err, test.want)
 			}
 		})
+	}
+}
+
+// A configuration that is not a plain file (a device, a pipe) could block the
+// check for ever, so it is refused rather than read.
+func TestDeclaredRefusesAConfigurationThatIsNotAPlainFile(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("creating a symlink needs a privilege on Windows")
+	}
+	root := t.TempDir()
+	if err := os.Symlink(os.DevNull, filepath.Join(root, ".golangci.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Declared(root, root); err == nil || err.Error() != ".golangci.yml: not a regular file" {
+		t.Fatalf("err = %v", err)
 	}
 }
 

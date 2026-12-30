@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests run the real go command, so they also pin the wording and exit
@@ -14,6 +15,8 @@ const (
 	taggedClean   = "//go:build emulator\n\npackage tagged\n\nfunc Answer() int { return 42 }\n"
 	taggedFinding = "//go:build emulator\n\npackage tagged\n\nimport \"fmt\"\n\nfunc Say() { fmt.Printf(\"%d\\n\", \"x\") }\n"
 	plainFinding  = "package plain\n\nimport \"fmt\"\n\nfunc Say() { fmt.Printf(\"%d\\n\", \"x\") }\n"
+	// forgedFinding makes vet print Go's own "nothing to vet" line.
+	forgedFinding = "package plain\n\nimport \"fmt\"\n\nfunc Say() { fmt.Printf(\"%d\", `\nno packages to vet\n`) }\n"
 	emulatorTags  = "version: \"2\"\nrun:\n  build-tags: [emulator]\n"
 )
 
@@ -61,11 +64,9 @@ func TestVerifyLintVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			test.files["tagged/go.mod"] = goMod
-			var finished []Progress
+			var events []Progress
 			report := verifyLint(t, test.files, RunOptions{GoLintCommands: test.lint, Progress: func(event Progress) {
-				if event.State == ProgressCompleted {
-					finished = append(finished, event)
-				}
+				events = append(events, event)
 			}})
 			if len(report.Results) != 1 {
 				t.Fatalf("results = %+v, want one entry", report.Results)
@@ -77,12 +78,11 @@ func TestVerifyLintVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.
 			if failed := report.Status == StatusFailed; failed != (test.status == StatusFailed) {
 				t.Fatalf("report status %s for a %s entry", report.Status, test.status)
 			}
-			// A module with nothing to check is never shown as a failed check
-			// while the run is still going.
-			for _, event := range finished {
-				if event.Status == StatusFailed && test.status != StatusFailed {
-					t.Fatalf("progress reported a failure: %+v", event)
-				}
+			// However many vets it takes, the module is one check: one start,
+			// one end with the final verdict, and so one CheckTimeout.
+			if len(events) != 2 || events[0].State != ProgressStarted || events[1].State != ProgressCompleted ||
+				events[1].Status != test.status || events[0].Command != events[1].Command {
+				t.Fatalf("progress = %+v, want one check that ends %s", events, test.status)
 			}
 		})
 	}
@@ -100,10 +100,22 @@ func TestVerifyLintNeverAddsBuildTagsToAModuleWithOrdinaryGoFiles(t *testing.T) 
 	if len(report.Results) != 1 || report.Results[0].Status != StatusPassed || report.Results[0].Command != "go vet ./..." {
 		t.Fatalf("clean ordinary package: %+v", report.Results)
 	}
-	files["plain/p.go"] = plainFinding
-	report = verifyLint(t, files, RunOptions{})
-	if len(report.Results) != 1 || report.Results[0].Status != StatusFailed || report.Results[0].Command != "go vet ./..." ||
-		!strings.Contains(report.Results[0].Detail, "plain/p.go:5") {
-		t.Fatalf("vet error in the ordinary package: %+v", report.Results)
+	for name, finding := range map[string]string{"a vet error": plainFinding, "a vet error that prints Go's message": forgedFinding} {
+		files["plain/p.go"] = finding
+		report = verifyLint(t, files, RunOptions{})
+		if len(report.Results) != 1 || report.Results[0].Status != StatusFailed || report.Results[0].Command != "go vet ./..." ||
+			!strings.Contains(report.Results[0].Detail, "plain/p.go:5") {
+			t.Fatalf("%s in the ordinary package: %+v", name, report.Results)
+		}
+	}
+}
+
+// A vet that never gave its answer is a failed check, not an empty module.
+func TestVerifyLintFailsWhenTheVetOfATaggedOnlyModuleTimesOut(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{"go.mod": "module example.test/tagged\n\ngo 1.21\n", "a.go": taggedClean}
+	report := verifyLint(t, files, RunOptions{Timeout: time.Nanosecond})
+	if len(report.Results) != 1 || report.Results[0].Status != StatusFailed {
+		t.Fatalf("results = %+v, want one failure", report.Results)
 	}
 }

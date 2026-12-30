@@ -14,7 +14,6 @@ import (
 
 	"github.com/sneat-dev/wb/internal/envguard"
 	"github.com/sneat-dev/wb/internal/filewrite"
-	"github.com/sneat-dev/wb/internal/gobuildtags"
 	"github.com/sneat-dev/wb/internal/process"
 )
 
@@ -109,9 +108,9 @@ type RunOptions struct {
 	// how a caller states the environment a run must carry (GOWORK=off,
 	// NX_DAEMON=false) rather than leaving it to the shell that invoked wb.
 	Env []string
-	// emptyVetIsSkipped is set only by runGoCheck, for the go vet commands WB
-	// itself composes: Go finding no package to vet is then a skipped check.
-	emptyVetIsSkipped bool
+	// repositoryRoot is set by VerifyWithOptions: the default vet looks no
+	// farther up for a module's golangci-lint configuration.
+	repositoryRoot string
 	// Progress receives lifecycle events for external checks. Callers may use it
 	// for terminal diagnostics; reports remain the authoritative output.
 	Progress func(Progress)
@@ -184,6 +183,7 @@ type VerificationEntry struct {
 // failed command.
 func VerifyWithOptions(ctx context.Context, repository, path string, checks []Check, options RunOptions) VerificationReport {
 	report := VerificationReport{Repository: repository, Path: path, Status: StatusSkipped}
+	options.repositoryRoot = path
 	modules, err := goModules(path)
 	if err != nil {
 		return VerificationReport{Repository: repository, Path: path, Status: StatusFailed, Results: []VerificationEntry{{Language: "go", Status: StatusFailed, Detail: err.Error()}}}
@@ -194,7 +194,8 @@ func VerifyWithOptions(ctx context.Context, repository, path string, checks []Ch
 				continue
 			}
 			for _, command := range goCommands(check, options) {
-				report.Results = append(report.Results, runGoCheck(ctx, options, path, module, check, command))
+				entry := runVerification(ctx, options, "go", relativePath(path, module), check, module, command...)
+				report.Results = append(report.Results, entry)
 			}
 		}
 	}
@@ -543,8 +544,9 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 	if shardedGoTest {
 		entry.Command = coverageCommandDescription(options)
 	}
+	started := entry.Command // names the check in both its progress events
 	reportQualityProgress(options, Progress{
-		Language: language, Module: module, Check: check, Command: entry.Command, State: ProgressStarted,
+		Language: language, Module: module, Check: check, Command: started, State: ProgressStarted,
 	})
 	checkCtx := ctx
 	cancel := func() {}
@@ -552,26 +554,23 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		checkCtx, cancel = context.WithTimeoutCause(ctx, options.CheckTimeout, errLogicalCheckTimeout)
 	}
 	defer cancel()
-	var output string
+	var output, skipped string
 	var attempts int
 	var err error
-	if shardedGoTest {
+	switch {
+	case shardedGoTest:
 		output, attempts, err = runShardedVerification(checkCtx, options, dir)
-	} else {
+	case isDefaultVet(language, command):
+		vet := runModuleVet(checkCtx, options, dir)
+		entry.Command = strings.Join(vet.command, " ")
+		output, attempts, err, skipped = vet.output, vet.attempts, vet.err, vet.skipped
+	default:
 		output, attempts, err = runWithOptions(checkCtx, options, dir, command[0], command[1:]...)
 	}
 	if checkCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 		err = fmt.Errorf("check timed out after %s", options.CheckTimeout)
 	}
 	entry.Attempts = attempts
-	if err != nil && options.emptyVetIsSkipped && err.Error() == "exit status 1" && gobuildtags.NoPackages(output) {
-		entry.Status = StatusSkipped
-		reportQualityProgress(options, Progress{
-			Language: language, Module: module, Check: check, Command: entry.Command,
-			State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
-		})
-		return entry
-	}
 	if err != nil {
 		entry.Status = StatusFailed
 		entry.Detail = commandError(entry.Command, output, err)
@@ -585,14 +584,17 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		}
 		entry.Detail = withAmbientInputs(entry.Detail, envguard.Inspect(os.Environ(), os.TempDir(), dir))
 		reportQualityProgress(options, Progress{
-			Language: language, Module: module, Check: check, Command: entry.Command,
+			Language: language, Module: module, Check: check, Command: started,
 			State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
 		})
 		return entry
 	}
 	entry.Status = StatusPassed
+	if skipped != "" {
+		entry.Status, entry.Detail = StatusSkipped, skipped
+	}
 	reportQualityProgress(options, Progress{
-		Language: language, Module: module, Check: check, Command: entry.Command,
+		Language: language, Module: module, Check: check, Command: started,
 		State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
 	})
 	return entry

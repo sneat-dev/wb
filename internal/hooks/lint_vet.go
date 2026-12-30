@@ -1,18 +1,18 @@
 package hooks
 
 import (
-	"io"
+	"strings"
 
 	"github.com/sneat-dev/wb/internal/gobuildtags"
 )
 
 // runGoVet vets one whole module and reports whether it blocks. Every
-// non-zero exit blocks, except Go's own statement that the module holds no
-// package to vet: all its Go files are behind build tags, or it has none.
-// Such a module is vetted with the tags its golangci-lint configuration
-// declares (golangci-lint applies them itself), and skipped with a note when
-// there are none or they select nothing either. A module with an ordinary Go
-// file never gives that answer, so it is only ever vetted without tags.
+// non-zero exit blocks, except in a module Go finds no package in: all its Go
+// files are behind build tags, or it has none. Such a module is vetted with
+// the tags its golangci-lint configuration declares (golangci-lint applies
+// them itself), and skipped with a note when there are none or they select
+// nothing either. A module with an ordinary Go file always has a package, so
+// it is only ever vetted without tags.
 func (r lintRunner) runGoVet(module, dir string) bool {
 	where := moduleLabel(module)
 	return r.checkFailed("go vet", where, func() (int, error) {
@@ -39,11 +39,14 @@ func (r lintRunner) runGoVet(module, dir string) bool {
 	})
 }
 
-// vet runs go vet over the module in dir. empty reports that Go found no
-// package to vet with those tags.
+// vet runs go vet over the module in dir. empty reports that it exited 1, as
+// it does when there is nothing to vet, and that Go lists no package there
+// with those tags; a module Go cannot list is not empty.
 func (r lintRunner) vet(dir string, tags gobuildtags.Tags) (code int, empty bool, err error) {
-	var output syncBuffer
-	code, err = r.options.Tools.Governed(dir, nil, prePushCheckTimeout,
-		io.MultiWriter(r.options.Stdout, &output), io.MultiWriter(r.options.Stderr, &output), tags.VetCommand()...)
-	return code, err == nil && code == 1 && gobuildtags.NoPackages(output.String()), err
+	code, err = r.governed(dir, nil, prePushCheckTimeout, tags.VetCommand()...)
+	if err != nil || code != 1 {
+		return code, false, err
+	}
+	packages, listErr := r.options.Tools.Capture(dir, nil, "go", tags.ListArgs()...)
+	return code, listErr == nil && strings.TrimSpace(packages) == "", nil
 }

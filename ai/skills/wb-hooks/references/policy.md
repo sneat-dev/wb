@@ -94,8 +94,9 @@ is stopped). A linter that cannot be built offline, and missing
 A module whose Go files are all behind a build tag (an emulator or e2e test
 module) holds nothing for the plain `go vet ./...`. List its tags under
 `run.build-tags` in the golangci-lint configuration nearest the module, and
-both `go vet` and golangci-lint check it with them; without that, both skip it
-with a note. Never set `GOFLAGS=-tags=...` to get a push through. A module with
+both `go vet` and golangci-lint check it with them. Without that, `go vet`
+skips it with a note, and so does golangci-lint, unless a configuration above
+the repository or in your home directory names the tags. Never set `GOFLAGS=-tags=...` to get a push through. A module with
 any ordinary Go file is always vetted without extra tags.
 
 The Go pre-commit block also runs that linter over the staged packages only,

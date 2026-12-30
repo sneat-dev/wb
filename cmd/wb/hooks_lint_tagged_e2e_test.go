@@ -44,6 +44,9 @@ func TestE2EPrePushChecksAModuleWhoseGoFilesAreAllBehindABuildTag(t *testing.T) 
 	write("backend/go.mod", "module example.invalid/backend\n\ngo 1.21\n")
 	write("backend/store/store.go", "package store\n\nfunc Clean() int { return 1 }\n")
 	write("backend/store/emulator.go", "//go:build emulator\n\npackage store\n\nfunc Emulated() int { return 1 }\n")
+	// A finding in the module with ordinary Go files, in a file that adding
+	// the emulator tag would leave out.
+	write("backend/store/real.go", "//go:build !emulator\n\npackage store\n\nimport \"fmt\"\n\nfunc Real() { fmt.Printf(\"%d\\n\", \"ordinary finding\") }\n")
 	write("emulatortest/go.mod", "module example.invalid/emulatortest\n\ngo 1.21\n")
 	write("emulatortest/emulator_test.go", tagged+"func say() { fmt.Printf(\"%d\\n\", \"not a number\") }\n")
 	upgradeGit(t, canonical, nil, "add", "-A")
@@ -74,14 +77,14 @@ func TestE2EPrePushChecksAModuleWhoseGoFilesAreAllBehindABuildTag(t *testing.T) 
 	if err == nil {
 		t.Fatalf("a vet error behind the declared tag was accepted:\n%s", output)
 	}
-	for _, want := range []string{"vetting it with -tags=emulator (.golangci.yml)", "has arg \"not a number\" of wrong type string", "go vet failed in module emulatortest (exit 1)"} {
+	// The configuration change makes the hook vet both modules: backend as
+	// always, without the tag, and emulatortest with it.
+	for _, want := range []string{
+		"has arg \"ordinary finding\" of wrong type string", "go vet failed in module backend (exit 1)",
+		"vetting it with -tags=emulator (.golangci.yml)", "has arg \"not a number\" of wrong type string", "go vet failed in module emulatortest (exit 1)",
+	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("push refusal lacks %q:\n%s", want, output)
 		}
-	}
-	// The configuration change made the hook vet backend too. It has an
-	// ordinary Go file, so it is never vetted with the tag.
-	if strings.Contains(output, "in module backend") {
-		t.Fatalf("the module with ordinary Go files was treated as tagged-only:\n%s", output)
 	}
 }

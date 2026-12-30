@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,11 +17,27 @@ type vetAnswer struct {
 	output string
 }
 
-// vetAnswers makes the harness answer each go vet command line; every other
-// governed command passes silently.
-func (h *lintHarness) vetAnswers(answers map[string]vetAnswer) {
+// runVet runs the pre-push hook, answering each go vet command line from
+// answers and each go list command line from lists: the packages Go selects,
+// or an error for a command line lists does not hold. Every other governed
+// command passes silently.
+func (h *lintHarness) runVet(stdin string, answers map[string]vetAnswer, lists map[string]string) int {
 	h.exit = func(args []string) (int, error) { return answers[strings.Join(args, " ")].code, nil }
 	h.output = func(args []string) string { return answers[strings.Join(args, " ")].output }
+	options := h.options("pre-push", "go")
+	options.Stdin = strings.NewReader(stdin)
+	capture := options.Tools.Capture
+	options.Tools.Capture = func(dir string, env []string, name string, args ...string) (string, error) {
+		if name != "go" || args[0] != "list" {
+			return capture(dir, env, name, args...)
+		}
+		packages, ok := lists[strings.Join(args[1:], " ")]
+		if !ok {
+			return "", errors.New("go: errors parsing go.mod")
+		}
+		return packages, nil
+	}
+	return Lint(options)
 }
 
 // vetCalls lists the go vet commands the hook ran. The golangci-lint calls
@@ -46,6 +63,7 @@ func TestGoPrePushVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.T
 		name    string
 		files   map[string]string
 		answers map[string]vetAnswer
+		lists   map[string]string
 		calls   []string
 		code    int
 		message string
@@ -64,6 +82,7 @@ func TestGoPrePushVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.T
 			message: "go vet failed in module emulatortest (exit 1)"},
 		{name: "declared tags that select nothing are skipped with a note", files: config,
 			answers: map[string]vetAnswer{plain: {1, noPackagesToVet}, tagged: {1, noPackagesToVet}},
+			lists:   map[string]string{"./...": "", "-tags=emulator,slow ./...": "\n"},
 			calls:   []string{plain, tagged},
 			message: "WB hook: go vet found no Go package in module emulatortest with -tags=emulator,slow (.golangci.yml) either; skipped."},
 		{name: "an unreadable configuration blocks", files: map[string]string{".golangci.yml": "run: [\n"},
@@ -76,10 +95,13 @@ func TestGoPrePushVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.T
 			h := newLintHarness(t, t.TempDir())
 			h.files(map[string]string{"emulatortest/go.mod": "module e\n"})
 			h.files(test.files)
-			h.vetAnswers(test.answers)
+			lists := test.lists
+			if lists == nil {
+				lists = map[string]string{"./...": "", "-tags=emulator,slow ./...": "example.test/e\n"}
+			}
 			stdin := h.push(sha('a'), sha('0'), "emulatortest/go.mod")
 			h.plantLinter("go1.27.4", DefaultGolangciLintVersion)
-			if code := h.runWithStdin("pre-push", "go", stdin); code != test.code {
+			if code := h.runVet(stdin, test.answers, lists); code != test.code {
 				t.Fatalf("exit %d, want %d: %s", code, test.code, h.stderr.String())
 			}
 			var want []string
@@ -98,34 +120,44 @@ func TestGoPrePushVetsATaggedOnlyModuleWithItsDeclaredTagsOrSkipsIt(t *testing.T
 
 // A module with ordinary Go files is vetted exactly as before, whatever build
 // tags its configuration declares: one plain run, whose every failure blocks.
-// Adding the tags there could leave out files built only without them.
+// Adding the tags there could leave out files built only without them. Go's
+// package list decides which module that is, never the wording of vet's
+// output, which a finding can imitate: vet prints a multi-line string argument
+// as it is.
 func TestGoPrePushNeverAddsBuildTagsToAModuleWithOrdinaryGoFiles(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		answer  vetAnswer
+		lists   map[string]string
 		blocked string
 	}{
 		{name: "clean"},
 		{name: "a vet finding", answer: vetAnswer{1, "p/p.go:5:2: fmt.Printf format %d has arg \"x\" of wrong type string\n"},
 			blocked: "go vet failed in the root module (exit 1)"},
-		{name: "a finding that quotes Go's message", answer: vetAnswer{1, "p/p.go:5:2: fmt.Println arg list ends with redundant newline: no packages to vet\n"},
+		{name: "a finding that prints Go's message on its own line", answer: vetAnswer{1, "p/p.go:6:14: fmt.Printf format %d has arg `\nno packages to vet\n` of wrong type string\n"},
 			blocked: "go vet failed in the root module (exit 1)"},
 		{name: "a failure without output", answer: vetAnswer{1, ""}, blocked: "go vet failed in the root module (exit 1)"},
-		{name: "Go's message with another exit code", answer: vetAnswer{2, noPackagesToVet}, blocked: "go vet failed in the root module (exit 2)"},
+		{name: "a go command that breaks in another way", answer: vetAnswer{2, noPackagesToVet}, lists: map[string]string{"./...": ""},
+			blocked: "go vet failed in the root module (exit 2)"},
+		{name: "a module Go cannot list", answer: vetAnswer{1, noPackagesToVet}, lists: map[string]string{},
+			blocked: "go vet failed in the root module (exit 1)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			h := newLintHarness(t, t.TempDir())
 			h.files(map[string]string{"go.mod": "module m\n", ".golangci.yml": "run:\n  build-tags: [emulator]\n"})
-			h.vetAnswers(map[string]vetAnswer{"go vet ./...": test.answer})
+			lists := test.lists
+			if lists == nil {
+				lists = map[string]string{"./...": "example.test/m/p\n"}
+			}
 			stdin := h.push(sha('a'), sha('0'), "p/p.go")
 			h.plantLinter("go1.27.4", DefaultGolangciLintVersion)
 			wantCode := 0
 			if test.blocked != "" {
 				wantCode = 1
 			}
-			if code := h.runWithStdin("pre-push", "go", stdin); code != wantCode || !strings.Contains(h.stderr.String(), test.blocked) {
+			if code := h.runVet(stdin, map[string]vetAnswer{"go vet ./...": test.answer}, lists); code != wantCode || !strings.Contains(h.stderr.String(), test.blocked) {
 				t.Fatalf("exit %d, want %d with %q: %s", code, wantCode, test.blocked, h.stderr.String())
 			}
 			if got, want := h.vetCalls(), []string{".|go vet ./..."}; !reflect.DeepEqual(got, want) {

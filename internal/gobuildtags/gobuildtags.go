@@ -1,11 +1,13 @@
 // Package gobuildtags lets WB's Go checks handle a module whose every Go
 // file is behind a build tag (an emulator or e2e test module).
 //
-// `go vet ./...` exits 1 there with "no packages to vet": nothing is wrong
-// with the code, Go was only never told which tags to use. The callers — the
-// managed pre-push hook and the local-check recipe — run the plain vet first
-// and act only on that answer. A module with any ordinary Go file never gives
-// it, so such a module is always vetted exactly as Go does by default.
+// `go vet ./...` fails there with "no packages to vet": nothing is wrong with
+// the code, Go was only never told which tags to use. The callers — the
+// managed pre-push hook and the local-check recipe — run the plain vet first,
+// and only when it fails ask `go list ./...` whether the module holds any
+// package. Vet's own output cannot answer that: a finding may print any text.
+// A module with an ordinary Go file always lists a package, so it is only ever
+// vetted the way Go does by default.
 package gobuildtags
 
 import (
@@ -22,18 +24,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// NoPackages reports whether the output of a failed go vet says that Go
-// selected no package at all. Go prints the message on a line of its own; a
-// finding that merely quotes it starts with a source position.
-func NoPackages(vetOutput string) bool {
-	for _, line := range strings.Split(vetOutput, "\n") {
-		if strings.TrimRight(line, "\r") == "no packages to vet" {
-			return true
-		}
-	}
-	return false
-}
-
 // Tags are the build tags a repository's own configuration declares.
 type Tags struct {
 	Names []string
@@ -43,11 +33,17 @@ type Tags struct {
 
 // VetCommand is the go vet command over the whole module with these tags;
 // without any it is Go's default.
-func (t Tags) VetCommand() []string {
+func (t Tags) VetCommand() []string { return append([]string{"go"}, t.args("vet")...) }
+
+// ListArgs are the go arguments that print the packages VetCommand selects,
+// one per line, and nothing when there is none.
+func (t Tags) ListArgs() []string { return t.args("list") }
+
+func (t Tags) args(verb string) []string {
 	if len(t.Names) == 0 {
-		return []string{"go", "vet", "./..."}
+		return []string{verb, "./..."}
 	}
-	return []string{"go", "vet", t.flag(), "./..."}
+	return []string{verb, t.flag(), "./..."}
 }
 
 func (t Tags) flag() string { return "-tags=" + strings.Join(t.Names, ",") }
@@ -56,7 +52,8 @@ func (t Tags) flag() string { return "-tags=" + strings.Join(t.Names, ",") }
 func (t Tags) String() string { return t.flag() + " (" + t.Source + ")" }
 
 // golangciFiles are golangci-lint's configuration names, in the order it
-// tries them within one directory.
+// tries them within one directory. Like golangci-lint, a directory with such
+// a name is passed over.
 var golangciFiles = []struct {
 	name   string
 	decode func([]byte, any) error
@@ -65,6 +62,23 @@ var golangciFiles = []struct {
 	{".golangci.toml", toml.Unmarshal},
 	{".golangci.yaml", yaml.Unmarshal},
 	{".golangci.yml", yaml.Unmarshal},
+}
+
+type golangciConfig struct {
+	Run struct {
+		BuildTags []string `json:"build-tags" toml:"build-tags" yaml:"build-tags"`
+	} `json:"run" toml:"run" yaml:"run"`
+}
+
+func (c *golangciConfig) read(path string, info fs.FileInfo, decode func([]byte, any) error) error {
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file") // reading a pipe or a device could block for ever
+	}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = decode(data, c)
+	}
+	return err
 }
 
 // Declared returns run.build-tags from the golangci-lint configuration that
@@ -80,17 +94,14 @@ func Declared(repoRoot, moduleDir string) (Tags, error) {
 	for ; ; dir = filepath.Dir(dir) {
 		for _, file := range golangciFiles {
 			source := filepath.ToSlash(filepath.Join(dir, file.name))
-			data, err := os.ReadFile(filepath.Join(repoRoot, dir, file.name))
-			if errors.Is(err, fs.ErrNotExist) {
+			path := filepath.Join(repoRoot, dir, file.name)
+			info, err := os.Stat(path)
+			if errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir()) {
 				continue
 			}
-			var config struct {
-				Run struct {
-					BuildTags []string `json:"build-tags" toml:"build-tags" yaml:"build-tags"`
-				} `json:"run" toml:"run" yaml:"run"`
-			}
+			var config golangciConfig
 			if err == nil {
-				err = file.decode(data, &config)
+				err = config.read(path, info, file.decode)
 			}
 			if err != nil {
 				return Tags{}, fmt.Errorf("%s: %w", source, err)
