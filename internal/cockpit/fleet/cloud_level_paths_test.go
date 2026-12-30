@@ -83,6 +83,7 @@ var shownAtRepositories = []string{
 	"metrics.route",
 	"fleet.code_index_provider",
 	"fleet.error",
+	"fleet.pull_requests_reason",
 	"fleet.agents[].activity",
 	"fleet.agents[].id",
 	"fleet.agents[].kind",

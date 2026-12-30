@@ -67,6 +67,29 @@ func TestCockpitCloudSectionParsesEveryField(t *testing.T) {
 	}
 }
 
+// TestTheDefaultPublishIntervalStaysWithinCockpitsHourlyLimit pins the default
+// against the hosted limit of 12 snapshots an hour, and that an interval the
+// operator set, even a shorter one, is kept as it was written.
+func TestTheDefaultPublishIntervalStaysWithinCockpitsHourlyLimit(t *testing.T) {
+	t.Parallel()
+	const acceptedAnHour = 12
+	for name, body := range map[string]string{
+		"no section":      "remote:\n  provider: git\n",
+		"no interval":     "cockpit:\n  cloud:\n    publish: {}\n",
+		"only a url":      "cockpit:\n  cloud:\n    url: https://api.sneat.cloud\n",
+		"heartbeat alone": "cockpit:\n  cloud:\n    heartbeat:\n      interval: 1m\n",
+	} {
+		config, err := LoadCockpitCloud(writeConfig(t, body))
+		if err != nil || config.PublishMinInterval != 300*time.Second || time.Hour/config.PublishMinInterval > acceptedAnHour {
+			t.Errorf("%s: publish interval = %v, %v; want 5m", name, config.PublishMinInterval, err)
+		}
+	}
+	explicit, err := LoadCockpitCloud(writeConfig(t, "cockpit:\n  cloud:\n    publish:\n      min_interval: 60s\n"))
+	if err != nil || explicit.PublishMinInterval != time.Minute {
+		t.Errorf("an explicit 60s = %v, %v", explicit.PublishMinInterval, err)
+	}
+}
+
 func TestCockpitCloudSectionRefusesUnsafeOrUnknownValues(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{

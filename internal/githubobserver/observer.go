@@ -120,7 +120,10 @@ type CommandResponse struct {
 }
 
 type Observer struct {
-	StateDir    string
+	StateDir string
+	// Locate is asked at each call for the path of the gh to run
+	// (KeepExecutable). Nil runs the one PATH names.
+	Locate      func() (string, error)
 	Now         func() time.Time
 	Sleep       func(context.Context, time.Duration) error
 	RandomIntn  func(int64) int64
@@ -544,7 +547,11 @@ func (o *Observer) apiGet(ctx context.Context, request GetRequest, conditional m
 			if message == "" {
 				message = strings.TrimSpace(string(response.Body))
 			}
-			return httpResponse{}, fmt.Errorf("GitHub %s returned HTTP %d: %s", endpoint, response.StatusCode, message)
+			err := fmt.Errorf("GitHub %s returned HTTP %d: %s", endpoint, response.StatusCode, message)
+			if response.StatusCode == 401 {
+				err = causedError{err, ErrGHNotSignedIn}
+			}
+			return httpResponse{}, err
 		}
 		if result.Err != nil {
 			message := strings.TrimSpace(string(result.Stderr))
@@ -763,6 +770,15 @@ func (o *Observer) runner() func(context.Context, string, ...string) commandResu
 	if o.Run != nil {
 		return o.Run
 	}
+	if o.Locate != nil {
+		return func(ctx context.Context, dir string, args ...string) commandResult {
+			path, err := o.Locate()
+			if err != nil {
+				return commandResult{ExitCode: 1, Err: err}
+			}
+			return runExecutable(ctx, path, dir, args...)
+		}
+	}
 	return runGH
 }
 
@@ -910,7 +926,11 @@ func (o *Observer) retryDelay(attempt int, headers map[string]string) (time.Dura
 }
 
 func runGH(ctx context.Context, dir string, args ...string) commandResult {
-	command := exec.CommandContext(ctx, "gh", args...)
+	return runExecutable(ctx, "gh", dir, args...)
+}
+
+func runExecutable(ctx context.Context, executable, dir string, args ...string) commandResult {
+	command := exec.CommandContext(ctx, executable, args...) //nolint:gosec // gh, by name or at the path Locate gave; no shell
 	command.Dir = dir
 	command.Env = console.Env()
 	var stdout, stderr bytes.Buffer
@@ -924,9 +944,10 @@ func runGH(ctx context.Context, dir string, args ...string) commandResult {
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		result.ExitCode = exitErr.ExitCode()
-		return result
+	} else {
+		result.ExitCode = 1
 	}
-	result.ExitCode = 1
+	result.Err = commandError(err, result.ExitCode)
 	return result
 }
 

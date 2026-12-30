@@ -169,8 +169,11 @@ as an opaque deduplication token:
   and the `task_key_id`. Each of the three is preceded by its length in bytes as an 8-byte
   big-endian integer, so no two different requests share a hash input, and a changed task key
   alone republishes.
-Publishes happen no more often than `cockpit.cloud.publish.min_interval` (default 60 seconds, floor 30
-seconds). The envelope is produced by the same function the hub export route uses
+Publishes happen no more often than `cockpit.cloud.publish.min_interval` (default 5 minutes, floor 30
+seconds). The default keeps a machine whose fleet changes on every pass within the 12 snapshots an
+hour that hosted Cockpit accepts. A configured value at or above the floor is kept as it is.
+
+The envelope is produced by the same function the hub export route uses
 ([cockpit-views](../cockpit-views/README.md)#req:hub-export-route), so Cockpit Cloud and a peer
 machine see the same projection.
 
@@ -190,8 +193,13 @@ publish failure (`last_error`), nothing else. `wb cockpit push` sends the config
 - An absent `last_error` means that there is no current error. It never means "unchanged".
 - The publish failure clears after a success. It also clears once the fleet is back to the
   snapshot Cockpit last accepted, or has nothing to publish.
+- `rate_limited` is never sent as `last_error`. It says when the next publish may be sent, not that
+  the machine is failing. It is publish feedback and stays local (`cockpit_error` on this machine).
 - A failed heartbeat is shown locally and never reported in a later heartbeat. That heartbeat
   would arrive only once heartbeats work again.
+- Locally (`cockpit_error` on this machine) a publish failure is shown before a failed heartbeat. A
+  heartbeat that ended publishing (`revoked`, `schema_unsupported`) is shown before both, because
+  nothing is tried again.
 Cockpit derives online, stale, and offline from heartbeats, independently of whether the fleet
 changed. Heartbeats start when the daemon starts, not after its first full pass, so a machine
 whose passes do not complete is still seen as running.

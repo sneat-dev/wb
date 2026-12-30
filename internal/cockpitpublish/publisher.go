@@ -82,20 +82,40 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Diagnostic is the code of the last failed publish, else of the last failed
-// heartbeat, else empty.
+// Diagnostic is the code of a refused heartbeat that ended publishing, else of
+// the last failed publish, else of the last failed heartbeat, else empty.
 func (p *Publisher) Diagnostic() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return string(p.lastError())
 }
 
-// lastError is the current failure code; the caller holds mu.
+// endsPublishing reports whether failure stops every further request, so that
+// nothing is tried again until a person acts
+// (cockpit-connect#req:revocation-is-respected).
+func endsPublishing(failure cockpit.ErrorCode) bool {
+	return failure == cockpit.ErrorRevoked || failure == cockpit.ErrorSchemaUnsupported
+}
+
+// lastError is the current failure code; the caller holds mu. A publish failure
+// comes first, unless a heartbeat has ended publishing since: that failure would
+// have been tried again, and now is not.
 func (p *Publisher) lastError() cockpit.ErrorCode {
-	if p.publishErr != "" {
+	if p.publishErr != "" && !endsPublishing(p.beatErr) {
 		return p.publishErr
 	}
 	return p.beatErr
+}
+
+// reportedError is the publish failure a heartbeat reports to Cockpit; the
+// caller holds mu. A refused publish rate is not one: Cockpit answered, and said
+// when the next publish may be sent, not that the machine is failing. It stays
+// visible on this machine (Diagnostic).
+func (p *Publisher) reportedError() cockpit.ErrorCode {
+	if p.publishErr == cockpit.ErrorRateLimited {
+		return ""
+	}
+	return p.publishErr
 }
 
 // code is err as a cockpit.ErrorCode; a failure that is not Cockpit's (a missing or
@@ -107,12 +127,10 @@ func code(err error) cockpit.ErrorCode {
 	return cockpit.ErrorUnreachable
 }
 
-// fail records a failure; the caller holds mu. Revoked and an unsupported
-// schema stop every further request (cockpit-connect#req:revocation-is-respected).
+// fail records a failure; the caller holds mu.
 func (p *Publisher) fail(err error, now time.Time) cockpit.ErrorCode {
 	failure := code(err)
-	switch failure {
-	case cockpit.ErrorRevoked, cockpit.ErrorSchemaUnsupported:
+	if endsPublishing(failure) {
 		p.stopped = true
 	}
 	p.backoff = min(max(2*p.backoff, p.options.MinInterval), MaxBackoff)
@@ -210,7 +228,7 @@ func (p *Publisher) clearPublishFailure() {
 }
 
 // beat sends one heartbeat; it reports whether heartbeats should continue.
-// Its last_error is the current publish failure only: a failed heartbeat is
+// Its last_error is the current publish failure only (reportedError): a failed heartbeat is
 // shown locally (Diagnostic) and never reported by a later one, which would
 // only arrive once heartbeats work again.
 func (p *Publisher) beat(ctx context.Context) bool {
@@ -225,7 +243,7 @@ func (p *Publisher) beat(ctx context.Context) bool {
 	intervalSeconds := max(0, int(p.options.HeartbeatInterval/time.Second))
 	request := cockpit.HeartbeatRequest{SchemaVersion: cockpit.SchemaVersion, ObservedAt: now,
 		WBVersion: p.options.WBVersion, LastSnapshotHash: p.lastHash,
-		IntervalSeconds: intervalSeconds, LastError: p.publishErr}
+		IntervalSeconds: intervalSeconds, LastError: p.reportedError()}
 	p.mu.Unlock()
 	err := p.options.Client.Heartbeat(ctx, request)
 	p.mu.Lock()
@@ -237,13 +255,11 @@ func (p *Publisher) beat(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	switch failure := code(err); failure {
-	case cockpit.ErrorRevoked, cockpit.ErrorSchemaUnsupported:
-		p.beatErr, p.stopped = failure, true
-		p.options.Logf("cockpit: heartbeat refused: %s; publishing stopped", failure)
+	p.beatErr = code(err)
+	if endsPublishing(p.beatErr) {
+		p.stopped = true
+		p.options.Logf("cockpit: heartbeat refused: %s; publishing stopped", p.beatErr)
 		return false
-	default:
-		p.beatErr = failure
 	}
 	return true
 }
