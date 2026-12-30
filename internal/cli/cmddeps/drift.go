@@ -46,7 +46,7 @@ Pass --fail-on-drift to exit non-zero after the complete report when divergent,
 replaced, or major-path-split groups are present, and --fail-on-behind to exit
 non-zero when any repository provably lags a published latest version.
 Inspection errors always exit non-zero after the report.`,
-		Args: cobra.MaximumNArgs(1),
+		Args: shared.ArgsAndFormat(cobra.MaximumNArgs(1), &options.format, "markdown", "yaml", "json"),
 		RunE: func(command *cobra.Command, args []string) error {
 			options := options
 			flags := runtime.Flags()

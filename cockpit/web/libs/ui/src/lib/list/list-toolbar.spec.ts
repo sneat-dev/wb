@@ -35,6 +35,14 @@ describe('ListToolbar', () => {
     expect(root.querySelector('[aria-label=Machines] button')?.getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('names the filters of the address that the page does not have', async () => {
+    const { fixture, root } = await render({ unknown: ['safe-to-remove', 'nope'] })
+    expect(text(root.querySelector('.hint[role=status]'))).toBe('Unknown filter ignored: safe-to-remove, nope')
+    fixture.componentRef.setInput('unknown', [])
+    await fixture.whenStable()
+    expect(root.querySelector('.hint[role=status]')).toBeNull()
+  })
+
   it('says what was typed or toggled', async () => {
     const { root, tool } = await render()
     const edited = vi.fn()

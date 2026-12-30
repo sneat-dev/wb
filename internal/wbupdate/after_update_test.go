@@ -248,7 +248,7 @@ func TestAfterUpdateWarnsAboutStaleWbCopiesAndNeverTouchesThem(t *testing.T) {
 		service := testService()
 		service.StaleScanner = scanner
 		service.WarnStaleCopies(Output{Out: io.Discard, Err: &stderr}, nil, test.update) //nolint:staticcheck // a nil context is tolerated
-		if got := strings.Contains(stderr.String(), stale+" is 0.198.2") && strings.Contains(stderr.String(), "fix: rm "+stale); got != test.want {
+		if got := strings.Contains(stderr.String(), stale+" is 0.198.2") && strings.Contains(stderr.String(), "fix: rm '"+stale+"'"); got != test.want {
 			t.Errorf("%s: warned = %t, want %t: %q", name, got, test.want, stderr.String())
 		}
 	}

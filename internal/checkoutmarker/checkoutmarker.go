@@ -132,7 +132,7 @@ where the next checkout would have taken it.
 
 ## Work here instead
 
-    wb worktree create <task> %s
+    %s
 
 Then work in the printed worktree path. Its own `+"`.worktree.md`"+` will say
 `+"`writable: true`"+`.
@@ -153,7 +153,7 @@ holds. Move the content onto a branch first:
 
 WB generates it. It is untracked and git-ignored on purpose, so it can say
 this without making the clone dirty. Do not commit it.
-`, descriptor.CheckoutPath, repository, descriptor.BaseBranch, repository, descriptor.CheckoutPath)
+`, descriptor.CheckoutPath, repository, descriptor.BaseBranch, StartCommandFor(descriptor.Repository), descriptor.CheckoutPath)
 }
 
 func worktreeBody(descriptor Descriptor) string {

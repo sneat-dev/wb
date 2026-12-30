@@ -8,6 +8,8 @@
   @if (empty()) {
     @if (warming()) {
       <app-skeleton-rows [count]="1" />
+    } @else if (unknown(); as text) {
+      <p class="home-calm">{{ text }}</p>
     } @else {
       <p class="home-calm"><app-glyph class="home-calm-idle" [paths]="ok" />Nothing is ready to land.</p>
     }
@@ -61,6 +63,9 @@
       }
     </ul>
     @if (note(); as text) {
+      <p class="home-note">{{ text }}</p>
+    }
+    @if (unknown(); as text) {
       <p class="home-note">{{ text }}</p>
     }
   }

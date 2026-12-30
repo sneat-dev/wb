@@ -16,6 +16,11 @@ function decodeListItem(item: string): string {
   return item.replace(/%2C/g, ',').replace(/%25/g, '%')
 }
 
+/** The chips of an address that the page does not list, each once: they are ignored, and the list says so. */
+export function unknownChips(page: ListPageId, chips: string | null | undefined): string[] {
+  return [...new Set((chips ?? '').split(','))].filter((chip) => chip !== '' && !isChip(page, chip))
+}
+
 /** Reads a list's address parameters; a chip the page does not list is ignored. */
 export function parseListQuery(page: ListPageId, params: Readonly<Record<string, string | undefined>>): ListQuery {
   const dir = params['dir']

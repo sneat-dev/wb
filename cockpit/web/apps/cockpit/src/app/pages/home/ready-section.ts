@@ -20,6 +20,22 @@ export function throttleNote(model: FleetModel, rows: ReadyToLand): string | und
 }
 
 /**
+ * Why the state of some pull request is not known, and what to do; undefined when all are known (and with a daemon that
+ * does not say). A code of a newer daemon reads as "not checked".
+ */
+export function unknownNote(reason: string | undefined): string | undefined {
+  switch (reason) {
+    case undefined:
+      return undefined
+    case 'gh_not_found':
+      return 'GitHub CLI (gh) not found: install it'
+    case 'gh_not_signed_in':
+      return 'GitHub CLI is not signed in: run gh auth login'
+  }
+  return 'Some pull requests could not be checked yet. The daemon tries again by itself; its log names the cause.'
+}
+
+/**
  * Home "Ready to land" (REQ:home-ready-to-land): the tasks whose every open pull request is
  * observed, green and mergeable, each with its pull requests and, per local pull request, an action slot:
  * the registry's landing action when a handler exists for it (none does yet), else "Copy" for `wb pr land`.
@@ -43,6 +59,7 @@ export class ReadySection {
   protected readonly rows = computed(() => this.model().readyToLand)
   protected readonly empty = computed(() => this.rows().ready.length === 0 && this.rows().notReady.length === 0)
   protected readonly note = computed(() => throttleNote(this.model(), this.rows()))
+  protected readonly unknown = computed(() => unknownNote(this.model().document.pull_requests_reason))
   protected readonly iso = isoOf
 
   /** The machines that reported a task this machine has no entry of. */

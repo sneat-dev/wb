@@ -16,7 +16,7 @@ func newSet(runtime shared.Runtime, operations Dependencies) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "set <ecosystem> <dependency>@<version> [repository-path]",
 		Short: "Set existing dependency references to one exact version",
-		Args:  cobra.RangeArgs(2, 3),
+		Args:  shared.ArgsAndFormat(cobra.RangeArgs(2, 3), &options.format, "markdown", "yaml", "json"),
 		RunE: func(command *cobra.Command, args []string) error {
 			options := options
 			flags := runtime.Flags()

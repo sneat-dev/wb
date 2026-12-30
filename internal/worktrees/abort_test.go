@@ -1184,3 +1184,18 @@ func TestAbortResumableRequiresSuccessorAndExplicitModel(t *testing.T) {
 		t.Fatalf("missing model published terminal records: entries=%#v err=%v", terminals, readErr)
 	}
 }
+
+// TestAbortWithoutADispositionNamesTheFlag keeps the refusal actionable: it
+// names the flag to add, every value it takes, and one that can be pasted.
+func TestAbortWithoutADispositionNamesTheFlag(t *testing.T) {
+	t.Parallel()
+	_, err := Abort(context.Background(), AbortOptions{ProjectsRoot: t.TempDir(), Task: "no-disposition"})
+	if err == nil {
+		t.Fatal("abort without a disposition was accepted")
+	}
+	for _, want := range []string{"--disposition must be", "handoff", "not_landed", "discarded", "orphaned", "for example --disposition handoff --successor"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not contain %q", err, want)
+		}
+	}
+}

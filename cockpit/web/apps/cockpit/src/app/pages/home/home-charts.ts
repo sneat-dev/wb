@@ -40,11 +40,15 @@ export function seriesNames(series: Pick<ThroughputSeries, 'hasLanded'>): string
  */
 export function throughputSpecs(series: ThroughputSeries, compact = false): { slowest: HorizontalBarsSpec; perDay: StackedBarsSpec } {
   const names = seriesNames(series)
+  // The slowest comes first; its time is said as it is, not as the bar's rounded hours.
+  const longest = series.slowest[0]
   return {
     slowest: {
       kind: 'horizontal-bars',
-      title: 'Time to finish',
+      // On a phone the title shares its row with the median and p90, which the longer one would cut.
+      title: compact ? 'Time to finish, hours' : 'Time to finish, slowest five, hours',
       valueLabel: 'Hours from claim to finished',
+      summary: series.slowest.length === 0 ? undefined : `the longest is ${longest.task}, ${spanText(longest.durationSeconds * 1000)}`,
       bars: series.slowest.map((entry) => ({ label: entry.task, value: Math.round((entry.durationSeconds / HOUR) * 10) / 10 })),
     },
     perDay: {

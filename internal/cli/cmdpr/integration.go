@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/orchestrate"
 	"github.com/sneat-dev/wb/internal/quality"
@@ -49,7 +50,7 @@ same command; merged pins are skipped.
 
 Run it in a WB worktree cut from the integration branch:
 
-  wb worktree create <task> <owner/repo> --base <integration> --model <model> --original-prompt-file -`
+  ` + checkoutmarker.StartCommand + ` --base <integration>`
 
 const batchLong = `Merge reviewed lane commits into an integration branch locally, without pushing.
 

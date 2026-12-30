@@ -144,7 +144,7 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (CommitResult, 
 		return recordFailure(&RefusalError{
 			Code:   RefusalCanonicalClone,
 			Reason: fmt.Sprintf("refusing to commit inside canonical clone %s", info.RepoRoot),
-			Remedy: "create an isolated worktree with `wb worktree create <task> <owner/repo>`, or pass `--allow-canonical --reason \"...\"`",
+			Remedy: "create an isolated worktree with `" + checkoutmarker.StartCommandFor(info.Repository) + "`, or pass `--allow-canonical --reason \"...\"`",
 		}, hookExecutionOutcome{})
 	}
 	// Default-branch guard.

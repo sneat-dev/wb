@@ -34,6 +34,8 @@ export interface BarsSpec extends Base {
 /** One horizontal bar per bucket; a bar with a `link` is clickable and emits it. */
 export interface HorizontalBarsSpec extends Base {
   kind: 'horizontal-bars'
+  /** What the accessible name says after the title, for bars whose sum means nothing (hours of different tasks); by default their number and total. */
+  summary?: string
   bars: { label: string; value: number; link?: AppLink }[]
 }
 
@@ -136,6 +138,7 @@ export function chartSummary(spec: ChartSpec): string {
     return `${spec.title}: ${spec.bars.length} days, ${totals.join(', ')}`
   }
   if (spec.bars.length === 0) return `${spec.title}: no data`
+  if (spec.kind === 'horizontal-bars' && spec.summary !== undefined) return `${spec.title}: ${spec.summary}`
   const total = spec.bars.reduce((sum, bar) => sum + bar.value, 0)
   return `${spec.title}: ${spec.bars.length} ${spec.kind === 'bars' ? 'days' : 'buckets'}, ${total} in all`
 }

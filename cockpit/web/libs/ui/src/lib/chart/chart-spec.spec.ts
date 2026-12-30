@@ -114,6 +114,8 @@ describe('chart specs', () => {
       expect(buckets.rows).toEqual([{ label: '< 1 d', value: '4', link }, { label: '1-7 d', value: '0', link: undefined }])
       expect(chartSummary({ kind: 'bars', title: 'Landed per day', valueLabel: 'x', bars: [{ label: 'a', value: 3 }, { label: 'b', value: 2 }] })).toBe('Landed per day: 2 days, 5 in all')
       expect(chartSummary({ kind: 'horizontal-bars', title: 'Age', valueLabel: 'x', bars: [{ label: 'a', value: 3 }] })).toBe('Age: 1 buckets, 3 in all')
+      // Hours of different tasks are not a sum of anything: the caller says what the chart shows.
+      expect(chartSummary({ kind: 'horizontal-bars', title: 'Time', valueLabel: 'x', summary: 'the longest is b, 2 min', bars: [{ label: 'b', value: 0 }] })).toBe('Time: the longest is b, 2 min')
       expect(chartSummary({ kind: 'bars', title: 'Landed per day', valueLabel: 'x', bars: [] })).toBe('Landed per day: no data')
     })
 

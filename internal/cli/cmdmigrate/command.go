@@ -44,12 +44,19 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 		resume       bool
 		cleanup      bool
 	)
+	argsAndFormat := shared.ArgsAndFormat(cobra.MinimumNArgs(1), &format, "markdown", "yaml", "json")
 	cmd := &cobra.Command{
 		Use:   "migrate <spec.hcl> <root> [root...]",
 		Short: "Plan or apply a declarative source migration (dry-run by default)",
 		Long: "Migrate evaluates a versioned, language-neutral specification against one or more source roots. " +
 			"It never edits files unless --apply is set.",
-		Args: cobra.MinimumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if cleanup {
+				// Cleanup prints paths, not a report, and ignores --format.
+				return cobra.MinimumNArgs(1)(cmd, args)
+			}
+			return argsAndFormat(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fail := func(cause error, message string) error {
 				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), cause); err != nil {
@@ -112,9 +119,6 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 					}
 					return nil
 				}
-				if err := validateFormat(format); err != nil {
-					return fail(err, campaignFailure)
-				}
 				if err := writeCampaignReport(cmd.OutOrStdout(), result.Report, format); err != nil {
 					return err
 				}
@@ -134,9 +138,6 @@ func New(runtime shared.Runtime, deps Dependencies) *cobra.Command {
 			}
 			result, err := deps.Local(cmd.Context(), migraterun.LocalRequest{SpecPath: args[0], Roots: args[1:], Apply: apply, ReportDir: reportDir})
 			if err != nil {
-				return fail(err, localFailure)
-			}
-			if err := validateFormat(format); err != nil {
 				return fail(err, localFailure)
 			}
 			if err := writeMigrationReport(cmd.OutOrStdout(), result.Report, format); err != nil {
@@ -181,12 +182,4 @@ func parseModuleRefs(values []string) (map[string]string, error) {
 		refs[module] = ref
 	}
 	return refs, nil
-}
-
-func validateFormat(format string) error {
-	switch format {
-	case "markdown", "yaml", "json":
-		return nil
-	}
-	return fmt.Errorf("unknown --format %q (want markdown, yaml, or json)", format)
 }

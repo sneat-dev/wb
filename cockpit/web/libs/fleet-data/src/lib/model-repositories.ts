@@ -13,5 +13,6 @@ export function buildRepositories(model: FleetModel): MergedRepository[] {
       agents: model.document.agents,
       agentsComplete: model.document.agents_truncated !== true,
       pullRequestsComplete: model.document.pull_requests_throttled !== true,
+      pullRequestsUnread: model.document.pull_requests_reason !== undefined,
     }))
 }

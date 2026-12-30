@@ -44,7 +44,7 @@ with its reason rather than silently counted as compatible.
 An unevaluated row is therefore never a pass.
 
 Exit code 1 when any required peer is unsatisfied or missing, 0 otherwise.`,
-		Args: cobra.ExactArgs(1),
+		Args: shared.ArgsAndFormat(cobra.ExactArgs(1), &options.format, "markdown", "yaml", "json"),
 		RunE: func(command *cobra.Command, args []string) error {
 			options := options
 			report, err := operations.Peers(commandExecutionContext(command), deps.PeerOptions{

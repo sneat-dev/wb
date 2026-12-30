@@ -399,7 +399,7 @@ func TestClaimsOptionsErrorPaths(t *testing.T) {
 	}
 	fail = p
 	fail.ValidateIdentity = func(ExecutionIdentity) error { return errors.New("identity") }
-	if _, _, err := fail.NormalizeOptions("task", Options{}, time.Now()); err == nil {
+	if _, _, err := fail.NormalizeOptions("task", Options{Model: "m"}, time.Now()); err == nil || err.Error() != "identity" {
 		t.Fatal("identity error lost")
 	}
 	o := Options{OriginalPrompt: prompt, Snapshot: PromptSnapshot{Contents: []byte("exact"), Digest: "wrong"}}
@@ -770,5 +770,55 @@ func TestValidatePullRequestBindingEntryShapeAndRead(t *testing.T) {
 	}
 	if err := ValidatePullRequestBindingEntry(dir, name, files, filewrite.ReadJSONAt); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestClaimOptionsNameEveryMissingInputInOneRefusal keeps a caller from
+// finding the mandatory inputs one refusal at a time.
+func TestClaimOptionsNameEveryMissingInputInOneRefusal(t *testing.T) {
+	t.Parallel()
+	const model, prompt = "--model is required", "--original-prompt-file is required"
+	for _, tc := range []struct {
+		name         string
+		options      Options
+		want, absent []string
+	}{
+		{"both missing", Options{Model: " ", OriginalPrompt: " ", RequireOriginalPrompt: true}, []string{model, prompt}, nil},
+		{"model missing", Options{OriginalPrompt: "request.txt", RequireOriginalPrompt: true}, []string{model}, []string{prompt}},
+		{"prompt missing", Options{Model: "unknown", RequireOriginalPrompt: true}, []string{prompt}, []string{model}},
+		{"prompt optional", Options{}, []string{model}, []string{prompt}},
+		{"prompt already captured", Options{Snapshot: PromptSnapshot{Contents: []byte("x")}, RequireOriginalPrompt: true}, []string{model}, []string{prompt}},
+		{"complete", Options{Model: "unknown", OriginalPrompt: "-", RequireOriginalPrompt: true}, nil, []string{model, prompt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			if err := tc.options.RequireInputs(); err != nil {
+				got = err.Error()
+			}
+			if (got == "") != (len(tc.want) == 0) {
+				t.Fatalf("refusal = %q, want %q", got, tc.want)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("refusal %q does not name %q", got, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(got, absent) {
+					t.Errorf("refusal %q names %q, which was supplied or is optional", got, absent)
+				}
+			}
+		})
+	}
+	ports := OptionsPorts{ValidateIdentity: func(ExecutionIdentity) error { return nil }}
+	if err := ports.PreflightOptions("task", Options{RequireOriginalPrompt: true}); err == nil || !strings.Contains(err.Error(), model) || !strings.Contains(err.Error(), prompt) {
+		t.Errorf("preflight refusal = %v, want both missing inputs named", err)
+	}
+	if err := ValidateNewExecutionIdentity(ClaimExecutionIdentity{}); err == nil || !strings.Contains(err.Error(), model) {
+		t.Errorf("identity refusal = %v, want the missing model named", err)
+	}
+	if err := ports.SnapshotOriginalPrompt(&Options{RequireOriginalPrompt: true}); err == nil || !strings.Contains(err.Error(), prompt) {
+		t.Errorf("snapshot refusal = %v, want the missing prompt named", err)
 	}
 }

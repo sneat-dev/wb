@@ -35,7 +35,7 @@ This command inventories remote pull requests; use wb worktree list for local
 WB-managed worktrees.`,
 		Example: `wb fleet prs --format json --created-before 2026-08-11T00:00:00Z
 wb fleet prs --org sneat-dev --exclude-archived --report-dir reports`,
-		Args: cobra.NoArgs,
+		Args: shared.ArgsAndFormat(cobra.NoArgs, &options.format, "markdown", "json"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			owners, diagnostics := deps.InventoryOwners(runtime.Flags().ExtraOrgs)
 			report := deps.Inventory(cmd.Context(), prinventory.Options{Owners: owners,

@@ -157,7 +157,7 @@ func abortWithPorts(ctx context.Context, options AbortOptions, ports abortPorts)
 		return nil, fmt.Errorf("task is required")
 	}
 	if options.Disposition != AbortHandoff && options.Disposition != AbortNotLanded && options.Disposition != AbortDiscarded && options.Disposition != AbortOrphaned {
-		return nil, fmt.Errorf("disposition must be handoff, not_landed, discarded, or orphaned")
+		return nil, fmt.Errorf("--disposition must be handoff, not_landed, discarded, or orphaned; for example --disposition handoff --successor <agent run> --model <exact model, or unknown>")
 	}
 	options.Successor = strings.TrimSpace(options.Successor)
 	options.AbsorbedBy = strings.TrimSpace(options.AbsorbedBy)

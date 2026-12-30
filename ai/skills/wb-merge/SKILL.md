@@ -142,17 +142,18 @@ with affected joined peers while the checkout still exists.
 Land with one call:
 
 ```sh
-wb worktree land <worktree>... --format json
+wb land <worktree>... --format json
 ```
 
 One call takes every worktree of a task in ONE repository. A round that spans
-several repositories is still one task (`wb worktree create <task>
-owner/repo1 owner/repo2 ...`) — never open one separately-named task per
-repository — but landing it takes one `wb worktree land` call per repository,
+several repositories is still one task (one `wb create`
+call that names every repository) — never open one separately-named task per
+repository — but landing it takes one `wb land` call per repository,
 because a single call refuses worktrees from more than one repository
-(`all source worktrees must belong to one repository`). `wb land` is the
-identical root-level alias (`wb land <worktree>... --format json`); use
-whichever is shorter to type.
+(`all source worktrees must belong to one repository`). `wb worktree land` is
+the same verb under its long name. When the pull request is already open, use
+`wb pr land <owner/repo#n>`. To close a task without landing it, use
+`wb worktree end <task>`.
 
 ### If asked to land manually
 
@@ -182,10 +183,11 @@ hand-rolling the equivalent `gh pr merge` / ancestry-check / `git push
 --delete` / `wb worktree retire` steps by hand — that reimplementation is
 exactly the failure this fast path exists to replace.
 
-For a clean conflict-free handoff, start with `wb worktree merge`; this is the
-default AI-agent landing path and is expected to be used at least once for most
-created worktrees, often multiple times for a long-lived target. Use the manual
-steps below only for unsupported policy, conflicts, or behavioral judgment.
+`wb land` runs the whole `wb worktree merge` journey. It is the default
+AI-agent landing path and is expected to be used at least once for most created
+worktrees, often multiple times for a long-lived target. Use the manual steps
+below only for unsupported policy, conflicts, or behavioral judgment. The
+journey's own spelling keeps cleanup opt-in:
 
 ```sh
 wb worktree merge <source-worktree...> --route auto --cleanup --format json
@@ -326,10 +328,11 @@ For conflict-free receipt-backed automation, read
 **When the work is already on GitHub as one pull request and it is ready to
 land, use [`wb pr land`](references/pr-land.md) instead** — it verifies the head
 and its checks, creates a merge commit by default, proves the merge reached the
-base, deletes the branch, and retires the worktree, all as one verb. Explicit
+base, and retires eligible branches and worktrees, all as one verb. Explicit
 `--merge-method squash` and `--merge-method rebase` remain available.
 **Never run `gh pr merge` by hand**: that is the measured root cause of sixty
-abandoned worktrees, because the cleanup that should follow it never ran.
+abandoned worktrees, because the cleanup that should follow it never ran. When
+it refuses, read [its refusals](references/pr-land-refusals.md).
 
 The designated landing owner validates the candidate first. A passing candidate
 records that a target baseline was not needed; a failing candidate triggers an

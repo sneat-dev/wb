@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/hooks"
 	"github.com/sneat-dev/wb/internal/hostload"
 	"github.com/sneat-dev/wb/internal/runqueue"
@@ -423,6 +424,22 @@ func TestRunMapsOutcomesOntoDocumentedExitCodes(t *testing.T) {
 	}
 }
 
+// Cobra reads os.Args when it is given nil. pflag skips the -test.* flags that
+// a test binary normally has there, so only another argument shows whether nil
+// reaches Cobra.
+//
+//nolint:paralleltest // replaces os.Args, which every test shares.
+func TestRunWithoutArgumentsIgnoresTheArgumentsOfTheProcess(t *testing.T) {
+	processArgs := os.Args
+	t.Cleanup(func() { os.Args = processArgs })
+	os.Args = []string{processArgs[0], "no-such-command"}
+
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, &stdout, &stderr); code != exitOK || stderr.Len() != 0 || !strings.Contains(stdout.String(), "The fastest agent workflow is:") {
+		t.Fatalf("run(nil): exit %d, stderr %q, stdout %q; want the root help", code, stderr.String(), stdout.String())
+	}
+}
+
 // TestConcurrentInvocationsReportOwnExitCode is the regression test for #733:
 // runWithStdin used to record whether a command started in a package-level
 // `commandStarted` variable, shared by every concurrent call in this test
@@ -543,6 +560,7 @@ func TestExitCodeForHonoursACommandsOwnCode(t *testing.T) {
 		{"coded wins over not-started", &exitError{code: 5, message: "findings"}, false, 5},
 		{"wrapped coded error", fmt.Errorf("context: %w", &exitError{code: 4, message: "f"}), true, 4},
 		{"plain error after start", errors.New("boom"), true, exitFindings},
+		{"rejected value after start", fmt.Errorf("context: %w", shared.UsageErrorf("bad %s", "value")), true, exitUsage},
 		{"plain error before start", errors.New("bad flag"), false, exitUsage},
 	}
 	for _, test := range tests {

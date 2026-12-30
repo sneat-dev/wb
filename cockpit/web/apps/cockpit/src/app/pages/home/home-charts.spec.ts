@@ -42,7 +42,15 @@ describe('throughputSpecs', () => {
     expect(specs.perDay.bars).toHaveLength(30)
     expect(specs.perDay.bars[0].label).toMatch(/^\d\d-\d\d$/)
     expect(specs.perDay.bars.every((bar) => bar.values.length === 2)).toBe(true)
-    expect(specs.slowest).toMatchObject({ kind: 'horizontal-bars', title: 'Time to finish' })
+    expect(specs.slowest).toMatchObject({ kind: 'horizontal-bars', title: 'Time to finish, slowest five, hours', summary: 'the longest is migrate-auth, 15 h' })
+    // On a phone the title shares a row with the caption: the unit stays.
+    expect(throughputSpecs(series(), true).slowest.title).toBe('Time to finish, hours')
+    // Said from the time itself: two minutes are no hours when rounded for the bar.
+    const slowestOf = (...entries: [string, number][]) => throughputSpecs({ ...series(), slowest: entries.map(([task, durationSeconds]) => ({ task, durationSeconds, landedAt: '2026-10-01T00:00:00Z' })) }).slowest
+    expect(slowestOf(['fix-typo', 125], ['bump', 60]).summary).toBe('the longest is fix-typo, 2 min')
+    expect(slowestOf(['fix-typo', 20]).summary).toBe('the longest is fix-typo, <1 min')
+    expect(slowestOf(['long', 7500]).summary).toBe('the longest is long, 2 h 5 min')
+    expect(slowestOf().summary).toBeUndefined()
     expect(specs.slowest.bars.map((bar) => [bar.label, bar.value])).toEqual([
       ['migrate-auth', 15],
       ['rewrite-index', 9],
@@ -74,7 +82,7 @@ describe('HomeCharts', () => {
   it('shows "Finished per day" with its text legend and "Time to finish" with the median and p90, each with its data table', async () => {
     const { root } = await render()
     expect(root.querySelectorAll('app-chart')).toHaveLength(2)
-    expect([...root.querySelectorAll('.title')].map((title) => text(title))).toEqual(['Finished per day, last 30 days', 'Time to finish'])
+    expect([...root.querySelectorAll('.title')].map((title) => text(title))).toEqual(['Finished per day, last 30 days', 'Time to finish, slowest five, hours'])
     const legends = [...root.querySelectorAll('.chart-legend')].map((legend) => text(legend))
     expect(legends).toEqual(['finished dropped', 'median 15 min · p90 15 h'])
     expect(root.querySelectorAll('.swatch.primary, .swatch.muted')).toHaveLength(2)

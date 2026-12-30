@@ -1218,6 +1218,7 @@ func TestMapLiveCarriesEveryFieldOfEveryEntryOrSaysWhyNot(t *testing.T) {
 		"code_index_provider":      "ignored: the remote's own configuration",
 		"refresh_interval_seconds": "ignored: freshness is measured by this daemon's interval",
 		"pull_requests_throttled":  "ignored: the remote's own observation budget",
+		"pull_requests_reason":     "not carried: local only, never exported (NewEnvelope clears it)",
 		"throughput":               "not carried: local only, never exported (NewEnvelope clears it) and never merged",
 	}
 	for _, field := range jsonFields(Document{}) {

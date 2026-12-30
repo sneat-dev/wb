@@ -48,6 +48,8 @@ export interface MergeLists {
   agentsComplete?: boolean
   /** The pull request list is whole (the daemon did not throttle it). */
   pullRequestsComplete?: boolean
+  /** This machine could not read some of its own pull requests: what it says of them is what it last saw. */
+  pullRequestsUnread?: boolean
 }
 
 function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeLists): MergedRepository {
@@ -57,6 +59,13 @@ function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeL
   const activity = ordered.map((row) => (row.last_activity_at ? Date.parse(row.last_activity_at) : Number.NaN)).filter((time) => !Number.isNaN(time))
   const first = splitRepositoryName(ordered[0])
   const ids = new Set(ordered.map((row) => row.id))
+  const local = ordered[0].route === 'local'
+  const unread = local && lists?.pullRequestsUnread === true
+  const open = distinctOrSum(
+    lists?.pullRequests.filter((pullRequest) => ids.has(pullRequest.repository ?? '') && (pullRequest.state === 'open' || pullRequest.state === 'draft')).map((pullRequest) => `${key}#${pullRequest.number}`),
+    ordered.map((row) => row.open_pull_request_count),
+    local && lists?.pullRequestsComplete,
+  )
   return {
     id: ordered[0].id,
     key,
@@ -70,19 +79,17 @@ function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeL
       observedAt: row.observed_at,
       stale: isStale(row.route, row.observed_at, now),
     })),
-    local: ordered.some((row) => row.route === 'local'),
+    local,
     worktreeCount: ordered.reduce((total, row) => total + row.worktree_count, 0),
     localBranchCount: sum(ordered.map((row) => row.local_branch_count)),
     remoteBranchCount: sum(ordered.map((row) => row.remote_branch_count)),
-    openPullRequestCount: distinctOrSum(
-      lists?.pullRequests.filter((pullRequest) => ids.has(pullRequest.repository ?? '') && (pullRequest.state === 'open' || pullRequest.state === 'draft')).map((pullRequest) => `${key}#${pullRequest.number}`),
-      ordered.map((row) => row.open_pull_request_count),
-      lists?.pullRequestsComplete === true && ordered.some((row) => row.route === 'local'),
-    ),
+    // What was last seen is never stated as 0.
+    openPullRequestCount: unread && open === 0 ? undefined : open,
+    pullRequestsStale: unread,
     activeAgentCount: distinctOrSum(
       lists?.agents.filter((agent) => ids.has(agent.repository ?? '') && isRunning(agent)).map((agent) => agent.id),
       ordered.map((row) => row.active_agent_count),
-      lists?.agentsComplete === true && ordered.some((row) => row.route === 'local'),
+      local && lists?.agentsComplete,
     ),
     codeIndex: worstCodeIndex(states),
     codeIndexStates: [...new Set(states)],

@@ -14,6 +14,86 @@ Every command has its own reference page under
 For the product story, decision guide, and measured evidence, see
 [Why/when to use WB CLI? How it saves you time and money.](docs/why-use-wb.md)
 
+## Quick start
+
+From nothing to a landed change, in a throwaway repository:
+
+1. [Install WB](#install), Git and the [GitHub CLI](https://cli.github.com),
+   then sign in. WB talks to GitHub through `gh`; the second command lets Git
+   push with the same sign-in.
+
+   ```sh
+   gh auth login
+   gh auth setup-git
+   ```
+
+2. Tell Git who you are. Without an author, Git refuses the commit in step 6 or
+   records a name that it guessed.
+
+   ```sh
+   git config --global user.name "Your Name"
+   git config --global user.email "you@example.com"
+   ```
+
+3. Create the folder that holds your clones. WB uses `~/projects`; for another
+   one, set `WB_PROJECTS_ROOT=<folder>` in your shell.
+
+   ```sh
+   mkdir -p ~/projects
+   ```
+
+4. Create a repository that has a `README.md`, and get it. The clone lands in
+   `~/projects/github.com/<owner>/wb-first-change` and stays clean: you never
+   edit it. The repository is public because GitHub's free plan hides the branch
+   rules of a private one, and WB stops a landing whose rules it cannot read.
+
+   ```sh
+   gh repo create wb-first-change --public --add-readme
+   wb sync --filter <owner>/wb-first-change
+   ```
+
+   `gh repo view <owner>/wb-first-change --json defaultBranchRef` shows the
+   default branch; when it is not `main`, add `--base <branch>` in step 5.
+
+5. Start a task. WB needs the exact model that will do the work, or `unknown`,
+   and the request itself. With `-` it reads the request from stdin: type it and
+   press Ctrl-D.
+
+   ```sh
+   wb create readme-line <owner>/wb-first-change --model unknown --original-prompt-file -
+   ```
+
+6. Change a file in the worktree WB printed, and commit it:
+
+   ```sh
+   cd <the printed path>
+   echo "One more line." >> README.md
+   wb git commit --all -m "docs: add one line"
+   ```
+
+7. Land it. WB validates the change, puts it on the default branch, proves that
+   it arrived, and removes the worktree. When it stops instead, it says why and
+   names the next command; the
+   [landing guide](ai/skills/wb-worktrees/references/merge.md) explains the
+   choices.
+
+   ```sh
+   wb land .
+   ```
+
+8. See it on GitHub:
+
+   ```sh
+   gh repo view <owner>/wb-first-change --web
+   ```
+
+When a pull request is already open, land it with `wb pr land <owner/repo#n>`.
+
+<!-- Run on 2026-12-30 with an empty home folder and a clean Git configuration,
+against an existing public repository: `gh auth setup-git`, step 2, step 3,
+`wb sync` (gh used an existing sign-in), step 5 (request piped in) and step 6.
+Not executed: installing, `gh auth login`, `gh repo create`, steps 7 and 8. -->
+
 ## WB in the DataTug development workflow
 
 [DataTug](https://datatug.app) is our flagship product. We use WB to coordinate
@@ -111,7 +191,8 @@ wb session move --to <machine> --handover-file <file> # checkpoint, SSH-deliver,
 wb session move --resume <handoff-id> # retry the exact request and immutable courier route
 wb session receive [--format json] # receive exact stdin bytes and start the pinned successor
 wb hooks  <command> [flags]  # install, validate, run, and measure user-owned Git hooks
-wb worktree create <task> --original-prompt-file <private-file> # create an audited feature worktree
+# create an audited feature worktree
+wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
 wb worktree summary <task>   # brief overview of a task's worktrees, branches, optional PRs
 wb worktree info [path]      # redacted identity + digests for one worktree
 wb worktree log [path]       # dump initial prompt + local work log for an agent
@@ -422,15 +503,17 @@ creates every feature branch in its managed worktree location:
 
 ```sh
 # From any checkout of sneat-bots; owner/repository is derived from origin.
-wb worktree create bots-e2e --original-prompt-file <private-prompt-file>
+wb create bots-e2e --model <exact-model-or-unknown> --original-prompt-file <private-prompt-file>
 
 # Create coordinated branches for a cross-repository change.
-wb worktree create bots-e2e sneat-co/sneat-bots sneat-co/sneat-go \
+wb create bots-e2e sneat-co/sneat-bots sneat-co/sneat-go \
+  --model <exact-model-or-unknown> \
   --original-prompt-file <private-prompt-file>
 
 # Resume an existing exact checkout without re-deriving its branch.
-wb worktree create bots-e2e sneat-co/sneat-bots \
+wb create bots-e2e sneat-co/sneat-bots \
   --resume \
+  --model <exact-model-or-unknown> \
   --original-prompt-file <private-prompt-file>
 ```
 
@@ -1266,7 +1349,7 @@ the exact target snapshot only if the candidate fails and inherited-failure
 comparison is needed, avoiding a redundant full baseline on green candidates.
 `wb land` is the identical root-level alias — finish work with the verb, never
 `gh pr merge`. A round that touches several repositories is one task
-(`wb worktree create <task> owner/repo1 owner/repo2 ...`), never one
+(one `wb create` call that names every repository), never one
 separately-named task per repository — but one `wb worktree land`/`wb land`
 call only takes worktrees of a single repository, so that one task still
 lands with one call per repository.

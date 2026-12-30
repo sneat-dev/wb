@@ -32,7 +32,15 @@ output remains plain text and machine output remains unchanged.
 An agent that is unsure which command matches an intent runs
 `wb commands --search <terms> --format json`. Results include exact command
 paths, summaries, examples, aliases, and discovery keywords. The agent can then
-open the exact help page without scanning every sibling.
+open the exact help page without scanning every sibling. `--limit <n>` keeps
+the best `n` matches; without it every match is printed. A text search that
+matches nothing says so on stderr and exits 0, and the hint for an unknown
+command or help topic names that search only when it has a result.
+
+An unknown subcommand of any command group is a usage error (exit 2) that names
+the group's help. A bare group prints its help and exits 0, unless it has an
+action of its own, as `wb fleet` has. Below `wb hooks agent` the same error exits 1, because an agent harness reads exit 2 from a
+tool-call hook as "block this call".
 
 The normal journey is:
 
@@ -104,7 +112,7 @@ and a pipe, `TERM=dumb`, `WB_NON_INTERACTIVE` or `--non-interactive` leaves
 both plain. Styled, command paths use Fang's program and command colours,
 summaries its description colour, arrows its muted colour, URLs are
 underlined, and the current step is emphasised; plain, the current step is in
-`[ ]` and there is no escape sequence. No OSC 8 hyperlinks are emitted,
+`[ ]`, there is no escape sequence, and no line of the page ends in spaces. No OSC 8 hyperlinks are emitted,
 because Fang emits none.
 
 ### REQ: related-commands
@@ -233,6 +241,9 @@ starts.
   search tests.
 - Runnable commands that also have children, including `wb worktree merge`, are
   represented in the capability contract. **Verifies:** capability parity test.
+- Every command group without an action of its own rejects an unknown subcommand
+  with exit 2 and shows its help with exit 0 when bare, and nothing below
+  `wb hooks agent` exits 2. **Verifies:** a test over the whole command tree.
 - Leaf help omits root selectors that the selected command rejects at runtime.
   **Verifies:** inherited-flag help matrix test.
 

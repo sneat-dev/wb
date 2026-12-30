@@ -21,7 +21,8 @@ own READMEs (`cockpit/web/libs/fleet-data/README.md`, `libs/ui/README.md`,
 | Machines (`m`) | `/machines` | `/machines/<id>` |
 
 Every list is state in the address: `q` (the filter), `sort` and `dir`, `machine`, `chips`
-and `sel` (the row whose side panel is open). A detail route renders the same component as
+and `sel` (the row whose side panel is open). A chip the page does not have is ignored, and the list
+says so. Tasks says beside its count how many older at-risk tasks it leaves out. A detail route renders the same component as
 the panel. The Home tab badge counts the tasks in "Needs you" and links to Tasks with the
 chip `needs-you`; the Agents badge counts running agents and links to Agents with the chip
 `running`.
@@ -47,9 +48,18 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
   requests and agents, local and cached or live-remote, and no branches or metrics. The store
   re-reads it with `If-None-Match`; an identical body keeps the document object, so nothing
   downstream recomputes. A document of another schema version is not shown: the page says
-  whether to update `wb` or reload.
+  whether to update `wb` or reload. A hidden tab polls nothing.
 - **Branches** are read lazily per repository, **machine metrics** every 10 seconds only while
   a page that shows them exists (`MetricsPoller`), a **README** only for an owner session.
+- The **review queue** (`ReviewProgress`, owner only) is read when the Tasks page or a task's own page
+  opens and when the tab becomes visible (a panel that opens while a page reads it joins without a read of its
+  own), then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
+- While the document says in `pull_requests_reason` that some pull request state is not known, the number of
+  open pull requests of a repository of this machine is not known either: the list shows a dash and the panel
+  "not known, last seen: 1 open" ("not reported" when none is on record). The number last seen is the merged one
+  of all machines. A repository that only other machines report keeps their number. "Ready to land" on Home
+  says the reason and what to do. A machine that Cockpit asked to wait (`rate_limited`) is not a health
+  problem: its panel says that the daemon publishes the next snapshot by itself.
 - **Session usage** includes only WB-dispatched agent runs recorded by this
   machine. The owner can select the last 7, 30 (default), or 90 days on the
   Agents page; the API applies the window before summarizing. It is not part of
@@ -133,6 +143,21 @@ verb's own read (`X-Wb-Cockpit-Export`) never do. Connections an hour to one mac
 | owner session, with the Machines page's metrics | 120 | 120 |
 | a machine whose SSH login is refused | every 5 minutes | 1 |
 
+The daemon reads pull requests with `gh`. It looks for `gh` when it starts: on its `PATH`, then in
+`/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's default `bin` folder on Linux, because launchd starts it
+with a `PATH` that has none of these. It keeps the path it found. While there is none, each read looks
+again in the same places. When it cannot read them, the fleet document says why in
+`pull_requests_reason`, and the log says it once:
+
+| `pull_requests_reason` | Meaning | What to do |
+|---|---|---|
+| `gh_not_found` | every read of the last pass failed because there is no `gh` to run | install the GitHub CLI; the daemon finds it at a later read, without a restart. Reads that failed are repeated after 2 to 30 minutes, within the hourly budget |
+| `gh_not_signed_in` | every read of the last pass failed because `gh` has no credentials, or GitHub refused them | `gh auth login` |
+| `not_checked` | for no single cause above, the latest read of at least one recorded pull request failed or has not been made yet; or the local records themselves could not be read. The last entries stay, with their age | wait for the next passes; the log has the cause of a read that failed |
+| absent | the latest read of the records and of every pull request in them succeeded | nothing: a count of 0 open among them is a fact |
+
+The reason is this machine's own: no export and no Cockpit Cloud snapshot carries it.
+
 A machine with both routes has no SSH login while HTTP answers. Without an owner session a machine
 that is read over SSH alone, or whose HTTP route is failing, is shown from its last keepalive read,
 up to 15 minutes old, with its age.
@@ -155,6 +180,7 @@ or this daemon's caps left out. This machine's own failed periodic publish is `p
 | `cockpit.pull_request_hourly_budget` | most observations per rolling hour (default 120, between 10 and 400) |
 | `cockpit.remote_http` | `false`: read no machine over HTTP |
 | `cockpit.remote_ssh` | `false`: read no machine over SSH (the fallback for a machine with no HTTP route) |
+| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine. An error that ends publishing (`revoked`, `schema_unsupported`) or a failed heartbeat is shown in its place |
 | `session_move.targets.<machine>.http` | `url` and `token_file` of that machine's hub: its live Cockpit export |
 | `session_move.targets.<machine>.ssh` | `host` and `wb_path` of that machine: the SSH route, and the host of copied commands |
 | `remote.publish.interval`, `.agents`, `.metrics` | opt-in periodic publish, and whether it carries this machine's agents and latest sample |

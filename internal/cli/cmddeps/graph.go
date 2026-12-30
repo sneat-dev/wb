@@ -16,7 +16,7 @@ func newGraph(runtime shared.Runtime, operations Dependencies) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "graph [repository-path]",
 		Short: "Project dependency evidence as repository, dependency, and version graphs",
-		Args:  cobra.MaximumNArgs(1),
+		Args:  shared.ArgsAndFormat(cobra.MaximumNArgs(1), &options.format, "markdown", "yaml", "json", "svg", "html"),
 		RunE: func(command *cobra.Command, args []string) error {
 			options := options
 			flags := runtime.Flags()
@@ -57,10 +57,9 @@ func newGraph(runtime shared.Runtime, operations Dependencies) *cobra.Command {
 				return err
 			}
 			graph, paths := result.Graph, result.Paths
-			contents, err := graph.Output(options.format, view)
-			if err != nil {
-				return err
-			}
+			// Output refuses only an unknown view or format; both were checked
+			// before the work.
+			contents, _ := graph.Output(options.format, view)
 			if _, err := command.OutOrStdout().Write(contents); err != nil {
 				return err
 			}

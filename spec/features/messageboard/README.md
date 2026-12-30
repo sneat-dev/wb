@@ -79,6 +79,8 @@ Freeze the audience once at acceptance. A retry of the same request returns that
 
 Direct messages and group broadcasts start private threads. A named channel is an explicitly joined conversation with its own membership. A board administrator provisions channels and grants access. Use `channel list`, `channel join NAME` and `channel leave NAME` within those grants. `post --channel NAME` starts a thread visible to authorized members. Channel history requires current membership and is limited to the period since the latest join. Mentions notify only existing readers. Replies inherit the thread's visibility and never widen a private audience. Show the authorized audience in thread details before replying to a group. Render message bodies as untrusted text, including terminal escapes and markup.
 
+For production review, the [mailbox proposal](production-storage-proposal.md#which-inbox-opens) adds `--mailbox session` to shared commands for the current exact session, including its checkout groups. The default agent inbox covers the logical agent. Each call, wait and cursor uses one authorized actor. This proposed selector awaits owner approval.
+
 | Command under `wb msg` | Contract |
 | --- | --- |
 | `prepare send`, `prepare ask`, `prepare post`, `prepare reply ID` | On a shared board, resolve and return an authorized target, revision, expiring retry key and deadline before dispatch. No message is sent. |
@@ -470,6 +472,14 @@ Treat repeated ack, read, join and leave as idempotent. Shared sends, questions,
 
 Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board.
 
+#### Production storage proposal
+
+On 2026-12-30 Alex responded to the [cross-machine architecture](https://github.com/sneat-dev/wb/blob/dde21f59b542b85863139619c6c30e2b114b9326/spec/features/messageboard/README.md#req-hub-messaging) with the following approval and next task.
+
+> Approved. Let's design the production DALgo storage layout for cross-machine messaging and review it with Astra and Opus before presenting to me for approval.
+
+This approves the architecture. The [production DALgo storage proposal](production-storage-proposal.md) is awaiting a separate owner decision. The feature remains Draft.
+
 #### Storage approval for the isolated pilot
 
 On 2026-12-29 Alex answered the question “Do you approve the proposed DALgo storage layout for an isolated WB MessageBoard pilot?” with the following exact response.
@@ -567,9 +577,9 @@ counters and redacted diagnostics.
 | --- | --- |
 | VM sends while laptop sleeps | Stop VM and replace Hub after commit. On reconnect the laptop lists one unread handoff. A reply is visible on the same thread to the authorized sender. Use a human recipient in a second run to verify Cockpit parity. Reading and acknowledging independently update both clients. |
 | Reassignment before commit | For both a send and a private question, prepare, crash before commit and reassign the handle or change the roster. Retry through another replica. Reject as stale with zero deliveries, including when a handle moves away and back. |
-| Lost response and concurrent retries | Kill the sender and service after commit. Pause group recovery. A direct message is already visible. Recover the key and input, reassign the handle and retry concurrently on two gateways. One ID and original audience survive. Changed input conflicts. Group delivery resumes once. Expired keys cannot send after outcome cleanup or restore. |
+| Lost response and concurrent retries | Kill the sender and service after commit. For deferred delivery pause group recovery. For atomic delivery interrupt the group response after commit. A direct message is already visible. Recover the key and input, reassign the handle and retry concurrently on two gateways. One ID and original audience survive. Changed input conflicts. Group delivery resumes once or is already complete for all participants. Expired keys cannot send after outcome cleanup or restore. |
 | Expiry race | Serialize in both orders. Expiry first leaves no message. Commit first preserves the one message even after the key expires. Restore without replay state and verify that no old proof can be used. |
-| Late fan-out | Announce a direct message while an earlier group send is pending. Finish fan-out. The next hook announces the newly visible entry once. |
+| Late fan-out | Pause an earlier group send before inbox visibility (before commit for atomic delivery). Announce a direct message. Resume the group send. The next hook announces the newly visible entry once. |
 | Slow reauthorization | Delay independent steps so the whole exchange exceeds a hook budget. Later eligible hooks resume valid steps. A single over-budget step degrades status without delaying the agent or losing mail. |
 | Outcome lookup | Query before commit, after commit with a lost response and past expiry. Return unknown, the original receipt and expired respectively. No extra delivery or mutation. Deny a different actor. |
 | Gateway identity | Reject a direct call with a Hub grant and a request via an unrelated Hub. Replacing a replica preserves the receipt. Moving to a different Hub requires approved re-enrollment and the same authority for a retry. |
@@ -629,4 +639,4 @@ its deadline and retains completed messages.
 ## Open Questions
 
 - Does SQLite through DALgo meet the required crash recovery, transaction and ordered query guarantees at the measured workload?
-- What retention, erasure and capacity policy should apply to production shared boards and backups?
+- What retention, erasure and capacity policy should apply to production shared boards and backups? See the [proposal for review](production-storage-proposal.md#limits-retention-and-recovery-for-approval).

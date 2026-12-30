@@ -171,6 +171,14 @@ type Document struct {
 	// observations ran out with pull requests due, so their state is older than
 	// the cadence promises; each entry's checked_at says how old.
 	PullRequestsThrottled bool `json:"pull_requests_throttled,omitempty"`
+	// PullRequestsReason says why the state of some pull request of this machine
+	// is not known, or no longer kept current: one of the PullRequests* codes,
+	// never the text of an error. It is absent when the latest read of the local
+	// records and of every pull request in them succeeded. While it is present, a number of open pull
+	// requests counted from the entries is not a fact: an entry keeps its last
+	// state, whose checked_at says how old it is. It is local only and never
+	// exported.
+	PullRequestsReason string `json:"pull_requests_reason,omitempty"`
 	// Throughput is this machine's landed-task throughput
 	// (cockpit-views#req:throughput-block), absent while no landed terminal
 	// record has both timestamps. It is local only and never exported.
@@ -385,6 +393,16 @@ const (
 )
 
 var publishErrorCodes = []string{PublishErrorCollectFailed, PublishErrorStore, PublishErrorFailed, PublishErrorOptional}
+
+// The codes of Document.pull_requests_reason: every read of the last pass failed
+// because the daemon has no gh to run, or because gh has no valid credentials,
+// or, for no such cause, the latest read of at least one recorded pull request or
+// of the records themselves failed or has not been made.
+const (
+	PullRequestsGHNotFound    = "gh_not_found"
+	PullRequestsGHNotSignedIn = "gh_not_signed_in"
+	PullRequestsNotChecked    = "not_checked"
+)
 
 // emptyDocument is the well-formed document served before the first snapshot:
 // every collection is an empty list, never null.

@@ -3643,11 +3643,12 @@
               "flags": [
                 "--format",
                 "--full",
+                "--limit",
                 "--search"
               ],
               "modes": [
                 "Lists every public command as compact text or a versioned JSON catalog with exact paths, aliases, examples, discovery terms, grouping, and runnable-parent metadata.",
-                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches.",
+                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches; --limit keeps the best ones, and a text search without a match says so on stderr.",
                 "Every catalog entry carries docs_url, the command's https://sneat.dev/workbench/commands/<word>/.../ reference page, plus its related commands and workflow ids.",
                 "--full with --format json exports the versioned, machine-independent command reference (flags, examples, subcommands, related commands, workflows, feature specs and the docs/commands page content per language) the documentation site is generated from."
               ]
@@ -4459,7 +4460,7 @@
               "path": "ai/skills/wb/SKILL.md",
               "marker": "## Route by situation",
               "examples": [
-                "wb create <task> <owner/repository>..."
+                "wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
               ]
             }
           ],
@@ -13714,6 +13715,7 @@
               "modes": [
                 "Lists agent sessions that registered on this machine, with liveness evaluated from the declared PID.",
                 "Derives per-session EFFORTS, WORKTREES, and BRANCHES columns from worktree owner registrations (PID match with a registration-time reuse guard); --format json carries the full lists.",
+                "Reads local state only: each clone's own worktree registry and the owner journals in the checkouts, with no network call.",
                 "For every parked row, --format json exposes parked_session_id as the public wb session resume argument, distinct from wb_session_id."
               ]
             }
@@ -16289,8 +16291,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "### Umbrella issues",
+              "path": "ai/skills/wb-worktrees/references/umbrella.md",
+              "marker": "# Umbrella issues",
               "examples": [
                 "wb umbrella close sneat-co/backstage#845",
                 "wb umbrella close sneat-co/backstage#845 --apply"
@@ -16352,8 +16354,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "### Umbrella issues",
+              "path": "ai/skills/wb-worktrees/references/umbrella.md",
+              "marker": "# Umbrella issues",
               "examples": [
                 "wb umbrella show sneat-co/backstage#845"
               ]
@@ -18043,8 +18045,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "## Ending a task \u2014 `wb worktree end`",
+              "path": "ai/skills/wb-worktrees/references/end.md",
+              "marker": "# Closing a task without landing \u2014 `wb worktree end`",
               "examples": [
                 "wb worktree end improve-login",
                 "wb worktree end improve-login --apply"
