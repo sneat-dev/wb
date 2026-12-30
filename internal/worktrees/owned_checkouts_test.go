@@ -318,9 +318,9 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 			altered.Branch = "another-branch"
 			wtLifeCovWriteJSON(t, filepath.Join(at.run, "claims", altered.ClaimID+".json"), altered)
 		}},
-		{name: "another valid claim under the projected name", want: "does not match", after: func(t *testing.T, at stored) {
+		{name: "another valid claim under the projected name", want: "does not match the projected claim", after: func(t *testing.T, at stored) {
 			another := *at.claim
-			another.Branch = "another-branch"
+			another.BaseSHA = strings.Repeat("e", 40)
 			var err error
 			if another.ClaimID, err = expectedWorkLogClaimID(another); err != nil {
 				t.Fatal(err)
