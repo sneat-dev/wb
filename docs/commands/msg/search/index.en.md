@@ -24,4 +24,4 @@ wb msg search "checks passed" --board local --worktree . --format json
 ## Pitfalls
 <!-- section: pitfalls -->
 
-A search is scoped to the same authorized messages as history.
+Search covers the same retained, authorized messages as history.

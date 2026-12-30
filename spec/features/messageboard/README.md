@@ -139,7 +139,7 @@ On 2026-12-30 Alex answered the proposal to “enable MessageBoard for all newly
 
 > Ok, enable
 
-Apply the established local MessageBoard limits to the new checkouts: up to 32 participants per checkout, a 30-day board window, 100,000 message slots and 2 GiB reserved logical capacity. Existing worktrees retain their legacy local inbox, including those that have yet to publish an ownership snapshot. Scope legacy operations to the checkout explicitly. Unscoped MessageBoard operations inspect only the registered session's MessageBoard worktrees. A shared board continues to require explicit selection and authorization. A resumed checkout preserves
+The initial rollout applied the isolated pilot posting window to default local boards. The permanent local policy below supersedes that window. Keep up to 32 participants per checkout, 100,000 live message slots and 2 GiB reserved logical capacity. Existing worktrees retain their legacy local inbox, including those that have yet to publish an ownership snapshot. Scope legacy operations to the checkout explicitly. Unscoped MessageBoard operations inspect only the registered session's MessageBoard worktrees. A shared board continues to require explicit selection and authorization. A resumed checkout preserves
 its original authority. If interrupted creation leaves a checkout without a
 durable creation marker, recovery preserves legacy authority instead of
 inferring eligibility and migrating the checkout.
@@ -152,6 +152,32 @@ in the existing `.wb/local/manifest.yaml` and an owner-only 32-byte
 
 The key is generated once and authenticates opaque local activity and page
 cursors. Neither it nor local messages go to Cockpit.
+
+### REQ: permanent-local-retention
+
+On 2026-12-30 Alex approved unlimited board lifetime, 90-day retention for
+acknowledged messages and preservation of unread mail and unresolved decisions.
+
+Apply this policy to default local MessageBoards in new and existing normal
+workspaces. A message becomes eligible for automatic cleanup when **every**
+recipient has separately read and acknowledged it and at least 90 days have
+elapsed since the final recipient acknowledgement. A remaining reply pins its
+thread root. An eligible reply can expire while its thread stays active.
+Preserve unread and unacknowledged mail, and preserve unresolved decisions.
+Decision operations remain on explicitly configured shared fixtures. Isolated
+pilots keep the 30-day posting window and perform no automatic cleanup. Legacy
+checkout inboxes keep their storage authority and retention behavior.
+
+Start a due hourly pass during normal message operations, including reads, with
+no background process. Process one bounded batch per operation and continue
+from durable progress on the next operation. Expiry returns message, entry, prepaid consumption and
+post capacity to the original author's allowance slice. For at least 90 days
+after removal, keep the charged compact post key and reject matching stale
+retransmission. Changed input still conflicts in that window. After cleanup
+of the compact key, a submission with that key is a new request. Preserve
+actor sequence high-water marks and usable activity cursors across cleanup.
+Use the existing SQLite schema. See [local maintenance](storage-proposal.md#default-local-retention)
+for downgrade constraints and storage details.
 
 ### REQ: cutover
 
@@ -198,7 +224,19 @@ Run the common peer mail and activity wait checks offline locally and through ea
 
 With both boards available, prove every replacement uses local data only and that a missing shared board never falls back. Upgrade a fixture with unread and acknowledged peer mail, a retry key, a full inbox and an ownership change. Prove parity after restart, replay, owner transfer and rebind. Retry the old key through the new command and verify the same ID and digest. Reject changed bytes or recipient. Race legacy send and ack at the cutoff, inject failure, recover the original state and verify every accepted operation after restart. Refuse a writer that cannot be fenced. Prove zero maintained callers and zero registered old verbs, exercise all replacement forms including stdin and JSON, and verify successor input still requires a recorded handoff.
 
+### AC: local-retention (verifies REQ:permanent-local-retention)
+
+Open an existing default board past its former posting window and send. Age
+acknowledgements from two broadcast recipients around the 90-day boundary.
+Verify read-only, acknowledged but unread, and active thread roots remain.
+Verify eligible mail and replies disappear, original author capacity returns,
+and an activity cursor can continue to newer messages. Retry with original and
+changed inputs through the additional 90-day key window, then confirm the
+remaining receipt charge is released. Interrupt the sweep mid-transaction,
+restart and rerun it. Test that an isolated pilot still refuses new posts past
+its deadline and retains completed messages.
+
 ## Open Questions
 
 - Does SQLite through DALgo meet the required crash recovery, transaction and ordered query guarantees at the measured workload?
-- What retention, erasure and capacity policy should apply before any production rollout?
+- What retention, erasure and capacity policy should apply to production shared boards and backups?

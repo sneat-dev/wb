@@ -24,4 +24,4 @@ wb msg reply MESSAGE_ID --board local --worktree . "Ready for review."
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Use an explicit idempotency key before sending a shared reply. Replies retain the original audience and refuse if the conversation access changed.
+Use an explicit idempotency key to retry a reply safely. Local replies retain the original audience and require a retained root message. After ordinary local cleanup, a reply key is protected from retransmission for at least 90 days. If the root expired, the command denies the reply before checking its key. If the root remains and the retry record is gone, the key can make a new delivery.

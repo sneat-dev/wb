@@ -45,7 +45,10 @@ func New(execute Execute) *cobra.Command {
 // cannot fall through to ordinary local mail.
 func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra.Command {
 	var board, format string
-	root := &cobra.Command{Use: "msg", Short: "Exchange messages with joined worktree sessions"}
+	root := &cobra.Command{Use: "msg", Short: "Exchange messages with joined worktree sessions",
+		Long: "Exchange messages with joined worktree sessions. The default local MessageBoard has no age limit. " +
+			"Local cleanup requires every recipient to read and acknowledge the message and at least 90 days since the final acknowledgment. " +
+			"Isolated pilots have a separate 30-day posting window."}
 	root.PersistentFlags().StringVar(&board, "board", "local", "message board (local by default)")
 	root.PersistentFlags().StringVar(&format, "format", "text", "result format (text or json)")
 
@@ -117,9 +120,9 @@ func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra
 	}{
 		{"inbox", "List pending messages and owner notices", false, true},
 		{"ack", "Acknowledge one addressed message", true, false},
-		{"read", "Mark one addressed message read in the pilot", true, false},
-		{"thread", "Show a private pilot conversation", true, false},
-		{"history", "List authorized pilot messages", false, false},
+		{"read", "Mark one addressed message read", true, false},
+		{"thread", "Show a private conversation", true, false},
+		{"history", "List authorized message history", false, false},
 	} {
 		var checkout, page, entry string
 		var unread bool
@@ -148,7 +151,7 @@ func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra
 	}
 
 	var searchWorktree, searchPage string
-	search := add("search <text>", "Search authorized pilot messages", cobra.ExactArgs(1),
+	search := add("search <text>", "Search retained message history", cobra.ExactArgs(1),
 		func(_ *cobra.Command, args []string, request *Request) error {
 			request.Worktree, request.Text, request.Page = searchWorktree, args[0], searchPage
 			return nil
@@ -157,7 +160,7 @@ func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra
 	addPageFlag(search, &searchPage)
 
 	var replyKey, replyFile, replyWorktree string
-	reply := add("reply <message-id> [text]", "Reply to a private pilot conversation", cobra.RangeArgs(1, 2),
+	reply := add("reply <message-id> [text]", "Reply to a private conversation", cobra.RangeArgs(1, 2),
 		func(cmd *cobra.Command, args []string, request *Request) error {
 			request.Worktree, request.ID, request.Key = replyWorktree, args[0], replyKey
 			var err error
@@ -170,7 +173,7 @@ func NewWithShared(execute Execute, shared func(string) (Execute, error)) *cobra
 	var waitWorktree, cursor, waitID, until string
 	var timeout time.Duration
 	var waitUnread bool
-	wait := add("wait", "Wait for new eligible pilot activity", cobra.NoArgs,
+	wait := add("wait", "Wait for new eligible activity", cobra.NoArgs,
 		func(cmd *cobra.Command, _ []string, request *Request) error {
 			waitFor := timeout
 			if board != "local" && !cmd.Flags().Changed("timeout") {
@@ -257,7 +260,7 @@ func addWorktreeFlag(command *cobra.Command, checkout *string) {
 }
 
 func addPageFlag(command *cobra.Command, page *string) {
-	command.Flags().StringVar(page, "page", "", "continue the same pilot listing from its next page")
+	command.Flags().StringVar(page, "page", "", "continue the same listing from its next page")
 }
 
 func addMessageFlags(command *cobra.Command, key, file *string) {

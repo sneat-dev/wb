@@ -67,8 +67,8 @@ func (b *Board) Send(ctx context.Context, actor string, req SendRequest) (Receip
 		if !validID(roster.Incarnation) || !validID(roster.CheckoutID) || !validID(roster.Members[actor]) {
 			return ErrDenied
 		}
-		return b.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-			request := outgoing{key: req.Key, kind: kind, author: actor, body: req.Body, roster: roster}
+		return b.withReadwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			request := outgoing{key: req.Key, kind: kind, author: actor, body: req.Body, roster: roster, local: b.local}
 			request.input = requestFingerprint(req.Session, kind, req.Body, roster.Incarnation, req.AboutWorktree != "")
 			previous, found, err := request.replay(ctx, tx)
 			if err != nil {
@@ -166,6 +166,7 @@ type outgoing struct {
 	key, kind, author, body, thread, input string
 	roster                                 Roster
 	members                                []Member
+	local                                  bool
 }
 
 func (req outgoing) legacy() bool { return req.kind == "peer" || req.kind == "broadcast" }
@@ -191,8 +192,12 @@ WHERE checkoutIncarnation = ? AND legacyKeyDigest = ?`
 		return Receipt{}, false, err
 	}
 	row := rows[0]
-	if row[0] != req.author || row[1] != req.kind || row[2] != req.input {
+	operation := row[1].(string)
+	if row[0] != req.author || strings.TrimPrefix(operation, expiredOperationPrefix) != req.kind || row[2] != req.input {
 		return Receipt{}, false, ErrConflict
+	}
+	if operation != req.kind {
+		return Receipt{}, false, fmt.Errorf("%w: original message expired", ErrDenied)
 	}
 	data, err := readMessage(ctx, tx, row[3].(string))
 	if err != nil {
@@ -229,8 +234,8 @@ func (req outgoing) commit(ctx context.Context, tx dal.ReadwriteTransaction, now
 	if len(metadata)+len(req.body) > 96<<10 {
 		return Receipt{}, ErrCapacity
 	}
-	charge := (len(metadata)+len(req.body)+1023)/1024 + len(req.members)*maxEntryChargeKiB + 1
-	if err := reserve(ctx, tx, req.author, now, charge); err != nil {
+	charge := messageCharge(len(metadata)+len(req.body), len(req.members)) + 1
+	if err := reserve(ctx, tx, req.author, now, charge, req.local); err != nil {
 		return Receipt{}, err
 	}
 	if err := req.verifyLimits(ctx, tx); err != nil {
@@ -258,11 +263,19 @@ func (req outgoing) commit(ctx context.Context, tx dal.ReadwriteTransaction, now
 	return req.receipt(msg), nil
 }
 
-func reserve(ctx context.Context, tx dal.ReadwriteTransaction, actor string, now time.Time, charge int) error {
+func messageCharge(bytes, entries int) int {
+	return (bytes+1023)/1024 + entries*maxEntryChargeKiB
+}
+
+func allowanceSlice(actor string) int {
 	sum := sha256.Sum256([]byte(actor))
+	return int(sum[0] & 15)
+}
+
+func reserve(ctx context.Context, tx dal.ReadwriteTransaction, actor string, now time.Time, charge int, local bool) error {
 	rows, err := query(ctx, tx, `UPDATE workbenchAllowances SET chargedKiB = chargedKiB + ?, posts = posts + 1
-WHERE sliceID = ? AND started > ? AND chargedKiB + ? <= 131072 AND posts < 6250
-RETURNING posts`, charge, int(sum[0]&15), now.Add(-30*24*time.Hour).Unix(), charge)
+WHERE sliceID = ? AND (? OR started > ?) AND chargedKiB + ? <= 131072 AND posts < 6250
+RETURNING posts`, charge, allowanceSlice(actor), local, now.Add(-30*24*time.Hour).Unix(), charge)
 	if err != nil {
 		return err
 	}
@@ -374,8 +387,8 @@ func (b *Board) Reply(ctx context.Context, actor, thread, key, body string) (Rec
 		if !hasAccess(root, roster, actor) {
 			return ErrDenied
 		}
-		return b.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
-			req := outgoing{key: key, kind: "reply", author: actor, body: body, thread: thread, roster: roster, members: root.Audience,
+		return b.withReadwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			req := outgoing{key: key, kind: "reply", author: actor, body: body, thread: thread, roster: roster, members: root.Audience, local: b.local,
 				input: requestFingerprint(thread, "reply", body, root.Incarnation, false)}
 			previous, found, err := req.replay(ctx, tx)
 			if err != nil {
@@ -384,6 +397,11 @@ func (b *Board) Reply(ctx context.Context, actor, thread, key, body string) (Rec
 			if found {
 				receipt = previous
 				return nil
+			}
+			if b.local {
+				if _, err := readMessage(ctx, tx, thread); err != nil {
+					return err
+				}
 			}
 			for _, m := range root.Audience {
 				if roster.Members[m.Actor] != m.Join {

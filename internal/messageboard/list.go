@@ -39,7 +39,7 @@ func (b *Board) List(ctx context.Context, actor string, req ListRequest) (Page, 
 		if selector != "" {
 			c.Worktree = members[0].Checkout
 		}
-		return b.db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
+		return b.withReadonly(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
 			if !resume {
 				seq, err := currentSeq(ctx, tx, actor)
 				if err != nil {
@@ -254,7 +254,12 @@ func (b *Board) consume(ctx context.Context, actor, id, worktree string, ack boo
 		if !hasAccess(message, roster, actor) || actor == message.Author {
 			return ErrDenied
 		}
-		return b.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return b.withReadwrite(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+			if b.local {
+				if _, err := readMessage(ctx, tx, id); err != nil {
+					return err
+				}
+			}
 			return consumeEntry(ctx, tx, message, actor, ack)
 		})
 	})
@@ -273,7 +278,11 @@ func consumeEntry(ctx context.Context, tx dal.ReadwriteTransaction, msg Message,
 	if err != nil || len(changed) == 0 {
 		return err
 	}
-	key := digest(fmt.Sprintf("%q %q %q", actor, operation, msg.ID))
+	key := consumptionReceiptID(actor, operation, msg.ID)
 	return put(ctx, tx, "workbenchRequests", key, fields{"actorID": actor, "operation": operation,
 		"inputDigest": digest(msg.ID), "result": msg.ID, "checkoutIncarnation": msg.Incarnation, "at": now})
+}
+
+func consumptionReceiptID(actor, operation, id string) string {
+	return digest(fmt.Sprintf("%q %q %q", actor, operation, id))
 }

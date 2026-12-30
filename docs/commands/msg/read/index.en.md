@@ -24,6 +24,6 @@ wb msg read MESSAGE_ID --board local --worktree .
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Use ack when you are ready to acknowledge consumption.
+Use `wb msg ack` when you are ready to acknowledge consumption. Ordinary local mail stays available until every recipient has read and acknowledged it and the final acknowledgement is at least 90 days old.
 
 On an isolated shared board, use the question ID and optionally set `--entry` to the exact delivered message ID.

@@ -13,3 +13,19 @@ and owner notices remain in the existing local coordination store.
 
 Update argument arrays as well as command strings. In an acknowledgement,
 the message ID is now positional and the checkout follows `--worktree`.
+
+
+## Default local MessageBoard upgrade
+
+Normal projects-root MessageBoards already in use adopt the retention policy
+in place, and existing worktree scopes and cursors keep their identities.
+Upgrade all WB clients sharing that board before opening it with the new
+release. Once its first retention sweep commits, older releases such as WB
+0.237.0 refuse new sends and replies there.
+
+For ordinary local MessageBoard mail, retry keys recover retained delivery
+receipts. After all recipients read and acknowledge an item and the final
+acknowledgement is at least 90 days old, its content can be removed. The key
+rejects stale retransmission for 90 more days after cleanup. After its retry
+record is removed, the same key can identify a new delivery. Keep legacy
+inboxes explicitly scoped to their checkout when using `wb msg`.

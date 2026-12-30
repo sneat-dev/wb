@@ -24,4 +24,4 @@ wb msg send --board local --about-worktree . --to-session wbs-peer --idempotency
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Provide one text argument or one file path. A dash reads stdin. Reuse an explicit request key with the exact message bytes and recipient to recover a prior receipt.
+Provide one text argument or one file path. A dash reads stdin. Reuse an explicit request key with the exact message bytes and recipient to recover a retained receipt. For 90 days after ordinary local message cleanup, the original key will reject retransmission. After its retry record is cleaned up, reusing that key can make a new delivery.
