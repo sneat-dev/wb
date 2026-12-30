@@ -2,6 +2,7 @@ package quality
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -152,5 +153,27 @@ func TestListingAModulesPackagesObeysTheCommandTimeout(t *testing.T) {
 	}
 	if selectsNoPackage(context.Background(), RunOptions{Env: vetEnv, Timeout: time.Nanosecond}, dir, gobuildtags.Tags{}) {
 		t.Fatal("a list that timed out was taken for an empty module")
+	}
+}
+
+// `wb integration merge --worktree .` in a repository with a go.work: the
+// repository path is relative and the module directories are absolute.
+func TestVerifyLintFindsTheDeclaredTagsFromARelativeRepositoryPath(t *testing.T) {
+	t.Parallel()
+	repository := vetRepository(t, map[string]string{
+		"go.work": "go 1.21\n\nuse ./tagged\n", ".golangci.yml": emulatorTags,
+		"tagged/go.mod": "module example.test/tagged\n\ngo 1.21\n", "tagged/a.go": taggedFinding,
+	})
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, repository)
+	if err != nil {
+		t.Skipf("the temporary directory is not reachable by a relative path: %v", err)
+	}
+	report := VerifyWithOptions(context.Background(), "example/tagged", relative, []Check{CheckLint}, RunOptions{Env: vetEnv})
+	if len(report.Results) != 1 || report.Results[0].Status != StatusFailed || report.Results[0].Command != "go vet -tags=emulator ./..." || report.Results[0].Module != "tagged" {
+		t.Fatalf("results = %+v, want the finding behind the declared tag in module tagged", report.Results)
 	}
 }

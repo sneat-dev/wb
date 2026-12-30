@@ -34,7 +34,9 @@ func runModuleVet(ctx context.Context, options RunOptions, dir string) moduleVet
 		return vet
 	}
 	tags, err := gobuildtags.Declared(options.repositoryRoot, dir, func(source string) bool {
-		_, err := run(ctx, options.repositoryRoot, "git", "check-ignore", "-q", "--", source)
+		once := options
+		once.Retry = 0 // exit 1 is the usual answer: not ignored
+		_, _, err := runWithOptions(ctx, once, options.repositoryRoot, "git", "check-ignore", "-q", "--", source)
 		return err == nil
 	})
 	if err != nil {

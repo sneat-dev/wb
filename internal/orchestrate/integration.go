@@ -239,7 +239,11 @@ func IntegrationText(result IntegrationResult) string {
 			case entry.Status == quality.StatusFailed:
 				fmt.Fprintf(&text, "  check %s failed: %s\n", entry.Check, strings.TrimSpace(entry.Detail))
 			case entry.Status == quality.StatusSkipped && entry.Language == "go":
-				fmt.Fprintf(&text, "  check %s skipped in module %s: %s\n", entry.Check, entry.Module, strings.TrimSpace(entry.Detail))
+				where := "module " + entry.Module
+				if entry.Module == "." {
+					where = "the root module"
+				}
+				fmt.Fprintf(&text, "  check %s skipped in %s: %s\n", entry.Check, where, strings.TrimSpace(entry.Detail))
 			}
 		}
 	}

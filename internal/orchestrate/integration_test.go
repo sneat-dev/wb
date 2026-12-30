@@ -297,10 +297,16 @@ func TestIntegrationTextNamesAGoModuleItsChecksSkipped(t *testing.T) {
 	text := IntegrationText(IntegrationResult{Outcome: LandSuccess, Checks: &quality.VerificationReport{Results: []quality.VerificationEntry{
 		{Language: "go", Module: "backend", Check: quality.CheckLint, Status: quality.StatusPassed, Detail: "fine"},
 		{Language: "go", Module: "emulatortest", Check: quality.CheckLint, Status: quality.StatusSkipped, Detail: "no Go package without build tags\n"},
+		{Language: "go", Module: ".", Check: quality.CheckLint, Status: quality.StatusSkipped, Detail: "nothing to vet"},
 		{Language: "node", Module: "web", Check: quality.CheckTypecheck, Status: quality.StatusSkipped, Detail: "script is not defined"},
 	}}})
-	if want := "  check lint skipped in module emulatortest: no Go package without build tags\n"; !strings.Contains(text, want) {
-		t.Fatalf("text lacks %q:\n%s", want, text)
+	for _, want := range []string{
+		"  check lint skipped in module emulatortest: no Go package without build tags\n",
+		"  check lint skipped in the root module: nothing to vet\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text lacks %q:\n%s", want, text)
+		}
 	}
 	if strings.Contains(text, "backend") || strings.Contains(text, "script is not defined") {
 		t.Fatalf("text names a check that needs no note:\n%s", text)

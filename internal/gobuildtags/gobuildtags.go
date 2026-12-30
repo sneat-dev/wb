@@ -90,6 +90,10 @@ func (c *golangciConfig) read(path string, info fs.FileInfo, decode func([]byte,
 // somebody's own, not the repository's. Declared returns no tags when no file
 // applies, and an error when the file that does cannot be read.
 func Declared(repoRoot, moduleDir string, ignored func(source string) bool) (Tags, error) {
+	// Either path may be relative to the working directory: a go.work makes
+	// module directories absolute whatever the repository path is.
+	repoRoot, _ = filepath.Abs(repoRoot)
+	moduleDir, _ = filepath.Abs(moduleDir)
 	dir, err := filepath.Rel(repoRoot, moduleDir)
 	if err != nil || !filepath.IsLocal(dir) {
 		return Tags{}, nil // a module outside the repository (go.work "use ../x")

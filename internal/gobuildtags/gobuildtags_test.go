@@ -80,6 +80,26 @@ func TestDeclaredReadsTheConfigurationGolangciLintWouldUse(t *testing.T) {
 	}
 }
 
+// `--worktree .` gives a relative repository path, while a go.work makes the
+// module directories absolute. The module is still inside the repository.
+func TestDeclaredAcceptsARelativeRepositoryPath(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, root, map[string]string{".golangci.yml": "run:\n  build-tags: [emulator]\n"})
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(cwd, root)
+	if err != nil {
+		t.Skipf("the temporary directory is not reachable by a relative path: %v", err)
+	}
+	want := Tags{Names: []string{"emulator"}, Source: ".golangci.yml"}
+	if got, err := Declared(relative, filepath.Join(root, "svc"), nothingIgnored); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Declared = %+v, %v; want %+v", got, err, want)
+	}
+}
+
 func TestDeclaredFailsClosedOnAConfigurationItCannotRead(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
