@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,117 @@ func TestListOwnedCheckoutsStopsWhenItsCallerIsCancelled(t *testing.T) {
 	}
 	if fake.CallCount() != 0 {
 		t.Fatalf("cancelled listing still ran %d git commands", fake.CallCount())
+	}
+}
+
+func TestOwnedCheckoutsStopBetweenCheckoutsWhenTheCallerIsCancelled(t *testing.T) {
+	t.Parallel()
+	clone := ownedCheckoutClone(t, t.TempDir(), "app")
+	fake := runnertest.New(t)
+	fake.Expect(func(call runnertest.Call) bool { return ordinaryGitCall(call, clone, "worktree") }, registryAnswer(
+		"worktree "+clone, "branch refs/heads/main", "",
+		"worktree /fixture/one", "branch refs/heads/one", "",
+		"worktree /fixture/two", "branch refs/heads/two", "",
+		"worktree /fixture/three", "branch refs/heads/three",
+	), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	ports := readOnlyOwnerPorts()
+	var opened []string
+	ports.ReadEvents = func(worktree string) ([]LocalWorkLogEvent, error) {
+		opened = append(opened, worktree)
+		cancel()
+		return nil, nil
+	}
+	if results := ownedCheckoutsOf(withGitRunner(ctx, fake), ports, t.TempDir(), clone); results != nil {
+		t.Fatalf("cancelled read = %+v, want nothing", results)
+	}
+	if len(opened) != 1 || opened[0] != "/fixture/one" {
+		t.Fatalf("journals opened = %v, want none after the cancellation", opened)
+	}
+}
+
+func TestReadOnlyOwnerPortsReadAnOldParkedJournalWithoutTouchingTheCheckout(t *testing.T) {
+	t.Parallel()
+	owner := OwnerRegistration{Agent: "codex", PID: os.Getpid(), Effort: "effort-1", At: time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)}
+	extra := map[string]any{}
+	for _, key := range []string{"resume_id", "parked_session_id", "member_id", "repository", "predecessor_wb_session_id",
+		"successor_wb_session_id", "source_work_log_reference", "target_work_log_reference", "attempt_id"} {
+		extra[key] = key
+	}
+	old, err := json.Marshal(LocalWorkLogEvent{Version: 0, Seq: 1, ID: "completed", Type: LocalEventHandoff, At: owner.At,
+		Message: "parked successor proved live; target member custody completed", Result: "completed", Extra: extra})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No Git repository: repairing an exclude rule here would fail.
+	checkout := t.TempDir()
+	writeOwnerJournal(t, checkout, ownerJournal(t, owner)+string(old)+"\n")
+	before := treeOf(t, checkout)
+	events, compatible, err := readOnlyOwnerPorts().ReadForInspection(checkout, func(event LocalWorkLogEvent) bool { return event.ID == "completed" })
+	if err != nil || !compatible || len(events) != 1 || events[0].Owner == nil || events[0].Owner.PID != owner.PID {
+		t.Fatalf("events = %+v, %t, %v; want the owner before the old completion", events, compatible, err)
+	}
+	if after := treeOf(t, checkout); !maps.Equal(after, before) {
+		t.Fatalf("reading changed the checkout: %v -> %v", before, after)
+	}
+}
+
+// TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout uses directories that
+// are no Git repositories, so a claim that is accepted was read without Git.
+func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
+	t.Parallel()
+	type stored struct {
+		run   string
+		claim *workLogClaim
+	}
+	for _, test := range []struct {
+		name   string
+		before func(*testing.T, stored)
+		after  func(*testing.T, stored)
+		want   string
+	}{
+		{name: "matching claim"},
+		{name: "claim of another checkout", want: "the claim records the checkout at", before: func(t *testing.T, at stored) {
+			at.claim.Worktree = filepath.Join(t.TempDir(), "elsewhere")
+		}},
+		{name: "altered claim", want: "claim digest mismatch", after: func(t *testing.T, at stored) {
+			altered := *at.claim
+			altered.Branch = "another-branch"
+			wtLifeCovWriteJSON(t, filepath.Join(at.run, "claims", altered.ClaimID+".json"), altered)
+		}},
+		{name: "damaged relocation record", want: "decode relocation journal", after: func(t *testing.T, at stored) {
+			wtLifeCovWriteJSON(t, filepath.Join(at.run, "relocations", at.claim.ClaimID+"-move.intent.json"), "not a record")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			home, worktree := t.TempDir(), t.TempDir()
+			claim := workLogClaim{Version: 2, EffortID: "effort", RunID: "run", Task: "effort", Repository: "acme/app",
+				Worktree: worktree, Branch: "effort", Base: "main", BaseSHA: strings.Repeat("b", 40), Lifecycle: "active",
+				Model: "unknown", ModelProvenance: modelProvenanceUnknown, RecordedAt: time.Unix(100, 0).UTC()}
+			at := stored{run: filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID), claim: &claim}
+			if test.before != nil {
+				test.before(t, at)
+			}
+			var err error
+			if claim.ClaimID, err = expectedWorkLogClaimID(claim); err != nil {
+				t.Fatal(err)
+			}
+			wtLifeCovWriteJSON(t, filepath.Join(at.run, "claims", claim.ClaimID+".json"), claim)
+			wtLifeCovWriteJSON(t, filepath.Join(worktree, workLogProjectionDirectory, workLogProjectionName),
+				workLogProjection{Version: 1, EffortID: claim.EffortID, RunID: claim.RunID, ClaimID: claim.ClaimID, Lifecycle: "active"})
+			if test.after != nil {
+				test.after(t, at)
+			}
+			got, err := recordedClaimOf(home, worktree)
+			if test.want == "" && (err != nil || got.ClaimID != claim.ClaimID) {
+				t.Fatalf("claim = %+v, %v", got, err)
+			}
+			if test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want) || got.ClaimID != "") {
+				t.Fatalf("claim = %+v, %v; want a refusal that says %q", got, err, test.want)
+			}
+		})
 	}
 }
 
