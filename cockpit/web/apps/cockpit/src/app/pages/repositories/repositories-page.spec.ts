@@ -191,6 +191,21 @@ describe('RepositoriesPage', () => {
     expect(cell(rowsOf(root)[0], 'prs').getAttribute('title')).toBe('1')
   })
 
+  it('never lets the count of another machine stand for a repository that this machine has too and could not read', async () => {
+    const doc = documentOf({
+      machines: [machine('alpha'), machine('vm', 'live-remote')],
+      repositories: [repository('l', 'alpha', { name: 'acme/x', open_pull_request_count: undefined }), repository('v', 'vm', { route: 'live-remote', name: 'acme/x', open_pull_request_count: undefined })],
+      worktrees: [],
+      agents: [],
+      pull_requests: [pullRequest('p1', 'l', undefined, { number: 8 }), pullRequest('p2', 'v', undefined, { number: 7 })],
+    })
+    const known = await open('/repositories', doc)
+    expect(text(cell(rowsOf(known.root)[0], 'prs'))).toBe('2')
+    const { root } = await open('/repositories', { ...doc, pull_requests_reason: 'not_checked' })
+    expect(text(cell(rowsOf(root)[0], 'prs'))).toBe('—')
+    expect(cell(rowsOf(root)[0], 'prs').getAttribute('title')).toBe('last seen: 2 open')
+  })
+
   it('shows a dash for the side of the branch counts that no machine reports, and says so in the hover text', async () => {
     const half = documentOf({ repositories: [repository('l', 'alpha', { name: 'acme/l', local_branch_count: 2 }), repository('m', 'alpha', { name: 'acme/m', remote_branch_count: 7, last_activity_at: ago(1) })], worktrees: [], pull_requests: [], agents: [] })
     const { root } = await open('/repositories', half)

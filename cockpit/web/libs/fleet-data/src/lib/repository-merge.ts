@@ -60,15 +60,12 @@ function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeL
   const first = splitRepositoryName(ordered[0])
   const ids = new Set(ordered.map((row) => row.id))
   const local = ordered[0].route === 'local'
-  const openIn = (among: Repository[], knownZero?: boolean): number | undefined =>
-    distinctOrSum(
-      lists?.pullRequests.filter((pullRequest) => among.some((row) => row.id === pullRequest.repository) && (pullRequest.state === 'open' || pullRequest.state === 'draft')).map((pullRequest) => `${key}#${pullRequest.number}`),
-      among.map((row) => row.open_pull_request_count),
-      knownZero,
-    )
-  // Where this machine could not read them, only a live machine that knows some states a number; else it is what was last seen, and never a 0.
   const unread = local && lists?.pullRequestsUnread === true
-  const live = unread ? openIn(ordered.filter((row) => row.route === 'live-remote')) : 0
+  const open = distinctOrSum(
+    lists?.pullRequests.filter((pullRequest) => ids.has(pullRequest.repository ?? '') && (pullRequest.state === 'open' || pullRequest.state === 'draft')).map((pullRequest) => `${key}#${pullRequest.number}`),
+    ordered.map((row) => row.open_pull_request_count),
+    local && lists?.pullRequestsComplete,
+  )
   return {
     id: ordered[0].id,
     key,
@@ -86,8 +83,9 @@ function mergeGroup(key: string, rows: Repository[], now: number, lists?: MergeL
     worktreeCount: ordered.reduce((total, row) => total + row.worktree_count, 0),
     localBranchCount: sum(ordered.map((row) => row.local_branch_count)),
     remoteBranchCount: sum(ordered.map((row) => row.remote_branch_count)),
-    openPullRequestCount: unread ? live || openIn(ordered) || undefined : openIn(ordered, local && lists?.pullRequestsComplete),
-    pullRequestsStale: unread && !live,
+    // What was last seen is never stated as 0.
+    openPullRequestCount: unread && open === 0 ? undefined : open,
+    pullRequestsStale: unread,
     activeAgentCount: distinctOrSum(
       lists?.agents.filter((agent) => ids.has(agent.repository ?? '') && isRunning(agent)).map((agent) => agent.id),
       ordered.map((row) => row.active_agent_count),

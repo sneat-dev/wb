@@ -181,7 +181,7 @@ describe('counts of agents and pull requests', () => {
     expect(mergeRepositories([repo('a', 'alpha', 'acme/x', { active_agent_count: 3 })], NOW, lists)[0].activeAgentCount).toBe(3)
   })
 
-  it('says that open pull requests were only last seen where this machine could not read them, and takes the count of a live machine that has one', () => {
+  it('says that open pull requests were only last seen for every repository of this machine while it could not read them all, and keeps the count of the others', () => {
     const local = repo('l', 'alpha', 'acme/x', quiet)
     const live = repo('v', 'vm', 'acme/x', { ...quiet, route: 'live-remote' })
     const cached = repo('c', 'beta', 'acme/x', { ...quiet, route: 'cached' })
@@ -195,10 +195,9 @@ describe('counts of agents and pull requests', () => {
     expect(open([live])).toEqual([1, false])
     expect(open([live], [])).toEqual([undefined, false])
     expect(open([repo('c', 'beta', 'acme/x', { route: 'cached', open_pull_request_count: 2 })], [])).toEqual([2, false])
-    // Both have it: the live machine's count stands alone, and what was last seen here is not added to it.
-    expect(open([local, live])).toEqual([1, false])
-    expect(open([local, { ...live, open_pull_request_count: 3 }], [here])).toEqual([3, false])
-    // The live machine has none, or the other machine is not live: last seen, never a 0.
+    // Both have it: this machine last saw 8 open and the live one 7, so two were last seen. Neither number stands for both.
+    expect(open([local, live])).toEqual([2, true])
+    expect(open([local, { ...live, open_pull_request_count: 3 }], [])).toEqual([3, true])
     expect(open([local, live], [here])).toEqual([1, true])
     expect(open([local, cached], [here, pullRequest('p3', 'c', undefined, { number: 9 })])).toEqual([2, true])
     expect(open([local], [])).toEqual([undefined, true])
