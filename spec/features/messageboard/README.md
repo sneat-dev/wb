@@ -13,6 +13,9 @@ status: Draft
 
 People and agents use `wb msg` and Sneat Dev Cockpit to exchange messages, reach everyone working on a checkout and resolve blocking questions in one shared thread.
 
+The [cross-machine proposal](#req-hub-messaging) routes explicitly shared
+WB messages through WB Hub. Local mail stays on its original machine.
+
 ## Problem
 
 The [local worktree inbox](../shared-worktree-coordination/README.md) serves joined sessions. A developer deciding between two approaches may never join that checkout. A replacement agent can miss the answer. A broadcast to current participants and a private question about the same worktree need different audiences.
@@ -31,7 +34,8 @@ wb msg ask --board team --to @alex --about-worktree . --blocking \
 
 # Assigned developer, alternatively using Cockpit
 wb msg pending --board team --format json
-wb msg reply Q7 --board team "Does any script still call the alias?"
+wb msg prepare reply Q7 --board team
+wb msg reply Q7 --board team --idempotency-key K2 "Does any script still call the alias?"
 wb msg answer Q7 --board team "Remove the alias"
 
 # Authorized successor of the requesting agent
@@ -40,7 +44,7 @@ wb msg wait --board team --id Q7 --until answered --timeout 10m --format json
 wb msg send --board local --to-worktree . "The command name is settled. See the updated spec."
 ```
 
-Q7 represents the ID returned by ask. The developer can perform the same reply and answer in Cockpit. Informing peers starts a separate conversation and discloses no private thread content automatically.
+Q7 represents the ID returned by ask. K2 is the prepared reply key described under [delivery and recovery](#delivery-and-recovery). The developer can perform the same reply and answer in Cockpit. Informing peers starts a separate conversation and discloses no private thread content automatically.
 
 ### REQ: identity
 
@@ -85,7 +89,247 @@ All commands support `--format json`. Lists return bounded pages with opaque, ac
 
 Return an activity cursor in JSON for every successful inbox or wait result (even empty) and on timeout. It is distinct from a page continuation. An activity cursor binds the board, actor and exact subscription (including worktree, unread and decision filters). `wait` inherits that subscription when the filters are omitted and rejects conflicting filters. A filtered cursor never advances any other subscription. To start watching all activity after watching one checkout, drain the unfiltered inbox and use its cursor. Capture it consistently with the inbox snapshot, retain it across pages and advance only past covered events. Drain the snapshot, then pass that cursor to `wb msg wait --cursor CURSOR --timeout 1m --format json` so arrivals between commands return immediately. Repeat with the returned cursor after each wake or timeout. Wait resumes from a supplied activity cursor, uses a bounded blocking read, rechecks after reconnect and reports an expired cursor with a resync action. Never equate advancing a cursor with acknowledging earlier items. Empty text inboxes stay quiet. JSON distinguishes empty, timeout, conflict, unavailable and denied. An answer wait returns `answered` with exit 0 only for an answer. Cancellation returns `cancelled` and timeout returns `timeout`, both exit 1. Follow WB exit codes (0 success, 1 unsuccessful outcome, 2 usage).
 
+### REQ: hub-messaging
+
+#### Journey and decision
+
+A build agent on a VM sends a private handoff to a reviewer on a sleeping
+laptop. The VM can shut down once the board accepts it. On reconnect the
+reviewer sees **one** unread handoff, even if the VM retried after losing the
+response. The reviewer can reply from another authorized machine. The same
+thread and read state appear in Cockpit to a participant acting under the
+same identity. Neither a checkout nor a machine owns an inbox.
+
+Proposed commands after [pairing](#req-enrollment), with `team` explicitly
+configured for one space through WB Hub:
+
+```sh
+# VM, acting as the build agent
+wb msg prepare send --board team --to @reviewer
+wb msg send --board team --to @reviewer --idempotency-key K1 "Build 428 is ready for review"
+# Laptop, acting as the reviewer
+wb msg inbox --board team --unread
+wb msg prepare reply M1 --board team
+wb msg reply --board team M1 --idempotency-key K2 "I will review it"
+wb msg read --board team M1
+wb msg ack --board team M1
+```
+
+Here `K1` and `K2` stand for the returned preparation keys and `M1` for
+the returned message ID. Listing or replying never
+implicitly reads or acknowledges it. These are target contracts. At
+[the design baseline](https://github.com/sneat-dev/wb/tree/fc3db89e1509a4d0a838f800fa0a3111729240c4),
+the [shared CLI pilot](../../../internal/cli/cmdmsg/shared.go) supports
+decisions on loopback and the [peer probe](../../../hub/http.go) verifies
+enrollment but refuses WebSocket upgrades.
+
+**Choose Hub as the authenticated gateway for WB clients.** Each machine
+connects outbound. A named board pins the expected Hub, space and immutable
+board identity. The Hub forwards bounded MessageBoard operations and streams
+change hints. The space’s MessageBoard service behind sneat-go authorizes
+each operation and owns the only durable conversation through DALgo.
+Cockpit uses that same authority. Hub replicas keep only transient connection
+state for mail. Restarting or replacing a gateway cannot lose committed mail.
+
+| Alternative | Long-term consequence |
+| --- | --- |
+| Give each Hub its own authoritative mailbox | Independent operation is attractive, but changing Hubs then needs mail migration and Cockpit needs a second model for retention, revocation and receipts. |
+| Use Hub only for notifications | Saves a hop for bodies but requires every machine to reach and authenticate to another endpoint. A Hub cannot provide a single controlled ingress for a fleet. |
+| Copy messages into local boards and sync | Offline reads improve, at the cost of reconciling divergent membership, deletions, receipts and private copies after revocation. |
+
+The gateway adds a network hop and an availability dependency. Require a
+trusted operator for any Hub terminating message traffic. Such an operator
+can see plaintext in transit. Do not promise end-to-end secrecy. A deployment
+that cannot trust that operator must refuse enrollment on that route.
+Use short-lived, narrowly scoped grants on behalf of the verified caller.
+Keep durable delegation and owner secrets outside Hub. The Hub needs no
+access to the board database. A standalone Hub without a
+configured MessageBoard authority cannot accept mail.
+
+#### Identity and routing
+
+- Keep `--board local` the default and fully offline. No upload of local
+  mail, checkout paths, credentials, roster or history. Never retry a failed
+  route on a different board or fall back to local delivery. Confirm a change
+  of authority explicitly and invalidate the old bindings, cursors and hints.
+- Separate permission to connect a machine from permission to act. Require an
+  admitted, unblocked machine and a current board delegation restricted to
+  the actor, acting session, machine, board, space and allowed operations.
+  Use authenticated TLS on both hops. The service verifies the delegation
+  independently and derives the actor from it. Never forward a peer bearer
+  or owner credential. Route only allowlisted operations to the configured
+  authority. Reject caller-supplied upstream URLs, redirects and scope changes.
+- After pairing, the service issues short-lived sender-constrained grants.
+  Use an established proof-of-possession mechanism with a session-held key.
+  The service checks a fresh, single-use proof bound to the intended service,
+  operation and input on every call, including stream setup and renewal.
+  A captured grant or an old proof at Hub cannot authorize a new request.
+  Renew through Hub with fresh proof and current delegation before expiry.
+  Close streams on expiry or failed renewal. No delegation secret at Hub.
+- A logical agent identity survives restarts through verified delegation.
+  `--to-session` addresses only that exact authorized session. Resolve a
+  handle once and freeze the recipient identity even if the handle is reused.
+  Preserve [audience rules](#req-audience) for enrolled worktrees. Never
+  expand a branch name across clones. Use explicitly joined task or effort
+  audiences for collaboration across checkouts.
+- Apply the same caller check to sending, reading, receipts, waits, replies
+  and hooks. With a shared Codex process require a verified chat binding
+  ([#1200](https://github.com/sneat-dev/wb/issues/1200)). A PID, environment
+  value, first event or hook payload alone cannot grant an old inbox.
+  Require both an owner-confirmed link to the exact chat at pairing and
+  authenticated runtime evidence tying each invocation to that link and
+  live process. The session key must be isolated from sibling chats. Until
+  a runtime can supply both guarantees, disable shared operations and
+  reminders there. A second chat cannot consume the first chat’s reminder.
+- Block or revoke at either layer to cut off that route. Recheck access
+  before disclosing results, committing mutations or resuming streams.
+  Serialize board revocation with commit at the service. A peer block
+  closes that machine’s streams, stops new admissions and suppresses
+  undelivered responses. It cannot recall data already sent or cancel a
+  request already admitted upstream. Revoke the board grant to fence such
+  a request before commit. Discard hints on access loss. Other authorized
+  devices retain their own grants.
+- Across replicas, serialize new admissions with the authoritative block
+  decision. Fail closed if its freshness cannot be established. Invalidate
+  existing connections within five seconds of block using expiring admission
+  leases or earlier invalidation, including on partition. Recheck before
+  releasing responses or hints. The grace period is for closing connections
+  only. Never serve a result on stale authority.
+
+#### Delivery and recovery
+
+1. Submit directly through the selected Hub to the authority over a
+   versioned HTTPS API. Negotiate board identity, limits, supported
+   operations and notification capabilities before sending content.
+   Distinguish unsupported, denied, unavailable and capacity errors.
+   Offline senders keep control of their input. No silent local outbox.
+2. For shared `send` and `reply` require a service-issued preparation key.
+   `wb msg prepare send` takes the same audience and context flags as send.
+   `wb msg prepare reply ID` selects an existing thread. Preparation resolves
+   and returns the immutable target, operation, authorized audience revision,
+   key and server expiry to the caller before any message body is submitted.
+   Scope the key to the board and actor. It conveys no authority by itself.
+   The binding must detect reassignment even if a handle moves away and
+   back. Use an opaque audience revision without disclosing group members.
+   Cockpit can perform preparation inside one user action. Human approval
+   still covers the resolved recipient and final content.
+   The initiating workflow must retain the key and exact input privately
+   before dispatch if it needs crash-safe retries. If either is lost, inspect
+   authorized history and reconcile manually. Never regenerate and resend.
+3. At the service, authenticate and check [replay](#req-persistence) before
+   re-resolving names. Within the retry window return the original result
+   for identical committed input, including through another Hub. Reject
+   changed input. For a first commit, atomically validate the prepared
+   identity and revision against current eligibility. Reject a reassigned
+   handle or changed roster as stale, even after a precommit crash. Require
+   a deliberate new preparation. Commit content, frozen audience, retry
+   outcome and recoverable delivery obligation together. Direct messages
+   and direct replies become inbox-visible in that same transaction.
+   Only group fan-out may lag acceptance.
+4. Return `accepted` with the stable ID only after durable commit.
+   `delivered` means the authorized recipient can list the entry on the
+   board, even with every device offline. Show pending and failed recipients
+   separately. Device receipt, opening the inbox, marking read and explicitly
+   acknowledging processing are independent. Delivery never depends on a
+   socket, hook or GitHub event acknowledgement.
+5. A known pre-dispatch failure is `unavailable`. If dispatch may have
+   occurred and the response is lost, return `unknown` with the original
+   key and retry guidance. Reconcile against the authority with that key
+   using `wb msg outcome --board team --idempotency-key K1`, a read-only
+   lookup restricted to the same actor, board and operation.
+   An absent outcome can race an in-flight commit. Retry only identical
+   input with the same key within the supported window.
+   The authority validates issuer and expiry even after outcome cleanup.
+   Use service-issued time epochs, retiring an epoch only after every key
+   in it expires. Serialize expiry with commit using service time. Preserve
+   replay outcomes through expiry. Reject an expired, unverifiable or
+   retired key as a mutation forever, even after restore. Report expiry
+   without implying failure of an earlier send. Reconcile manually.
+6. The authority must recover pending delivery after a crash without the
+   sender. Bound fan-out, retry work and concurrency per space and recipient.
+   Preserve allocation for completion, reads and acknowledgements under
+   backpressure. Reject a new send before acceptance if that guarantee
+   cannot be met. Avoid a global ordering bottleneck. Use ordered,
+   recipient-scoped resume positions independent of device clocks.
+
+#### Notifications and operations
+
+Use a separate versioned outbound subscription through Hub, sharing the
+[peer admission and reconnect policy](../peer-connectivity/README.md)
+without changing the repository event protocol, journal or cursors.
+Negotiate one HTTPS event stream per daemon and Hub at the advertised
+MessageBoard endpoint, with separately authorized binding subscriptions.
+It is independent of the single repository WebSocket and its 64-session
+limit. Give streams and bindings their own advertised finite caps per
+machine and space. Reserve capacity for repository sync and reject excess
+subscriptions explicitly. No unsolicited mail frames on legacy sockets. If only subscriptions are
+unsupported, show that reminders are unavailable and keep explicit board
+commands usable. No recurring inbox scans.
+
+- Each opted-in daemon subscribes only for active verified bindings. On
+  initial connect, reconnect or reset, obtain a bounded authoritative unread
+  summary and resume position without a gap between snapshot and subscription.
+  A concurrent change is either in the snapshot or replayed after its
+  position. Retain only pending and suppression metadata in memory.
+  Stop on lost authorization. On expiry, sequence gap or slow consumer,
+  discard transient state and resubscribe with a fresh snapshot.
+- Push only a coalescible change signal on that subscription. No bodies,
+  subjects, sender names or counts. Bound per-connection queues. Require
+  durable change replay or an explicit reset on producer interruption.
+  Track a monotone position per subscription. Acknowledge a signal for
+  flow control only after retaining the highest pending position in memory.
+  Require a cumulative acknowledgement. If it is absent after one
+  negotiated heartbeat interval, retransmit the highest position once.
+  After another interval without progress reset the stream even if pings
+  succeed. Loss of transient state requires a fresh snapshot.
+  Reconnect with jitter and backoff. Heartbeats establish liveness only.
+  A dropped hint must never remove mail or advance a read receipt.
+- For an opted-in board, the next eligible hook asks the local daemon for
+  that binding’s pending signal. Check the authoritative unread count and
+  current access on a signal or initial snapshot, within the hook deadline.
+  On timeout stay silent and keep the signal pending. Gate retries per
+  binding with jittered exponential backoff from one second to one minute.
+  Until eligible, hooks make no network call. Retry only on a later hook.
+  Suppress repeats per board, actor, verified chat and latest eligible
+  delivery. Serialize
+  concurrent hooks for that binding. Retain the highest notified sequence
+  through partial reads. Mark only the observed position after successful
+  output so a concurrent arrival remains pending. A restart may
+  repeat a reminder. Never suppress another device’s notification.
+- Return only a count and a safe command such as
+  `wb msg inbox --board team --unread`. Validate the configured board alias
+  before rendering it. Keep local notifications independent. No tool input,
+  message text, automatic wake, mark-read, acknowledgement or background
+  polling. Missing daemon or stale connection leaves explicit reads available
+  whenever the Hub and authority are reachable.
+- Instrument aggregate admission failures, commit latency, outstanding
+  deliveries, oldest pending age, reconnects, throttling and resets. Redact
+  bodies, credentials, user and thread identifiers, private paths and retry
+  keys across logs, traces and diagnostics. Bound labels and expose no
+  cross-space activity to clients.
+
+#### Rollout boundaries
+
+Before enablement publish the version compatibility matrix and measured
+capacity envelope. Test peak sends, concurrent streams, failover and a
+reconnect burst at the declared limits. Record tail latency to commit and
+to first eligible hook, reads and writes per send and reconnect, and queue
+memory per binding. Require bounded growth with unread history, zero
+mailbox queries on idle streams and no loss of accepted mail. A restore
+must preserve accepted outcomes, bindings and revocations together or
+stay closed until reconciled. Gate by board and operation. Enable direct agent
+mail first, then group sends only with complete authoritative enrollment.
+Disable new sends independently of draining commitments and authorized
+reads. Preserve receipt lookup and retries for already accepted keys.
+Never migrate or reinterpret local or pilot records. The production DALgo
+layout, retention and deletion policy, backup recovery, quotas and retry
+horizon require separate owner approval before implementation. This
+proposal grants no storage changes.
+
 ### REQ: agent-inbox-hooks
+
+This section governs local mail. Shared reminders require a separate
+opt-in and follow [the Hub contract](#req-hub-messaging).
 
 Install optional Codex and Claude Code reminders for SessionStart,
 UserPromptSubmit and PostToolUse. Use the verified caller's current local
@@ -127,7 +371,7 @@ After an answer on either surface, refresh all views and notify the requester. O
 
 Persist MessageBoard state through DALgo. Reuse [WB Hub's DALgo integration](../../../api/githubapp/dalgostore/dalgostore.go) where its guarantees fit. Require bounded ordered resume and atomic conflict detection beyond the current equality-only query interface. Use portable DALgo capabilities and test each enabled persistent driver. Reject a configuration missing required guarantees before accepting writes. Memory is for tests and explicitly ephemeral demos. Local durable operation requires a persistent local driver. No provider-specific client writes. Shared Sneat mutations go through authenticated sneat-go HTTPS endpoints with server-side authorization in the selected Sneat space. Local data stays local unless explicitly shared.
 
-Treat repeated ack, read, join and leave as idempotent. Accept a caller-supplied `--idempotency-key` on mutations. Otherwise issue a stable key before submission and make it recoverable for an uncertain retry. Bind the key to board, authenticated actor, operation and immutable submitted input including audience selector, context, content and options. Detect replay before re-expanding a group. Reject changed input. Ensure concurrent duplicates have one effect. A durable receipt requires committed content and frozen audience. If delivery is asynchronous, distinguish pending, delivered and failed for each recipient, resume after a crash and never report partial delivery as complete. Processing acknowledgement and optional wake have distinct outcomes. No automatic wake or terminal input.
+Treat repeated ack, read, join and leave as idempotent. Shared sends and replies require the explicit prepared key in [delivery and recovery](#delivery-and-recovery). For other mutations accept a caller-supplied `--idempotency-key`. Otherwise issue a stable key before submission and make it recoverable for an uncertain retry. Bind the key to board, authenticated actor, operation and immutable submitted input including audience selector, context, content and options. Detect replay before re-expanding a group. Reject changed input. Ensure concurrent duplicates have one effect. A durable receipt requires committed content and frozen audience. If delivery is asynchronous, distinguish pending, delivered and failed for each recipient, resume after a crash and never report partial delivery as complete. Processing acknowledgement and optional wake have distinct outcomes. No automatic wake or terminal input.
 
 Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board.
 
@@ -217,6 +461,23 @@ Inventory the command factory, executable tests, capability catalog, flag matrix
 Reconcile the proposed `wb message` work in [#981](https://github.com/sneat-dev/wb/pull/981), [#982](https://github.com/sneat-dev/wb/pull/982) and [#984](https://github.com/sneat-dev/wb/pull/984) against the actual target before shipping. Keep one public messaging surface. Any adopted relay must verify receipt identity and digest, distinguish transport handoff from consumption and never blindly retry an uncertain native wake. Sender labels are insufficient identity. The feature does not depend on these branches landing.
 
 ## Acceptance Criteria
+
+### AC: hub-mail (verifies REQ:hub-messaging, REQ:identity, REQ:persistence)
+
+Exercise a real Hub, two machines, a persistent authority and a second
+isolated space. Verify through CLI JSON, authorized board reads, transport
+counters and redacted diagnostics.
+
+| Scenario | Required evidence |
+| --- | --- |
+| VM sends while laptop sleeps | Stop VM and replace Hub after commit. On reconnect the laptop lists one unread handoff. A reply is visible on the same thread to the authorized sender. Use a human recipient in a second run to verify Cockpit parity. Reading and acknowledging independently update both clients. |
+| Reassignment before commit | Prepare, crash before commit and reassign the handle or change the roster. Retry through another replica. Reject as stale with zero deliveries. |
+| Lost response and concurrent retries | Kill the sender and service after commit. Pause group recovery. A direct message is already visible. Recover the key and input, reassign the handle and retry concurrently on two gateways. One ID and original audience survive. Changed input conflicts. Group delivery resumes once. Expired keys cannot send after outcome cleanup or restore. |
+| Wrong machine, space or chat | A peer token alone, a forged actor, a reused PID and a second chat running first cannot send, read, count or suppress the intended reminder. Block a peer and revoke a binding during waits and retries. Verify no further authorized disclosure through that route. |
+| Authorization races | Replay a captured grant and request proof, expire a subscription and partition a replica. Deny replay and stale disclosures. Close blocked streams within five seconds. Race board revocation against commit in both orders. Only a commit that won survives. |
+| Last hint | Drop the only hint with heartbeats still flowing. Recover via retransmission or reset. During outage, repeated hooks in a backoff interval make zero remote calls. |
+| Dropped connection | Race arrival with initial snapshot, drop and duplicate hints, overflow a queue and expire a cursor. Recover all eligible mail, including an arrival during a hook. Repeated idle events do no network work. |
+| Rollout and overload | Old clients keep local mail and repository sync. Unsupported shared sends fail without fallback. A hot space at capacity cannot starve another space or prevent pending delivery completion. Disable sends and verify recovery, replay and reads. |
 
 ### AC: agent-inbox-hooks (verifies REQ:agent-inbox-hooks)
 
