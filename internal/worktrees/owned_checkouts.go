@@ -71,7 +71,7 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 			continue
 		}
 		ports.ActiveHandoff = func(home, worktree string) (worktreeclaims.LegacyHandoff, bool) {
-			return legacyHandoffFromClaim(recordedClaimOf(home, worktree, checkout.head))
+			return legacyHandoffFromClaim(recordedClaimOf(home, worktree, checkout.branch, checkout.head))
 		}
 		owners, err := ports.LifecycleOwnerViews(home, checkout.path)
 		if err == nil && len(owners) > 0 && stillRegistered(clone, checkout) {
@@ -84,13 +84,19 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 // stillRegistered reports whether the directory at the path of checkout still is
 // the one that clone registered on that branch. Another checkout can take the
 // path after Git listed it, so this is asked after the journal was read there.
-// A reftable repository keeps only a stub in HEAD, which names no branch.
+// A reftable repository keeps only a stub in HEAD, which names no branch. With
+// core.preferSymlinkRefs, HEAD is a link whose target is the branch.
 func stillRegistered(clone string, checkout linkedWorktree) bool {
 	admin := gitAdminDirectoryFor(checkout.path)
 	registry, registryErr := os.Stat(filepath.Join(clone, ".git", "worktrees"))
 	parent, parentErr := os.Stat(filepath.Dir(admin))
-	content, headErr := os.ReadFile(filepath.Join(admin, "HEAD"))
-	branch := strings.TrimPrefix(strings.TrimSpace(string(content)), "ref: refs/heads/")
+	head, headErr := os.Readlink(filepath.Join(admin, "HEAD"))
+	if headErr != nil {
+		var content []byte
+		content, headErr = os.ReadFile(filepath.Join(admin, "HEAD"))
+		head = strings.TrimPrefix(strings.TrimSpace(string(content)), "ref: ")
+	}
+	branch := strings.TrimPrefix(head, "refs/heads/")
 	return registryErr == nil && parentErr == nil && headErr == nil && os.SameFile(registry, parent) &&
 		(branch == checkout.branch || branch == ".invalid")
 }
@@ -111,12 +117,12 @@ func readOnlyOwnerPorts() worktreeclaims.OwnerPorts {
 }
 
 // recordedClaimOf reads the active private claim that the checkout's projection
-// names, and checks it against the recorded placement only. Like the full claim
-// proof, it accepts the durable intent of a relocation that was interrupted
-// before its receipt, when that intent names this place and its commit head. It
-// does not compare the live branch or the origin, so it is good for display and
-// no authority to change the checkout.
-func recordedClaimOf(home, worktree, head string) (workLogClaim, error) {
+// names, and checks it against the recorded placement and the branch that Git
+// listed for the checkout. Like the full claim proof, it accepts the durable
+// intent of a relocation that was interrupted before its receipt, when that
+// intent names this place and its commit head. It does not compare the origin,
+// so it is good for display and no authority to change the checkout.
+func recordedClaimOf(home, worktree, branch, head string) (workLogClaim, error) {
 	claims := activeClaimPorts()
 	claims.Corroborate = func(string, string, workLogProjection) error { return nil }
 	claim, projection, _, err := claims.ActiveWorkLogClaimReadOnly(home, worktree)
@@ -129,12 +135,15 @@ func recordedClaimOf(home, worktree, head string) (workLogClaim, error) {
 	if claim.ClaimID != projection.ClaimID {
 		return workLogClaim{}, fmt.Errorf("claim %s does not match the projected claim %s", claim.ClaimID, projection.ClaimID)
 	}
+	if branch != claim.Branch {
+		return workLogClaim{}, fmt.Errorf("live branch %q does not match private claim %q", branch, claim.Branch)
+	}
 	placement, err := resolveRelocationChain(home, claim)
 	if err != nil {
 		return workLogClaim{}, err
 	}
 	if placement.worktree != filepath.Clean(worktree) {
-		intent, _, err := pendingRelocationIntent(home, claim, worktree, claim.Branch, head)
+		intent, _, err := pendingRelocationIntent(home, claim, worktree, branch, head)
 		if err != nil || intent == nil || intent.To == workLogRelocationLegacyCheckout {
 			return workLogClaim{}, fmt.Errorf("the claim records the checkout at %s, not at %s", placement.worktree, worktree)
 		}

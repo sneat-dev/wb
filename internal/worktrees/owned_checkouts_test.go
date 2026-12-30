@@ -1,6 +1,7 @@
 package worktrees
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -189,6 +190,12 @@ func TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout(t *testing.T) {
 		{"its clone keeps branches in a reftable", func(t *testing.T, clone, _, checkout string) {
 			linkCheckout(t, clone, "one", ".invalid", checkout)
 		}, true},
+		{"its HEAD is a link to the branch", func(t *testing.T, clone, _, _ string) {
+			linkHead(t, clone, "one", "refs/heads/feature/one")
+		}, true},
+		{"its HEAD became a link to another branch", func(t *testing.T, clone, _, _ string) {
+			linkHead(t, clone, "one", "refs/heads/feature/two")
+		}, false},
 		{"another checkout of the clone took the path", func(t *testing.T, clone, _, checkout string) {
 			linkCheckout(t, clone, "two", "feature/two", checkout)
 		}, false},
@@ -222,6 +229,19 @@ func TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout(t *testing.T) {
 				t.Fatalf("results = %+v, want listed %t", results, test.listed)
 			}
 		})
+	}
+}
+
+// linkHead turns the HEAD of a registered checkout into a link, as Git writes it
+// with core.preferSymlinkRefs.
+func linkHead(t *testing.T, clone, name, target string) {
+	t.Helper()
+	head := filepath.Join(clone, ".git", "worktrees", name, "HEAD")
+	if err := os.Remove(head); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, head); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
 	}
 }
 
@@ -273,6 +293,7 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 	elsewhere := func(t *testing.T, at stored) { at.claim.Worktree = filepath.Join(t.TempDir(), "elsewhere") }
 	for _, test := range []struct {
 		name   string
+		branch string
 		before func(*testing.T, stored)
 		after  func(*testing.T, stored)
 		want   string
@@ -280,6 +301,9 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 		{name: "matching claim"},
 		{name: "claim of another checkout", want: "the claim records the checkout at", before: elsewhere},
 		{name: "interrupted relocation to the checkout", before: elsewhere, after: interrupted(func(*workLogRelocationIntent) {})},
+		{name: "checkout on another branch", branch: "another-branch", want: "does not match private claim"},
+		{name: "interrupted relocation, then another branch", branch: "another-branch", want: "does not match private claim", before: elsewhere,
+			after: interrupted(func(*workLogRelocationIntent) {})},
 		{name: "interrupted relocation at another commit", want: "the claim records the checkout at", before: elsewhere,
 			after: interrupted(func(intent *workLogRelocationIntent) { intent.HeadSHA = strings.Repeat("d", 40) })},
 		{name: "interrupted relocation to another place", want: "the claim records the checkout at", before: elsewhere,
@@ -327,7 +351,7 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 			if test.after != nil {
 				test.after(t, at)
 			}
-			got, err := recordedClaimOf(home, worktree, head)
+			got, err := recordedClaimOf(home, worktree, cmp.Or(test.branch, claim.Branch), head)
 			if test.want == "" && (err != nil || got.ClaimID != claim.ClaimID) {
 				t.Fatalf("claim = %+v, %v", got, err)
 			}

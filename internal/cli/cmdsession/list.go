@@ -28,8 +28,8 @@ registrations to the session's declared PID, so they show what the session
 actually worked on without it having to declare that separately. A worktree
 counts even when its repository was renamed or its base branch is gone.
 
-The command reads local state. It contacts no remote. Like every wb command, it
-records a heartbeat for the checkout that it runs in.
+The command reads local state. It contacts no remote. When it runs in a
+worktree that WB manages, it records a heartbeat there, as other commands do.
 
 For a parked row, --format json includes parked_session_id. Pass that value,
 not wb_session_id, to wb session resume.`,

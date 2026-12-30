@@ -10,7 +10,7 @@ import (
 func TestListHelpSaysWhatTheCommandContactsAndWrites(t *testing.T) {
 	t.Parallel()
 	help := strings.Join(strings.Fields(NewList(shared.Runtime{}, Dependencies{}).Long), " ")
-	want := "It contacts no remote. Like every wb command, it records a heartbeat for the checkout that it runs in."
+	want := "It contacts no remote. When it runs in a worktree that WB manages, it records a heartbeat there, as other commands do."
 	if !strings.Contains(help, want) {
 		t.Fatalf("help = %q, want %q", help, want)
 	}
