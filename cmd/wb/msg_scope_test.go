@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/messageboard"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
 )
 
@@ -176,5 +178,40 @@ func TestScopedLegacyCommandKeepsAnUnregisteredPathSelector(t *testing.T) {
 	}
 	if err := run(); !errors.Is(err, selectionRefusal) {
 		t.Fatalf("checkout selection failure = %v", err)
+	}
+}
+
+func TestLocalMessageCommandReportsMissingBoardWithoutRecreatingIt(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, ".wb")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := messageboard.LocalKey(root, true); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(home, "messageboard", "board.sqlite")
+	if err := os.Remove(database); err != nil {
+		t.Fatal(err)
+	}
+	service := worktreecollab.Service{Store: worktreecollab.NewStore(home)}
+	service.Store.AllowLegacy = true
+	service.Store.PilotFence = func(worktreecollab.Checkout, string) (string, error) { return "", nil }
+	service.Ports.Caller = func() (string, error) { return "caller", nil }
+	cmd := newMsgCmdWithService(&invocation{}, func(string) (worktreecollab.Service, error) { return service, nil })
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{"inbox"})
+	if err := cmd.Execute(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local inbox missing database error = %v", err)
+	}
+	if _, err := os.Stat(database); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local inbox recreated the missing database: %v", err)
 	}
 }
