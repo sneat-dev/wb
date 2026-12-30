@@ -131,9 +131,9 @@ wb worktree take-ownership . --expected-owner none
 wb worktree join .
 wb worktree transfer-ownership . --to-session <wb-session-id>
 wb worktree leave .
-wb worktree message send . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>
-wb worktree message inbox .
-wb worktree message ack . <message-id>
+wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>
+wb msg inbox --board local --worktree .
+wb msg ack <message-id> --board local --worktree .
 ```
 
 During implementation, format changed files and run focused named tests plus

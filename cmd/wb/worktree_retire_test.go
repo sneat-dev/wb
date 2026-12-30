@@ -114,22 +114,10 @@ func redirectGitHubURLToLocalBareRepo(t *testing.T, githubURL, localPath string)
 	t.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(count+1))
 }
 
-// TestWorktreeRetireApplyCompletesAndReleasesTheRemoteClaim proves `wb
-// worktree retire --apply` reaches worktree_retire.go:60 (the
-// retireReleaseClaim call, gated on apply && result.Phase == "complete"):
-// every existing retire test either dry-runs or is refused early, so a full
-// completion was never exercised. worktree_retire.go hard-codes both the
-// archive push remote and the remote task store to real GitHub URLs with no
-// override, so this redirects those two exact URLs to local bare
-// repositories via git's own url.insteadOf configuration (the standard
-// mechanism for rewriting a remote transport) rather than touching
-// production code, and fakes `gh` only enough to answer the two read-only
-// GitHub API calls (the archive repository's existence/visibility, and the
-// authenticated login) that remain on the path.
-func TestWorktreeRetireApplyCompletesAndReleasesTheRemoteClaim(t *testing.T) {
-	setGitIdentity(t)
-	projects := setUpRenameCLIFixture(t)
-
+// configureLocalRetireRemotes routes fixture-only archive and claim traffic
+// to disposable Git repositories while exercising the production providers.
+func configureLocalRetireRemotes(t *testing.T) {
+	t.Helper()
 	archive := filepath.Join(t.TempDir(), "archive.git")
 	runCLIWorktreeGit(t, t.TempDir(), "init", "-q", "--bare", "-b", "main", archive)
 	testenv.ConfigureGitAutoMaintenanceOff(t, archive)
@@ -160,6 +148,25 @@ func TestWorktreeRetireApplyCompletesAndReleasesTheRemoteClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_CONFIG_HOME", configHome)
+}
+
+// TestWorktreeRetireApplyCompletesAndReleasesTheRemoteClaim proves `wb
+// worktree retire --apply` reaches worktree_retire.go:60 (the
+// retireReleaseClaim call, gated on apply && result.Phase == "complete"):
+// every existing retire test either dry-runs or is refused early, so a full
+// completion was never exercised. worktree_retire.go hard-codes both the
+// archive push remote and the remote task store to real GitHub URLs with no
+// override, so this redirects those two exact URLs to local bare
+// repositories via git's own url.insteadOf configuration (the standard
+// mechanism for rewriting a remote transport) rather than touching
+// production code, and fakes `gh` only enough to answer the two read-only
+// GitHub API calls (the archive repository's existence/visibility, and the
+// authenticated login) that remain on the path.
+func TestWorktreeRetireApplyCompletesAndReleasesTheRemoteClaim(t *testing.T) {
+	setGitIdentity(t)
+	projects := setUpRenameCLIFixture(t)
+
+	configureLocalRetireRemotes(t)
 
 	prompt := writeOriginalPromptFixture(t, "retire apply completion fixture")
 	var stdout, stderr bytes.Buffer

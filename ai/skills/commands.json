@@ -91,6 +91,9 @@
     "migrate": [
       "wb-migrate"
     ],
+    "msg": [
+      "wb-worktrees"
+    ],
     "peers": [
       "wb-fleet"
     ],

@@ -78,6 +78,20 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 
 | Command surface | `--projects-root` | `--filter` | `--org` | `--non-interactive` |
 |---|---:|---:|---:|---:|
+| `msg ack` | yes | rejected | rejected | yes |
+| `msg answer` | yes | rejected | rejected | yes |
+| `msg ask` | yes | rejected | rejected | yes |
+| `msg cancel` | yes | rejected | rejected | yes |
+| `msg history` | yes | rejected | rejected | yes |
+| `msg inbox` | yes | rejected | rejected | yes |
+| `msg pending` | yes | rejected | rejected | yes |
+| `msg read` | yes | rejected | rejected | yes |
+| `msg remove` | yes | rejected | rejected | yes |
+| `msg reply` | yes | rejected | rejected | yes |
+| `msg search` | yes | rejected | rejected | yes |
+| `msg send` | yes | rejected | rejected | yes |
+| `msg thread` | yes | rejected | rejected | yes |
+| `msg wait` | yes | rejected | rejected | yes |
 | `lane cut` | yes | rejected | rejected | yes |
 | `lane release` | yes | rejected | rejected | yes |
 | `sync` | yes | yes | yes; both root and command-local spellings restrict owners | yes |

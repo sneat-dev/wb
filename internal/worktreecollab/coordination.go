@@ -17,6 +17,7 @@ import (
 
 const (
 	SchemaVersion       = 1
+	pilotSchemaVersion  = 2
 	MaxMessageBodyBytes = 64 << 10
 	MaxPendingPerPeer   = 128
 	MaxStoredMessages   = 4096
@@ -45,7 +46,9 @@ type ObservedOwner struct {
 }
 
 type Member struct {
-	JoinedAt time.Time `json:"joined_at"`
+	JoinedAt     time.Time `json:"joined_at"`
+	JoinID       string    `json:"join_id,omitempty"`
+	SessionFence string    `json:"session_fence,omitempty"`
 }
 
 type OwnerChange struct {
@@ -96,6 +99,7 @@ type SendReceipt struct {
 // are separate from ordinary inbox capacity, so a full user inbox cannot
 // prevent a transfer or recovery.
 type State struct {
+	Pilot           *PilotState            `json:"messageboard_pilot,omitempty"`
 	Version         int                    `json:"version"`
 	Checkout        Checkout               `json:"checkout"`
 	Revision        uint64                 `json:"revision"`
@@ -111,13 +115,14 @@ type State struct {
 }
 
 type TakeRequest struct {
-	Caller        string
-	ExpectedOwner string
-	Legacy        ObservedOwner
-	OwnerStatus   string
-	Force         bool
-	Reason        string
-	At            time.Time
+	Caller                string
+	ExpectedOwner         string
+	Legacy                ObservedOwner
+	OwnerStatus           string
+	Force                 bool
+	Reason                string
+	At                    time.Time
+	replaceDeadPilotOwner bool
 }
 
 // InactiveOwnerRecovery is one explicit, exactly-bound repair of a stale
@@ -130,15 +135,16 @@ type TakeRequest struct {
 type InactiveOwnerRecovery struct {
 	// HandoffApproval records explicit operator authority for unknown-owner
 	// recovery. It never admits a live owner or an unreadable status.
-	HandoffApproval  string
-	ExpectedRoot     string
-	ExpectedOwner    string
-	ExpectedEpoch    uint64
-	ExpectedRevision uint64
-	OwnerStatus      string
-	Actor            string
-	Reason           string
-	At               time.Time
+	HandoffApproval       string
+	ExpectedRoot          string
+	ExpectedOwner         string
+	ExpectedEpoch         uint64
+	ExpectedRevision      uint64
+	OwnerStatus           string
+	Actor                 string
+	Reason                string
+	At                    time.Time
+	replaceDeadPilotOwner bool
 }
 
 // coordinationBinding is the exact coordination tuple a transition compared or
@@ -233,7 +239,7 @@ func (state State) Validate(checkout Checkout) error {
 }
 
 func (state State) validateEnvelope() error {
-	if state.Version != SchemaVersion || !validID(state.Owner) {
+	if !state.validVersion() || !validID(state.Owner) {
 		return fmt.Errorf("coordination state version or owner is invalid")
 	}
 	if _, ok := state.Members[state.Owner]; !ok {
@@ -242,7 +248,7 @@ func (state State) validateEnvelope() error {
 	if state.Members == nil || state.Inboxes == nil || state.Requests == nil || state.Cursors == nil || state.Notices == nil {
 		return fmt.Errorf("coordination state collections are incomplete")
 	}
-	return nil
+	return state.validatePilot()
 }
 
 // ValidateRebind permits only an exact root-path correction for the same
@@ -265,6 +271,10 @@ func (state State) ValidateRebind(checkout Checkout, expectedRoot string) error 
 const maxCounter = ^uint64(0)
 
 func (recovery InactiveOwnerRecovery) validate() error {
+	return recovery.validateWithOwner(recovery.allowsOwnerStatus(recovery.OwnerStatus))
+}
+
+func (recovery InactiveOwnerRecovery) validateWithOwner(ownerAuthorized bool) error {
 	if !validID(recovery.Actor) || recovery.Actor == NoOwner || recovery.At.IsZero() {
 		return fmt.Errorf("inactive owner recovery requires a corroborated caller and timestamp")
 	}
@@ -277,7 +287,7 @@ func (recovery InactiveOwnerRecovery) validate() error {
 	if recovery.ExpectedEpoch == 0 || recovery.ExpectedRevision == 0 {
 		return fmt.Errorf("inactive owner recovery requires the exact recorded owner epoch and coordination revision")
 	}
-	if !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
+	if !ownerAuthorized {
 		return fmt.Errorf("inactive owner recovery requires a proven inactive owner; observed %q", recovery.OwnerStatus)
 	}
 	if strings.TrimSpace(recovery.Reason) == "" {
@@ -293,6 +303,10 @@ func (recovery InactiveOwnerRecovery) validate() error {
 // publishes a rebind bound to the old owner, and it refuses a repeated request
 // for the transition it already completed instead of advancing the epoch twice.
 func (state *State) RecoverInactiveOwner(checkout Checkout, recovery InactiveOwnerRecovery) error {
+	return state.recoverInactiveOwner(checkout, recovery, "")
+}
+
+func (state *State) recoverInactiveOwner(checkout Checkout, recovery InactiveOwnerRecovery, pilotFence string) error {
 	if state == nil {
 		return fmt.Errorf("inactive owner recovery requires coordination state")
 	}
@@ -317,14 +331,21 @@ func (state *State) RecoverInactiveOwner(checkout Checkout, recovery InactiveOwn
 	if state.OwnerEpoch == maxCounter || state.Revision == maxCounter {
 		return fmt.Errorf("coordination counters are exhausted; refusing to wrap an inactive owner recovery")
 	}
+	if state.Pilot != nil && !validID(pilotFence) {
+		return fmt.Errorf("inactive owner recovery requires the pilot session generation")
+	}
 	// Publish only once the canonical audit exists: when the audit cannot be
 	// encoded, nothing is applied and that error is the whole result, so a
 	// snapshot can never hold a transition without its exact CAS binding.
 	reason, err := recovery.auditReason(checkout)
 	if err == nil {
 		if _, joined := state.Members[recovery.Actor]; !joined {
-			state.Members[recovery.Actor] = Member{JoinedAt: recovery.At.UTC()}
+			state.reclaimPilotOwnerSlot(recovery.Actor, recovery.replaceDeadPilotOwner)
+			if err := state.takeMember(recovery.Actor, recovery.At); err != nil {
+				return err
+			}
 		}
+		state.bindPilotActor(recovery.Actor, pilotFence)
 		state.Checkout = checkout
 		state.Owner = recovery.Actor
 		state.OwnerEpoch++
@@ -367,7 +388,7 @@ func (state *State) Take(request TakeRequest) error {
 		!validID(request.ExpectedOwner) {
 		return fmt.Errorf("take ownership requires caller, expected owner, and time")
 	}
-	if state.Version != SchemaVersion || state.Members == nil || state.Notices == nil || state.Inboxes == nil || state.Requests == nil || state.Cursors == nil {
+	if !state.validVersion() || state.Members == nil || state.Notices == nil || state.Inboxes == nil || state.Requests == nil || state.Cursors == nil {
 		return fmt.Errorf("take ownership requires initialized coordination state")
 	}
 	observed, status := state.Owner, request.OwnerStatus
@@ -392,7 +413,14 @@ func (state *State) Take(request TakeRequest) error {
 			return fmt.Errorf("live or uncertain owner takeover requires --force and --reason")
 		}
 	}
-	state.Members[request.Caller] = Member{JoinedAt: request.At.UTC()}
+	if request.replaceDeadPilotOwner && state.needsPilotOwnerSlot(request.Caller) &&
+		(state.Pilot.RosterRevision == maxCounter || state.OwnerEpoch == maxCounter || state.Revision == maxCounter) {
+		return fmt.Errorf("isolated MessageBoard custody counters are exhausted")
+	}
+	state.reclaimPilotOwnerSlot(request.Caller, request.replaceDeadPilotOwner)
+	if err := state.takeMember(request.Caller, request.At); err != nil {
+		return err
+	}
 	state.Owner = request.Caller
 	state.OwnerEpoch++
 	state.Revision++
@@ -408,7 +436,9 @@ func (state *State) Join(caller string, at time.Time) error {
 	if _, found := state.Members[caller]; found {
 		return nil
 	}
-	state.Members[caller] = Member{JoinedAt: at.UTC()}
+	if err := state.takeMember(caller, at); err != nil {
+		return err
+	}
 	state.Revision++
 	return nil
 }
@@ -422,6 +452,13 @@ func (state *State) Leave(caller string) error {
 	}
 	if _, found := state.Members[caller]; !found {
 		return nil
+	}
+	if state.Pilot != nil {
+		if state.Pilot.RosterRevision == maxCounter {
+			return fmt.Errorf("isolated MessageBoard roster revision is exhausted")
+		}
+		state.Pilot.RosterRevision++
+		delete(state.Notices, caller)
 	}
 	delete(state.Members, caller)
 	state.Revision++
@@ -472,7 +509,7 @@ func digest(body string) string {
 }
 
 func (state *State) Send(request SendRequest) (SendReceipt, bool, error) {
-	if state == nil || !validID(request.Sender) || !validID(request.IdempotencyKey) ||
+	if state == nil || state.Pilot != nil || !validID(request.Sender) || !validID(request.IdempotencyKey) ||
 		!validID(request.MessageID) || request.At.IsZero() || request.Kind != "text" ||
 		len(request.Body) > MaxMessageBodyBytes || len(request.Recipients) == 0 {
 		return SendReceipt{}, false, fmt.Errorf("message request is invalid or exceeds its size limit")
@@ -494,6 +531,9 @@ func (state *State) Send(request SendRequest) (SendReceipt, bool, error) {
 			return SendReceipt{}, false, fmt.Errorf("%w: idempotency key denotes different message bytes or recipients", ErrConflict)
 		}
 		return prior, true, nil
+	}
+	if strings.TrimSpace(request.Body) == "" {
+		return SendReceipt{}, false, fmt.Errorf("new messages require non-empty text")
 	}
 	if len(state.Requests) >= MaxStoredMessages {
 		return SendReceipt{}, false, fmt.Errorf("message storage is full")
@@ -549,7 +589,7 @@ func (state *State) Inbox(recipient string) ([]Message, error) {
 }
 
 func (state *State) Ack(recipient, messageID, messageDigest string, at time.Time) (uint64, error) {
-	if state == nil || !validID(recipient) || !validID(messageID) || at.IsZero() {
+	if state == nil || state.Pilot != nil || !validID(recipient) || !validID(messageID) || at.IsZero() {
 		return 0, fmt.Errorf("ack requires recipient, message ID and time")
 	}
 	if _, joined := state.Members[recipient]; !joined {

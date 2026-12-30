@@ -39,6 +39,10 @@ type StorePorts struct {
 type Store struct {
 	Home  string
 	Ports StorePorts
+	// PilotFence is set only for a separately verified disposable pilot root.
+	PilotFence       func(Checkout, string) (string, error)
+	pilotMemberFence func(string) (string, error)
+	pilotPeerGone    func(string, string) (bool, error)
 }
 
 func NewStore(home string) Store {
@@ -101,6 +105,9 @@ func (store Store) Load(checkout Checkout) (State, bool, error) {
 		return state, false, nil
 	}
 	if err := state.Validate(checkout); err != nil {
+		return State{}, false, err
+	}
+	if err := store.qualifyPilot(&state, true, checkout); err != nil {
 		return State{}, false, err
 	}
 	return state, true, nil
@@ -170,6 +177,9 @@ func (store Store) Rebind(ctx context.Context, checkout Checkout, expectedRoot, 
 		if state.Owner != actor {
 			return fmt.Errorf("checkout rebind requires the corroborated current owner")
 		}
+		if _, err := verifyPilotActor(state, actor, store.pilotMemberFence); err != nil {
+			return err
+		}
 		state.Checkout = checkout
 		state.Revision++
 		state.CheckoutRebinds = append(state.CheckoutRebinds, CheckoutRebind{
@@ -199,7 +209,15 @@ func requireAbsentPreviousRoot(root string) error {
 // the invoking session, the current checkout's Git identity, the retired root's
 // absence, and the old owner's permitted observed status after the CAS comparison.
 func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, recovery InactiveOwnerRecovery, revalidate func() error) (State, error) {
-	if err := recovery.validate(); err != nil {
+	var validate func(bool) error
+	if revalidate != nil {
+		validate = func(bool) error { return revalidate() }
+	}
+	return store.recoverInactiveOwner(ctx, checkout, recovery, validate)
+}
+
+func (store Store) recoverInactiveOwner(ctx context.Context, checkout Checkout, recovery InactiveOwnerRecovery, revalidate func(bool) error) (State, error) {
+	if err := recovery.validateWithOwner(store.pilotPeerGone != nil || recovery.allowsOwnerStatus(recovery.OwnerStatus)); err != nil {
 		return State{}, err
 	}
 	if err := checkout.Validate(); err != nil {
@@ -208,12 +226,26 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 	if revalidate == nil {
 		return State{}, fmt.Errorf("inactive owner recovery requires final revalidation")
 	}
+	var recovered *State
+	var ownerProof string
 	beforeWrite := func() error {
 		if err := requireAbsentPreviousRoot(recovery.ExpectedRoot); err != nil {
 			return err
 		}
-		if err := revalidate(); err != nil {
+		if err := revalidate(ownerProof != ""); err != nil {
 			return err
+		}
+		if _, err := verifyPilotActor(recovered, recovery.Actor, store.pilotMemberFence); err != nil {
+			return err
+		}
+		if ownerProof != "" {
+			gone, err := store.pilotPeerGone(recovery.ExpectedOwner, ownerProof)
+			if err != nil {
+				return err
+			}
+			if !gone {
+				return fmt.Errorf("recorded owner generation is no longer proven gone")
+			}
 		}
 		// The observations above take time, so the retired path can be recreated
 		// while they all succeed. Recheck its absence at the publication boundary:
@@ -225,7 +257,23 @@ func (store Store) RecoverInactiveOwner(ctx context.Context, checkout Checkout, 
 		if !found {
 			return fmt.Errorf("coordination is not initialized")
 		}
-		return state.RecoverInactiveOwner(checkout, recovery)
+		fence, err := verifyPilotActor(state, recovery.Actor, store.pilotMemberFence)
+		if err != nil {
+			return err
+		}
+		ownerProof, err = verifiedDeadPilotOwner(state, recovery.ExpectedOwner, store.pilotPeerGone)
+		if err != nil {
+			return err
+		}
+		if ownerProof != "" {
+			recovery.OwnerStatus = "inactive"
+			recovery.replaceDeadPilotOwner = true
+		}
+		if err := state.recoverInactiveOwner(checkout, recovery, fence); err != nil {
+			return err
+		}
+		recovered = state
+		return nil
 	})
 }
 
@@ -294,6 +342,9 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 			return State{}, rebindErr
 		}
 	}
+	if err := store.qualifyPilot(&state, found, checkout); err != nil {
+		return State{}, err
+	}
 	revision := state.Revision
 	if err := change(directory, &state, found); err != nil {
 		return State{}, err
@@ -303,6 +354,9 @@ func (store Store) withLockedAt(ctx context.Context, checkout Checkout, allowedP
 			if err := beforeWrite(); err != nil {
 				return State{}, err
 			}
+		}
+		if err := store.qualifyPilot(&state, true, checkout); err != nil {
+			return State{}, err
 		}
 		if err := state.Validate(checkout); err != nil {
 			return State{}, err

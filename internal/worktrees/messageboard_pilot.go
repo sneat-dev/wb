@@ -1,0 +1,171 @@
+package worktrees
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sneat-dev/wb/internal/filewrite"
+	"github.com/sneat-dev/wb/internal/session"
+	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreecollab"
+	"github.com/sneat-dev/wb/internal/worktreesecure"
+)
+
+// PilotRootEnv names the explicit opt-in for a disposable board.
+const PilotRootEnv = "WB_MESSAGEBOARD_PILOT_ROOT"
+
+const pilotDirectory = "messageboard"
+
+// PilotRoot returns the projects root for a deliberately configured disposable
+// board, or the empty string for ordinary collaboration. A pilot directory
+// persists across invocations so losing the environment cannot select legacy
+// mail inside an activated pilot.
+func PilotRoot(projectsRoot, configured string) (string, error) {
+	home, err := wbhome.Root(projectsRoot)
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Dir(home)
+	dir := filepath.Join(home, pilotDirectory)
+	if configured == "" {
+		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		} else if err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("isolated MessageBoard requires %s matching the projects root", PilotRootEnv)
+	}
+	optIn, err := filepath.EvalSymlinks(configured)
+	if err != nil || !filepath.IsAbs(configured) || optIn != root || !IsPilotTemporaryRoot(root) {
+		return "", fmt.Errorf("%s must match a disposable projects root under the temporary directory", PilotRootEnv)
+	}
+	for _, path := range []string{root, home, dir} {
+		if err := worktreesecure.RequirePrivatePilotDirectory(path); err != nil {
+			return "", err
+		}
+	}
+	if err := VisitPilotSnapshots(home, nil); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+// IsPilotTemporaryRoot accepts only descendants of known temporary roots.
+func IsPilotTemporaryRoot(root string) bool {
+	for _, path := range []string{"/tmp", "/var/tmp", "/var/folders"} {
+		tmp, err := filepath.EvalSymlinks(path)
+		if err == nil && root != tmp && worktreesecure.PathWithin(tmp, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// VisitPilotSnapshots reads pilot coordination snapshots through a held directory.
+func VisitPilotSnapshots(home string, visit func(worktreecollab.State) error) error {
+	directory, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(filepath.Join(home, "worktree-collaboration"), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = directory.Close() }()
+	return visitPilotSnapshotDirectory(directory, visit)
+}
+
+func visitPilotSnapshotDirectory(directory *os.File, visit func(worktreecollab.State) error) error {
+	names, err := directory.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		id, found := strings.CutSuffix(name, ".json")
+		if !found {
+			continue
+		}
+		var state worktreecollab.State
+		if err := filewrite.ReadJSONAt(directory, name, &state); err != nil {
+			return err
+		}
+		if state.Pilot == nil || state.Checkout.ID != id {
+			return fmt.Errorf("isolated MessageBoard found a non-pilot coordination snapshot")
+		}
+		if visit != nil {
+			if err := visit(state); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// PilotCheckoutFence confirms the checkout still carries its creation evidence.
+func PilotCheckoutFence(root string, checkout worktreecollab.Checkout, creationRoot string) (string, error) {
+	for _, path := range []string{checkout.Root, checkout.GitDir, checkout.CommonDir, creationRoot} {
+		if path == root || !worktreesecure.PathWithin(root, path) {
+			return "", fmt.Errorf("isolated MessageBoard requires a checkout and its Git metadata inside the pilot root")
+		}
+	}
+	manifest, err := ReadManifest(checkout.Root)
+	if err != nil || manifest.Provenance != ProvenanceCreated || manifest.Worktree != creationRoot ||
+		manifest.CreatedAt.IsZero() || manifest.RunID == "" || manifest.ClaimID == "" {
+		return "", fmt.Errorf("isolated MessageBoard requires a checkout freshly created by WB: %v", err)
+	}
+	fence := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", checkout.ID, manifest.RunID, manifest.ClaimID, manifest.CreatedAt.UTC()))
+	return hex.EncodeToString(fence[:]), nil
+}
+
+// PilotMemberFence verifies a live registered pilot process.
+func PilotMemberFence(directory, id string) (string, error) {
+	record, found := session.LookupByWBSessionID(directory, id)
+	if !found {
+		return "", fmt.Errorf("isolated MessageBoard requires a verified registered session")
+	}
+	exact, live, err := session.LookupExact(directory, record.PID)
+	if err != nil || !live || exact.WBSessionID != id || exact.Lifecycle != "" || exact.ProcessStartedAt.IsZero() {
+		return "", fmt.Errorf("isolated MessageBoard session generation is unavailable")
+	}
+	return PilotSessionGeneration(id, exact), nil
+}
+
+// PilotSessionGeneration binds a pilot join to its native process generation.
+// Keep the PID and native start evidence in the existing member fence so
+// independent liveness checks continue to work after session registry pruning.
+func PilotSessionGeneration(id string, record session.Record) string {
+	start := record.ProcessStartedAt.UnixNano()
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %d %d", id, record.PID, start))
+	return fmt.Sprintf("proc:%d:%d:%s", record.PID, start, hex.EncodeToString(sum[:]))
+}
+
+// PilotPeerGone verifies the stored proof binds the exact joined session,
+// then asks the kernel whether that process has exited or its PID was reused.
+func PilotPeerGone(id, fence string) bool {
+	parts := strings.Split(fence, ":")
+	if len(parts) != 4 || parts[0] != "proc" {
+		return false
+	}
+	pid, pidErr := strconv.ParseUint(parts[1], 10, 31)
+	start, startErr := strconv.ParseInt(parts[2], 10, 64)
+	if pidErr != nil || startErr != nil || pid == 0 || start <= 0 {
+		return false
+	}
+	record := session.Record{PID: int(pid), ProcessStartedAt: time.Unix(0, start).UTC()}
+	return fence == PilotSessionGeneration(id, record) && session.NativeProcessGenerationGone(record.PID, record.ProcessStartedAt)
+}
+
+// PilotCollaborationStore binds a store to verified disposable pilot metadata.
+func PilotCollaborationStore(home, root string) worktreecollab.Store {
+	store := worktreecollab.NewStore(home)
+	store.PilotFence = func(checkout worktreecollab.Checkout, creationRoot string) (string, error) {
+		return PilotCheckoutFence(root, checkout, creationRoot)
+	}
+	return store
+}

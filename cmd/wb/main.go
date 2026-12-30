@@ -156,6 +156,10 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		// of cobra's error messages. No subcommand may define its own
 		// PersistentPreRun, which would shadow this one.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			// Bare worktree only renders help, as --help does.
+			if persistentCommandID(cmd) == "worktree" {
+				return nil
+			}
 			if err := rejectIgnoredPersistentFlags(cmd, args); err != nil {
 				return err
 			}
@@ -171,17 +175,9 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 			if console.QuietRequested() && persistentFlagSupport["quiet"][id] {
 				inv.quiet = true
 			}
-			// `wb version` (including --json) MUST stay side-effect-free
-			// (cli-install#req:version-json-side-effect-free): any fleet CLI's
-			// install/upgrade status probe execs it from inside the caller's own
-			// cwd, which may itself be a WB worktree. Recording a heartbeat or
-			// invoked-command there on every probe would make a lane a prober
-			// merely glanced at look busy, and would misattribute whatever that
-			// worktree's write path records next. `wb cockpit export` is the same
-			// kind of probe, run by another machine's daemon over SSH from a
-			// login directory, and is a read-only export that must write
-			// nothing. Skip both for these alone — every other command still
-			// gets them.
+			// Probes and planned operations keep the invoking worktree
+			// untouched. Messaging has its own selected authority and must
+			// never publish activity to a different checkout by cwd.
 			if sideEffectFreeCommand(id) || dependencyCachePlan(cmd) {
 				return nil
 			}
@@ -220,6 +216,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 	configureRootHelp(root)
 	root.AddCommand(
 		groupedRootCommand(newWorktreeCmd(inv), rootGroupAgent),
+		groupedRootCommand(newMsgCmd(inv), rootGroupAgent),
 		groupedRootCommand(newGitCmd(inv), rootGroupAgent),
 		groupedRootCommand(newCreateCmd(inv), rootGroupAgent),
 		groupedRootCommand(newLandCmd(inv), rootGroupAgent),
@@ -275,10 +272,10 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 // heartbeat and no invoked-command marker: `version` (a status probe, see
 // cli-install#req:version-json-side-effect-free), `cockpit export` (a
 // read-only export, cockpit-views#req:cockpit-export-verb) and `disk prune`,
-// whose plan must change nothing (disk-prune#req:plan-by-default) and which
-// never works inside the worktree it is run from, in any mode.
+// whose plan must change nothing (disk-prune#req:plan-by-default). Messaging
+// verifies its selected authority independently of the invoking directory.
 func sideEffectFreeCommand(id string) bool {
-	return id == "version" || id == "cockpit export" || id == "disk prune"
+	return id == "version" || id == "cockpit export" || id == "disk prune" || strings.HasPrefix(id, "msg ")
 }
 
 // persistentFlagSupport is an executable counterpart to
@@ -325,6 +322,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"worktree merge acknowledge-unpublished-conflict": true,
 		"worktree merge": true, "worktree merge prepare": true, "worktree merge land": true, "worktree merge resume": true, "worktree merge revert": true, "worktree merge acknowledge-landed-failed": true, "worktree merge acknowledge-stranded-landing": true, "worktree merge acknowledge-attested-landing": true, "worktree merge acknowledge-absorbed-conflict": true, "worktree merge acknowledge-retired-prepare-candidate": true, "worktree merge seal-validation-failed": true, "worktree merge supersede-validation-failed": true, "worktree merge prepare-conflict-replacement": true,
 		"worktree backfill": true, "worktree adopt": true, "worktree repair-missing-registration": true, "worktree log": true, "worktree info": true,
+		"msg send": true, "msg inbox": true, "msg ack": true, "msg read": true, "msg history": true, "msg thread": true, "msg search": true, "msg reply": true, "msg wait": true, "msg ask": true, "msg pending": true, "msg answer": true, "msg cancel": true, "msg remove": true,
 		"worktree own": true,
 		"stream start": true, "stream join": true, "stream status": true, "stream end": true, "stream delete": true, "stream sync": true,
 		"umbrella show": true, "umbrella close": true,
@@ -613,6 +611,15 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 
 	prepareHelpPresentation(root, args)
+	// Cobra skips argument validation on help-only groups. Give the
+	// worktree group an execution handler only for direct invocations so
+	// command discovery and generated capability manifests still see a group.
+	if target, _, _ := root.Find(args); target.Parent() == root && target.Name() == "worktree" {
+		target.Args = cobra.NoArgs
+		target.RunE = func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		}
+	}
 	err := executeWithFang(root)
 	// Always on stderr, and always after the command's own output, so a
 	// --format json or yaml document on stdout stays machine-parseable.

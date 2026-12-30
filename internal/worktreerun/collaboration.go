@@ -32,7 +32,25 @@ func defaultCollaborationSessionPorts() collaborationSessionPorts {
 // NewCollaborationService binds collaboration authority to the registered sessions
 // and checkout identity of the projects root supplied at execution time.
 func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error) {
-	return defaultCollaborationSessionPorts().service(projectsRoot)
+	service, err := defaultCollaborationSessionPorts().service(projectsRoot)
+	if err != nil {
+		return worktreecollab.Service{}, err
+	}
+	root, err := PilotRoot(projectsRoot, os.Getenv(PilotRootEnv))
+	if err != nil {
+		return worktreecollab.Service{}, err
+	}
+	if root != "" {
+		directory := filepath.Join(service.Store.Home, session.DirName)
+		service.Ports.PilotMemberFence = func(id string) (string, error) {
+			return worktrees.PilotMemberFence(directory, id)
+		}
+		service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
+			return worktrees.PilotPeerGone(id, fence), nil
+		}
+		service.Store = worktrees.PilotCollaborationStore(service.Store.Home, root)
+	}
+	return service, nil
 }
 
 func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecollab.Service, error) {
@@ -40,6 +58,10 @@ func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecol
 	if err != nil {
 		return worktreecollab.Service{}, err
 	}
+	return ports.serviceAt(projectsRoot, home), nil
+}
+
+func (ports collaborationSessionPorts) serviceAt(projectsRoot, home string) worktreecollab.Service {
 	directory := filepath.Join(home, session.DirName)
 	uniqueSession := func(id string) (bool, error) {
 		views, err := ports.listSessions(directory)
@@ -122,5 +144,5 @@ func (ports collaborationSessionPorts) service(projectsRoot string) (worktreecol
 			return worktrees.ObserveCollaborationLegacyOwnerReadOnly(checkout.Root, directory)
 		},
 		Now: time.Now, NewMessageID: session.NewID,
-	}}, nil
+	}}
 }

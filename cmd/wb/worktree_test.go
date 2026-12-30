@@ -584,9 +584,13 @@ func TestWorktreeRelocateApplyRefreshesTheCheckoutMarker(t *testing.T) {
 // setUpRenameCLIFixture creates a real canonical repository with a working
 // origin remote — `worktree create`'s canonical sync needs one to pull from —
 // and points WB_PROJECTS_ROOT (and related XDG state) at an isolated root.
-func setUpRenameCLIFixture(t *testing.T) (projects string) {
+func setUpRenameCLIFixture(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	return setUpRenameCLIFixtureAt(t, t.TempDir())
+}
+
+func setUpRenameCLIFixtureAt(t *testing.T, root string) (projects string) {
+	t.Helper()
 	runGit := func(dir string, args ...string) {
 		t.Helper()
 		command := exec.Command("git", append([]string{"-C", dir}, args...)...)

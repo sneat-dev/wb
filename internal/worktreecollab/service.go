@@ -20,6 +20,8 @@ type ServicePorts struct {
 	ObserveLegacyForInspection func(Checkout) (ObservedOwner, error)
 	Now                        func() time.Time
 	NewMessageID               func() (string, error)
+	PilotMemberFence           func(string) (string, error)
+	PilotPeerGone              func(string, string) (bool, error)
 }
 
 type Service struct {
@@ -85,7 +87,15 @@ func (service Service) Join(ctx context.Context, idOrPath string) (State, error)
 		if !found {
 			return fmt.Errorf("coordination is not initialized; take ownership explicitly first")
 		}
-		return state.Join(caller, service.Ports.Now())
+		fence, err := service.pilotActor(state, caller)
+		if err != nil {
+			return err
+		}
+		if err := state.Join(caller, service.Ports.Now()); err != nil {
+			return err
+		}
+		state.bindPilotActor(caller, fence)
+		return nil
 	})
 }
 
@@ -101,6 +111,9 @@ func (service Service) Leave(ctx context.Context, idOrPath string) (State, error
 	return service.Store.WithLocked(ctx, checkout, func(state *State, found bool) error {
 		if !found {
 			return fmt.Errorf("coordination is not initialized")
+		}
+		if _, err := service.pilotActor(state, caller); err != nil {
+			return err
 		}
 		return state.Leave(caller)
 	})
@@ -119,6 +132,7 @@ func (service Service) Rebind(ctx context.Context, idOrPath, expectedRoot string
 	if err != nil {
 		return State{}, err
 	}
+	service.Store.pilotMemberFence = service.Ports.PilotMemberFence
 	return service.Store.Rebind(ctx, checkout, expectedRoot, caller, service.Ports.Now())
 }
 
@@ -145,10 +159,11 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 	if recovery.OwnerStatus, err = service.Ports.OwnerStatus(recovery.ExpectedOwner); err != nil {
 		return State{}, err
 	}
-	if !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
+	pilotProofAvailable := service.Store.PilotFence != nil && service.Ports.PilotPeerGone != nil
+	if !pilotProofAvailable && !recovery.allowsOwnerStatus(recovery.OwnerStatus) {
 		return State{}, fmt.Errorf("inactive owner recovery requires the recorded owner to be proven inactive; observed %q", recovery.OwnerStatus)
 	}
-	revalidate := func() error {
+	revalidate := func(provenNative bool) error {
 		if current, err := service.caller(); err != nil {
 			return fmt.Errorf("recheck invoking session: %w", err)
 		} else if current != caller {
@@ -159,6 +174,9 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 		} else if fresh != checkout {
 			return fmt.Errorf("current checkout identity changed before recovery")
 		}
+		if provenNative {
+			return nil
+		}
 		status, err := service.Ports.OwnerStatus(recovery.ExpectedOwner)
 		if err != nil {
 			return err
@@ -168,7 +186,11 @@ func (service Service) RecoverInactiveOwner(ctx context.Context, idOrPath string
 		}
 		return nil
 	}
-	return service.Store.RecoverInactiveOwner(ctx, checkout, recovery, revalidate)
+	service.Store.pilotMemberFence = service.Ports.PilotMemberFence
+	if pilotProofAvailable {
+		service.Store.pilotPeerGone = service.Ports.PilotPeerGone
+	}
+	return service.Store.recoverInactiveOwner(ctx, checkout, recovery, revalidate)
 }
 
 func (service Service) Take(ctx context.Context, idOrPath, expected string, force bool, reason string) (State, error) {
@@ -214,7 +236,25 @@ func (service Service) Take(ctx context.Context, idOrPath, expected string, forc
 				return fmt.Errorf("current owner liveness is not corroborated")
 			}
 		}
-		return state.Take(request)
+		fence, err := service.pilotActor(state, caller)
+		if err != nil {
+			return err
+		}
+		if state.needsPilotOwnerSlot(caller) {
+			proof, err := verifiedDeadPilotOwner(state, expected, service.Ports.PilotPeerGone)
+			if err != nil {
+				return err
+			}
+			if proof != "" {
+				request.OwnerStatus = "inactive"
+				request.replaceDeadPilotOwner = true
+			}
+		}
+		if err := state.Take(request); err != nil {
+			return err
+		}
+		state.bindPilotActor(caller, fence)
+		return nil
 	})
 }
 
@@ -233,6 +273,12 @@ func (service Service) Transfer(ctx context.Context, idOrPath, successor string)
 		}
 		if state.Owner != caller {
 			return fmt.Errorf("only the current owner may transfer ownership")
+		}
+		if _, err := service.pilotActor(state, caller); err != nil {
+			return err
+		}
+		if _, err := service.pilotActor(state, successor); err != nil {
+			return err
 		}
 		live, err := service.Ports.Live(successor)
 		if err != nil {

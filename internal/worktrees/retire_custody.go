@@ -3,6 +3,7 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -46,7 +47,18 @@ func productionRetireCustodyPorts() retireCustodyPorts {
 	return retireCustodyPorts{
 		resolve: ResolveCollaborationCheckout,
 		load: func(home string, checkout worktreecollab.Checkout) (worktreecollab.State, bool, error) {
-			return worktreecollab.NewStore(home).Load(checkout)
+			store, err := retireCollaborationStore(home)
+			if err != nil {
+				return worktreecollab.State{}, false, err
+			}
+			state, found, err := store.Load(checkout)
+			if err == nil && found && state.Pilot != nil {
+				fence, proofErr := PilotMemberFence(filepath.Join(home, session.DirName), state.Owner)
+				if proofErr != nil || state.Members[state.Owner].SessionFence != fence {
+					return worktreecollab.State{}, false, fmt.Errorf("retirement pilot owner session generation cannot be corroborated: %v", proofErr)
+				}
+			}
+			return state, found, err
 		},
 		identity:    CurrentIdentity,
 		liveSession: corroborateRetireCustodySession,
@@ -144,4 +156,39 @@ func corroborateRetireCustodySessionWith(home, sessionID string, ports retireCus
 		return fmt.Errorf("coordination owner session is not live")
 	}
 	return nil
+}
+
+// retireCollaborationStore is restricted to snapshot custody and cleanup.
+// It uses the same root and immutable creation evidence as pilot admission.
+func retireCollaborationStore(home string) (worktreecollab.Store, error) {
+	root, err := PilotRoot(filepath.Dir(home), os.Getenv(PilotRootEnv))
+	if err != nil {
+		return worktreecollab.Store{}, err
+	}
+	if root == "" {
+		return worktreecollab.NewStore(home), nil
+	}
+	return PilotCollaborationStore(home, root), nil
+}
+
+func prepareRetireSnapshotRemoval(ctx context.Context, home string, checkout worktreecollab.Checkout) (func() error, error) {
+	store, err := retireCollaborationStore(home)
+	if err != nil {
+		return nil, err
+	}
+	if store.PilotFence != nil {
+		state, found, err := store.Load(checkout)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return func() error { return nil }, nil
+		}
+		// Git removes both the manifest and the linked Git directory. Capture
+		// the verified fence now and compare it to the locked snapshot later.
+		store.PilotFence = func(worktreecollab.Checkout, string) (string, error) {
+			return state.Pilot.Fence, nil
+		}
+	}
+	return func() error { return store.Remove(ctx, checkout) }, nil
 }

@@ -10,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ func TestE2ECollaborationPeerActor(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		command := exec.CommandContext(ctx, request.Binary, request.Args...)
+		command.Env = smokeCoverageChildEnvironment(os.Environ(), testing.CoverMode(), os.Getenv("WB_TEST_NATIVE_COVERDIR"))
 		output, err := command.CombinedOutput()
 		cancel()
 		result := collaborationActorResult{Output: string(output)}
@@ -64,6 +67,7 @@ type collaborationActor struct {
 	output  *json.Decoder
 	stderr  *bytes.Buffer
 	binary  string
+	stop    func()
 }
 
 func startCollaborationActor(t *testing.T, binary, root, id string) *collaborationActor {
@@ -83,13 +87,17 @@ func startCollaborationActor(t *testing.T, binary, root, id string) *collaborati
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = command.Process.Kill()
-		if err := command.Wait(); err != nil && !strings.Contains(err.Error(), "killed") {
-			t.Errorf("actor %s exited: %v: %s", id, err, stderr)
-		}
-	})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			_ = stdin.Close()
+			_ = command.Process.Kill()
+			if err := command.Wait(); err != nil && !strings.Contains(err.Error(), "killed") {
+				t.Errorf("actor %s exited: %v: %s", id, err, stderr)
+			}
+		})
+	}
+	t.Cleanup(stop)
 	if _, err := session.Register(filepath.Join(root, ".wb", session.DirName), session.Record{
 		PID: command.Process.Pid, WBSessionID: id, Runtime: "codex", NativeHarnessID: id,
 	}); err != nil {
@@ -98,7 +106,7 @@ func startCollaborationActor(t *testing.T, binary, root, id string) *collaborati
 	if exact, live, err := session.LookupExact(filepath.Join(root, ".wb", session.DirName), command.Process.Pid); err != nil || !live || exact.WBSessionID != id {
 		t.Fatalf("actor %s registration = %+v, live=%t, err=%v", id, exact, live, err)
 	}
-	return &collaborationActor{command: command, input: json.NewEncoder(stdin), output: json.NewDecoder(stdout), stderr: stderr, binary: binary}
+	return &collaborationActor{command: command, input: json.NewEncoder(stdin), output: json.NewDecoder(stdout), stderr: stderr, binary: binary, stop: stop}
 }
 
 func (actor *collaborationActor) run(t *testing.T, args ...string) collaborationActorResult {
@@ -170,25 +178,35 @@ func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testi
 	if err := os.WriteFile(messageFile, []byte("native peer message"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sent := requireCollaborationActorSuccess(t, "owner send", owner.run(t, "worktree", "message", "send", worktree,
+	sent := requireCollaborationActorSuccess(t, "owner send", owner.run(t, "msg", "send", "--about-worktree", worktree,
 		"--to-session", "wbs-native-peer", "--idempotency-key", "native-message-one", "--message-file", messageFile))
 	fields := strings.Fields(sent)
 	if len(fields) < 2 || fields[0] != "message" {
 		t.Fatalf("send receipt = %q", sent)
 	}
 	messageID := fields[1]
-	if output := requireCollaborationActorSuccess(t, "durable retry", owner.run(t, "worktree", "message", "send", worktree,
+	if output := requireCollaborationActorSuccess(t, "durable retry", owner.run(t, "msg", "send", "--about-worktree", worktree,
 		"--to-session", "wbs-native-peer", "--idempotency-key", "native-message-one", "--message-file", messageFile)); !strings.Contains(output, "replay=true") || !strings.Contains(output, messageID) {
 		t.Fatalf("retry = %q", output)
 	}
-	inbox := requireCollaborationActorSuccess(t, "peer inbox", peer.run(t, "worktree", "message", "inbox", worktree))
+
+	for _, args := range [][]string{
+		{"worktree", "message", "inbox", worktree, "--non-interactive"},
+		{"worktree", "message", "ack", worktree, messageID},
+	} {
+		result := peer.run(t, args...)
+		if result.Error != "exit status 2" || !strings.Contains(result.Output, `unknown command "message" for "wb worktree"`) {
+			t.Fatalf("removed command %v = %+v, want unknown command usage error", args, result)
+		}
+	}
+	inbox := requireCollaborationActorSuccess(t, "peer inbox", peer.run(t, "msg", "inbox", "--worktree", worktree))
 	if !strings.Contains(inbox, messageID) || !strings.Contains(inbox, "native peer message") {
 		t.Fatalf("peer inbox omitted recorded message: %q", inbox)
 	}
-	if output := requireCollaborationActorSuccess(t, "peer ack", peer.run(t, "worktree", "message", "ack", worktree, messageID)); !strings.Contains(output, "consumed through") {
+	if output := requireCollaborationActorSuccess(t, "peer ack", peer.run(t, "msg", "ack", "--worktree", worktree, messageID)); !strings.Contains(output, "consumed through") {
 		t.Fatalf("ack = %q", output)
 	}
-	if output := requireCollaborationActorSuccess(t, "empty peer inbox", peer.run(t, "worktree", "message", "inbox", worktree)); output != "" {
+	if output := requireCollaborationActorSuccess(t, "empty peer inbox", peer.run(t, "msg", "inbox", "--worktree", worktree)); output != "" {
 		t.Fatalf("acknowledged message remained visible: %q", output)
 	}
 	if output := requireCollaborationActorSuccess(t, "owner transfer", owner.run(t, "worktree", "transfer-ownership", worktree,
@@ -219,5 +237,118 @@ func TestE2ECollaborationDistinctRegisteredProcessesExchangeAndTransfer(t *testi
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatalf("coordination changed immutable claim %s: %v", path, err)
 		}
+	}
+}
+
+func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pilot requires private POSIX state")
+	}
+	projects, home, worktree := initGCFixtureAt(t, newPilotTestRoot(t))
+	for _, path := range []string{projects, home} {
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(home, "messageboard"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", projects)
+	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("b4", 32))
+	binary := buildWB(t)
+	owner := startCollaborationActor(t, binary, projects, "wbs-pilot-owner")
+	peer := startCollaborationActor(t, binary, projects, "wbs-pilot-peer")
+	other := startCollaborationActor(t, binary, projects, "wbs-pilot-other")
+	offline := startCollaborationActor(t, binary, projects, "wbs-pilot-offline")
+	ctx := context.Background()
+	service, err := newCollaborationService(&invocation{projectsRoot: projects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := service.Ports.Resolve(ctx, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := service.Ports.ObserveLegacy(checkout)
+	if err != nil || legacy.ID == "" {
+		t.Fatalf("legacy = %+v, %v", legacy, err)
+	}
+	requireCollaborationActorSuccess(t, "owner takes checkout", owner.run(t, "worktree", "take-ownership", checkout.ID,
+		"--expected-owner", legacy.ID, "--force", "--reason", "isolated pilot fixture"))
+	for _, actor := range []*collaborationActor{peer, other, offline} {
+		requireCollaborationActorSuccess(t, "peer joins", actor.run(t, "worktree", "join", worktree))
+	}
+	offline.stop()
+	sendArgs := []string{"msg", "send", "--board", "local", "--to-worktree", worktree, "--idempotency-key", "pilot-broadcast", "--format", "json", "pilot checks passed"}
+	out := requireCollaborationActorSuccess(t, "atomic broadcast", owner.run(t, sendArgs...))
+	var receipt struct {
+		ID         string
+		Replay     bool
+		Recipients []string
+	}
+	if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.ID == "" || receipt.Replay ||
+		!slices.Equal(receipt.Recipients, []string{"wbs-pilot-offline", "wbs-pilot-other", "wbs-pilot-peer"}) {
+		t.Fatalf("broadcast receipt = %q, err=%v", out, err)
+	}
+	for _, actor := range []*collaborationActor{peer, other} {
+		out := requireCollaborationActorSuccess(t, "readable broadcast", actor.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+		if !strings.Contains(out, receipt.ID) || !strings.Contains(out, "pilot checks passed") {
+			t.Fatalf("joined peer cannot see broadcast: %q", out)
+		}
+	}
+	out = requireCollaborationActorSuccess(t, "owner sees history, no incoming delivery", owner.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+	if strings.Contains(out, receipt.ID) {
+		t.Fatalf("owner received their own broadcast: %q", out)
+	}
+	out = requireCollaborationActorSuccess(t, "reply delivered", peer.run(t, "msg", "reply", receipt.ID, "--worktree", worktree, "review complete"))
+	if !strings.Contains(out, "message ") {
+		t.Fatalf("reply receipt = %q", out)
+	}
+	requireCollaborationActorSuccess(t, "read", peer.run(t, "msg", "read", receipt.ID, "--worktree", worktree))
+	requireCollaborationActorSuccess(t, "ack", peer.run(t, "msg", "ack", receipt.ID, "--worktree", worktree))
+	out = requireCollaborationActorSuccess(t, "search keeps authorized history", peer.run(t, "msg", "search", "checks passed", "--worktree", worktree))
+	if !strings.Contains(out, receipt.ID) {
+		t.Fatalf("search result = %q", out)
+	}
+	out = requireCollaborationActorSuccess(t, "thread shows reply", owner.run(t, "msg", "thread", receipt.ID, "--worktree", worktree))
+	if !strings.Contains(out, "review complete") {
+		t.Fatalf("thread result = %q", out)
+	}
+	requireCollaborationActorSuccess(t, "prune the dead session registration", owner.run(t, "session", "prune", "--projects-root", projects))
+	if _, found := session.LookupByWBSessionID(filepath.Join(home, session.DirName), "wbs-pilot-offline"); found {
+		t.Fatal("dead session registry entry was not pruned before removal")
+	}
+	if result := owner.run(t, "msg", "remove", "--worktree", worktree, "--session", "wbs-pilot-other"); result.Error == "" {
+		t.Fatalf("pilot owner removed a live peer: %q", result.Output)
+	}
+	if result := peer.run(t, "msg", "remove", "--worktree", worktree, "--session", "wbs-pilot-offline"); result.Error == "" {
+		t.Fatalf("non-owner removed a dead peer: %q", result.Output)
+	}
+	requireCollaborationActorSuccess(t, "owner removes exact dead peer", owner.run(t, "msg", "remove", "--worktree", worktree, "--session", "wbs-pilot-offline"))
+	requireCollaborationActorSuccess(t, "peer leaves", peer.run(t, "worktree", "leave", worktree))
+	requireCollaborationActorSuccess(t, "peer joins anew", peer.run(t, "worktree", "join", worktree))
+	out = requireCollaborationActorSuccess(t, "rejoin hides earlier history", peer.run(t, "msg", "history", "--worktree", worktree))
+	if strings.Contains(out, receipt.ID) || strings.Contains(out, "review complete") {
+		t.Fatalf("rejoin exposed prior mail: %q", out)
+	}
+	if result := owner.run(t, "msg", "reply", receipt.ID, "must fail closed"); result.Error == "" {
+		t.Fatalf("changed original audience accepted reply: %q", result.Output)
+	}
+	if result := peer.run(t, "msg", "wait", "--worktree", worktree, "--timeout", "20ms", "--format", "json"); result.Error == "" ||
+		!strings.Contains(result.Output, `"status":"timeout"`) {
+		t.Fatalf("wait did not return timeout: %+v", result)
+	}
+	if result := owner.run(t, "msg", "inbox", "--board", "team"); result.Error == "" || !strings.Contains(result.Output, "shared boards are unavailable") {
+		t.Fatalf("shared board fallback: %+v", result)
+	}
+	requireCollaborationActorSuccess(t, "owner transfer", owner.run(t, "worktree", "transfer-ownership", worktree, "--to-session", "wbs-pilot-peer"))
+	out = requireCollaborationActorSuccess(t, "pilot owner notice", peer.run(t, "msg", "inbox", "--worktree", worktree, "--format", "json"))
+	if !strings.Contains(out, `"notices":[`) || !strings.Contains(out, `"current":"wbs-pilot-peer"`) {
+		t.Fatalf("pilot inbox omitted independent owner notice: %q", out)
+	}
+	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", "")
+	if result := runWB(t, "msg", "inbox", "--projects-root", projects, "--worktree", worktree); result.exitCode == exitOK ||
+		!strings.Contains(result.stderr, "WB_MESSAGEBOARD_PILOT_ROOT") {
+		t.Fatalf("missing opt-in fell back to legacy authority: %+v", result)
 	}
 }
