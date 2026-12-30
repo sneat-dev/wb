@@ -78,42 +78,49 @@ func TestAnUnknownSubcommandIsRejectedBehindAnAliasOrARootFlag(t *testing.T) {
 }
 
 // An agent harness reads exit 2 from a tool-call hook as "block this call", so
-// a mistyped hook command must not stop every tool call on the machine.
-func TestNothingOnTheAgentHookPathExitsWithTheUsageCode(t *testing.T) {
+// a mistyped hook command must not stop every tool call on the machine. Every
+// other rejected command keeps the usage code.
+func TestOnlyARejectedAgentHookCallExitsWithTheFindingsCode(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{
-		{"hooks", "agent", "pre-tool-used"},
-		{"hooks", "agent", "--no-such-flag"},
-		{"hooks", "agent", "pre-tool-use", "--no-such-flag"},
-		{"hooks", "agent", "pre-tool-use", "unexpected"},
-		{"--filter", "x", "hooks", "agent", "pre-tool-use"},
-		{"hooks", "agent", "install", "--no-such-flag"},
-		// Cobra reads the word after an unknown flag as its value, so for
-		// these it finds another command than the hook that was meant.
-		{"hooks", "--non-interactiv", "agent", "pre-tool-use"},
-		{"hooks", "agent", "--non-interactiv", "pre-tool-use"},
-		{"hooks", "--filte", "x", "agent", "pre-tool-use"},
-		{"--non-interactiv", "hooks", "agent", "pre-tool-use"},
-	} {
-		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != exitFindings || !strings.Contains(stderr.String(), "error: ") {
-			t.Errorf("wb %s: exit %d, want %d; stderr %q", strings.Join(args, " "), code, exitFindings, stderr.String())
-		}
-	}
-}
+	for command, want := range map[string]int{
+		"hooks agent pre-tool-used":                exitFindings,
+		"hooks agent --no-such-flag":               exitFindings,
+		"hooks agent pre-tool-use --no-such-flag":  exitFindings,
+		"hooks agent pre-tool-use unexpected":      exitFindings,
+		"hooks agent pre-tool-use --projects-root": exitFindings,
+		"hooks agent install --no-such-flag":       exitFindings,
+		"--filter x hooks agent pre-tool-use":      exitFindings,
+		// A wrong flag in front of either word, without and with a value.
+		"hooks --non-interactiv agent pre-tool-use": exitFindings,
+		"hooks agent --non-interactiv pre-tool-use": exitFindings,
+		"--non-interactiv hooks agent pre-tool-use": exitFindings,
+		"-x hooks agent pre-tool-use":               exitFindings,
+		"hooks --filte x agent pre-tool-use":        exitFindings,
+		"--filte x hooks agent pre-tool-use":        exitFindings,
+		"--filte=x hooks agent pre-tool-use":        exitFindings,
+		// A wrong flag next to a known one that takes a value.
+		"--non-interactiv --projects-root /tmp/projects hooks agent pre-tool-use": exitFindings,
+		"--non-interactiv --projects-root=/tmp/projects hooks agent pre-tool-use": exitFindings,
+		"--non-interactiv hooks --projects-root /tmp/projects agent pre-tool-use": exitFindings,
+		"--non-interactiv --quiet hooks agent pre-tool-use":                       exitFindings,
 
-func TestOtherCommandsKeepTheUsageCodeNextToTheWordsOfTheAgentHook(t *testing.T) {
-	t.Parallel()
-	for _, args := range [][]string{
-		{"hooks", "no-such-subcommand", "agent"},
-		{"hooks", "lint", "agent", "--no-such-flag"},
-		{"commands", "--search", "hooks", "agent"},
-		{"agent", "--no-such-flag"},
-		{"no-such-command", "agent"},
+		// hooks is the value of a flag, not a command.
+		"--projects-root hooks agent dispatch --non-interactiv": exitUsage,
+		"--filter hooks agent dispatch --non-interactiv":        exitUsage,
+		"commands --search hooks agent":                         exitUsage,
+		// Nothing after -- is a command.
+		"--non-interactiv -- hooks agent pre-tool-use": exitUsage,
+		"--filte x -- hooks agent pre-tool-use":        exitUsage,
+		"hooks no-such-subcommand agent":               exitUsage,
+		"hooks lint agent --no-such-flag":              exitUsage,
+		"hooks --no-such-flag":                         exitUsage,
+		"agent --no-such-flag":                         exitUsage,
+		"no-such-command hooks agent":                  exitUsage,
+		"--no-such-flag":                               exitUsage,
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run(args, &stdout, &stderr); code != exitUsage {
-			t.Errorf("wb %s: exit %d, want %d; stderr %q", strings.Join(args, " "), code, exitUsage, stderr.String())
+		if code := run(strings.Fields(command), &stdout, &stderr); code != want || !strings.Contains(stderr.String(), "error: ") {
+			t.Errorf("wb %s: exit %d, want %d; stderr %q", command, code, want, stderr.String())
 		}
 	}
 }

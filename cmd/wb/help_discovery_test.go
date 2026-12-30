@@ -240,7 +240,7 @@ func TestRootHelpPrintsTheCompleteStartCommand(t *testing.T) {
 	if code := run([]string{"--help"}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
 	}
-	const start = "wb create <task> <owner/repo>... --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
+	const start = "wb create <task> [owner/repo]... --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
 	joined := strings.ReplaceAll(stdout.String(), "\\\n", " ")
 	for _, line := range strings.Split(joined, "\n") {
 		if strings.Join(strings.Fields(line), " ") == start {

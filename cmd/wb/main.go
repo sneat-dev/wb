@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -102,7 +103,7 @@ const rootLongHelp = `Workbench CLI — fleet-wide operations across your GitHub
 The fastest agent workflow is:
 
   Start isolated work:
-    wb create <task> <owner/repo>... --model <exact model, or unknown> \
+    wb create <task> [owner/repo]... --model <exact model, or unknown> \
       --original-prompt-file <private file, or - for stdin>
 
   Inspect progress      wb worktree summary <task>
@@ -634,7 +635,7 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	code := exitCodeFor(err, inv.commandStarted)
 	if code == exitUsage {
 		_, _ = fmt.Fprintln(stderr, usageRecoveryHint(root, args))
-		if onAgentHookPath(target, args) {
+		if onAgentHookPath(root, args) {
 			return exitFindings
 		}
 	}
@@ -672,35 +673,39 @@ func (inv *invocation) rejectUnknownSubcommand(target *cobra.Command) {
 // tool-call hook as "block this call", so the invocation exits 1 instead: a
 // mistyped hook command must not stop every tool call on the machine.
 //
-// target is the command Cobra resolved. Cobra takes the word after an unknown
-// flag for the flag's value, so `wb hooks --typo agent pre-tool-use` resolves
-// to `wb hooks` and `wb --typo hooks agent pre-tool-use` to `wb agent`. For
-// these the raw arguments decide.
-func onAgentHookPath(target *cobra.Command, args []string) bool {
-	id := persistentCommandID(target) + " "
-	if strings.HasPrefix(id, "hooks agent ") {
+// Whether a word after an unknown flag is that flag's value cannot be known.
+// namesAgentHook reads it as a command, which finds the hook in
+// `wb hooks --typo agent pre-tool-use`. Cobra reads it as the value, which
+// finds it in `wb hooks --typo x agent pre-tool-use`. Either is enough.
+func onAgentHookPath(root *cobra.Command, args []string) bool {
+	if namesAgentHook(root, args) {
 		return true
 	}
-	return (id == "hooks " || strings.HasPrefix(id, "agent ")) && namesAgentHook(args)
+	// Cobra would also take a -- after an unknown flag for its value.
+	if end := slices.Index(args, "--"); end >= 0 {
+		args = args[:end]
+	}
+	target, _, _ := root.Find(args)
+	return strings.HasPrefix(persistentCommandID(target)+" ", "hooks agent ")
 }
 
-// namesAgentHook reports whether args hold the words hooks and agent in this
-// order with nothing between them but flags and words that may be flag values.
-func namesAgentHook(args []string) bool {
-	hooksSeen, afterFlag := false, false
-	for _, arg := range args {
-		isFlag := strings.HasPrefix(arg, "-")
-		switch {
-		case arg == "hooks":
-			hooksSeen = true
-		case hooksSeen && arg == "agent":
-			return true
-		case !isFlag && !afterFlag:
-			hooksSeen = false
+// namesAgentHook reports whether the first two words of args are hooks and
+// agent. It skips flags and the values of the persistent flags that take one,
+// and stops at --.
+func namesAgentHook(root *cobra.Command, args []string) bool {
+	var words []string
+	for i := 0; i < len(args) && args[i] != "--" && len(words) < 2; i++ {
+		if !strings.HasPrefix(args[i], "-") {
+			words = append(words, args[i])
+			continue
 		}
-		afterFlag = isFlag
+		// --flag=value holds its value itself, and no flag has such a name.
+		flag := root.PersistentFlags().Lookup(strings.TrimPrefix(args[i], "--"))
+		if flag != nil && flag.NoOptDefVal == "" {
+			i++
+		}
 	}
-	return false
+	return slices.Equal(words, []string{"hooks", "agent"})
 }
 
 type ansiStrippingWriter struct {

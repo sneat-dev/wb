@@ -424,16 +424,19 @@ func TestRunMapsOutcomesOntoDocumentedExitCodes(t *testing.T) {
 	}
 }
 
-// Cobra reads os.Args when it is given nil, so run(nil) in a test would execute
-// with the arguments of the test binary. pflag skips the -test.* flags among
-// them, but not any other argument.
-func TestNoArgumentsStayNoArgumentsForCobra(t *testing.T) {
-	t.Parallel()
-	if got := commandArguments(nil); got == nil || len(got) != 0 {
-		t.Errorf("commandArguments(nil) = %#v, want an empty slice", got)
-	}
-	if got := commandArguments([]string{"pr", "land"}); len(got) != 2 || got[0] != "pr" || got[1] != "land" {
-		t.Errorf("commandArguments changed the arguments: %q", got)
+// Cobra reads os.Args when it is given nil. pflag skips the -test.* flags that
+// a test binary normally has there, so only another argument shows whether nil
+// reaches Cobra.
+//
+//nolint:paralleltest // replaces os.Args, which every test shares.
+func TestRunWithoutArgumentsIgnoresTheArgumentsOfTheProcess(t *testing.T) {
+	processArgs := os.Args
+	t.Cleanup(func() { os.Args = processArgs })
+	os.Args = []string{processArgs[0], "no-such-command"}
+
+	var stdout, stderr bytes.Buffer
+	if code := run(nil, &stdout, &stderr); code != exitOK || stderr.Len() != 0 || !strings.Contains(stdout.String(), "The fastest agent workflow is:") {
+		t.Fatalf("run(nil): exit %d, stderr %q, stdout %q; want the root help", code, stderr.String(), stdout.String())
 	}
 }
 
