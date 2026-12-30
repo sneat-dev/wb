@@ -2,11 +2,13 @@ package cmdworktree
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/checkoutmarker"
+	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -49,13 +51,21 @@ func TestPrintedStartCommandPassesTheArgumentChecks(t *testing.T) {
 // another one.
 func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 	t.Parallel()
-	const task, model, prompt = "name the task", "--model is required", "--original-prompt-file is required"
+	const (
+		task, model = "name the task", "--model is required"
+		prompt      = "--original-prompt-file is required"
+		initiator   = "manual execution mode requires --initiator"
+	)
 	for _, tc := range []struct {
 		name         string
 		args         []string
 		want, absent []string
 	}{
-		{"nothing given", nil, []string{task, model, prompt}, nil},
+		{"nothing given", nil, []string{task, model, prompt}, []string{initiator}},
+		{"manual mode, nothing else given", []string{"--mode", "manual"}, []string{task, initiator, model, prompt}, nil},
+		{"manual mode without its inputs", []string{"demo", "acme/app", "--mode", "manual"}, []string{initiator, model, prompt}, []string{task}},
+		{"manual mode, only the initiator missing", []string{"demo", "acme/app", "--mode", "manual", "--model", "unknown", "--original-prompt-file", "-"}, []string{initiator}, []string{task, model, prompt}},
+		{"manual mode with a named initiator", []string{"demo", "acme/app", "--mode", "manual", "--initiator", "alex"}, []string{model, prompt}, []string{task, initiator}},
 		{"both flags missing", []string{"demo", "acme/app"}, []string{model, prompt}, []string{task}},
 		{"both flags missing, repository derived", []string{"demo"}, []string{model, prompt}, []string{task}},
 		{"model missing", []string{"demo", "acme/app", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}},
@@ -80,6 +90,10 @@ func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 			err := createExecute(NewCreate(createRuntime(), deps), stdin, io.Discard, io.Discard, tc.args...)
 			if err == nil {
 				t.Fatal("creation without its mandatory inputs was accepted")
+			}
+			var coded *activeCodeError
+			if !errors.As(err, &coded) || coded.code != shared.ExitUsage {
+				t.Errorf("refusal %v is not the coded usage error", err)
 			}
 			if stdin.Len() != len("the request") {
 				t.Error("stdin was read before the missing inputs were named")
@@ -117,6 +131,9 @@ func TestFinishingHelpNamesTheTwoLandingCommands(t *testing.T) {
 	if !strings.Contains(end, "closes a task without landing it") || strings.Contains(end, "how an agent finishes") {
 		t.Errorf("wb worktree end help does not say that it lands nothing:\n%s", end)
 	}
+	if !strings.Contains(end, "retire eligible worktrees by default") {
+		t.Errorf("wb worktree end help promises more than the landing commands do:\n%s", end)
+	}
 }
 
 // TestCreateExamplesCarryBothMandatoryInputs keeps the copyable examples from
@@ -129,6 +146,11 @@ func TestCreateExamplesCarryBothMandatoryInputs(t *testing.T) {
 			if !strings.Contains(example, want) {
 				t.Errorf("example lacks %s:\n%s", want, example)
 			}
+		}
+	}
+	for _, sessionOnly := range []string{"--agent ", "--agent-runtime"} {
+		if strings.Contains(examples, sessionOnly) {
+			t.Errorf("an example uses %s, which is refused without a registered session:\n%s", sessionOnly, examples)
 		}
 	}
 	for _, leak := range []string{"printf", "echo"} {

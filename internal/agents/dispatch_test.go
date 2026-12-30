@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -337,6 +338,9 @@ func TestDispatchExistingWorktreeRefusesZeroAndManyMatches(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), fixture.deps.ProjectsRoot) {
 		t.Fatalf("the message must name the searched root: %v", err)
+	}
+	if !strings.Contains(err.Error(), "`"+checkoutmarker.StartTaskCommand(request.Worktree, request.Repository)+"`") {
+		t.Fatalf("the message must carry the complete start command: %v", err)
 	}
 
 	fixture = newDispatchFixture(t)

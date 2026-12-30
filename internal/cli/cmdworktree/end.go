@@ -20,8 +20,8 @@ func NewEnd(runtime shared.Runtime, factory func(string, io.Writer) (*worktreeen
 		Long: `End closes a task without landing it: it retires the worktrees that
 'wb worktree create' made and merges nothing. To land finished work, use
 'wb land <worktree...>', or 'wb pr land <owner/repo#n>' when its pull request
-is already open; both retire the worktree themselves. End is the closing line
-of the lane contract.
+is already open; both retire eligible worktrees by default. End is the closing
+line of the lane contract.
 
 In order, and the order is the contract:
 

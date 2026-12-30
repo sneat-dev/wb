@@ -13,7 +13,7 @@ Keep blocked tips visible. A failed archive still needs follow-up.
 `wb worktree end <task>` is the closing half of `wb worktree create`, and the
 last line of every lane contract. It lands nothing: finished work lands with
 `wb land <worktree>`, or with `wb pr land <owner/repo#n>` when its pull request
-is already open, and both retire the worktree themselves.
+is already open, and both retire eligible worktrees by default.
 
 ```sh
 wb worktree end improve-login            # dry-run plan

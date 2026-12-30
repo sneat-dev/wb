@@ -16,38 +16,52 @@ For the product story, decision guide, and measured evidence, see
 
 ## Quick start
 
-From nothing to a landed change, in a throwaway repository you can push to:
+From nothing to a landed change, in a throwaway repository:
 
-1. [Install WB](#install) and the [GitHub CLI](https://cli.github.com), then
-   sign in, because WB talks to GitHub through `gh`:
+1. [Install WB](#install), Git and the [GitHub CLI](https://cli.github.com),
+   then sign in. WB talks to GitHub through `gh`; the second command lets Git
+   push with the same sign-in.
 
    ```sh
    gh auth login
+   gh auth setup-git
    ```
 
-2. Create the folder that holds your clones. WB uses `~/projects`; for another
+2. Tell Git who you are. Without an author, Git refuses the commit in step 6 or
+   records a name that it guessed.
+
+   ```sh
+   git config --global user.name "Your Name"
+   git config --global user.email "you@example.com"
+   ```
+
+3. Create the folder that holds your clones. WB uses `~/projects`; for another
    one, set `WB_PROJECTS_ROOT=<folder>` in your shell.
 
    ```sh
    mkdir -p ~/projects
    ```
 
-3. Get the repository. It lands in `~/projects/github.com/<owner>/<repo>`, and
-   that clone stays clean: you never edit it.
+4. Create a repository that has a `README.md` on `main`, and get it. The clone
+   lands in `~/projects/github.com/<owner>/wb-first-change` and stays clean: you
+   never edit it. The repository is public because GitHub's free plan hides the
+   branch rules of a private one, and WB stops a landing whose rules it cannot
+   read.
 
    ```sh
-   wb sync --filter <owner/repo>
+   gh repo create wb-first-change --public --add-readme
+   wb sync --filter <owner>/wb-first-change
    ```
 
-4. Start a task. WB needs the exact model that will do the work, or `unknown`,
+5. Start a task. WB needs the exact model that will do the work, or `unknown`,
    and the request itself. With `-` it reads the request from stdin: type it and
    press Ctrl-D.
 
    ```sh
-   wb create readme-line <owner/repo> --model unknown --original-prompt-file -
+   wb create readme-line <owner>/wb-first-change --model unknown --original-prompt-file -
    ```
 
-5. Change a file in the worktree WB printed, and commit it:
+6. Change a file in the worktree WB printed, and commit it:
 
    ```sh
    cd <the printed path>
@@ -55,25 +69,27 @@ From nothing to a landed change, in a throwaway repository you can push to:
    wb git commit --all -m "docs: add one line"
    ```
 
-6. Land it. WB validates the change, puts it on the default branch, proves that
-   it arrived, and removes the worktree. A repository without required checks
-   also needs `--allow-unfenced`, which says that you accept that.
+7. Land it. WB validates the change, puts it on `main`, proves that it arrived,
+   and removes the worktree. When it stops instead, it says why and names the
+   next command; the [landing guide](ai/skills/wb-worktrees/references/merge.md)
+   explains the choices.
 
    ```sh
    wb land .
    ```
 
-7. See it on GitHub:
+8. See it on GitHub:
 
    ```sh
-   gh repo view <owner/repo> --web
+   gh repo view <owner>/wb-first-change --web
    ```
 
 When a pull request is already open, land it with `wb pr land <owner/repo#n>`.
 
-<!-- Steps 3 to 5 were run on 2026-12-30 against a public repository, in an empty
-folder set with WB_PROJECTS_ROOT and with the request piped in. Steps 1, 2, 6
-and 7 were not executed. -->
+<!-- Run on 2026-12-30 with an empty home folder and a clean Git configuration,
+against an existing public repository: `gh auth setup-git`, step 2, step 3,
+`wb sync` (gh used an existing sign-in), step 5 (request piped in) and step 6.
+Not executed: installing, `gh auth login`, `gh repo create`, steps 7 and 8. -->
 
 ## WB in the DataTug development workflow
 

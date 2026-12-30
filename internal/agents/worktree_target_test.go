@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 )
 
 // targetFixture is a fake Git worktree rooted in a temp directory.
@@ -92,11 +94,15 @@ func TestResolveTargetRefusesACanonicalCloneAndADirtyCheckout(t *testing.T) {
 	fixture.git["status --porcelain"] = " M a.go\n?? b.go\n"
 	fixture.files[filepath.Join(fixture.dir, ".worktree.md")] = "---\nkind: canonical\nwritable: false\n---\n"
 
-	_, err := ResolveTarget(context.Background(), fixture.dir, false, true, fixture.deps())
+	allowed, err := ResolveTarget(context.Background(), fixture.dir, true, true, fixture.deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ResolveTarget(context.Background(), fixture.dir, false, true, fixture.deps())
 	if err == nil || !IsRequestError(err) || !strings.Contains(err.Error(), "canonical clone") {
 		t.Fatalf("canonical refusal = %v", err)
 	}
-	if !strings.Contains(err.Error(), "wb worktree create") {
+	if !strings.Contains(err.Error(), "`"+checkoutmarker.StartCommandFor(allowed.Repository)+"`") {
 		t.Fatalf("the refusal must name the safe remedy: %v", err)
 	}
 

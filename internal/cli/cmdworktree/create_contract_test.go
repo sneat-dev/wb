@@ -49,7 +49,10 @@ func recordingCreate() CreateDependencies {
 	}
 }
 func createRuntime() shared.Runtime {
-	return shared.Runtime{Flags: func() shared.Flags { return shared.Flags{ProjectsRoot: "projects"} }}
+	return shared.Runtime{
+		Flags:     func() shared.Flags { return shared.Flags{ProjectsRoot: "projects"} },
+		ExitError: func(code int, message string) error { return &activeCodeError{code: code, message: message} },
+	}
 }
 func TestCreateAdapterPreservesLazyOptionsExactPromptAndLifecycleOrder(t *testing.T) {
 	t.Parallel()

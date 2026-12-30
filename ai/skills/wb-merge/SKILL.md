@@ -331,7 +331,8 @@ and its checks, creates a merge commit by default, proves the merge reached the
 base, deletes the branch, and retires the worktree, all as one verb. Explicit
 `--merge-method squash` and `--merge-method rebase` remain available.
 **Never run `gh pr merge` by hand**: that is the measured root cause of sixty
-abandoned worktrees, because the cleanup that should follow it never ran.
+abandoned worktrees, because the cleanup that should follow it never ran. When
+it refuses, read [its refusals](references/pr-land-refusals.md).
 
 The designated landing owner validates the candidate first. A passing candidate
 records that a target baseline was not needed; a failing candidate triggers an

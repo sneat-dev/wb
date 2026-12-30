@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -114,7 +115,7 @@ func ResolveTarget(ctx context.Context, path string, allowCanonical, allowDirty 
 		}
 	}
 	if target.Canonical && !allowCanonical {
-		return Target{}, requestErrorf("%s is a canonical clone, not a worktree; a writable execution must not run there. Create an isolated checkout with `wb worktree create <task> %s`, or pass --allow-canonical to override deliberately", root, target.Repository)
+		return Target{}, requestErrorf("%s is a canonical clone, not a worktree; a writable execution must not run there. Create an isolated checkout with `%s`, or pass --allow-canonical to override deliberately", root, checkoutmarker.StartCommandFor(target.Repository))
 	}
 	if target.Dirty && !allowDirty {
 		return Target{}, requestErrorf("%s has %d uncommitted path(s); pass --allow-dirty to run beside existing work (WB never cleans or resets them), or choose a clean worktree: %s", root, len(target.DirtyFiles), strings.Join(boundList(target.DirtyFiles, 5), ", "))

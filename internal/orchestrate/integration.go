@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/quality"
 	"github.com/sneat-dev/wb/internal/runner"
 	"github.com/sneat-dev/wb/internal/worktrees"
@@ -485,7 +486,7 @@ func (options IntegrationOptions) checkOperatorIdentity() *BatchIssue {
 // checkWorktree applies REQ batch-construction's worktree rule and fetches
 // origin/<integration>.
 func (options IntegrationOptions) checkWorktree(ctx context.Context, git batchGit) *BatchIssue {
-	create := fmt.Sprintf("wb worktree create <task> %s --base %s --model <model> --original-prompt-file -", options.Repository, options.Integration)
+	create := checkoutmarker.StartCommandFor(options.Repository) + " --base " + options.Integration
 	refuse := func(reason string) *BatchIssue {
 		return &BatchIssue{Code: BatchRefusalWorktree, Reason: reason + "; create one with: " + create}
 	}

@@ -34,6 +34,24 @@ func NewCreate(environment shared.Runtime, dependencies CreateDependencies) *cob
 	var mode string
 	var resume, noClaim bool
 	var effortID, runID, initiator, agentID, agentRuntime, model, cli, provider, taskSummary, umbrellaFlag, originalPrompt, briefFile string
+	// requireInputs names every missing mandatory input in one coded refusal
+	// and shows the complete command.
+	requireInputs := func(args []string) error {
+		var missing []string
+		if len(args) == 0 {
+			missing = append(missing, "requires at least 1 arg(s): name the task")
+		}
+		if mode == "manual" && strings.TrimSpace(initiator) == "" {
+			missing = append(missing, "manual execution mode requires --initiator so the non-agent mutation is auditable")
+		}
+		if err := (worktreeclaims.Options{Model: model, OriginalPrompt: originalPrompt, RequireOriginalPrompt: true}).RequireInputs(); err != nil {
+			missing = append(missing, err.Error())
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		return environment.ExitError(shared.ExitUsage, strings.Join(missing, "; ")+"\nstart with: "+checkoutmarker.StartCommand)
+	}
 	command := &cobra.Command{
 		Use:   "create <task> [owner/repository...]",
 		Short: "Create isolated feature branches in the selected checkout root",
@@ -118,18 +136,17 @@ direct or PR route, waits for exact checks, verifies the remote target,
 synchronizes an eligible canonical checkout, and cleans the finished
 branch/worktree.
 'wb worktree end <task>' closes a task without landing it.`,
-		Example: `# Start one isolated agent task; the request is read from stdin, so it stays
-# off argv and out of the shell history
+		Example: `# Start one isolated task; the request is read from stdin, so it stays off
+# argv and out of the shell history
 wb worktree create improve-login owner/repository \
-  --agent agent-1 --agent-runtime codex --model unknown \
-  --original-prompt-file - < /private/path/to/original-prompt
+  --model unknown --original-prompt-file - < /private/path/to/original-prompt
 
 # Resume only the exact registered task and branch
 wb worktree create improve-login owner/repository --resume \
   --model unknown --original-prompt-file /private/path/to/original-prompt`,
 		Args: func(command *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return requireCreateInputs(false, model, originalPrompt)
+				return requireInputs(args)
 			}
 			return shared.ValidateBranchChoice(branch, command.Flags().Changed("branch"), command.Flags().Changed("branch-prefix"))
 		},
@@ -141,9 +158,6 @@ wb worktree create improve-login owner/repository --resume \
 				return fmt.Errorf("unsupported execution mode %q; use auto, agent, or manual", mode)
 			}
 			agentMode := mode == "agent" || (mode == "auto" && (strings.TrimSpace(agentID) != "" || strings.TrimSpace(agentRuntime) != ""))
-			if mode == "manual" && strings.TrimSpace(initiator) == "" {
-				return fmt.Errorf("manual execution mode requires --initiator so the non-agent mutation is auditable")
-			}
 			if agentMode {
 				if _, ok := dependencies.RegisteredIdentity(); !ok {
 					return fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
@@ -155,7 +169,7 @@ wb worktree create improve-login owner/repository --resume \
 					return err
 				}
 			}
-			if err := requireCreateInputs(true, model, originalPrompt); err != nil {
+			if err := requireInputs(args); err != nil {
 				return err
 			}
 			workLog := worktrees.WorkLogOptions{
@@ -269,22 +283,6 @@ wb worktree create improve-login owner/repository --resume \
 	command.Flags().StringVar(&briefFile, "brief-file", "", "optional task brief; its exact text and sha256 are archived beside the original prompt so wb brief checks of that brief can be found from the worktree")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	return command
-}
-
-// requireCreateInputs names every missing mandatory input in one refusal and
-// shows the complete command.
-func requireCreateInputs(taskNamed bool, model, originalPrompt string) error {
-	var missing []string
-	if !taskNamed {
-		missing = append(missing, "requires at least 1 arg(s): name the task")
-	}
-	if err := (worktreeclaims.Options{Model: model, OriginalPrompt: originalPrompt, RequireOriginalPrompt: true}).RequireInputs(); err != nil {
-		missing = append(missing, err.Error())
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%s\nstart with: %s", strings.Join(missing, "; "), checkoutmarker.StartCommand)
 }
 
 // maxBriefBytes matches the largest brief `wb brief check` accepts.

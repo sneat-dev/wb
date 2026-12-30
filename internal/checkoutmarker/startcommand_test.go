@@ -18,6 +18,12 @@ func TestStartCommandNamesBothMandatoryInputs(t *testing.T) {
 	if got := StartCommandFor(""); got != want {
 		t.Errorf("StartCommandFor without a repository = %q, want the placeholder form", got)
 	}
+	if got, named := StartTaskCommand("fix-login", ""), strings.Replace(want, "<task>", "fix-login", 1); got != named {
+		t.Errorf("StartTaskCommand(fix-login) = %q, want %q", got, named)
+	}
+	if got, named := StartTaskCommand("fix-login", "acme/app"), strings.NewReplacer("<task>", "fix-login", "<owner/repo>", "acme/app").Replace(want); got != named {
+		t.Errorf("StartTaskCommand(fix-login, acme/app) = %q, want %q", got, named)
+	}
 	filled := strings.Replace(want, "<owner/repo>", "acme/app", 1)
 	if got := StartCommandFor("acme/app"); got != filled {
 		t.Errorf("StartCommandFor(acme/app) = %q, want %q", got, filled)
