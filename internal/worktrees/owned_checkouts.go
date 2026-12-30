@@ -3,7 +3,9 @@ package worktrees
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/sneat-dev/wb/internal/wbhome"
@@ -68,17 +70,36 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 		if checkout.missing || checkout.branch == "" {
 			continue
 		}
-		if owners, err := ports.LifecycleOwnerViews(home, checkout.path); err == nil && len(owners) > 0 {
+		ports.ActiveHandoff = func(home, worktree string) (worktreeclaims.LegacyHandoff, bool) {
+			return legacyHandoffFromClaim(recordedClaimOf(home, worktree, checkout.head))
+		}
+		owners, err := ports.LifecycleOwnerViews(home, checkout.path)
+		if err == nil && len(owners) > 0 && stillRegistered(clone, checkout) {
 			results = append(results, ListResult{WorktreeDir: checkout.path, Branch: checkout.branch, Owners: fromClaimOwnerViews(owners)})
 		}
 	}
 	return results
 }
 
+// stillRegistered reports whether the directory at the path of checkout still is
+// the one that clone registered on that branch. Another checkout can take the
+// path after Git listed it, so this is asked after the journal was read there.
+// A reftable repository keeps only a stub in HEAD, which names no branch.
+func stillRegistered(clone string, checkout linkedWorktree) bool {
+	admin := gitAdminDirectoryFor(checkout.path)
+	registry, registryErr := os.Stat(filepath.Join(clone, ".git", "worktrees"))
+	parent, parentErr := os.Stat(filepath.Dir(admin))
+	content, headErr := os.ReadFile(filepath.Join(admin, "HEAD"))
+	branch := strings.TrimPrefix(strings.TrimSpace(string(content)), "ref: refs/heads/")
+	return registryErr == nil && parentErr == nil && headErr == nil && os.SameFile(registry, parent) &&
+		(branch == checkout.branch || branch == ".invalid")
+}
+
 // readOnlyOwnerPorts reads the same owners as ownerPorts from files alone. The
 // ordinary reader repairs the checkout's Git exclude rule on every open, and it
 // proves the claim behind an old parked journal with Git, which can end in a
-// question to the remote. An attribution needs neither.
+// question to the remote. An attribution needs neither: ownedCheckoutsOf sets a
+// reader of that claim for each checkout.
 func readOnlyOwnerPorts() worktreeclaims.OwnerPorts {
 	journal := localJournalPorts()
 	journal.EnsureExclude = func(string) error { return nil }
@@ -86,16 +107,16 @@ func readOnlyOwnerPorts() worktreeclaims.OwnerPorts {
 	ports := ownerPorts()
 	ports.ReadEvents = readOnlyLocalEvents
 	ports.ReadForInspection = journal.ReadLocalEventsForInspection
-	ports.ActiveHandoff = func(home, worktree string) (worktreeclaims.LegacyHandoff, bool) {
-		return legacyHandoffFromClaim(recordedClaimOf(home, worktree))
-	}
 	return ports
 }
 
 // recordedClaimOf reads the active private claim that the checkout's projection
-// names, and checks it against the recorded placement only. It does not look at
-// the live branch or commit, so it is no authority to change the checkout.
-func recordedClaimOf(home, worktree string) (workLogClaim, error) {
+// names, and checks it against the recorded placement only. Like the full claim
+// proof, it accepts the durable intent of a relocation that was interrupted
+// before its receipt, when that intent names this place and its commit head. It
+// does not compare the live branch or the origin, so it is good for display and
+// no authority to change the checkout.
+func recordedClaimOf(home, worktree, head string) (workLogClaim, error) {
 	claims := activeClaimPorts()
 	claims.Corroborate = func(string, string, workLogProjection) error { return nil }
 	claim, projection, _, err := claims.ActiveWorkLogClaimReadOnly(home, worktree)
@@ -105,12 +126,18 @@ func recordedClaimOf(home, worktree string) (workLogClaim, error) {
 	if err := validateStaticWorkLogClaim(claim, projection.EffortID, projection.RunID); err != nil {
 		return workLogClaim{}, err
 	}
+	if claim.ClaimID != projection.ClaimID {
+		return workLogClaim{}, fmt.Errorf("claim %s does not match the projected claim %s", claim.ClaimID, projection.ClaimID)
+	}
 	placement, err := resolveRelocationChain(home, claim)
 	if err != nil {
 		return workLogClaim{}, err
 	}
 	if placement.worktree != filepath.Clean(worktree) {
-		return workLogClaim{}, fmt.Errorf("the claim records the checkout at %s, not at %s", placement.worktree, worktree)
+		intent, _, err := pendingRelocationIntent(home, claim, worktree, claim.Branch, head)
+		if err != nil || intent == nil || intent.To == workLogRelocationLegacyCheckout {
+			return workLogClaim{}, fmt.Errorf("the claim records the checkout at %s, not at %s", placement.worktree, worktree)
+		}
 	}
 	return claim, nil
 }

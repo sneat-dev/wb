@@ -27,6 +27,23 @@ func ownedCheckoutClone(t *testing.T, projects, name string) string {
 	return clone
 }
 
+// linkCheckout writes the two files that bind a linked checkout to its clone.
+func linkCheckout(t *testing.T, clone, name, branch, checkout string) {
+	t.Helper()
+	admin := filepath.Join(clone, ".git", "worktrees", name)
+	for path, content := range map[string]string{
+		filepath.Join(admin, "HEAD"):    "ref: refs/heads/" + branch + "\n",
+		filepath.Join(checkout, ".git"): "gitdir: " + admin + "\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func writeOwnerJournal(t *testing.T, checkout, content string) {
 	t.Helper()
 	directory := filepath.Join(checkout, ".wb", "local", "worklog")
@@ -62,6 +79,7 @@ func TestListOwnedCheckoutsReadsOnlyEachCloneRegistryAndTheOwnerJournals(t *test
 	store := filepath.Join(projects, ".worktrees")
 	owned, detached, unowned, damaged := filepath.Join(store, "owned"), filepath.Join(store, "detached"), filepath.Join(store, "unowned"), filepath.Join(store, "damaged")
 	owner := OwnerRegistration{Agent: "codex", PID: os.Getpid(), Effort: "effort-1", At: time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)}
+	linkCheckout(t, app, "owned", "feature/one", owned)
 	writeOwnerJournal(t, owned, ownerJournal(t, owner))
 	writeOwnerJournal(t, detached, ownerJournal(t, owner))
 	writeOwnerJournal(t, damaged, "{not json}\n")
@@ -148,6 +166,65 @@ func TestOwnedCheckoutsStopBetweenCheckoutsWhenTheCallerIsCancelled(t *testing.T
 	}
 }
 
+// TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout changes the path of a
+// listed checkout after Git reported it and while its journal is read, which is
+// when another checkout can take the path.
+func TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		change func(t *testing.T, clone, other, checkout string)
+		listed bool
+	}{
+		{"the registered checkout stays", func(*testing.T, string, string, string) {}, true},
+		{"its pointer is relative", func(t *testing.T, clone, _, checkout string) {
+			relative, err := filepath.Rel(checkout, filepath.Join(clone, ".git", "worktrees", "one"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+relative+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"its clone keeps branches in a reftable", func(t *testing.T, clone, _, checkout string) {
+			linkCheckout(t, clone, "one", ".invalid", checkout)
+		}, true},
+		{"another checkout of the clone took the path", func(t *testing.T, clone, _, checkout string) {
+			linkCheckout(t, clone, "two", "feature/two", checkout)
+		}, false},
+		{"a checkout of another clone took the path", func(t *testing.T, _, other, checkout string) {
+			linkCheckout(t, other, "one", "feature/one", checkout)
+		}, false},
+		{"the checkout is gone", func(t *testing.T, _, _, checkout string) {
+			if err := os.Remove(filepath.Join(checkout, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			projects := t.TempDir()
+			clone, other := ownedCheckoutClone(t, projects, "app"), ownedCheckoutClone(t, projects, "other")
+			checkout := filepath.Join(projects, ".worktrees", "one")
+			linkCheckout(t, clone, "one", "feature/one", checkout)
+			fake := runnertest.New(t)
+			fake.Expect(func(call runnertest.Call) bool { return ordinaryGitCall(call, clone, "worktree") }, registryAnswer(
+				"worktree "+clone, "branch refs/heads/main", "",
+				"worktree "+checkout, "HEAD "+strings.Repeat("a", 40), "branch refs/heads/feature/one",
+			), nil)
+			ports := readOnlyOwnerPorts()
+			ports.ReadEvents = func(string) ([]LocalWorkLogEvent, error) {
+				test.change(t, clone, other, checkout)
+				return []LocalWorkLogEvent{{Owner: &OwnerRegistration{Agent: "codex", PID: os.Getpid()}}}, nil
+			}
+			results := ownedCheckoutsOf(withGitRunner(t.Context(), fake), ports, t.TempDir(), clone)
+			if listed := len(results) == 1 && results[0].Branch == "feature/one"; listed != test.listed || len(results) > 1 {
+				t.Fatalf("results = %+v, want listed %t", results, test.listed)
+			}
+		})
+	}
+}
+
 func TestReadOnlyOwnerPortsReadAnOldParkedJournalWithoutTouchingTheCheckout(t *testing.T) {
 	t.Parallel()
 	owner := OwnerRegistration{Agent: "codex", PID: os.Getpid(), Effort: "effort-1", At: time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)}
@@ -178,10 +255,22 @@ func TestReadOnlyOwnerPortsReadAnOldParkedJournalWithoutTouchingTheCheckout(t *t
 // are no Git repositories, so a claim that is accepted was read without Git.
 func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 	t.Parallel()
+	head := strings.Repeat("c", 40)
 	type stored struct {
-		run   string
-		claim *workLogClaim
+		run, worktree string
+		claim         *workLogClaim
 	}
+	// interrupted records a move to the checkout that has no receipt yet.
+	interrupted := func(change func(*workLogRelocationIntent)) func(*testing.T, stored) {
+		return func(t *testing.T, at stored) {
+			intent := workLogRelocationIntent{Version: 1, Type: workLogRelocationIntentType, OperationID: "move",
+				ClaimID: at.claim.ClaimID, Task: at.claim.Task, Repository: at.claim.Repository, Branch: at.claim.Branch,
+				HeadSHA: head, Source: at.claim.Worktree, Destination: at.worktree, To: "shared", At: time.Unix(200, 0).UTC()}
+			change(&intent)
+			wtLifeCovWriteJSON(t, filepath.Join(at.run, "relocations", relocationIntentName(at.claim.ClaimID, intent.OperationID)), intent)
+		}
+	}
+	elsewhere := func(t *testing.T, at stored) { at.claim.Worktree = filepath.Join(t.TempDir(), "elsewhere") }
 	for _, test := range []struct {
 		name   string
 		before func(*testing.T, stored)
@@ -189,13 +278,30 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 		want   string
 	}{
 		{name: "matching claim"},
-		{name: "claim of another checkout", want: "the claim records the checkout at", before: func(t *testing.T, at stored) {
-			at.claim.Worktree = filepath.Join(t.TempDir(), "elsewhere")
-		}},
+		{name: "claim of another checkout", want: "the claim records the checkout at", before: elsewhere},
+		{name: "interrupted relocation to the checkout", before: elsewhere, after: interrupted(func(*workLogRelocationIntent) {})},
+		{name: "interrupted relocation at another commit", want: "the claim records the checkout at", before: elsewhere,
+			after: interrupted(func(intent *workLogRelocationIntent) { intent.HeadSHA = strings.Repeat("d", 40) })},
+		{name: "interrupted relocation to another place", want: "the claim records the checkout at", before: elsewhere,
+			after: interrupted(func(intent *workLogRelocationIntent) { intent.Destination += "-other" })},
+		{name: "pending attestation of a legacy checkout", want: "the claim records the checkout at", before: elsewhere,
+			after: interrupted(func(intent *workLogRelocationIntent) {
+				intent.To, intent.SourceRepository, intent.DestinationRepository = workLogRelocationLegacyCheckout, "acme/app", "acme/renamed"
+				intent.RemoteURL = "https://github.com/acme/renamed.git"
+			})},
 		{name: "altered claim", want: "claim digest mismatch", after: func(t *testing.T, at stored) {
 			altered := *at.claim
 			altered.Branch = "another-branch"
 			wtLifeCovWriteJSON(t, filepath.Join(at.run, "claims", altered.ClaimID+".json"), altered)
+		}},
+		{name: "another valid claim under the projected name", want: "does not match", after: func(t *testing.T, at stored) {
+			another := *at.claim
+			another.Branch = "another-branch"
+			var err error
+			if another.ClaimID, err = expectedWorkLogClaimID(another); err != nil {
+				t.Fatal(err)
+			}
+			wtLifeCovWriteJSON(t, filepath.Join(at.run, "claims", at.claim.ClaimID+".json"), another)
 		}},
 		{name: "damaged relocation record", want: "decode relocation journal", after: func(t *testing.T, at stored) {
 			wtLifeCovWriteJSON(t, filepath.Join(at.run, "relocations", at.claim.ClaimID+"-move.intent.json"), "not a record")
@@ -207,7 +313,7 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 			claim := workLogClaim{Version: 2, EffortID: "effort", RunID: "run", Task: "effort", Repository: "acme/app",
 				Worktree: worktree, Branch: "effort", Base: "main", BaseSHA: strings.Repeat("b", 40), Lifecycle: "active",
 				Model: "unknown", ModelProvenance: modelProvenanceUnknown, RecordedAt: time.Unix(100, 0).UTC()}
-			at := stored{run: filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID), claim: &claim}
+			at := stored{run: filepath.Join(home, "worklogs", claim.EffortID, "runs", claim.RunID), worktree: worktree, claim: &claim}
 			if test.before != nil {
 				test.before(t, at)
 			}
@@ -221,7 +327,7 @@ func TestRecordedClaimIsReadFromFilesAndBoundToItsCheckout(t *testing.T) {
 			if test.after != nil {
 				test.after(t, at)
 			}
-			got, err := recordedClaimOf(home, worktree)
+			got, err := recordedClaimOf(home, worktree, head)
 			if test.want == "" && (err != nil || got.ClaimID != claim.ClaimID) {
 				t.Fatalf("claim = %+v, %v", got, err)
 			}
