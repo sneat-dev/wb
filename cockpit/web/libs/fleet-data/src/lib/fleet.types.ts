@@ -268,8 +268,8 @@ export interface FleetDocument {
   /**
    * Why the state of some pull request of this machine is not known: `gh_not_found`, `gh_not_signed_in` or `not_checked`.
    * Absent when the latest read of every recorded pull request succeeded, and from an older daemon. A code this page does
-   * not know still means "not known". While it is present the number of open pull requests is not known: one that was last
-   * seen open may be merged since.
+   * not know still means "not known". While it is present the number of open pull requests of this machine's repositories
+   * is not known: one that was last seen open may be merged since.
    */
   pull_requests_reason?: string
   throughput?: Throughput

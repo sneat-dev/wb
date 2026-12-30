@@ -176,6 +176,21 @@ describe('RepositoriesPage', () => {
     expect(cell(none, 'prs').querySelector('.quiet')?.getAttribute('title')).toContain('Not reported')
   })
 
+  it('keeps the linked count of a repository that only another machine has, although this machine could not read GitHub', async () => {
+    const doc = documentOf({
+      machines: [machine('alpha'), machine('vm', 'live-remote')],
+      repositories: [repository('v', 'vm', { route: 'live-remote', name: 'acme/v', active_agent_count: undefined, open_pull_request_count: undefined })],
+      worktrees: [],
+      agents: [],
+      pull_requests: [pullRequest('p1', 'v', undefined, { number: 7 })],
+      pull_requests_reason: 'gh_not_found',
+    })
+    const { root } = await open('/repositories', doc)
+    expect(text(cell(rowsOf(root)[0], 'prs'))).toBe('1')
+    expect(cell(rowsOf(root)[0], 'prs').querySelector('a')?.getAttribute('href')).toBe('/tasks?q=repo:%22acme%2Fv%22&chips=pr')
+    expect(cell(rowsOf(root)[0], 'prs').getAttribute('title')).toBe('1')
+  })
+
   it('shows a dash for the side of the branch counts that no machine reports, and says so in the hover text', async () => {
     const half = documentOf({ repositories: [repository('l', 'alpha', { name: 'acme/l', local_branch_count: 2 }), repository('m', 'alpha', { name: 'acme/m', remote_branch_count: 7, last_activity_at: ago(1) })], worktrees: [], pull_requests: [], agents: [] })
     const { root } = await open('/repositories', half)

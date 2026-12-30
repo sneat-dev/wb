@@ -14,7 +14,7 @@ const NOT_REPORTED = 'No machine reports this'
 
 /**
  * A count of the panel: not reported, a quiet zero, or a number that is a link to the list that produced it
- * (REQ:every-number-is-a-link). `stale` pull requests were not all read: the number is what was last seen, not what is open.
+ * (REQ:every-number-is-a-link). A `stale` number of pull requests is what was last seen, not what is open.
  */
 function countFact(label: string, value: number | undefined, link: LinkResult, stale = false): PanelFact {
   if (value === undefined) return { label, text: 'not reported', muted: true, title: NOT_REPORTED }
@@ -78,7 +78,7 @@ export class RepositoryPanelView {
       countFact('Worktrees', summary.worktreeCount, repositoryWorktreesLink(summary.slug)),
       branches,
       countFact('Running agents', summary.activeAgentCount, repositoryAgentsLink(summary.slug)),
-      countFact('Open pull requests', summary.openPullRequestCount, repositoryPullRequestsLink(summary.slug), this.store.document().pull_requests_reason !== undefined),
+      countFact('Open pull requests', summary.openPullRequestCount, repositoryPullRequestsLink(summary.slug), summary.pullRequestsStale),
       summary.codeIndex === undefined ? { label: 'Code index', text: 'not reported', muted: true, title: NOT_REPORTED } : { label: 'Code index', text: summary.codeIndex },
       summary.lastActivityAt === undefined ? { label: 'Last activity', text: 'not reported', muted: true, title: NOT_REPORTED } : { label: 'Last activity', time: summary.lastActivityAt, text: '' },
     )

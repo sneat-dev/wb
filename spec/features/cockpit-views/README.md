@@ -565,8 +565,9 @@ those of REQ:filter-vocabulary. That is eight columns and an actions cell, which
 declares with a priority each (REQ:default-columns-are-few): a list wide enough for all of
 them shows all of them, and a narrower one (a panel beside it, a tablet) drops the quietest
 first, Agents then PRs, whose counts and links are then the panel's, and then more.
-While the document carries `pull_requests_reason` the number of open pull requests is not known, and what is on
-record is no lower bound, because one last seen open may be merged since: the cell is a dash, with "last seen:
+While the document carries `pull_requests_reason` the number of open pull requests of a repository that this machine
+has is not known, unless a live machine that has it too knows open ones: that number is then shown. What this machine
+has on record is no lower bound, because one last seen open may be merged since: the cell is a dash, with "last seen:
 1 open" as its title, and the panel says "not known, last seen: 1 open", or "not reported" when none is on record.
 
 #### REQ: repository-detail

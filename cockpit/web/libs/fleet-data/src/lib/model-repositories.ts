@@ -12,6 +12,7 @@ export function buildRepositories(model: FleetModel): MergedRepository[] {
       pullRequests: model.document.pull_requests,
       agents: model.document.agents,
       agentsComplete: model.document.agents_truncated !== true,
-      pullRequestsComplete: model.document.pull_requests_throttled !== true && model.document.pull_requests_reason === undefined,
+      pullRequestsComplete: model.document.pull_requests_throttled !== true,
+      pullRequestsUnread: model.document.pull_requests_reason !== undefined,
     }))
 }

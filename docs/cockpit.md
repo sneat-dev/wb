@@ -51,13 +51,15 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
   whether to update `wb` or reload. A hidden tab polls nothing.
 - **Branches** are read lazily per repository, **machine metrics** every 10 seconds only while
   a page that shows them exists (`MetricsPoller`), a **README** only for an owner session.
-- The **review queue** (`ReviewProgress`, owner only) is read when a Tasks page or panel opens and when the
-  tab becomes visible, then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
+- The **review queue** (`ReviewProgress`, owner only) is read when the Tasks page or a task's own page
+  opens and when the tab becomes visible (a panel that opens while a page reads it joins without a read of its
+  own), then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
 - While the document says in `pull_requests_reason` that some pull request state is not known, the number of
-  open pull requests of a repository is not known either: the list shows a dash and the panel "not known,
-  last seen: 1 open" ("not reported" when none is on record), and "Ready to land" on Home says the reason and
-  what to do. A machine that Cockpit asked to wait (`rate_limited`) is not a health
-  problem: its panel says that the daemon publishes the next snapshot by itself.
+  open pull requests of a repository of this machine is not known either: the list shows a dash and the panel
+  "not known, last seen: 1 open" ("not reported" when none is on record). A live machine that has the
+  repository too and knows open ones gives the number instead, and a repository that only other machines have
+  keeps theirs. "Ready to land" on Home says the reason and what to do. A machine that Cockpit asked to wait
+  (`rate_limited`) is not a health problem: its panel says that the daemon publishes the next snapshot by itself.
 - **Session usage** includes only WB-dispatched agent runs recorded by this
   machine. The owner can select the last 7, 30 (default), or 90 days on the
   Agents page; the API applies the window before summarizing. It is not part of

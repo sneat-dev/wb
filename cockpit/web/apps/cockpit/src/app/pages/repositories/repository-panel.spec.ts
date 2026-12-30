@@ -99,6 +99,11 @@ describe('RepositoryPanelView', () => {
     expect(text(shown['Running agents'])).toBe('1')
   })
 
+  it('states the number of open pull requests of a repository that only another machine has, although this machine could not read GitHub', async () => {
+    const { root } = await render('acme/far', { document: documentOf({ pull_requests: [pullRequest('p9', 'far', undefined, { number: 9 })], pull_requests_reason: 'gh_not_found' }) })
+    expect(text(facts(root)['Open pull requests'])).toBe('1')
+  })
+
   it('says what no machine reports, shows a quiet zero, an unlinkable name as plain text with its reason, and each scan error', async () => {
     const document = documentOf({
       repositories: [repository('x', 'alpha', { name: 'acme/odd"name', host: undefined, worktree_count: 3, active_agent_count: undefined, error: 'timeout' }), repository('y', 'alpha', { name: 'acme/zero', worktree_count: 0, active_agent_count: 0 })],

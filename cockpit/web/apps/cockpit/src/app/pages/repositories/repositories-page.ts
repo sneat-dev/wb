@@ -49,11 +49,6 @@ export class RepositoriesPage {
   private readonly clock = inject(UiClock).now
   private readonly params = toSignal(this.route.queryParamMap, { requireSync: true })
 
-  /**
-   * The daemon could not read some pull request: how many are open is not known. One that was last seen open may be merged
-   * since, so what is on record is no lower bound either, and only the cell's title says it, as last seen.
-   */
-  protected readonly partial = computed(() => this.store.document().pull_requests_reason !== undefined)
   protected readonly presets = SORT_PRESETS
   protected readonly codeGlyph = GLYPH_CODE
   protected readonly externalGlyph = GLYPH_EXTERNAL_LINK
@@ -93,7 +88,7 @@ export class RepositoriesPage {
     { id: 'machines', header: 'Machines', width: 220, min: 150, priority: 5, value: (r) => r.checkouts.map((checkout) => checkout.machine).join(', '), empty: () => this.store.document().machines.length <= 1 },
     { id: 'worktrees', header: 'Worktrees', sort: 'worktrees', width: 96, min: 88, priority: 4, align: 'end', value: (r) => String(r.worktreeCount) },
     { id: 'agents', header: 'Agents', width: 80, min: 72, priority: 2, align: 'end', hint: 'Running agents', value: (r) => (r.activeAgentCount ? String(r.activeAgentCount) : '') },
-    { id: 'prs', header: 'PRs', width: 64, min: 56, priority: 2, align: 'end', hint: 'Open pull requests', value: (r) => (r.openPullRequestCount ? this.partial() ? `last seen: ${r.openPullRequestCount} open` : String(r.openPullRequestCount) : '') },
+    { id: 'prs', header: 'PRs', width: 64, min: 56, priority: 2, align: 'end', hint: 'Open pull requests', value: (r) => (r.openPullRequestCount ? r.pullRequestsStale ? `last seen: ${r.openPullRequestCount} open` : String(r.openPullRequestCount) : '') },
     { id: 'branches', header: 'Branches', sort: 'branches', width: 110, min: 100, priority: 4, align: 'end', hint: 'Local branches / remote-tracking branches', value: (r) => this.cellsOf(r).branches },
     { id: 'index', header: 'Code index', width: 140, min: 132, priority: 3, hint: 'The worst code-index state across machines', value: (r) => r.codeIndex },
     { id: 'activity', header: 'Last activity', sort: 'activity', width: 104, min: 96, priority: ALWAYS },
@@ -120,7 +115,7 @@ export class RepositoriesPage {
       cells = {
         worktrees: countCell(repository.worktreeCount, repositoryWorktreesLink(repository.slug)),
         agents: countCell(repository.activeAgentCount, repositoryAgentsLink(repository.slug)),
-        prs: countCell(this.partial() ? undefined : repository.openPullRequestCount, repositoryPullRequestsLink(repository.slug)),
+        prs: countCell(repository.pullRequestsStale ? undefined : repository.openPullRequestCount, repositoryPullRequestsLink(repository.slug)),
         branches: local === undefined && remote === undefined ? '' : `${local ?? '—'} / ${remote ?? '—'}`,
         branchesTitle: [
           'Local branches / remote-tracking branches',

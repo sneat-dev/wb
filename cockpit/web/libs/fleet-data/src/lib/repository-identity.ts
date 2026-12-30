@@ -91,6 +91,8 @@ export interface MergedRepository {
   localBranchCount?: number
   remoteBranchCount?: number
   openPullRequestCount?: number
+  /** This machine could not read the pull requests and no live machine knows any: `openPullRequestCount` is what was last seen, and one of them may be merged since. */
+  pullRequestsStale: boolean
   activeAgentCount?: number
   /** The worst code-index state across checkouts and indexers; undefined when none is reported. */
   codeIndex?: CodeIndexState

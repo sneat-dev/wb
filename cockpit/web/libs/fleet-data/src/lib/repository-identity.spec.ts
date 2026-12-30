@@ -180,4 +180,30 @@ describe('counts of agents and pull requests', () => {
     // What a checkout reports wins over an unknown, and a listed agent over both.
     expect(mergeRepositories([repo('a', 'alpha', 'acme/x', { active_agent_count: 3 })], NOW, lists)[0].activeAgentCount).toBe(3)
   })
+
+  it('says that open pull requests were only last seen where this machine could not read them, and takes the count of a live machine that has one', () => {
+    const local = repo('l', 'alpha', 'acme/x', quiet)
+    const live = repo('v', 'vm', 'acme/x', { ...quiet, route: 'live-remote' })
+    const cached = repo('c', 'beta', 'acme/x', { ...quiet, route: 'cached' })
+    const here = pullRequest('p1', 'l', undefined, { number: 8 })
+    const there = pullRequest('p2', 'v', undefined, { number: 7 })
+    const open = (rows: Repository[], pullRequests = [here, there]) => {
+      const [row] = mergeRepositories(rows, NOW, { ...lists, pullRequests, pullRequestsUnread: true })
+      return [row.openPullRequestCount, row.pullRequestsStale]
+    }
+    // Another machine's repository is not read here, so the failed read says nothing about it.
+    expect(open([live])).toEqual([1, false])
+    expect(open([live], [])).toEqual([undefined, false])
+    expect(open([repo('c', 'beta', 'acme/x', { route: 'cached', open_pull_request_count: 2 })], [])).toEqual([2, false])
+    // Both have it: the live machine's count stands alone, and what was last seen here is not added to it.
+    expect(open([local, live])).toEqual([1, false])
+    expect(open([local, { ...live, open_pull_request_count: 3 }], [here])).toEqual([3, false])
+    // The live machine has none, or the other machine is not live: last seen, never a 0.
+    expect(open([local, live], [here])).toEqual([1, true])
+    expect(open([local, cached], [here, pullRequest('p3', 'c', undefined, { number: 9 })])).toEqual([2, true])
+    expect(open([local], [])).toEqual([undefined, true])
+    expect(open([{ ...local, open_pull_request_count: 0 }], [])).toEqual([undefined, true])
+    // A read that did not fail is as before.
+    expect(mergeRepositories([local], NOW, { ...lists, pullRequests: [here] })[0]).toMatchObject({ openPullRequestCount: 1, pullRequestsStale: false })
+  })
 })
