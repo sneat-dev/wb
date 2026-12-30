@@ -178,7 +178,7 @@ describe('RepositoriesPage', () => {
 
   it('keeps the linked count of a repository that only another machine has, although this machine could not read GitHub', async () => {
     const doc = documentOf({
-      machines: [machine('alpha'), machine('vm', 'live-remote')],
+      machines: [machine('alpha'), { ...machine('vm'), route: 'live-remote' as const }],
       repositories: [repository('v', 'vm', { route: 'live-remote', name: 'acme/v', active_agent_count: undefined, open_pull_request_count: undefined })],
       worktrees: [],
       agents: [],
@@ -193,7 +193,7 @@ describe('RepositoriesPage', () => {
 
   it('never lets the count of another machine stand for a repository that this machine has too and could not read', async () => {
     const doc = documentOf({
-      machines: [machine('alpha'), machine('vm', 'live-remote')],
+      machines: [machine('alpha'), { ...machine('vm'), route: 'live-remote' as const }],
       repositories: [repository('l', 'alpha', { name: 'acme/x', open_pull_request_count: undefined }), repository('v', 'vm', { route: 'live-remote', name: 'acme/x', open_pull_request_count: undefined })],
       worktrees: [],
       agents: [],
