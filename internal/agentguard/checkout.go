@@ -128,31 +128,6 @@ func Classify(projectsRoot, path string) Location {
 	return Location{Kind: KindCanonical, Root: root, Host: host, Owner: owner, Repository: repository}
 }
 
-// linkedClone returns the clone that the linked worktree at root was cut from,
-// or "" when its `.git` file does not say. It spawns no process, like Classify.
-func linkedClone(root string) string {
-	raw, _ := os.ReadFile(filepath.Join(root, ".git"))
-	pointer, _ := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
-	directory, _ := resolveAgainst(root, pointer)
-	clone, _, found := strings.Cut(filepath.ToSlash(directory), "/.git/worktrees/")
-	if !found {
-		return ""
-	}
-	return clone
-}
-
-// hasBranchOrTag reports whether clone has a local branch or a tag called name.
-func hasBranchOrTag(clone, name string) bool {
-	packed, _ := os.ReadFile(filepath.Join(clone, ".git", "packed-refs"))
-	for _, ref := range []string{"refs/heads/" + name, "refs/tags/" + name} {
-		_, err := os.Stat(filepath.Join(clone, ".git", filepath.FromSlash(ref)))
-		if err == nil || strings.Contains(string(packed), " "+ref+"\n") {
-			return true
-		}
-	}
-	return false
-}
-
 // enclosingCheckout walks up from path and reports the first directory holding
 // a `.git` entry, and whether that entry is a directory (a primary checkout)
 // rather than a file (a linked worktree).

@@ -29,7 +29,7 @@ type ToolCall struct {
 }
 
 // toolInput holds the tool-specific keys the guard understands. Claude Code
-// documents `command` for Bash and Monitor and `file_path` for Write and Edit;
+// documents `command` for Bash and `file_path` for Write and Edit;
 // `notebook_path` covers NotebookEdit; `model` and `prompt` cover the `Agent`
 // (subagent dispatch) tool, and `run_in_background` covers Bash.
 type toolInput struct {
@@ -103,7 +103,7 @@ func inspect(call ToolCall, options Options) Decision {
 		// shape, leaves every field empty and therefore allows.
 		_ = json.Unmarshal(call.ToolInput, &input)
 	}
-	if call.ToolName == "Bash" || call.ToolName == "Monitor" {
+	if call.ToolName == "Bash" {
 		return inspectBashCall(call, input, options)
 	}
 	var result *finding
@@ -158,7 +158,6 @@ func inspectBashCallWithInspector(call ToolCall, input toolInput, options Option
 		}
 		simple, ok := simpleGovernedRewrite(command, options.WBExecutable)
 		if !ok {
-			result.TimeLimited = strings.Contains(command, "timeout ")
 			return Decision{Deny: true, Reason: refusal(*result)}
 		}
 		rewritten = simple
@@ -243,43 +242,30 @@ func refusal(result finding) string {
 	message.WriteString("Every linked worktree in the fleet is cut from this clone, so uncommitted\n")
 	message.WriteString("work left here is invisible to WB and one routine checkout away from being\n")
 	message.WriteString("destroyed.\n\n")
-	if result.Detail == "git pull" || result.Detail == "git merge" {
-		message.WriteString("To update this clone, add --ff-only to your command. To change files, start a worktree:\n")
-	}
-	fmt.Fprintf(&message, "Run: wb create <task> %s --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>\n", slug)
+	fmt.Fprintf(&message, "Run: wb worktree create <task> %s\n", slug)
 	message.WriteString("Then work in the printed worktree path.\n\n")
-	message.WriteString("If this clone already holds uncommitted work, rescue it first (without --apply it only prints a report):\n")
-	fmt.Fprintf(&message, "  wb worktree rescue %s --apply\n", shellQuote(result.Location.Root))
+	message.WriteString("If this clone already holds uncommitted work, rescue it first:\n")
+	fmt.Fprintf(&message, "  wb worktree rescue %s\n", result.Location.Root)
 	return message.String()
 }
-
-// maxRepeatedCommand is how many bytes of a refused validation command the
-// refusal repeats.
-const maxRepeatedCommand = 300
 
 // governedCommandRefusal is the pre-PR refusal for a governed-validation
 // command this call cannot rewrite — either a real deny elsewhere on the line
 // outranked the rewrite, or the command did not match the narrow "simple
-// command" shape simpleGovernedRewrite requires (wb#645 review). It says where
-// `wb run --` goes and does not print a rewritten line, because that could leave
-// out an environment, a wrapper or a pipe without a word.
+// command" shape simpleGovernedRewrite requires (wb#645 review). It names the
+// exact command the agent should submit through `wb run --` itself.
 func governedCommandRefusal(result finding) string {
 	var message strings.Builder
 	message.WriteString("CPU-heavy validation in a managed worktree must run through WB.\n")
-	command := strings.Join(result.GovernedCommand, " ")
-	if len(command) > maxRepeatedCommand {
-		command = strings.ToValidUTF8(command[:maxRepeatedCommand], "") + " ..."
-	}
-	fmt.Fprintf(&message, "Refused: %s.\n\n", command)
+	fmt.Fprintf(&message, "Refused: %s.\n\n", result.Detail)
 	message.WriteString("This gives the operation a durable ID and timing receipt, and lets WB queue\n")
 	message.WriteString("or coalesce equivalent work when several agents share a constrained machine.\n")
-	message.WriteString("Put `wb run --` in front of that command and keep the rest of your line as it is, with its\n")
-	message.WriteString("environment, quotes, pipes, && and ||:\n")
-	fmt.Fprintf(&message, "  ... wb run -- %s ...\n", command)
-	if result.TimeLimited {
-		message.WriteString("Replace a timeout around it with `wb run --timeout 5m -- <command>`: a timeout around wb stops wb\n")
-		message.WriteString("and leaves the tests running (sneat-dev/wb#1176).\n")
+	message.WriteString("Run: wb run --")
+	for _, word := range result.GovernedCommand {
+		message.WriteByte(' ')
+		message.WriteString(shellQuote(word))
 	}
+	message.WriteByte('\n')
 	message.WriteString("Run gofmt or Prettier directly after edits; they are intentionally not queued.\n")
 	return message.String()
 }

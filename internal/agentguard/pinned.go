@@ -61,7 +61,7 @@ func inspectUnpinnedGitWrites(command, workingDirectory, projectsRoot string) *f
 // the first watched git write that runs with none. pinned is the state at the
 // start of command.
 func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
-	var open []openScope[bool]
+	var open []openScope
 	for _, current := range splitSegments(command) {
 		// Leaving a subshell or a $( ) drops a cd made inside it, the same
 		// way it drops an option.

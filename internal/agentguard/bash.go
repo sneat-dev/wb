@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -20,8 +19,6 @@ type finding struct {
 	// inside a managed worktree; ordinary human shells and foreign checkouts
 	// remain outside this agent-hook policy.
 	GovernedCommand []string
-	// TimeLimited reports a timeout on the line of a GovernedCommand.
-	TimeLimited bool
 	// Message, when set, is the complete refusal text and bypasses every
 	// other field's wording in refusal(). Policies that are not about a
 	// canonical-clone write (hook bypass,
@@ -52,8 +49,7 @@ type finding struct {
 // Every recogniser sees the program through two layers. stripCommandPrefixes
 // reads past leading assignments, the shell keywords, and the wrapper programs
 // named in transparentCommandPrefixes together with their own options.
-// shellDashCPayloads reads the -c payload of bash, sh, zsh, dash and ksh. The
-// body of a quoted $( ) or backtick substitution is read as a line of its own.
+// shellDashCPayloads reads the -c payload of bash, sh, zsh, dash and ksh.
 //
 // Known blind spots, all of which fail open:
 //
@@ -63,8 +59,8 @@ type finding struct {
 //     its contents are never inspected.
 //   - A command the shell builds or reads at run time. That covers eval, a
 //     here-string fed to a shell (bash <<< '...'), a script file (./land.sh,
-//     bash script.sh), a command substitution's output used as a command
-//     word, ANSI-C quoting ($'...') and env -S's split string.
+//     bash script.sh), backticks, a command substitution's output used as a
+//     command word, ANSI-C quoting ($'...') and env -S's split string.
 //   - A wrapper program that is not in transparentCommandPrefixes (ssh, watch,
 //     arch, script, ...), and an interpreter that is not in shellInterpreters
 //     (fish, csh).
@@ -81,7 +77,31 @@ func inspectBash(command, sessionCwd, projectsRoot string) *finding {
 	if absolute, ok := absolutePath(sessionCwd); ok {
 		workingDirectory = absolute
 	}
-	return inspectBashDepth(command, workingDirectory, projectsRoot, 0, false, false)
+	return inspectBashLine(command, workingDirectory, projectsRoot, false)
+}
+
+// leadingGroup matches a line that starts with one plain ( ) group, followed by
+// ;, && or a line break. The group holds nothing that could hide where it ends:
+// no quote, comment, redirection, expansion or further parenthesis.
+var leadingGroup = regexp.MustCompile("(?s)^\\s*\\(([^()'\"\\\\`$#<>{}]*)\\)[ \\t]*(?:;|&&|\\n)(.*)$")
+
+// inspectBashLine is inspectBashDepth for a whole line. That walk applies a cd
+// inside ( ) to the rest of the line, which refuses `(cd <clone> && git log);
+// touch notes` in a worktree. So a line of that shape that it refuses gets a
+// second look, with the group and the rest each judged from where the line
+// starts. A ) can also end a case pattern, so a line with a case has no group.
+func inspectBashLine(command, workingDirectory, projectsRoot string, ignoreGoverned bool) *finding {
+	result := inspectBashDepth(command, workingDirectory, projectsRoot, 0, false, ignoreGoverned)
+	parts := leadingGroup.FindStringSubmatch(command)
+	if result == nil || parts == nil || workingDirectory == "" || strings.Contains(command, "esac") {
+		return result
+	}
+	for _, part := range parts[1:] {
+		if result := inspectBashDepth(part, workingDirectory, projectsRoot, 0, false, ignoreGoverned); result != nil {
+			return result
+		}
+	}
+	return nil
 }
 
 // inspectBashDenyOnly scans command for every WB deny policy while ignoring
@@ -101,7 +121,7 @@ func inspectBashDenyOnly(command, sessionCwd, projectsRoot string) *finding {
 	if absolute, ok := absolutePath(sessionCwd); ok {
 		workingDirectory = absolute
 	}
-	if result := inspectBashDepth(command, workingDirectory, projectsRoot, 0, false, true); result != nil {
+	if result := inspectBashLine(command, workingDirectory, projectsRoot, true); result != nil {
 		return result
 	}
 	if result := inspectMaskedPipelines(command); result != nil {
@@ -138,27 +158,9 @@ const maxShellUnwrapDepth = 8
 // so scanning continues past it to any real deny later on the line
 // (wb#645 review Blocker 2, "deny wins").
 func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int, governed, ignoreGoverned bool) *finding {
-	var open []openScope[string]
-	hasCase := strings.Contains(command, "esac")
 	for _, current := range splitSegments(command) {
-		// Leaving a subshell or a $( ) drops a cd made inside it. The reader
-		// takes the ) of a case pattern for such an end, so a line with a case
-		// command keeps one directory throughout.
-		if !hasCase {
-			open, workingDirectory = syncScopes(open, current.Scope, workingDirectory)
-		}
 		if result := inspectRedirects(current, workingDirectory, projectsRoot); result != nil {
 			return result
-		}
-		// The reader keeps a quoted substitution inside its word. Heavy
-		// validation in one is left alone, and `$(( ))` is arithmetic.
-		for _, body := range current.Substitutions {
-			if depth >= maxShellUnwrapDepth || strings.HasPrefix(body, "(") {
-				continue
-			}
-			if result := inspectBashDepth(body, workingDirectory, projectsRoot, depth+1, governed, true); result != nil {
-				return result
-			}
 		}
 		stripped := stripCommandPrefixes(current.Words)
 		words := stripped.Words
@@ -221,56 +223,11 @@ func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int,
 		if !segmentGoverned && !ignoreGoverned && managedWorktree(workingDirectory) && isGovernedValidation(name, words) {
 			return &finding{Detail: strings.Join(words, " "), GovernedCommand: words}
 		}
-		for _, directory := range append([]string{workingDirectory}, namedClones(name, current.Words, workingDirectory, projectsRoot)...) {
-			if result := inspectCommand(name, words, current.Words, directory, projectsRoot); result != nil {
-				return result
-			}
+		if result := inspectCommand(name, words, current.Words, workingDirectory, projectsRoot); result != nil {
+			return result
 		}
 	}
 	return nil
-}
-
-// directoryOptions are the options by which a program, or a wrapper in front of
-// it, names another directory to work in.
-var directoryOptions = map[string]map[string]bool{
-	"env":  setOf("-C", "--chdir"),
-	"sudo": setOf("-D", "--chdir"),
-	"git":  setOf("--git-dir", "--work-tree"),
-	"go":   setOf("-C", "--C"),
-	"npm":  setOf("-C", "--prefix"),
-	"pnpm": setOf("-C", "--dir"),
-	"yarn": setOf("--cwd"),
-	"bun":  setOf("--cwd"),
-}
-
-// maxNamedClones bounds how many named directories of one command are judged.
-const maxNamedClones = 8
-
-// namedClones returns the canonical clones that a command of program names by an
-// option, or for git by GIT_DIR or GIT_WORK_TREE. The command is judged in each
-// of them besides the working directory, so what an option says can add a refusal
-// and never lift one.
-func namedClones(program string, words []string, workingDirectory, projectsRoot string) []string {
-	var clones []string
-	var options map[string]bool
-	for index := 0; index < len(words) && len(clones) < maxNamedClones; index++ {
-		if known := directoryOptions[programName(words[index])]; known != nil {
-			options = known
-			continue
-		}
-		name, value, attached := strings.Cut(words[index], "=")
-		if !options[name] && (program != "git" || name != "GIT_DIR" && name != "GIT_WORK_TREE") {
-			continue
-		}
-		if !attached && index+1 < len(words) {
-			value = words[index+1]
-		}
-		if _, ok := canonicalTarget(workingDirectory, value, projectsRoot); ok {
-			resolved, _ := resolveAgainst(workingDirectory, value)
-			clones = append(clones, resolved)
-		}
-	}
-	return clones
 }
 
 // shellOptionReading is one way a shell reads the option words in front of
@@ -422,9 +379,12 @@ func isGovernedValidation(name string, words []string) bool {
 	name = filepath.Base(name)
 	switch name {
 	case "go":
-		return containsAnyWord(words[1:], "test", "vet", "build") && !goReadVerbs[words[1]]
+		if len(words) == 3 && words[1] == "doc" {
+			return false // `go doc build` prints
+		}
+		return containsAnyWord(words[1:], "test", "vet", "build")
 	case "golangci-lint", "staticcheck", "pytest", "vitest", "jest", "mocha":
-		return len(words) != 2 || words[1] != "--version" && words[1] != "--help"
+		return len(words) != 2 || words[1] != "--version"
 	case "nx":
 		return containsAnyWord(words[1:], "test", "build", "lint", "e2e", "run-many", "affected")
 	case "npm", "pnpm", "yarn", "bun":
@@ -440,9 +400,6 @@ func isGovernedValidation(name string, words []string) bool {
 	}
 	return false
 }
-
-// goReadVerbs only print: `go doc build`, `go list test`.
-var goReadVerbs = setOf("doc", "env", "help", "list", "version")
 
 func packageManagerValidation(arguments []string) bool {
 	words := firstNonFlag(arguments)
@@ -635,7 +592,15 @@ func inspectRedirects(current segment, workingDirectory, projectsRoot string) *f
 func inspectCommand(name string, words []string, rawWords []string, workingDirectory, projectsRoot string) *finding {
 	switch name {
 	case "git":
-		return inspectGit(words[1:], workingDirectory, projectsRoot)
+		arguments := words[1:]
+		// Behind a wrapper nothing is certain: xargs adds words of its own.
+		if len(words) == len(rawWords) {
+			if gitOnlyPrints(arguments) {
+				return nil
+			}
+			arguments = withoutCommitValues(arguments)
+		}
+		return inspectGit(arguments, workingDirectory, projectsRoot)
 	case "gh":
 		override, _ := leadingAssignmentValue(rawWords, ghPrMergeOverrideEnv)
 		return inspectGh(words, projectsRoot, override)
@@ -649,60 +614,16 @@ func inspectCommand(name string, words []string, rawWords []string, workingDirec
 	case "specscore":
 		return inspectGenerator(name, words, workingDirectory, projectsRoot, specscoreWriteVerbs, nil)
 	case "go":
-		return inspectGenerator(name, words, workingDirectory, projectsRoot, goWriteVerbs, plainInstall)
+		return inspectGenerator(name, words, workingDirectory, projectsRoot, goWriteVerbs, nil)
 	case "npm", "pnpm", "yarn", "bun":
-		if result := inspectGenerator(name, words, workingDirectory, projectsRoot, packageManagerWriteVerbs, plainInstall); result != nil {
-			return result
-		}
-		return inspectPackageRunner(name, words, workingDirectory, projectsRoot)
-	case "npx", "bunx":
-		return inspectPackageRunner(name, words, workingDirectory, projectsRoot)
-	case "golangci-lint":
-		if containsWord(words, "--fix") {
-			return inspectFormatter(name, []string{name, "--fix"}, workingDirectory, projectsRoot)
-		}
-		return nil
-	}
-	if formatters[name] {
+		return inspectGenerator(name, words, workingDirectory, projectsRoot, packageManagerWriteVerbs, nil)
+	case "gofmt", "goimports", "prettier", "eslint", "black", "ruff", "biome":
 		return inspectFormatter(name, words, workingDirectory, projectsRoot)
 	}
 	if fileMutators[name] {
 		return inspectFileMutator(name, words, workingDirectory, projectsRoot)
 	}
 	return nil
-}
-
-// plainInstall reports `npm ci` and `go mod vendor`. Behind another word both
-// verbs mean something else (`npm run ci`, `go mod why vendor`).
-func plainInstall(words []string) bool {
-	if programName(words[0]) == "npm" {
-		return len(words) > 1 && words[1] == "ci" && !containsAnyWord(words, "--dry-run", "--help", "-h")
-	}
-	return len(words) == 3 && words[1] == "mod" && words[2] == "vendor"
-}
-
-// formatters are the tools inspectFormatter judges.
-var formatters = setOf("gofmt", "goimports", "prettier", "eslint", "black", "ruff", "biome")
-
-// inspectPackageRunner judges `npx <formatter> --write`, and the same behind
-// bunx or a package manager's exec or dlx.
-func inspectPackageRunner(name string, words []string, workingDirectory, projectsRoot string) *finding {
-	tool := firstNonFlag(words[1:])
-	if name != "npx" && name != "bunx" {
-		if len(tool) == 0 || tool[0] != "exec" && tool[0] != "dlx" {
-			return nil
-		}
-		tool = firstNonFlag(tool[1:])
-	}
-	if len(tool) == 0 || !formatters[programName(tool[0])] || !containsAnyWord(tool, "-w", "--write", "--fix") {
-		return nil
-	}
-	if slices.ContainsFunc(tool, filepath.IsAbs) {
-		// An absolute path says what is rewritten, so the clone around the
-		// shell is not meant.
-		workingDirectory = ""
-	}
-	return inspectFormatter(programName(tool[0]), tool, workingDirectory, projectsRoot)
 }
 
 // commandPrefix describes one word that runs the command written after it,
@@ -1066,22 +987,12 @@ func inspectFileMutator(name string, words []string, workingDirectory, projectsR
 	return nil
 }
 
-// attachedNameFlags are the flags of perl and ruby that are followed by the name
-// of a module or a directory in the same word.
-var attachedNameFlags = map[string]string{"perl": "MmI", "ruby": "rI"}
-
 // inspectInPlaceEditor refuses sed/perl/ruby only when they were asked to edit
 // in place. Without -i they read, and reading a canonical clone is fine.
 func inspectInPlaceEditor(name string, words []string, workingDirectory, projectsRoot string) *finding {
-	inPlace := strings.HasSuffix(name, "sed") && slices.ContainsFunc(words, func(word string) bool {
-		return word == "--in-place" || strings.HasPrefix(word, "--in-place=")
-	})
+	inPlace := false
 	for _, argument := range words[1:] {
 		if !strings.HasPrefix(argument, "-") || strings.HasPrefix(argument, "--") {
-			continue
-		}
-		// The rest of `perl -MList::Util=sum` or `ruby -rminitest` is a name.
-		if len(argument) > 1 && strings.IndexByte(attachedNameFlags[name], argument[1]) >= 0 {
 			continue
 		}
 		if strings.Contains(argument, "i") {

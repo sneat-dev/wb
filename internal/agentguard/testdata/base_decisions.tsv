@@ -338,3 +338,55 @@ deny	deny	git commit -m --help
 deny	allow	git commit --amend --help
 deny	allow	perl -I. -i -pe x README.md
 deny	allow	ruby -r json -i -pe x README.md
+deny	deny	cd $(cd @C && pwd -P) && touch notes.txt
+allow	allow	cd "$(cd @C && pwd -P)" && touch notes.txt
+allow	allow	cd `cd @C && pwd -P` && touch notes.txt
+deny	allow	git add --dry-run --edit README.md
+deny	allow	git add --dry-run --patch README.md
+deny	allow	git add --dry-run -e README.md
+deny	allow	git add --dry-run -p README.md
+deny	allow	git add --dry-run -i README.md
+deny	allow	git add -ne README.md
+deny	allow	git add -n -u
+deny	allow	git add -n -- -x --edit
+deny	allow	git add -v -n -- README.md
+deny	allow	git add -n $FLAGS .
+deny	allow	git add -n *
+deny	allow	git add -n {.,--edit}
+deny	allow	echo --edit | xargs git add -n
+deny	allow	echo v9.9.9 | xargs git tag
+deny	deny	echo -n | xargs git -C @W commit -m"one line"
+deny	deny	git -C @W commit -m"one line" $FLAGS
+deny	deny	git -C @W commit -m"one line" -n
+deny	deny	git -C @W commit -m"one line" --no-verify
+deny	deny	git -C @W commit -un -n -m x
+deny	deny	git commit -m"one line"
+deny	allow	git commit --help -m x
+deny	allow	git sparse-checkout list x
+allow	allow	git tag --list v1*
+deny	allow	git tag -f v1.2.3
+allow	allow	git config get core.hooksPath
+deny	allow	git merge --squash topic
+deny	deny	(cd @C && git log -1) && touch notes
+deny	deny	(cd @C && git log -1)<NL>touch notes
+deny	deny	(cd @C && git log -1) | cat; touch notes
+deny	deny	(cd @C && git log -1); cd @C; touch notes
+deny	deny	(cd @C && git log -1); touch @C/notes
+deny	deny	(cd @C && git log -1 --format='%h'); touch notes
+deny	deny	(cd @C; case x in a)<NL>touch notes;; esac)
+deny	deny	(cd @C; echo ');' ; touch notes)
+deny	deny	(cd @C # );<NL>touch notes)
+deny	deny	(cd @C && git log $X); touch notes
+deny	deny	(cd @C && (ls)); touch notes
+deny	deny	f() (cd @C); touch notes
+deny	deny	ls; (cd @C && git log -1); touch notes
+allow	deny	go doc build && echo ok
+allow	rewrite	go doc -all build
+allow	rewrite	go list -export -tags test ./...
+allow	deny	golangci-lint --version && echo ok
+allow	rewrite	golangci-lint run --version
+allow	rewrite	pytest --version tests
+allow	deny	GOOS=windows go build ./... && echo ok
+allow	deny	timeout 300 go test ./...
+deny	allow	perl -MList::Util=sum -i -ne x README.md
+deny	allow	perl -MPath::Tiny -e 'path("README.md")->spew("x")'

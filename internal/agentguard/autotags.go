@@ -24,39 +24,21 @@ import (
 // means allow — this is deliberately a narrow, high-confidence check, not a
 // guess about every repository's release convention.
 func inspectGitTagging(subcommand string, arguments []string, workingDirectory, projectsRoot string) *finding {
-	location, _ := managedGitLocation(workingDirectory, projectsRoot)
-	checkout, creates := location.Root, looksLikeTagCreation
-	if location.Kind == KindLinked {
-		location, creates = Classify(projectsRoot, linkedClone(checkout)), plainTagCreation
+	if !looksLikeTagCreation(subcommand, arguments) {
+		return nil
 	}
-	if location.Slug() == "" || !creates(subcommand, arguments) {
+	location, ok := managedGitLocation(workingDirectory, projectsRoot)
+	if !ok || location.Slug() == "" {
 		// The heuristic reads repository-local files (.wb/hooks.yaml,
 		// .github/workflows/*.yml); outside a recognised canonical/linked
 		// checkout there is nothing to read, so this fails open.
 		return nil
 	}
-	reason, autoTagging := autoTaggingRepository(checkout, projectsRoot)
+	reason, autoTagging := autoTaggingRepository(location.Root, projectsRoot)
 	if !autoTagging {
 		return nil
 	}
 	return &finding{Message: autoTaggingRefusal(location.Slug(), subcommand, reason)}
-}
-
-// plainTagCreation is looksLikeTagCreation for a linked worktree, where agents
-// also push and clean up branches. It knows only the plain forms: `git tag
-// <version>`, `git push --tags`, `git push <remote> <version>`, and a push whose
-// destination is refs/tags/<version>.
-func plainTagCreation(subcommand string, arguments []string) bool {
-	if len(arguments) == 0 || len(arguments) > 2 {
-		return false
-	}
-	last := arguments[len(arguments)-1]
-	if len(arguments) == 1 {
-		return subcommand == "push" && last == "--tags" || subcommand == "tag" && looksLikeVersionTag(last)
-	}
-	tag, full := strings.CutPrefix(last[strings.LastIndexByte(last, ':')+1:], "refs/tags/")
-	return subcommand == "push" && !strings.HasPrefix(arguments[0], "-") &&
-		(last == "--tags" || looksLikeVersionTag(tag) && (full || tag == last && !strings.Contains(tag, "/")))
 }
 
 // looksLikeTagCreation reports whether the invocation would create or move a
@@ -81,7 +63,7 @@ func looksLikeTagCreation(subcommand string, arguments []string) bool {
 				return false
 			}
 		}
-		return gitTagChangesTags(arguments)
+		return true
 	case "push":
 		if containsWord(arguments, "--tags") {
 			return true

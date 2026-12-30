@@ -2696,8 +2696,8 @@ commit` is one line.
 
 `wb hooks agent pre-tool-use` moves the refusal one layer earlier. It reads a
 Claude Code PreToolUse payload on stdin and writes a deny document when the
-tool call would write inside `<projects-root>/<owner>/<repository>`, with the
-complete `wb create` command to run instead.
+tool call would write inside `<projects-root>/<owner>/<repository>`, naming
+`wb worktree create` as the remedy.
 
 ```sh
 wb hooks agent install                      # register it in ~/.claude/settings.json
@@ -2721,21 +2721,19 @@ What it never refuses:
   `git push` that does not name its checkout in the same command (`git -C
   <absolute path>`, or an earlier `cd <absolute path> &&`): the working
   directory is shared between tool calls, and a sibling call's `cd` once sent
-  a push to the wrong worktree. The second exception is `git tag <version>`, or
-  a push of one, in a repository whose own CI tags it;
+  a push to the wrong worktree;
 - inside a canonical clone: `git fetch`, `git merge --ff-only`, `git pull
   --ff-only`, `git status`, `git log`, `git show`, `git ls-tree`, `git diff`,
-  `git push`, `git apply --check`, `git clean --dry-run`, `git add --dry-run`,
-  `git commit --help`, `git stash list`, and every unrecognised program.
+  `git push`, `git apply --check`, `git clean --dry-run`, `git add --dry-run
+  <paths>`, `git commit --help`, `git sparse-checkout list`, `git tag`, `git
+  stash list`, and every unrecognised program.
 
 What it refuses inside a canonical clone: Git subcommands that mutate the tree,
 index, or history; output redirections into the clone; `sed -i` and friends;
 `rm`/`mv`/`cp`/`tee` and other file mutators naming a path inside it; write
 verbs of known generators (`specscore … new`, `go mod tidy`, `pnpm install`,
-`gofmt -w`, `npx prettier --write`) run with the clone as the working directory;
-and any Git invocation that disables the repository's managed hooks. A `cd`
-inside `( )` or a substitution counts only until it closes, and the commands
-inside a quoted `"$( )"` are checked like any other.
+`gofmt -w`) run with the clone as the working directory; and any Git invocation
+that disables the repository's managed hooks.
 
 It also refuses one construct that is not a write: a state-changing wb verb
 whose output is piped into another command (`wb worktree create … 2>&1 | tail

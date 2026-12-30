@@ -7,9 +7,7 @@ import (
 	"strings"
 )
 
-// AgentMatcher names the tools whose calls the guard reads. Monitor runs a shell
-// command like Bash.
-const AgentMatcher = "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit|Agent|Task"
+const AgentMatcher = "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task"
 
 // MergeAgentHook returns the settings document with the guard
 // registered, and reports whether anything changed.

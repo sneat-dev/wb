@@ -35,29 +35,23 @@ document, or a rewrite document with no permission decision, on stdout when
 the call matches one of the policies below. It writes nothing at all for
 every other outcome.
 
-Policies (Bash/Monitor/Write/Edit/MultiEdit/NotebookEdit, unless noted; a
-Monitor command is judged like a Bash command):
+Policies (Bash/Write/Edit/MultiEdit/NotebookEdit, unless noted):
 
   - Canonical-clone write: refuses a write inside <projects-root>/<owner>/
     <repository> — the canonical clone every linked worktree in the fleet is
-    cut from. A command is judged in the current directory, and also in a
-    clone it names by '--git-dir', '--work-tree', GIT_DIR, GIT_WORK_TREE,
-    '--chdir' of env and sudo, 'go -C' or the directory option of npm, pnpm,
-    yarn and bun: either one is enough for a refusal. A 'cd' inside '( )' or
-    a substitution ends with it. A formatter that npx, bunx or a package
-    manager's exec or dlx runs with '--write' or '--fix' is judged like the
-    formatter itself.
+    cut from. These exact forms only print and are allowed: 'git tag', 'git
+    commit --help', 'git sparse-checkout list', and 'git add --dry-run' or
+    'git add -n' with no other flag than -v, --verbose and --. A 'cd' in one
+    plain '( )' at the start of a line does not count for the rest of it.
   - Hook bypass: refuses '--no-verify'/'-n' on git commit/push/merge,
-    'git -c core.hooksPath=...', and 'git config core.hooksPath' (also 'git
-    config get|set|unset core.hooksPath'), in any WB-managed checkout
-    (canonical clone or linked worktree). An 'n' in an attached value ('git
-    commit -m"add one line"') is not '-n'. See
+    'git -c core.hooksPath=...', and 'git config core.hooksPath', in any
+    WB-managed checkout (canonical clone or linked worktree). The text of an
+    attached value ('git commit -m"add one line"') is not a flag, unless the
+    call holds a character the shell can expand ($, a backtick, *, ?, [ or
+    {). See
     lesson work-preservation-is-never-grounds-to-bypass-a-hook.
   - Auto-tagging: refuses a hand-pushed 'git tag'/'git push --tags'/
-    'git push origin <tag>' in a repository whose own CI already tags it. In
-    a linked worktree it knows only the plain forms: 'git tag <version>',
-    'git push --tags', 'git push <remote> <version>' and a push to
-    refs/tags/<version>
+    'git push origin <tag>' in a repository whose own CI already tags it
     (an explicit 'agent.autoTags: true' in '.wb/hooks.yaml', or a
     strongo/cicd reusable workflow with no 'disable-version-bumping: true').
     See lessons l3/l11.
@@ -71,13 +65,13 @@ Monitor command is judged like a Bash command):
     'GOOS=windows wb run -- go build ./...'), and a leading 'cd' stays
     outside 'wb run --' so it still changes the shell's directory. Any other
     compound command ('&&' twice, ';', a pipeline, '||', a subshell, a
-    heredoc) is never rewritten; it is refused, and the refusal says where
-    'wb run --' goes in the line. A command that only prints ('golangci-lint
-    --version', 'go doc build') is not validation. There is no
+    heredoc) is never rewritten; it falls back to the pre-PR refusal that
+    names the command to submit through 'wb run --' yourself. There is no
     'sh -c' wrapping anywhere: it hid the inner command from the user's own
     Bash permission rules, changed semantics under a non-bash /bin/sh, and
     could let a governed command hide a chained deny. Outside a managed
-    worktree, and for a call already under 'wb run --', nothing changes.
+    worktree, for a call already under 'wb run --', and for 'go doc <name>'
+    and a linter's or test runner's '--version', nothing changes.
     'time <command>' is treated as a compound shape and is never rewritten,
     because 'wb run -- time ...' would run /usr/bin/time instead of the
     shell's own 'time' keyword.
@@ -129,7 +123,7 @@ Monitor command is judged like a Bash command):
     merge'), while 'gh help pr merge', 'gh search issues pr merge' and
     'gh pr merge --help' are allowed. The call is found:
       - chained with '&&', '||', ';', '|' or a newline, or inside '( )',
-        '{ }', '$( )' or backticks, also in double quotes;
+        '{ }' or an unquoted '$( )';
       - in an if/elif/while/until condition, a then/else branch, a loop's
         'do' body, or after '!' or 'coproc';
       - behind VAR=value assignments, and behind sudo, env, nice, nohup,
@@ -151,8 +145,8 @@ Monitor command is judged like a Bash command):
     Not inspected, so still allowed:
       - gh aliases and extensions, and a GraphQL mutation read from
         'gh api --input <file>';
-      - scripts run from files, eval, here-strings, ANSI-C $'...' quoting
-        and 'env -S';
+      - scripts run from files, eval, here-strings, backticks, a quoted
+        "$( )", ANSI-C $'...' quoting and 'env -S';
       - a word the shell builds by parameter or glob expansion
         ('gh pr ${X:-merge} 1', 'gh pr merge$X 1'): words are read
         literally, brace lists excepted;
@@ -195,19 +189,6 @@ Monitor command is judged like a Bash command):
     calls, and a sibling call's cd once sent a 'git push' to the wrong
     worktree (lesson worktree-isolation-includes-ambient-resources). A
     variable or '~' target counts as pinned; help and dry runs are allowed.
-
-Gaps that stay open on purpose, in every policy:
-  - a clone or a command held in a shell variable ('cd "$REPO"', 'rm
-    "$CLONE/x"'), because the guard expands nothing;
-  - scripts run from files, eval, and inline programs of other interpreters
-    ('python3 -c', 'node -e');
-  - 'git --config-env' and other spellings that only an agent set on evading
-    the guard would write;
-  - heavy validation inside a quoted "$( )" or backticks;
-  - 'find -delete' and 'find -exec', GNU coreutils under their g names, and
-    'dd', 'unlink' and other writers that are not on the list;
-  - a 'cd' in a pipe, or on a line with a case command, is read as if it
-    moved the shell for the rest of the line.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for
 naming a write verb when its own words are shaped as a genuine help request
