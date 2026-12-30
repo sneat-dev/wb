@@ -57,7 +57,9 @@ and trust the verified WB executable. Fresh Codex registrations capture
 `CODEX_THREAD_ID` when available. An unbound Codex registration receives
 no reminder. A shared app-server PID alone cannot identify a thread.
 Claude Code uses its settings file. Use an absolute `--projects-root`
-to pin a nondefault WB workspace. For linked settings, pass the target
+to pin a nondefault WB workspace. Export the same `WB_PROJECTS_ROOT` in
+the agent shell or pass that root to `wb msg inbox --unread --projects-root <path>`.
+For linked settings, pass the target
 file explicitly using `--settings`.
 The harness supplies the event on standard input to this command:
 

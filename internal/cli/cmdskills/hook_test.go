@@ -87,3 +87,35 @@ func TestNewSkillsHookRunCmdIsHiddenAndAlwaysSucceeds(t *testing.T) {
 		t.Error("skills hook run printed nothing")
 	}
 }
+
+func TestSkillsHookUpdateLocksBeforeMerge(t *testing.T) {
+	t.Parallel()
+	deps := testHookDependencies()
+	busy, held := true, false
+	deps.LockInstall = func(string) (func(), error) {
+		if busy {
+			return nil, bytes.ErrTooLarge
+		}
+		held = true
+		return func() { held = false }, nil
+	}
+	deps.MergeSettings = func(string, string) ([]byte, bool, error) {
+		if !held {
+			t.Fatal("unlocked merge")
+		}
+		return nil, false, nil
+	}
+	run := func() error {
+		cmd := newSkillsHookInstallCmd(deps)
+		cmd.SetArgs([]string{"--settings", "test"})
+		cmd.SilenceUsage = true
+		return cmd.Execute()
+	}
+	if err := run(); err != bytes.ErrTooLarge {
+		t.Fatal(err)
+	}
+	busy = false
+	if err := run(); err != nil || held {
+		t.Fatal(err, held)
+	}
+}

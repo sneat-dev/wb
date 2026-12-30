@@ -12,12 +12,13 @@ func TestFreshCodexRegistrationBindsOneNativeThread(t *testing.T) {
 	deps := DefaultRegisterDependencies()
 	deps.CurrentPID = func() int { return -1 }
 	deps.Directory = func(string) (string, error) { return dir, nil }
+	// Exercise the real CLI binding before simulating distinct chat IDs.
+	if _, err := deps.Register(t.TempDir(), session.Record{PID: os.Getpid(), Runtime: "codex"}); err != nil {
+		t.Fatal(err)
+	}
 	thread := "thread-one"
-	deps.Getenv = func(k string) string {
-		if k != "CODEX_THREAD_ID" {
-			t.Fatal(k)
-		}
-		return thread
+	deps.Register = func(dir string, r session.Record) (session.Record, error) {
+		return session.RegisterWithThread(dir, r, thread)
 	}
 	register := NewRegister(deps)
 	request := RegisterRequest{Record: session.Record{PID: os.Getpid(), Runtime: "codex"}}
