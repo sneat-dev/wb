@@ -342,6 +342,10 @@ func TestDispatchExistingWorktreeRefusesZeroAndManyMatches(t *testing.T) {
 	if !strings.Contains(err.Error(), "`"+checkoutmarker.StartTaskCommand(request.Worktree, request.Repository)+"`") {
 		t.Fatalf("the message must carry the complete start command: %v", err)
 	}
+	request.Base, request.Branch = "release", "fix/typed"
+	if _, err = fixture.dispatch(t, request); err == nil || !strings.Contains(err.Error(), " --base release --branch fix/typed`") {
+		t.Fatalf("the start command must keep the typed base and branch: %v", err)
+	}
 
 	fixture = newDispatchFixture(t)
 	fixture.listResults = []worktrees.ListResult{

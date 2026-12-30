@@ -286,7 +286,7 @@ func createPullRequest(ctx context.Context, options PullRequestCreateOptions) (P
 		return mergeCreateRefusal(result, createRefusal{
 			code:    CreateRefusalCanonicalClone,
 			reason:  fmt.Sprintf("%s is the canonical clone; a pull request is opened from a linked worktree, never from it", guard.CanonicalDir),
-			command: checkoutmarker.StartCommand,
+			command: checkoutmarker.WithTypedBranches(checkoutmarker.StartCommand, options.Base, ""),
 		}), nil
 	}
 	// The guard resolves to the worktree's own root, whatever subdirectory

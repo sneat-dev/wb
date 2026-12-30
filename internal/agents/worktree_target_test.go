@@ -105,6 +105,11 @@ func TestResolveTargetRefusesACanonicalCloneAndADirtyCheckout(t *testing.T) {
 	if !strings.Contains(err.Error(), "`"+checkoutmarker.StartCommandFor(allowed.Repository)+"`") {
 		t.Fatalf("the refusal must name the safe remedy: %v", err)
 	}
+	typed := fixture.deps()
+	typed.Base, typed.Branch = "release", "fix/typed"
+	if _, err = ResolveTarget(context.Background(), fixture.dir, false, true, typed); err == nil || !strings.Contains(err.Error(), " --base release --branch fix/typed`") {
+		t.Fatalf("the start command must keep the typed base and branch: %v", err)
+	}
 
 	fixture.files[filepath.Join(fixture.dir, ".worktree.md")] = "---\nkind: worktree\nwritable: true\n---\n"
 	_, err = ResolveTarget(context.Background(), fixture.dir, false, false, fixture.deps())

@@ -18,7 +18,7 @@ import (
 // refused.
 func TestPrintedStartCommandPassesTheArgumentChecks(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"", startInManualMode, startInAgentMode} {
+	for _, mode := range []string{"", " --mode manual --initiator <human>", " --mode agent"} {
 		t.Run("mode"+mode, func(t *testing.T) {
 			t.Parallel()
 			filled := strings.NewReplacer(
@@ -45,10 +45,40 @@ func TestPrintedStartCommandPassesTheArgumentChecks(t *testing.T) {
 			if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("the request"), io.Discard, io.Discard, strings.Fields(args)...); err != nil {
 				t.Fatalf("%s: %v", filled, err)
 			}
-			if created.Operation != "demo" || created.WorkLog.Model != "unknown" || created.SessionRequired != (mode == startInAgentMode) {
+			if created.Operation != "demo" || created.WorkLog.Model != "unknown" || created.SessionRequired != (mode == " --mode agent") {
 				t.Fatalf("creation options = %+v", created)
 			}
 		})
+	}
+}
+
+// TestFollowingTheRefusalKeepsWhatWasTyped appends what the refusal asks for to
+// the command that was typed: the base, the runtime and the mode must survive,
+// or the worktree is cut from another branch than the caller chose.
+func TestFollowingTheRefusalKeepsWhatWasTyped(t *testing.T) {
+	t.Parallel()
+	deps := recordingCreate()
+	var created worktrees.CreateOptions
+	deps.Run = func(_ context.Context, _ []string, options worktrees.CreateOptions) ([]worktrees.CreateResult, error) {
+		created = options
+		return nil, nil
+	}
+	typed := []string{"demo", "acme/app", "--mode", "auto", "--agent-runtime", "codex", "--base", "release", "--original-prompt-file", "/private/prompt"}
+	err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader(""), io.Discard, io.Discard, typed...)
+	if err == nil {
+		t.Fatal("creation without --model was accepted")
+	}
+	_, rest, found := strings.Cut(err.Error(), "\nadd to your command: ")
+	add, _, _ := strings.Cut(rest, "\n")
+	if !found || add != "--model <exact model, or unknown>" {
+		t.Fatalf("refusal %q asks to add %q, want only the model", err, add)
+	}
+	followed := append(typed, strings.Fields(strings.Replace(add, "<exact model, or unknown>", "unknown", 1))...)
+	if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader(""), io.Discard, io.Discard, followed...); err != nil {
+		t.Fatal(err)
+	}
+	if created.Base != "release" || created.WorkLog.AgentRuntime != "codex" || !created.SessionRequired || created.WorkLog.OriginalPrompt != "/private/prompt" || created.WorkLog.Model != "unknown" {
+		t.Fatalf("creation options = %+v", created)
 	}
 }
 
@@ -72,9 +102,12 @@ func TestCreateWithOnlyTheSessionMissingCreatesNothing(t *testing.T) {
 }
 
 // TestCreateNamesEveryMissingInputInOneRefusal also proves that the refusal
-// comes before anything is read or resolved, and that the model of the
-// registered session never stands in for --model: the child can run on
-// another one.
+// comes before anything is read or resolved, that it says exactly what to add
+// to the command that was typed, and that the model of the registered session
+// never stands in for --model: the child can run on another one.
+//
+// The printed texts are spelled out here, not taken from the constants that
+// print them: an emptied constant must fail this test.
 func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 	t.Parallel()
 	const (
@@ -82,27 +115,36 @@ func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 		prompt      = "--original-prompt-file is required"
 		initiator   = "manual execution mode requires --initiator"
 		session     = "requires a live registered session"
+
+		addTask      = " <task>"
+		addInitiator = " --initiator <human>"
+		addModel     = " --model <exact model, or unknown>"
+		addPrompt    = " --original-prompt-file <private file, or - for stdin>"
+
+		general       = "wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
+		generalManual = general + " --mode manual --initiator <human>"
+		generalAgent  = general + " --mode agent"
 	)
 	for _, tc := range []struct {
 		name         string
 		args         []string
 		want, absent []string
-		mode         string
+		add, general string
 		noSession    bool
 	}{
-		{"nothing given", nil, []string{task, model, prompt}, []string{initiator, session}, "", true},
-		{"manual mode, nothing else given", []string{"--mode", "manual"}, []string{task, initiator, model, prompt}, []string{session}, startInManualMode, true},
-		{"manual mode without its inputs", []string{"demo", "acme/app", "--mode", "manual"}, []string{initiator, model, prompt}, []string{task, session}, startInManualMode, true},
-		{"manual mode, only the initiator missing", []string{"demo", "acme/app", "--mode", "manual", "--model", "unknown", "--original-prompt-file", "-"}, []string{initiator}, []string{task, model, prompt}, startInManualMode, false},
-		{"manual mode with a named initiator", []string{"demo", "acme/app", "--mode", "manual", "--initiator", "alex"}, []string{model, prompt}, []string{task, initiator}, startInManualMode, false},
-		{"agent mode, nothing else given", []string{"--mode", "agent"}, []string{task, model, prompt, session}, []string{initiator}, startInAgentMode, true},
-		{"agent mode without a session or its flags", []string{"demo", "acme/app", "--mode", "agent"}, []string{model, prompt, session}, []string{task, initiator}, startInAgentMode, true},
-		{"agent runtime without a session or its flags", []string{"demo", "acme/app", "--agent-runtime", "codex"}, []string{model, prompt, session}, []string{task, initiator}, startInAgentMode, true},
-		{"both flags missing", []string{"demo", "acme/app"}, []string{model, prompt}, []string{task, session}, "", true},
-		{"both flags missing, repository derived", []string{"demo"}, []string{model, prompt}, []string{task}, "", false},
-		{"model missing", []string{"demo", "acme/app", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}, "", false},
-		{"model missing in a session that has one", []string{"demo", "acme/app", "--mode", "agent", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt, session}, startInAgentMode, false},
-		{"prompt missing", []string{"demo", "acme/app", "--model", "unknown"}, []string{prompt}, []string{task, model}, "", false},
+		{"nothing given", nil, []string{task, model, prompt}, []string{initiator, session}, addTask + addModel + addPrompt, general, true},
+		{"manual mode, nothing else given", []string{"--mode", "manual"}, []string{task, initiator, model, prompt}, []string{session}, addTask + addInitiator + addModel + addPrompt, generalManual, true},
+		{"manual mode without its inputs", []string{"demo", "acme/app", "--mode", "manual"}, []string{initiator, model, prompt}, []string{task, session}, addInitiator + addModel + addPrompt, generalManual, true},
+		{"manual mode, only the initiator missing", []string{"demo", "acme/app", "--mode", "manual", "--model", "unknown", "--original-prompt-file", "-"}, []string{initiator}, []string{task, model, prompt}, addInitiator, generalManual, false},
+		{"manual mode with a named initiator", []string{"demo", "acme/app", "--mode", "manual", "--initiator", "alex"}, []string{model, prompt}, []string{task, initiator}, addModel + addPrompt, generalManual, false},
+		{"agent mode, nothing else given", []string{"--mode", "agent"}, []string{task, model, prompt, session}, []string{initiator}, addTask + addModel + addPrompt, generalAgent, true},
+		{"agent mode without a session or its flags", []string{"demo", "acme/app", "--mode", "agent"}, []string{model, prompt, session}, []string{task, initiator}, addModel + addPrompt, generalAgent, true},
+		{"agent runtime without a session or its flags", []string{"demo", "acme/app", "--agent-runtime", "codex"}, []string{model, prompt, session}, []string{task, initiator}, addModel + addPrompt, general, true},
+		{"both flags missing", []string{"demo", "acme/app"}, []string{model, prompt}, []string{task, session}, addModel + addPrompt, general, true},
+		{"both flags missing, repository derived", []string{"demo"}, []string{model, prompt}, []string{task}, addModel + addPrompt, general, false},
+		{"model missing", []string{"demo", "acme/app", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}, addModel, general, false},
+		{"model missing in a session that has one", []string{"demo", "acme/app", "--mode", "agent", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt, session}, addModel, generalAgent, false},
+		{"prompt missing", []string{"demo", "acme/app", "--model", "unknown"}, []string{prompt}, []string{task, model}, addPrompt, general, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -130,7 +172,7 @@ func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 			if stdin.Len() != len("the request") {
 				t.Error("stdin was read before the missing inputs were named")
 			}
-			if want := "\nstart with: " + checkoutmarker.StartCommand + tc.mode; !strings.HasSuffix(err.Error(), want) {
+			if want := "\nadd to your command:" + tc.add + "\ngeneral form: " + tc.general; !strings.HasSuffix(err.Error(), want) {
 				t.Errorf("refusal %q does not end with %q", err, want)
 			}
 			for _, want := range tc.want {

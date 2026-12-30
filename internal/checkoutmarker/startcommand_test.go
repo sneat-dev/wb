@@ -28,6 +28,16 @@ func TestStartCommandNamesBothMandatoryInputs(t *testing.T) {
 	if got := StartCommandFor("acme/app"); got != filled {
 		t.Errorf("StartCommandFor(acme/app) = %q, want %q", got, filled)
 	}
+	for _, tc := range []struct{ base, branch, want string }{
+		{"", " ", want},
+		{"release/1.2", "", want + " --base release/1.2"},
+		{"", "fix/login", want + " --branch fix/login"},
+		{"a;b", "it's", want + ` --base 'a;b' --branch 'it'"'"'s'`},
+	} {
+		if got := WithTypedBranches(want, tc.base, tc.branch); got != tc.want {
+			t.Errorf("WithTypedBranches(%q, %q) = %q, want %q", tc.base, tc.branch, got, tc.want)
+		}
+	}
 	marker := Render(Descriptor{Kind: KindCanonical, Repository: "acme/app", GeneratedAt: time.Unix(0, 0)})
 	if !strings.Contains(marker, "\n    "+filled+"\n") {
 		t.Errorf("the canonical marker does not carry the complete start command:\n%s", marker)

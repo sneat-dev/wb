@@ -37,31 +37,41 @@ func NewCreate(environment shared.Runtime, dependencies CreateDependencies) *cob
 	agentMode := func() bool {
 		return mode == "agent" || (mode == "auto" && (strings.TrimSpace(agentID) != "" || strings.TrimSpace(agentRuntime) != ""))
 	}
-	// requireInputs names every missing mandatory input in one coded refusal
-	// and shows the complete command in the mode the caller chose. A missing
-	// session is named with them; on its own it is a finding, not a rejected
-	// call.
+	// requireInputs names every missing mandatory input in one coded refusal. It
+	// says what to add to the command that was typed, so its other options are
+	// kept, and shows the general form after that. A missing session is named
+	// with them; on its own it is a finding, not a rejected call.
 	requireInputs := func(args []string) error {
-		var missing []string
-		var session error
-		start := checkoutmarker.StartCommand
-		if mode == "manual" {
-			start += startInManualMode
-		}
-		if agentMode() {
-			start += startInAgentMode
-			if _, ok := dependencies.RegisteredIdentity(); !ok {
-				session = fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
-			}
-		}
+		var missing, add []string
+		general := checkoutmarker.StartCommand
 		if len(args) == 0 {
 			missing = append(missing, "requires at least 1 arg(s): name the task")
+			add = append(add, checkoutmarker.StartTask)
 		}
-		if mode == "manual" && strings.TrimSpace(initiator) == "" {
-			missing = append(missing, "manual execution mode requires --initiator so the non-agent mutation is auditable")
+		switch mode {
+		case "manual":
+			general += " --mode manual " + startInitiator
+			if strings.TrimSpace(initiator) == "" {
+				missing = append(missing, "manual execution mode requires --initiator so the non-agent mutation is auditable")
+				add = append(add, startInitiator)
+			}
+		case "agent":
+			general += " --mode agent"
+		}
+		if strings.TrimSpace(model) == "" {
+			add = append(add, checkoutmarker.StartModel)
+		}
+		if strings.TrimSpace(originalPrompt) == "" {
+			add = append(add, checkoutmarker.StartPrompt)
 		}
 		if err := (worktreeclaims.Options{Model: model, OriginalPrompt: originalPrompt, RequireOriginalPrompt: true}).RequireInputs(); err != nil {
 			missing = append(missing, err.Error())
+		}
+		var session error
+		if agentMode() {
+			if _, ok := dependencies.RegisteredIdentity(); !ok {
+				session = fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
+			}
 		}
 		if len(missing) == 0 {
 			return session
@@ -69,7 +79,9 @@ func NewCreate(environment shared.Runtime, dependencies CreateDependencies) *cob
 		if session != nil {
 			missing = append(missing, session.Error())
 		}
-		return environment.ExitError(shared.ExitUsage, strings.Join(missing, "; ")+"\nstart with: "+start)
+		return environment.ExitError(shared.ExitUsage, strings.Join(missing, "; ")+
+			"\nadd to your command: "+strings.Join(add, " ")+
+			"\ngeneral form: "+general)
 	}
 	command := &cobra.Command{
 		Use:   "create <task> [owner/repository...]",
@@ -298,12 +310,8 @@ wb worktree create improve-login owner/repository --resume \
 	return command
 }
 
-// The mode the caller chose, for the printed start command: without it the
-// command that a refusal shows would start in another mode.
-const (
-	startInManualMode = " --mode manual --initiator <human>"
-	startInAgentMode  = " --mode agent"
-)
+// startInitiator is the input that manual mode needs besides the general ones.
+const startInitiator = "--initiator <human>"
 
 // maxBriefBytes matches the largest brief `wb brief check` accepts.
 const maxBriefBytes = 1 << 20
