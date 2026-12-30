@@ -15,7 +15,7 @@ and what to do with unmerged work.
 | # | Problem | What it costs | Issue |
 |---|---|---|---|
 | 1 | On the reviewed Mac, WB's background process could not find Homebrew's `gh`, so local Cockpit shows no pull request state | 0 of 312 pull requests had a state. The page for `sneat-dev/wb` said "Open pull requests: 0" when 6 were open | [#1162](https://github.com/sneat-dev/wb/issues/1162) |
-| 2 | Pull request CI measures coverage of the merge base even when the pull request has no uncovered statement, so that the comparison cannot find a regression | An estimated 17 to 20 of the 42 minutes a passing pull request waits. **Needs the owner's decision**, because the policy asks for both measurements | [#1166](https://github.com/sneat-dev/wb/issues/1166) |
+| 2 | Pull request CI also measures coverage of the merge base when the pull request has no uncovered statement. The comparison cannot find a regression then, though that second run can still fail or time out | An estimated 17 to 20 of the 42 minutes a passing pull request waits. **Needs the owner's decision**, because the policy asks for both measurements | [#1166](https://github.com/sneat-dev/wb/issues/1166) |
 | 3 | `wb session list` inspects every worktree and contacts every remote | 303 seconds for 347 rows, with no output meanwhile | [#1175](https://github.com/sneat-dev/wb/issues/1175) |
 | 4 | A mistyped subcommand prints help and exits 0 | `wb pr merge 5 && deploy` runs `deploy`. 37 of 38 command groups do this | [#1168](https://github.com/sneat-dev/wb/issues/1168) |
 | 5 | Stopping `wb` leaves its child processes running | A cancelled test run keeps the CPU | [#1176](https://github.com/sneat-dev/wb/issues/1176) |
@@ -62,7 +62,7 @@ Average of 11 recent green pull request runs: tests and coverage 41.6 minutes, e
 
 ## Local Cockpit
 
-- **No pull request state on a Mac with Homebrew's `gh`.** macOS starts the background process with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, which leaves out Homebrew. Reproduced: with that `PATH`, `wb wait pr` for a merged pull request was still waiting after 12 s. With Homebrew's folder added it finished in 2.8 s. The log has 83,088 "is unavailable" lines and never says why. "Ready to land" and failed checks stay empty. [#1162](https://github.com/sneat-dev/wb/issues/1162)
+- **No pull request state on a Mac with Homebrew's `gh`.** On the reviewed Mac, the background process runs with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, which leaves out Homebrew. Reproduced: with that `PATH`, `wb wait pr` for a merged pull request was still waiting after 12 s. With Homebrew's folder added it finished in 2.8 s. The log has 83,088 "is unavailable" lines and never says why. "Ready to land" and failed checks stay empty. [#1162](https://github.com/sneat-dev/wb/issues/1162)
 - **"Safe to remove" showed 0, and 1,503 "need a look".** Besides the missing pull request state, it needs to know that the local branch has no commit that its remote branch lacks. All 254 worktrees whose remote branch was gone had no such count, and landing deletes the remote branch. [#1174](https://github.com/sneat-dev/wb/issues/1174)
 - **Refreshing costs CPU all the time**, whether or not anyone is looking. Three refreshes, one a minute, used 10 to 13 seconds of CPU each. Over 82 minutes the process used 10 minutes 50 seconds, about 13% of one core. The cause is not known yet. The log has reached 41 MB with no rotation. [#1167](https://github.com/sneat-dev/wb/issues/1167)
 - **An owner's Tasks page polls every 2 seconds**, even in a hidden tab, over a job history that is never trimmed. Read. [#1171](https://github.com/sneat-dev/wb/issues/1171)
@@ -108,7 +108,7 @@ No case was found in which clean-up deletes work that did not land. There are ca
 
 - **The start command that WB prints is refused twice before it runs.** Two mandatory flags are missing from it. Reproduced. [#1195](https://github.com/sneat-dev/wb/issues/1195)
 - **Skills for one change are 60 kB, about 15,000 tokens**, and a third of that could move out. [#1194](https://github.com/sneat-dev/wb/issues/1194)
-- **Help and JSON output are larger than needed.** In wb 0.239.0, trailing spaces are about 38% of `wb pr land --help`. [#1192](https://github.com/sneat-dev/wb/issues/1192)
+- **Help and JSON output are larger than needed.** In wb 0.239.0, trailing spaces are about 38% of the bytes that `wb pr land --help` prints. [#1192](https://github.com/sneat-dev/wb/issues/1192)
 - **There is no path from the README to a first landed change.** [#1193](https://github.com/sneat-dev/wb/issues/1193)
 
 ### Sessions, records and the daemon
@@ -116,7 +116,7 @@ No case was found in which clean-up deletes work that did not land. There are ca
 - **Work Log and report folders grow without limit: 202 GB in 1.9 million files on one Mac.** Measured. Two forgotten Go build caches are 115 GB of it. [#1185](https://github.com/sneat-dev/wb/issues/1185)
 - **On Linux, a clock change can make live sessions look dead.** Read, not reproduced. [#1184](https://github.com/sneat-dev/wb/issues/1184)
 - **Session markers, session records and daemon secrets are written in place**, so a crash can leave a broken file. [#1183](https://github.com/sneat-dev/wb/issues/1183)
-- **A large backlog of local requests can stop the background process**, and restarting fails while the backlog is above its limit. The folder is used when a sandbox cannot reach the process directly. [#1182](https://github.com/sneat-dev/wb/issues/1182)
+- **A large backlog of local requests can stop the background process.** When a sandbox cannot reach the process directly, requests go through a local folder. While that folder holds more than its limit, restarting fails too. [#1182](https://github.com/sneat-dev/wb/issues/1182)
 - **The full inbox of a crashed member blocks MessageBoard broadcasts**, and the sender is not told how to go on. [#1181](https://github.com/sneat-dev/wb/issues/1181)
 
 ### Hosted Cockpit: the first ten minutes
@@ -128,7 +128,7 @@ No case was found in which clean-up deletes work that did not land. There are ca
 
 ## Unmerged work in sneat-dev/wb
 
-At 12:47 UTC there were 119 local or remote branch names whose last commit is not in the history of `main` at `67d7f07c`. The changes of some are on `main` in another form. There were also 23 worktrees with uncommitted changes, and one stash. **Nothing was merged or deleted for this review.** The table with every branch went to the owner, because it names work that was never published.
+At 12:47 UTC there were 119 local or remote branch names whose last commit is not in the history of `main` at `67d7f07c`. The changes of some may already be on `main` in another form. There were also 23 worktrees with uncommitted changes, and one stash. **Nothing was merged or deleted for this review.** The table with every branch went to the owner, because it names work that was never published.
 
 | Suggestion | Branches | Worktrees with uncommitted changes |
 |---|---|---|
@@ -148,7 +148,7 @@ At 12:47 UTC there were 119 local or remote branch names whose last commit is no
 Nothing here needs merging now. There is no uncommitted work and no stash.
 
 - **Two open proposals, documents only:** [PR #12](https://github.com/sneat-dev/cockpit/pull/12) (event-driven branch reviews, conflicts with `main`) and [PR #14](https://github.com/sneat-dev/cockpit/pull/14) (Blast Radius, a draft). Suggestion: decide on the first together with [issue #11](https://github.com/sneat-dev/cockpit/issues/11), which it belongs to, and leave the second as a draft until someone wants to build it.
-- **Already in `main` when this was checked:** the remote branches `claude/stoic-faraday-dk0lp8`, `cockpit-link-access` and `coverage/go-baseline`. Refresh the remote state and preview with WB before removing them.
+- **Already in `main` when this was checked:** the remote branches `claude/stoic-faraday-dk0lp8`, `cockpit-link-access` and `coverage/go-baseline`. Before removing one, refresh the remote state, preview with `wb worktree retire <branch> --repo sneat-dev/cockpit --remote`, and go on only if WB verifies the current remote head and no other work depends on the branch.
 
 ## Not covered
 
