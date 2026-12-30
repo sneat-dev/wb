@@ -296,6 +296,11 @@ role. To keep the shell alive for older builds, use:
 wb session register --pid "$PPID" --runtime codex --model <exact-model>; status=$?; exit "$status"
 ```
 
+For inbox reminders, a new Codex registration captures `CODEX_THREAD_ID`.
+If the registered thread ID is absent, use `--native-harness-id` only with
+the verified ID of your own WB session. Never rebind another thread on a
+shared app-server PID to get its mail.
+
 Registering WB's own PID remains rejected. For intentional human CLI work, use
 `--mode manual --initiator <human>` so the exception is explicit and audited.
 

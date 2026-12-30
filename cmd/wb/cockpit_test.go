@@ -142,7 +142,7 @@ func TestCockpitLocalFromDaemonMintsOverTheOwnerChannel(t *testing.T) {
 
 func TestSideEffectFreeCommandsRecordNoHeartbeat(t *testing.T) {
 	t.Parallel()
-	for id, want := range map[string]bool{"version": true, "cockpit export": true, "disk prune": true, "msg send": true, "msg inbox": true, "worktree join": false, "disk": false, "cockpit": false, "daemon status": false, "": false} {
+	for id, want := range map[string]bool{"version": true, "cockpit export": true, "disk prune": true, "msg send": true, "msg inbox": true, "hooks agent inbox": true, "worktree join": false, "disk": false, "cockpit": false, "daemon status": false, "": false} {
 		if got := sideEffectFreeCommand(id); got != want {
 			t.Errorf("sideEffectFreeCommand(%q) = %v, want %v", id, got, want)
 		}

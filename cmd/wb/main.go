@@ -275,7 +275,7 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 // whose plan must change nothing (disk-prune#req:plan-by-default). Messaging
 // verifies its selected authority independently of the invoking directory.
 func sideEffectFreeCommand(id string) bool {
-	return id == "version" || id == "cockpit export" || id == "disk prune" || strings.HasPrefix(id, "msg ")
+	return id == "hooks agent inbox" || id == "version" || id == "cockpit export" || id == "disk prune" || strings.HasPrefix(id, "msg ")
 }
 
 // persistentFlagSupport is an executable counterpart to
@@ -303,7 +303,7 @@ var persistentFlagSupport = map[string]map[string]bool{
 		"hooks install":        true, "hooks check": true, "hooks repair": true, "hooks run": true,
 		"hooks measure": true, "hooks lint": true,
 		"hooks lifecycle backfill": true,
-		"hooks agent pre-tool-use": true, "hooks agent install": true,
+		"hooks agent inbox":        true, "hooks agent pre-tool-use": true, "hooks agent install": true,
 		"coverage": true, "verify": true, "check": true, "status": true, "disk": true,
 		"verify receipt": true, "repo transfer cleanup": true,
 		"fleet": true, "fleet overview": true, "fleet stats": true, "fleet status": true, "fleet merge-policy": true, "fleet default-branch": true, "remote publish": true,

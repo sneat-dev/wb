@@ -3,6 +3,7 @@ package sessionrun
 import (
 	"context"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/agents"
 	"github.com/sneat-dev/wb/internal/session"
 	"os"
 )
@@ -20,7 +21,9 @@ type RegisterDependencies struct {
 }
 
 func DefaultRegisterDependencies() RegisterDependencies {
-	return RegisterDependencies{CurrentPID: os.Getpid, ParentPID: os.Getppid, RuntimeProcess: session.IsRuntimeProcess, Directory: DirForWrite, Register: session.Register}
+	return RegisterDependencies{CurrentPID: os.Getpid, ParentPID: os.Getppid, RuntimeProcess: session.IsRuntimeProcess, Directory: DirForWrite, Register: func(dir string, r session.Record) (session.Record, error) {
+		return session.RegisterWithThread(dir, r, agents.SafeCallerID(os.Getenv("CODEX_THREAD_ID")))
+	}}
 }
 
 type RegisterService struct{ deps RegisterDependencies }
