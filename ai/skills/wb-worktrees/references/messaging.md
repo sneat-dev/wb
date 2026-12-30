@@ -46,8 +46,9 @@ Use the same direct route for a milestone or blocker that affects one peer.
 wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>
 ```
 
-Broadcast a short notice when all other joined sessions on this checkout
-need the same update. Send direct messages if only a subset needs the notice.
+A broadcast reaches all other joined sessions on this checkout, including
+inactive sessions. Use direct messages when the notice is for a subset, such
+as only the live peers.
 Before landing with cleanup, renaming or retiring a shared checkout,
 coordinate the action with the owner and affected peers.
 
