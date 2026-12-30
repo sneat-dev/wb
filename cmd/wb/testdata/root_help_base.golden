@@ -3,7 +3,9 @@
 
   The fastest agent workflow is:
 
-    Start isolated work   wb create <task> <owner/repository>...
+  Start isolated work:
+  wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
+
     Inspect progress      wb worktree summary <task>
     Open fleet dashboard  wb dashboard
     Land and clean up     wb land <worktree>...

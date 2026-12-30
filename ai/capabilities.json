@@ -3643,11 +3643,12 @@
               "flags": [
                 "--format",
                 "--full",
+                "--limit",
                 "--search"
               ],
               "modes": [
                 "Lists every public command as compact text or a versioned JSON catalog with exact paths, aliases, examples, discovery terms, grouping, and runnable-parent metadata.",
-                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches.",
+                "Intent search requires every query word to match and ranks explicit discovery terms ahead of incidental prose matches; --limit keeps the best ones, and a text search without a match says so on stderr.",
                 "Every catalog entry carries docs_url, the command's https://sneat.dev/workbench/commands/<word>/.../ reference page, plus its related commands and workflow ids.",
                 "--full with --format json exports the versioned, machine-independent command reference (flags, examples, subcommands, related commands, workflows, feature specs and the docs/commands page content per language) the documentation site is generated from."
               ]

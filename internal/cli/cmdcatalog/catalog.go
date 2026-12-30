@@ -68,6 +68,7 @@ func NewCommandsWith(options Options) *cobra.Command {
 	}
 	var search, format string
 	var full bool
+	var limit int
 	command := &cobra.Command{
 		Use:   "commands",
 		Short: "Search WB commands by intent or emit the machine-readable catalog",
@@ -77,7 +78,8 @@ The JSON catalog is designed for cold AI agents and adapters. It includes exact
 paths, aliases, examples, discovery terms, grouping, and whether a command is
 runnable even when it also owns subcommands. Search requires every query word
 to match and ranks the most specific intent first. Every entry carries its
-docs_url, the command's reference page.
+docs_url, the command's reference page. --limit keeps only the best matches of
+a search. A text search that matches nothing says so on stderr and exits 0.
 
 --full emits the complete command reference instead: every public command,
 the root included, with usage, long description, accepted flags (type,
@@ -100,6 +102,9 @@ wb commands --format json --full`,
 			}
 			if full && (format != "json" || command.Flags().Changed("search")) {
 				return errFullExportShape
+			}
+			if command.Flags().Changed("limit") && (limit < 1 || search == "") {
+				return errSearchLimit
 			}
 			return nil
 		},
@@ -128,6 +133,9 @@ wb commands --format json --full`,
 				return encoder.Encode(reference)
 			}
 			catalog := buildCommandCatalog(command.Root(), search)
+			if limit > 0 && len(catalog.Commands) > limit {
+				catalog.Commands = catalog.Commands[:limit]
+			}
 			for i := range catalog.Commands {
 				if ids := workflowIDs(options.Workflows, catalog.Commands[i].Path); len(ids) > 0 {
 					catalog.Commands[i].Workflows = ids
@@ -138,6 +146,10 @@ wb commands --format json --full`,
 				encoder.SetIndent("", "  ")
 				return encoder.Encode(catalog)
 			}
+			if len(catalog.Commands) == 0 {
+				_, err := fmt.Fprintf(command.ErrOrStderr(), "no command matches %q: every word must match, so search again with fewer or other words\n", search)
+				return err
+			}
 			for _, entry := range catalog.Commands {
 				if _, err := fmt.Fprintf(command.OutOrStdout(), "%s\t%s\n", entry.Path, entry.Summary); err != nil {
 					return err
@@ -147,13 +159,17 @@ wb commands --format json --full`,
 		},
 	}
 	command.Flags().StringVar(&search, "search", "", "intent or keywords; every word must match")
+	command.Flags().IntVar(&limit, "limit", 0, "with --search: print at most this many of the best matches (default all)")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	command.Flags().BoolVar(&full, "full", false, "with --format json: emit the full command reference (flags, content, related commands) instead of the catalog")
 	SetDiscoveryTerms(command, "find discover search list command help capability agent json")
 	return command
 }
 
-var errFullExportShape = errors.New("--full needs --format json and does not combine with --search")
+var (
+	errFullExportShape = errors.New("--full needs --format json and does not combine with --search")
+	errSearchLimit     = errors.New("--limit needs --search and a number of at least 1")
+)
 
 func SetDiscoveryTerms(command *cobra.Command, terms string) {
 	if command.Annotations == nil {

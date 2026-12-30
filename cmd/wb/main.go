@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sneat-dev/wb/internal/agents"
 	"github.com/sneat-dev/wb/internal/cli/cmdcatalog"
+	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/console"
 	"github.com/sneat-dev/wb/internal/hooks"
 	"github.com/sneat-dev/wb/internal/sessionlaunch"
@@ -76,6 +78,9 @@ type invocation struct {
 	// projectsRoot holds --projects-root: the root dir containing
 	// {host}/{org}/{repo} clones.
 	projectsRoot string
+	// helpGroup is the command group the arguments select, when it has no
+	// action of its own: it only prints its help. See rejectUnknownSubcommand.
+	helpGroup *cobra.Command
 }
 
 // defaultProjectsRoot is the root a command uses when --projects-root is not
@@ -96,7 +101,9 @@ const rootLongHelp = `Workbench CLI — fleet-wide operations across your GitHub
 
 The fastest agent workflow is:
 
-  Start isolated work   wb create <task> <owner/repository>...
+Start isolated work:
+wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
+
   Inspect progress      wb worktree summary <task>
   Open fleet dashboard  wb dashboard
   Land and clean up     wb land <worktree>...
@@ -156,8 +163,8 @@ func newRootCmdFor(inv *invocation) *cobra.Command {
 		// of cobra's error messages. No subcommand may define its own
 		// PersistentPreRun, which would shadow this one.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			// Bare worktree only renders help, as --help does.
-			if persistentCommandID(cmd) == "worktree" {
+			// A bare command group only renders help, as --help does.
+			if cmd == inv.helpGroup {
 				return nil
 			}
 			if err := rejectIgnoredPersistentFlags(cmd, args); err != nil {
@@ -611,15 +618,10 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 
 	prepareHelpPresentation(root, args)
-	// Cobra skips argument validation on help-only groups. Give the
-	// worktree group an execution handler only for direct invocations so
-	// command discovery and generated capability manifests still see a group.
-	if target, _, _ := root.Find(args); target.Parent() == root && target.Name() == "worktree" {
-		target.Args = cobra.NoArgs
-		target.RunE = func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		}
-	}
+	// Cobra adds its completion group during execution; it is needed here.
+	root.InitDefaultCompletionCmd(args...)
+	target, _, _ := root.Find(args)
+	inv.rejectUnknownSubcommand(target)
 	err := executeWithFang(root)
 	// Always on stderr, and always after the command's own output, so a
 	// --format json or yaml document on stdout stays machine-parseable.
@@ -631,8 +633,36 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	code := exitCodeFor(err, inv.commandStarted)
 	if code == exitUsage {
 		_, _ = fmt.Fprintln(stderr, usageRecoveryHint(root, args))
+		if onAgentHookPath(target) {
+			return exitFindings
+		}
 	}
 	return code
+}
+
+// rejectUnknownSubcommand makes target accept nothing after its name when it
+// is a command group without an action of its own. Cobra skips argument
+// validation on such a group: it prints the help and succeeds, so
+// `wb pr merge 5 && next-step` ran next-step. The group gets its handler only
+// for this invocation, so command discovery and the generated capability
+// manifests still see a group.
+func (inv *invocation) rejectUnknownSubcommand(target *cobra.Command) {
+	if target.Runnable() || !target.HasSubCommands() {
+		return
+	}
+	inv.helpGroup = target
+	target.Args = cobra.NoArgs
+	target.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmd.Help()
+	}
+}
+
+// onAgentHookPath reports whether command is `wb hooks agent` or below it. An
+// agent harness reads exit 2 from a tool-call hook as "block this call", so a
+// rejected invocation there exits 1 instead: a mistyped hook command must not
+// stop every tool call on the machine.
+func onAgentHookPath(command *cobra.Command) bool {
+	return strings.HasPrefix(persistentCommandID(command)+" ", "hooks agent ")
 }
 
 type ansiStrippingWriter struct {
@@ -692,9 +722,27 @@ var (
 // colours from the scheme Fang just resolved, so Fang's own light/dark query
 // (made only when stdout is a terminal) is the only one, and plain help
 // resolves no colours at all.
+//
+// Fang pads every line to a fixed width. Plain help, which is what a pipe
+// gets, is written without those trailing spaces; styled help keeps them,
+// because they carry the background of its blocks.
 func renderHelp(command *cobra.Command, args []string) {
 	helpRender.Lock()
 	defer helpRender.Unlock()
+	out := command.OutOrStdout()
+	if _, stripped := out.(ansiStrippingWriter); !stripped && cmdcatalog.Styled(fangHelpProfile(out)) {
+		renderHelpPage(command, args)
+		return
+	}
+	root := command.Root()
+	var page bytes.Buffer
+	root.SetOut(&page)
+	renderHelpPage(command, args)
+	root.SetOut(out)
+	_, _ = io.WriteString(out, withoutTrailingSpaces(ansi.Strip(page.String())))
+}
+
+func renderHelpPage(command *cobra.Command, args []string) {
 	fangScheme = nil
 	theme := cmdcatalog.HelpTheme{
 		Profile: fangHelpProfile,
@@ -702,6 +750,14 @@ func renderHelp(command *cobra.Command, args []string) {
 		Styles: func() cmdcatalog.HelpStyles { return fangHelpStyles(*fangScheme) },
 	}
 	cmdcatalog.WithDocsFooter(fangHelpRenderer(), commandWorkflows, theme)(command, args)
+}
+
+func withoutTrailingSpaces(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // recordFangScheme is the colour scheme function given to Fang: Fang's
@@ -736,9 +792,10 @@ func discardFangError(io.Writer, fang.Styles, error) {}
 
 // exitCodeFor maps the outcome of cobra's Execute onto a documented exit code.
 // A command that ran and found problems reports its own code; anything rejected
-// before work started — a bad flag, a bad argument, an unknown command — is a
-// usage error, which an agent must be able to tell apart from a real finding
-// so it retries with a corrected invocation rather than reporting a failure.
+// before work started — a bad flag, a bad argument, an unknown command, a value
+// the command itself rejects with a shared.UsageError — is a usage error, which
+// an agent must be able to tell apart from a real finding so it retries with a
+// corrected invocation rather than reporting a failure.
 func exitCodeFor(err error, started bool) int {
 	if err == nil {
 		return exitOK
@@ -747,7 +804,8 @@ func exitCodeFor(err error, started bool) int {
 	if errors.As(err, &coded) {
 		return coded.code
 	}
-	if !started {
+	var usage *shared.UsageError
+	if !started || errors.As(err, &usage) {
 		return exitUsage
 	}
 	return exitFindings

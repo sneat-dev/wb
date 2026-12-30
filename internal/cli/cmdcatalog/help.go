@@ -30,10 +30,12 @@ func NewHelp(exitError func(int, string) error) *cobra.Command {
 					strings.Join(args, " "), strings.Join(matches, ", "),
 				))
 			}
-			return exitError(shared.ExitUsage, fmt.Sprintf(
-				"unknown help topic %q; run `wb commands --search %q`",
-				strings.Join(args, " "), strings.Join(args, " "),
-			))
+			topic := strings.Join(args, " ")
+			message := fmt.Sprintf("unknown help topic %q", topic)
+			if searchFindsCommands(root, topic) {
+				message += fmt.Sprintf("; run `wb commands --search %q`", topic)
+			}
+			return exitError(shared.ExitUsage, message)
 		},
 	}
 }
@@ -129,10 +131,19 @@ func UsageRecoveryHint(root *cobra.Command, args []string) string {
 		return fmt.Sprintf("run `%s --help` to see the accepted arguments and flags.", target.CommandPath())
 	}
 	query := firstCommandQuery(args)
+	if query != "" && !searchFindsCommands(root, query) {
+		return fmt.Sprintf("no command matches %q; run `wb --help` for all command groups, or search other words with `wb commands --search \"<intent>\"`.", query)
+	}
 	if query != "" {
 		return fmt.Sprintf("run `wb commands --search %q` to find the intent, or `wb --help` for all command groups.", query)
 	}
 	return "run `wb --help` to see the available command groups and flags."
+}
+
+// searchFindsCommands reports whether `wb commands --search query` has a
+// result, so a hint never leads to an empty search.
+func searchFindsCommands(root *cobra.Command, query string) bool {
+	return len(buildCommandCatalog(root, query).Commands) > 0
 }
 
 func firstCommandQuery(args []string) string {

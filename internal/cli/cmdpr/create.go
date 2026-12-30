@@ -250,6 +250,10 @@ wb pr create --format json`,
 			case 0:
 				return nil
 			case shared.ExitUsage:
+				if format == "text" {
+					// The refusal is printed above; do not repeat it here.
+					return runtime.ExitError(shared.ExitUsage, "wb pr create refused: "+result.RefusalCode+"; stdout gives the reason and what resolves it")
+				}
 				return runtime.ExitError(shared.ExitUsage, result.Reason+"; resolve with: "+result.SanctionedCommand)
 			case 3:
 				return runtime.ExitError(3, result.Reason+"; resume with: "+result.LandResult.ResumeCommand)

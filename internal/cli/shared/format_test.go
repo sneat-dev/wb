@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -20,5 +21,21 @@ func TestRequireOutputFormatAcceptsOnlyExactAllowedValues(t *testing.T) {
 	}
 	if err := RequireOutputFormat("json"); err == nil || err.Error() != `unsupported format "json"; use ` {
 		t.Fatalf("empty allowed list: %v", err)
+	}
+}
+
+func TestARejectedValueIsAUsageError(t *testing.T) {
+	t.Parallel()
+	_, combined := SelectJSONFormat("yaml", true)
+	_, unsupported := SelectJSONFormat("yaml", false)
+	for name, err := range map[string]error{
+		"unsupported format":      RequireOutputFormat("xml", "text", "json"),
+		"unsupported json format": unsupported,
+		"--json with another":     combined,
+	} {
+		var usage *UsageError
+		if !errors.As(err, &usage) || usage.Error() == "" {
+			t.Errorf("%s: %#v is not a usage error", name, err)
+		}
 	}
 }

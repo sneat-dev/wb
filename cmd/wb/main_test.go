@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/hooks"
 	"github.com/sneat-dev/wb/internal/hostload"
 	"github.com/sneat-dev/wb/internal/runqueue"
@@ -543,6 +544,7 @@ func TestExitCodeForHonoursACommandsOwnCode(t *testing.T) {
 		{"coded wins over not-started", &exitError{code: 5, message: "findings"}, false, 5},
 		{"wrapped coded error", fmt.Errorf("context: %w", &exitError{code: 4, message: "f"}), true, 4},
 		{"plain error after start", errors.New("boom"), true, exitFindings},
+		{"rejected value after start", fmt.Errorf("context: %w", shared.UsageErrorf("bad %s", "value")), true, exitUsage},
 		{"plain error before start", errors.New("bad flag"), false, exitUsage},
 	}
 	for _, test := range tests {

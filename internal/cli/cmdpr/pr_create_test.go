@@ -1,10 +1,38 @@
 package cmdpr
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/sneat-dev/wb/internal/orchestrate"
 )
+
+// The text form gave the reason and the resolving command of a refusal on
+// stdout and again on stderr (sneat-dev/wb#1192).
+func TestPRCreateGivesTheReasonOfARefusalOnceInTextForm(t *testing.T) {
+	t.Parallel()
+	const reason, resolve = "the worktree has unstaged changes", "wb pr create --commit-all"
+	for format, wantOnStderr := range map[string]bool{"text": false, "json": true} {
+		deps := testDependencies()
+		deps.Create = func(context.Context, orchestrate.PullRequestCreateOptions) (orchestrate.PullRequestCreateResult, error) {
+			return orchestrate.PullRequestCreateResult{Outcome: orchestrate.CreateRefused, RefusalCode: "dirty-worktree", Reason: reason, SanctionedCommand: resolve}, nil
+		}
+		var out, errOut bytes.Buffer
+		code := executeTest(NewCreate(testRuntime(), deps), []string{"--format", format}, &out, &errOut)
+		if code != exitUsage || strings.Count(out.String(), reason) != 1 || strings.Count(out.String(), resolve) != 1 {
+			t.Errorf("%s: exit %d, stdout %q", format, code, out.String())
+		}
+		if strings.Contains(errOut.String(), reason) != wantOnStderr || strings.Contains(errOut.String(), resolve) != wantOnStderr {
+			t.Errorf("%s: stderr %q, want the reason there: %t", format, errOut.String(), wantOnStderr)
+		}
+		if format == "text" && (!strings.Contains(errOut.String(), "dirty-worktree") || !strings.Contains(errOut.String(), "stdout")) {
+			t.Errorf("text: stderr %q names neither the refusal nor where its reason is", errOut.String())
+		}
+	}
+}
 
 func TestPRCreateRejectsBodyAndBodyFileTogether(t *testing.T) {
 	t.Parallel()

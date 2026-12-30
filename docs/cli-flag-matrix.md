@@ -7,6 +7,11 @@ Leaf help hides inherited selectors that the selected command would reject.
 This matrix covers inherited/root flags; command-specific flags are listed by
 their own `wb <command> --help` and remain scoped to that command.
 
+An unknown subcommand of any command group and a `--format` value that a
+command rejects also exit with `2`; a bare group prints its help and exits `0`.
+Under `wb hooks agent` a rejected invocation exits `1` instead, because an
+agent harness reads `2` from a tool-call hook as "block this call".
+
 `coverage --changed` (the per-change coverage ratchet,
 spec/plans/coverage-to-100/README.md task-3) is command-specific, not root:
 `--target <branch-or-ref>` (required with `--changed`), `--baseline-file`, and
@@ -181,7 +186,7 @@ skill examples, resolves executable tests, and enforces sorted `wb.` IDs.
 | `version`, `self-update`, `install`, `upgrade` | rejected | rejected | rejected | yes |
 | `skills sync`, `skills hook print`, `skills hook install` | rejected | rejected | rejected | yes |
 | hidden `skills hook run` | rejected | rejected | rejected | yes |
-| `commands` (leaf flags `--search`, `--format`, and `--full`, which needs `--format json` and excludes `--search`) | rejected | rejected | rejected | yes |
+| `commands` (leaf flags `--search`, `--limit`, which needs `--search`, `--format`, and `--full`, which needs `--format json` and excludes `--search`) | rejected | rejected | rejected | yes |
 
 `branch list --with-prs` opts into GitHub PR history for selected remote branch rows, including in-use branches; protected, unreadable, and retired rows are excluded. Its default list path does not query PRs; `clean` checks open PRs for eligible remote deletion candidates.
 
