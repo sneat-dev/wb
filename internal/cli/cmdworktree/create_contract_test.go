@@ -170,7 +170,7 @@ func TestCreateAdapterDefaultsOriginAndResumeChangedFlags(t *testing.T) {
 				return []worktrees.CreateResult{{Action: "created", Repository: "acme/app", WorktreeDir: "checkout", Branch: "task", Base: "main"}}, nil
 			}
 			var out bytes.Buffer
-			args := append([]string{"task", "--original-prompt-file", "private-file"}, tc.args...)
+			args := append([]string{"task", "--model", "unknown", "--original-prompt-file", "private-file"}, tc.args...)
 			if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader(""), &out, io.Discard, args...); err != nil || out.String() != "created acme/app: checkout (task from origin/main)\n" || !reflect.DeepEqual(order, []string{"origin", "prepare"}) {
 				t.Fatalf("out=%q err=%v order=%v", out.String(), err, order)
 			}
@@ -197,19 +197,22 @@ func TestCreateAdapterRefusalsPreserveErrorIdentityAndPreflightOrder(t *testing.
 		{name: "agent session", args: []string{"task", "--mode", "agent"}, setup: func(d *CreateDependencies) {
 			d.RegisteredIdentity = func() (worktrees.AgentIdentity, bool) { return worktrees.AgentIdentity{}, false }
 		}, want: "requires a live registered session"},
-		{name: "stdin read", args: []string{"task", "--original-prompt-file", "-"}, input: createRejectedIO{boom}, want: "read --original-prompt-file - from stdin", wrapped: true},
-		{name: "stdin empty", args: []string{"task", "--original-prompt-file", "-"}, input: strings.NewReader(" \n"), want: "requires non-empty stdin"},
-		{name: "origin", args: []string{"task"}, setup: func(d *CreateDependencies) {
+		{name: "stdin read", args: []string{"task", "--model", "unknown", "--original-prompt-file", "-"}, input: createRejectedIO{boom}, want: "read --original-prompt-file - from stdin", wrapped: true},
+		{name: "stdin empty", args: []string{"task", "--model", "unknown", "--original-prompt-file", "-"}, input: strings.NewReader(" \n"), want: "requires non-empty stdin"},
+		{name: "origin", args: []string{"task", "--model", "unknown", "--original-prompt-file", "private-file"}, setup: func(d *CreateDependencies) {
 			d.OriginSlug = func(context.Context, string) (string, error) { return "", boom }
 		}, want: "derive current repository", wrapped: true},
+		{name: "derived repository traversal", args: []string{"task", "--model", "unknown", "--original-prompt-file", "private-file"}, setup: func(d *CreateDependencies) {
+			d.OriginSlug = func(context.Context, string) (string, error) { return "../app", nil }
+		}, want: "repository"},
 		{name: "repository traversal", args: []string{"task", "../app"}, want: "repository"},
-		{name: "prepare", args: []string{"task", "acme/app"}, setup: func(d *CreateDependencies) {
+		{name: "prepare", args: []string{"task", "acme/app", "--model", "unknown", "--original-prompt-file", "private-file"}, setup: func(d *CreateDependencies) {
 			d.PrepareLog = func(string, string, worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {
 				return worktrees.WorkLogOptions{}, boom
 			}
 		}, want: boom.Error(), wrapped: true},
-		{name: "hooks", args: []string{"task", "acme/app"}, setup: func(d *CreateDependencies) { d.BeforeCreate = func(string, []string) error { return boom } }, want: boom.Error(), wrapped: true},
-		{name: "create", args: []string{"task", "acme/app"}, setup: func(d *CreateDependencies) {
+		{name: "hooks", args: []string{"task", "acme/app", "--model", "unknown", "--original-prompt-file", "private-file"}, setup: func(d *CreateDependencies) { d.BeforeCreate = func(string, []string) error { return boom } }, want: boom.Error(), wrapped: true},
+		{name: "create", args: []string{"task", "acme/app", "--model", "unknown", "--original-prompt-file", "private-file"}, setup: func(d *CreateDependencies) {
 			d.Run = func(context.Context, []string, worktrees.CreateOptions) ([]worktrees.CreateResult, error) {
 				return nil, boom
 			}
@@ -251,13 +254,13 @@ func TestCreateAdapterWriterFailuresKeepCompletedLifecycleAndExactIdentity(t *te
 				return []worktrees.CreateResult{{Repository: "acme/app"}}, nil
 			}
 			deps.AfterCreate = func(*cobra.Command, string, []worktrees.CreateResult) { marked = true }
-			if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader(""), createRejectedIO{boom}, io.Discard, "task", "acme/app", "--format", format); !errors.Is(err, boom) || !marked {
+			if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader(""), createRejectedIO{boom}, io.Discard, "task", "acme/app", "--model", "unknown", "--original-prompt-file", "private-file", "--format", format); !errors.Is(err, boom) || !marked {
 				t.Fatalf("writer=%v marked=%t", err, marked)
 			}
 		})
 	}
 	var out bytes.Buffer
-	if err := createExecute(NewCreate(createRuntime(), recordingCreate()), strings.NewReader(""), &out, io.Discard, "task", "acme/app"); err != nil || out.Len() != 0 {
+	if err := createExecute(NewCreate(createRuntime(), recordingCreate()), strings.NewReader(""), &out, io.Discard, "task", "acme/app", "--model", "unknown", "--original-prompt-file", "private-file"); err != nil || out.Len() != 0 {
 		t.Fatalf("empty results=%q/%v", out.String(), err)
 	}
 }

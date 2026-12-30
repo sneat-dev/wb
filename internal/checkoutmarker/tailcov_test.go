@@ -32,7 +32,7 @@ func tailCovDescriptor(checkoutPath string) Descriptor {
 
 // TestTailCovCanonicalRenderNamesThePlaceholderContract pins the text an agent
 // reads when a canonical clone has no repository coordinate: the placeholder
-// must appear on the `wb worktree create` remedy line too, or the copy-pasted
+// must appear on the `wb create` remedy line too, or the copy-pasted
 // command is nonsense.
 func TestTailCovCanonicalRenderNamesThePlaceholderContract(t *testing.T) {
 	t.Parallel()
@@ -42,7 +42,7 @@ func TestTailCovCanonicalRenderNamesThePlaceholderContract(t *testing.T) {
 	})
 	for _, expected := range []string{
 		"is the shared canonical clone of **<owner/repository>**",
-		"wb worktree create <task> <owner/repository>",
+		StartCommand,
 	} {
 		if !strings.Contains(rendered, expected) {
 			t.Fatalf("canonical marker with no repository is missing %q:\n%s", expected, rendered)

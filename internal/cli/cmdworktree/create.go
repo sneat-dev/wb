@@ -6,8 +6,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/umbrella"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreerun"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"github.com/spf13/cobra"
@@ -104,23 +106,30 @@ archives its exact bytes privately beside the original prompt and records
 their sha256 on the claim, so the worktree leads to its brief and the brief's
 sha256 leads to every 'wb brief check' of it. No check is required.
 
-When the worktree is ready to merge and no conflict or behavioral judgment is
-needed, use 'wb worktree merge <worktree...> --route auto --cleanup'. It is the
-normal completion counterpart to create: WB selects a permitted direct or PR
-route, waits for exact checks, verifies the remote target, synchronizes an
-eligible canonical checkout, and cleans the finished branch/worktree.`,
-		Example: `# Start one isolated agent task; prompt bytes stay off argv
-printf '%s\n' 'the exact task request' | \
-  wb worktree create improve-login owner/repository \
+Both --model and --original-prompt-file are mandatory, also with --resume; a
+session's own model does not fill in for --model, because the child can run on
+another one.
+
+When the work is ready, finish it with 'wb land <worktree...>', or with
+'wb pr land <owner/repo#n>' when its pull request is already open. 'wb land'
+runs the whole journey of
+'wb worktree merge <worktree...> --route auto --cleanup': WB selects a permitted
+direct or PR route, waits for exact checks, verifies the remote target,
+synchronizes an eligible canonical checkout, and cleans the finished
+branch/worktree.
+'wb worktree end <task>' closes a task without landing it.`,
+		Example: `# Start one isolated agent task; the request is read from stdin, so it stays
+# off argv and out of the shell history
+wb worktree create improve-login owner/repository \
   --agent agent-1 --agent-runtime codex --model unknown \
-  --original-prompt-file -
+  --original-prompt-file - < /private/path/to/original-prompt
 
 # Resume only the exact registered task and branch
 wb worktree create improve-login owner/repository --resume \
-  --original-prompt-file /private/path/to/original-prompt`,
+  --model unknown --original-prompt-file /private/path/to/original-prompt`,
 		Args: func(command *cobra.Command, args []string) error {
-			if err := cobra.MinimumNArgs(1)(command, args); err != nil {
-				return err
+			if len(args) == 0 {
+				return requireCreateInputs(false, model, originalPrompt)
 			}
 			return shared.ValidateBranchChoice(branch, command.Flags().Changed("branch"), command.Flags().Changed("branch-prefix"))
 		},
@@ -140,6 +149,15 @@ wb worktree create improve-login owner/repository --resume \
 					return fmt.Errorf("agent-mode worktree creation requires a live registered session; register before the first mutation with `wb session register --pid $PPID --runtime <harness> --model <model>`, or select --mode manual --initiator <human>")
 				}
 			}
+			repositories := args[1:]
+			if len(repositories) != 0 {
+				if _, err := worktrees.ValidateRepositories(repositories); err != nil {
+					return err
+				}
+			}
+			if err := requireCreateInputs(true, model, originalPrompt); err != nil {
+				return err
+			}
 			workLog := worktrees.WorkLogOptions{
 				EffortID: effortID, RunID: runID, Initiator: initiator, AgentID: agentID,
 				AgentRuntime: agentRuntime, Model: model, CLI: cli, Provider: provider, OriginalPrompt: originalPrompt,
@@ -153,7 +171,6 @@ wb worktree create improve-login owner/repository --resume \
 			if workLog.Brief, err = readBriefFile(dependencies.ReadFile, briefFile); err != nil {
 				return err
 			}
-			repositories := args[1:]
 			if len(repositories) == 0 {
 				repository, err := dependencies.OriginSlug(command.Context(), ".")
 				if err != nil {
@@ -252,6 +269,22 @@ wb worktree create improve-login owner/repository --resume \
 	command.Flags().StringVar(&briefFile, "brief-file", "", "optional task brief; its exact text and sha256 are archived beside the original prompt so wb brief checks of that brief can be found from the worktree")
 	command.Flags().StringVar(&format, "format", "text", "stdout format: text or json")
 	return command
+}
+
+// requireCreateInputs names every missing mandatory input in one refusal and
+// shows the complete command.
+func requireCreateInputs(taskNamed bool, model, originalPrompt string) error {
+	var missing []string
+	if !taskNamed {
+		missing = append(missing, "requires at least 1 arg(s): name the task")
+	}
+	if err := (worktreeclaims.Options{Model: model, OriginalPrompt: originalPrompt, RequireOriginalPrompt: true}).RequireInputs(); err != nil {
+		missing = append(missing, err.Error())
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s\nstart with: %s", strings.Join(missing, "; "), checkoutmarker.StartCommand)
 }
 
 // maxBriefBytes matches the largest brief `wb brief check` accepts.

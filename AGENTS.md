@@ -38,7 +38,7 @@ generated_at: "…"
   and write nothing. To do work, run the command the file names:
 
   ```sh
-  wb worktree create <task> <owner/repository>
+  wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
   ```
 
   Then work in the printed path.

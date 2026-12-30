@@ -107,7 +107,7 @@ func (p OptionsPorts) SnapshotOriginalPrompt(options *Options) error {
 	prompt := strings.TrimSpace(options.OriginalPrompt)
 	if prompt == "" {
 		if options.RequireOriginalPrompt {
-			return fmt.Errorf("--original-prompt-file is required so the private Work Log can retain the exact originating request")
+			return errors.New(originalPromptRequired)
 		}
 		return nil
 	}
@@ -248,7 +248,32 @@ func (p OptionsPorts) CorroborateExistingRunBrief(home, effort, run string, opti
 	return nil
 }
 
+const (
+	modelRequired          = "--model is required for every new Work Log claim; pass the exact child model or the explicit value unknown"
+	originalPromptRequired = "--original-prompt-file is required so the private Work Log can retain the exact originating request"
+)
+
+// RequireInputs names, in one refusal, every mandatory input the options
+// lack. A session's own model never fills in for a missing --model: the child
+// can run on another one.
+func (options Options) RequireInputs() error {
+	var missing []string
+	if strings.TrimSpace(options.Model) == "" {
+		missing = append(missing, modelRequired)
+	}
+	if options.RequireOriginalPrompt && strings.TrimSpace(options.OriginalPrompt) == "" && len(options.Snapshot.Contents) == 0 {
+		missing = append(missing, originalPromptRequired)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(missing, "; "))
+}
+
 func (p OptionsPorts) NormalizeOptions(task string, options Options, now time.Time) (effort, run string, err error) {
+	if err := options.RequireInputs(); err != nil {
+		return "", "", err
+	}
 	if err := p.ValidateIdentity(ExecutionIdentity{Model: options.Model, CLI: options.CLI, Provider: options.Provider}); err != nil {
 		return "", "", err
 	}

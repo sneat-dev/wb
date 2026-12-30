@@ -316,7 +316,7 @@ func TestRenderStatesTheContract(t *testing.T) {
 		"kind: canonical",
 		"writable: false",
 		`repository: "sneat-co/backstage"`,
-		"wb worktree create <task> sneat-co/backstage",
+		StartCommandFor("sneat-co/backstage"),
 		"wb worktree rescue /p/sneat-co/backstage",
 		"do not write here",
 	} {

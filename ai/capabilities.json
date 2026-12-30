@@ -4459,7 +4459,7 @@
               "path": "ai/skills/wb/SKILL.md",
               "marker": "## Route by situation",
               "examples": [
-                "wb create <task> <owner/repository>..."
+                "wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
               ]
             }
           ],
@@ -16208,8 +16208,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "### Umbrella issues",
+              "path": "ai/skills/wb-worktrees/references/umbrella.md",
+              "marker": "# Umbrella issues",
               "examples": [
                 "wb umbrella close sneat-co/backstage#845",
                 "wb umbrella close sneat-co/backstage#845 --apply"
@@ -16271,8 +16271,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "### Umbrella issues",
+              "path": "ai/skills/wb-worktrees/references/umbrella.md",
+              "marker": "# Umbrella issues",
               "examples": [
                 "wb umbrella show sneat-co/backstage#845"
               ]
@@ -17962,8 +17962,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "## Ending a task \u2014 `wb worktree end`",
+              "path": "ai/skills/wb-worktrees/references/end.md",
+              "marker": "# Closing a task without landing \u2014 `wb worktree end`",
               "examples": [
                 "wb worktree end improve-login",
                 "wb worktree end improve-login --apply"

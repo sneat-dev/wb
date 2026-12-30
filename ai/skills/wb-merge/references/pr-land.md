@@ -431,7 +431,7 @@ The operator merges each reviewed SHA into the integration branch locally, runs
 the local checks and pushes — never by hand:
 
 ```sh
-wb worktree create <task> <owner/repo> --base <integration> --model <model> --original-prompt-file -
+wb create <task> <owner/repo> --base <integration> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
 wb integration merge <owner/repository> <integration> <branch@sha=review-url>...
 ```
 

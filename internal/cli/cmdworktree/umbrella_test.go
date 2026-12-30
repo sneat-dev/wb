@@ -93,7 +93,7 @@ func TestWorktreeCreateUmbrellaFlagAndMultiRepoWarning(t *testing.T) {
 	})
 	cmdWarn.SetOut(&stdout)
 	cmdWarn.SetErr(&stderr)
-	cmdWarn.SetArgs([]string{"cross-task", "sneat-co/backstage", "trakhimenok/workbench", "--mode", "manual", "--initiator", "alex", "--original-prompt-file", "p.txt"})
+	cmdWarn.SetArgs([]string{"cross-task", "sneat-co/backstage", "trakhimenok/workbench", "--mode", "manual", "--initiator", "alex", "--model", "unknown", "--original-prompt-file", "p.txt"})
 	if err := cmdWarn.Execute(); err != nil {
 		t.Fatalf("multi-repo create without umbrella must not block: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestWorktreeCreateUmbrellaFlagAndMultiRepoWarning(t *testing.T) {
 	})
 	cmdWithUmbrella.SetOut(&stdout)
 	cmdWithUmbrella.SetErr(&stderr)
-	cmdWithUmbrella.SetArgs([]string{"cross-task", "sneat-co/backstage", "trakhimenok/workbench", "--umbrella", "sneat-co/backstage#845", "--mode", "manual", "--initiator", "alex", "--original-prompt-file", "p.txt"})
+	cmdWithUmbrella.SetArgs([]string{"cross-task", "sneat-co/backstage", "trakhimenok/workbench", "--umbrella", "sneat-co/backstage#845", "--mode", "manual", "--initiator", "alex", "--model", "unknown", "--original-prompt-file", "p.txt"})
 	if err := cmdWithUmbrella.Execute(); err != nil {
 		t.Fatalf("create with --umbrella failed: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestWorktreeCreateUmbrellaFlagAndMultiRepoWarning(t *testing.T) {
 	cmdBadReg := NewCreate(runtime, CreateDependencies{
 		BeforeCreate: func(string, []string) error { t.Fatal("BeforeCreate should not run on invalid umbrella"); return nil },
 	})
-	cmdBadReg.SetArgs([]string{"cross-task", "sneat-co/backstage", "--umbrella", "synchestra:eff-1", "--mode", "manual", "--initiator", "alex", "--original-prompt-file", "p.txt"})
+	cmdBadReg.SetArgs([]string{"cross-task", "sneat-co/backstage", "--umbrella", "synchestra:eff-1", "--mode", "manual", "--initiator", "alex", "--model", "unknown", "--original-prompt-file", "p.txt"})
 	if err := cmdBadReg.Execute(); err == nil || !strings.Contains(err.Error(), "synchestra") {
 		t.Fatalf("create --umbrella synchestra error = %v", err)
 	}
