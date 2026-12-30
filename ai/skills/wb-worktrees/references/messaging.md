@@ -11,6 +11,9 @@ Use the worktree roster to identify live recipients by exact session ID.
 
 ## Check the inbox at work boundaries
 
+[Optional Codex and Claude Code hooks](../../wb-hooks/SKILL.md#inbox-reminders)
+provide count-only reminders between checks. They leave all mail pending.
+
 Check after joining, after resuming established shared work, and before
 consequential changes or finishing. Use the exact checkout each time. These
 are single checks at work boundaries. Continue after an empty inbox.

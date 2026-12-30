@@ -85,6 +85,23 @@ All commands support `--format json`. Lists return bounded pages with opaque, ac
 
 Return an activity cursor in JSON for every successful inbox or wait result (even empty) and on timeout. It is distinct from a page continuation. An activity cursor binds the board, actor and exact subscription (including worktree, unread and decision filters). `wait` inherits that subscription when the filters are omitted and rejects conflicting filters. A filtered cursor never advances any other subscription. To start watching all activity after watching one checkout, drain the unfiltered inbox and use its cursor. Capture it consistently with the inbox snapshot, retain it across pages and advance only past covered events. Drain the snapshot, then pass that cursor to `wb msg wait --cursor CURSOR --timeout 1m --format json` so arrivals between commands return immediately. Repeat with the returned cursor after each wake or timeout. Wait resumes from a supplied activity cursor, uses a bounded blocking read, rechecks after reconnect and reports an expired cursor with a resync action. Never equate advancing a cursor with acknowledging earlier items. Empty text inboxes stay quiet. JSON distinguishes empty, timeout, conflict, unavailable and denied. An answer wait returns `answered` with exit 0 only for an answer. Cancellation returns `cancelled` and timeout returns `timeout`, both exit 1. Follow WB exit codes (0 success, 1 unsuccessful outcome, 2 usage).
 
+### REQ: agent-inbox-hooks
+
+Install optional Codex and Claude Code reminders for SessionStart,
+UserPromptSubmit and PostToolUse. Use the verified caller's current local
+joins. A new batch adds the unread count and a fixed inbox command to model
+context. Never forward a body or change delivery state. Stay silent on
+errors, unregistered sessions, empty inboxes and already announced deliveries.
+Hooks run on events only and never wake idle agents.
+
+On 2026-12-30 the owner approved the disposable change indicator with
+“Approve the bounded private cache”. Under the OS user cache directory,
+`wb/inbox-hooks/recent.json` holds up to 256 entries containing a hash of
+the WB home and session ID, a board modification timestamp and the highest
+announced delivery sequence. A sibling `lock` serializes updates. An event
+reads one small cache file and writes at most once after a change. Eviction
+can repeat a reminder. No message content, DALgo layout or retention changes.
+
 ### REQ: decisions
 
 `ask` names exactly one human or logical agent as decision maker. Only the requester and assignee may see the question, thread, notifications, waits or outcome. Apply this across search, counts, session views, linked corrections and history. Joining the checkout or viewing its session confers no question access. Accept a free-text question or at least two distinct choices with an optional recommendation matching one choice. `--blocking` marks the request as stopping work. It does not suspend a process. Display requester, scope, question, choices, recommendation, creation time and status. A recommendation never selects itself.
@@ -199,6 +216,13 @@ Inventory the command factory, executable tests, capability catalog, flag matrix
 Reconcile the proposed `wb message` work in [#981](https://github.com/sneat-dev/wb/pull/981), [#982](https://github.com/sneat-dev/wb/pull/982) and [#984](https://github.com/sneat-dev/wb/pull/984) against the actual target before shipping. Keep one public messaging surface. Any adopted relay must verify receipt identity and digest, distinguish transport handoff from consumption and never blindly retry an uncertain native wake. Sender labels are insufficient identity. The feature does not depend on these branches landing.
 
 ## Acceptance Criteria
+
+### AC: agent-inbox-hooks (verifies REQ:agent-inbox-hooks)
+
+Install twice per harness and confirm unrelated settings survive. Send
+mail to one joined peer. Check for one count-only reminder, silence on a
+repeat, another reminder after a new delivery and no changes to read or
+acknowledgement state. Confirm other sessions and former joins see nothing.
 
 ### AC: delegation (verifies REQ:identity, REQ:enrollment, REQ:decisions)
 

@@ -45,6 +45,9 @@ type LifecycleOperations struct {
 
 // AgentOperations isolate protocol argument handling from actual policy and settings writes.
 type AgentOperations struct {
+	Inbox           func(context.Context, string, io.Reader, io.Writer)
+	MergeInbox      func(string, string) ([]byte, bool, error)
+	Getenv          func(string) string
 	Inspect         func(agentguard.ToolCall, agentguard.Options) agentguard.Decision
 	OpenInput       func(string) (io.ReadCloser, error)
 	Executable      func() string

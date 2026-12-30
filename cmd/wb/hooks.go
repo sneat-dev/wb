@@ -10,6 +10,7 @@ import (
 	"github.com/sneat-dev/wb/internal/claudesettings"
 	"github.com/sneat-dev/wb/internal/cli/cmdhooks"
 	"github.com/sneat-dev/wb/internal/hooks"
+	"github.com/sneat-dev/wb/internal/inboxhook"
 	"github.com/sneat-dev/wb/internal/lifecyclehooks"
 	"github.com/sneat-dev/wb/internal/wbexec"
 	"github.com/spf13/cobra"
@@ -49,6 +50,7 @@ func newHooksCmd(inv *invocation) *cobra.Command {
 	}, cmdhooks.AgentOperations{
 		Inspect: agentguard.Inspect, OpenInput: func(path string) (io.ReadCloser, error) { return os.Open(path) },
 		Executable: hookExecutable, ResolveGovernor: wbexec.ResolveGovernorExecutable, Home: os.UserHomeDir,
+		Inbox: inboxhook.Run, MergeInbox: claudesettings.MergeInbox, Getenv: os.Getenv,
 		MergeSettings: claudesettings.MergeAgentHook, WriteSettings: claudesettings.WriteAtomically, Quote: shellQuote,
 	})
 }

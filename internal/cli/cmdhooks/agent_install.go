@@ -9,21 +9,29 @@ import (
 )
 
 func (family commands) newHooksAgentInstallCmd() *cobra.Command {
-	var settingsPath string
+	var settingsPath, inbox string
 	var dryRun bool
 	command := &cobra.Command{
 		Use:   "install",
-		Short: "Register the pre-tool-use guard in a Claude Code settings file",
+		Short: "Register the Claude Code guard or install inbox reminders for Codex or Claude Code",
 		Long: `Add the WB pre-tool-use guard to a Claude Code settings file.
 
 Merges one PreToolUse entry into the settings document, preserving every other
 key and every other hook. Re-running it changes nothing once the entry is
 present, so it is safe to run from any automation.
 
-Defaults to ~/.claude/settings.json. Use --dry-run to print the merged
+Use --inbox codex or --inbox claude to install only the unread reminders
+for SessionStart, UserPromptSubmit and PostToolUse. This preserves existing
+guards. Codex uses hooks.json under CODEX_HOME (default ~/.codex). Claude
+uses settings.json under CLAUDE_CONFIG_DIR (default ~/.claude).
+
+The guard defaults to ~/.claude/settings.json. Use --dry-run to print the merged
 document without writing it.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if inbox != "" && inbox != "claude" && inbox != "codex" {
+				return fmt.Errorf("--inbox expects codex or claude")
+			}
 			path := settingsPath
 			if path == "" {
 				home, err := family.agent.Home()
@@ -31,9 +39,25 @@ document without writing it.`,
 					return fmt.Errorf("locate the home directory: %w", err)
 				}
 				path = filepath.Join(home, ".claude", "settings.json")
+				if inbox != "" {
+					env, file := "CLAUDE_CONFIG_DIR", "settings.json"
+					if inbox == "codex" {
+						env, file = "CODEX_HOME", "hooks.json"
+					}
+					dir := family.agent.Getenv(env)
+					if dir == "" {
+						dir = filepath.Join(home, "."+inbox)
+					}
+					path = filepath.Join(dir, file)
+				}
 			}
 			shellCommand := agentHookShellCommand(family.agent.Executable(), family.agent.Quote)
-			document, changed, err := family.agent.MergeSettings(path, shellCommand)
+			merge, label := family.agent.MergeSettings, "pre-tool-use guard"
+			if inbox != "" {
+				merge, label = family.agent.MergeInbox, "inbox reminders"
+				shellCommand = family.agent.Quote(family.agent.Executable()) + " hooks agent inbox 2>/dev/null; exit 0"
+			}
+			document, changed, err := merge(path, shellCommand)
 			if err != nil {
 				return err
 			}
@@ -42,14 +66,15 @@ document without writing it.`,
 				return err
 			}
 			if !changed {
-				return shared.WriteFormat(cmd.OutOrStdout(), "%s: pre-tool-use guard already registered\n", path)
+				return shared.WriteFormat(cmd.OutOrStdout(), "%s: %s already registered\n", path, label)
 			}
 			if err := family.agent.WriteSettings(path, document); err != nil {
 				return err
 			}
-			return shared.WriteFormat(cmd.OutOrStdout(), "%s: pre-tool-use guard registered\n%s\n", path, shellCommand)
+			return shared.WriteFormat(cmd.OutOrStdout(), "%s: %s registered\n%s\n", path, label, shellCommand)
 		},
 	}
+	command.Flags().StringVar(&inbox, "inbox", "", "install unread reminders for codex or claude")
 	command.Flags().StringVar(&settingsPath, "settings", "", "settings file to update (default ~/.claude/settings.json)")
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "print the merged settings document instead of writing it")
 	return command

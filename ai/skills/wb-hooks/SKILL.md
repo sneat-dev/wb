@@ -1,6 +1,6 @@
 ---
 name: wb-hooks
-description: Install, inspect, repair, and price WB-managed Git hooks, including the cheap commit profile and the stream-branch push that defers to CI. Use when a repository needs fleet-standard pre-commit or pre-push checks, hook drift is reported, worktree policy must be enforced, or local hook cost and failures need diagnosis.
+description: Install Codex and Claude Code inbox reminders. Install, inspect, repair, and price WB-managed Git hooks, including the cheap commit profile and the stream-branch push that defers to CI. Use when a repository needs fleet-standard pre-commit or pre-push checks, hook drift is reported, worktree policy must be enforced, or local hook cost and failures need diagnosis.
 ---
 
 # WB hooks
@@ -40,6 +40,34 @@ not the normal way to test policy. For iterative commits and pushes on an open
 PR or integration branch, use `wb git commit` and `wb git push` (`$wb-git`),
 which run pre-commit and pre-push hooks through WB's CPU admission queue and
 record privacy-safe timing and catch-rate telemetry.
+
+## Inbox reminders
+
+Install the reminder for each harness you use. This leaves the existing
+tool guard and other settings in place. Use `--dry-run` to preview locally.
+The preview includes the full settings file, so keep its contents private.
+
+```sh
+wb hooks agent install --inbox codex
+wb hooks agent install --inbox claude
+```
+
+Open a fresh session. In Codex, review the three new commands in `/hooks`
+and trust the verified WB executable. Claude Code uses its settings file.
+The harness supplies the event on standard input to this command:
+
+```sh
+wb hooks agent inbox
+```
+
+SessionStart, UserPromptSubmit and PostToolUse can add a count and
+`wb msg inbox --unread` to the next model request. The hook checks local
+MessageBoard deliveries for the registered caller across its joined
+checkouts. It runs only on events. An idle agent sees the reminder when it
+next runs. Unchanged tool events skip the board query. Temporary contention
+or missing registration can suppress a reminder. Keep the usual
+[worktree inbox checks](../wb-worktrees/references/messaging.md) and
+review requests before marking mail read or acknowledging it.
 
 ## Agent tool-call guard
 
