@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sneat-dev/wb/internal/testenv"
@@ -34,6 +35,56 @@ func installGH(t *testing.T, script string) string {
 	return path
 }
 
+// at is the lookup of an observer that was given one path.
+func at(path string) func() (string, error) { return func() (string, error) { return path, nil } }
+
+// TestALookupIsRepeatedUntilGHIsFoundAndThenKept counts the lookups of one
+// process through a missing gh, its installation, many concurrent reads, and its
+// move to another directory.
+func TestALookupIsRepeatedUntilGHIsFoundAndThenKept(t *testing.T) {
+	t.Parallel()
+	installed, lookups := "", 0
+	locate := KeepExecutable(func() (string, error) {
+		lookups++
+		if installed == "" {
+			return "", ErrGHNotFound
+		}
+		return installed, nil
+	})
+	expect := func(want string, wantErr error, wantLookups int) {
+		t.Helper()
+		if path, err := locate(); path != want || !errors.Is(err, wantErr) || lookups != wantLookups {
+			t.Fatalf("locate = %q, %v after %d lookups; want %q, %v after %d", path, err, lookups, want, wantErr, wantLookups)
+		}
+	}
+	expect("", ErrGHNotFound, 1)
+	expect("", ErrGHNotFound, 2)
+	installed = installGH(t, "exit 0\n")
+	var reads sync.WaitGroup
+	for range 8 {
+		reads.Go(func() { _, _ = locate() })
+	}
+	reads.Wait()
+	expect(installed, nil, 3)
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	installed = installGH(t, "exit 0\n")
+	expect(installed, nil, 4)
+	expect(installed, nil, 4)
+}
+
+func TestAReadWithoutGHNamesTheLookupsAnswer(t *testing.T) {
+	t.Parallel()
+	observer := &Observer{StateDir: t.TempDir(), Locate: func() (string, error) { return "", ErrGHNotFound }}
+	if result := observer.Execute(context.Background(), "", "version"); result.ExitCode != 1 || !errors.Is(result.Err, ErrGHNotFound) {
+		t.Fatalf("Execute = %+v, want exit 1 and ErrGHNotFound", result)
+	}
+	if _, err := observer.Get(context.Background(), GetRequest{Repository: "acme/app", Endpoint: "repos/acme/app"}); !errors.Is(err, ErrGHNotFound) {
+		t.Fatalf("Get = %v, want ErrGHNotFound", err)
+	}
+}
+
 func TestGHOutsidePATHIsFoundInAnInstallDirectoryAndRun(t *testing.T) {
 	pathWithoutGH(t)
 	installed := installGH(t, `printf 'HTTP/2 200 OK\n\n{"ran":"installed"}'`+"\n")
@@ -44,7 +95,7 @@ func TestGHOutsidePATHIsFoundInAnInstallDirectoryAndRun(t *testing.T) {
 		t.Fatalf("FindExecutable = %q, %v; want %q", found, err, installed)
 	}
 	request := GetRequest{Repository: "acme/app", Endpoint: "repos/acme/app"}
-	reader := (&Observer{StateDir: t.TempDir(), Executable: found}).Reader()
+	reader := (&Observer{StateDir: t.TempDir(), Locate: at(found)}).Reader()
 	response, err := Get(WithReader(context.Background(), reader), request)
 	if err != nil || string(response.Body) != `{"ran":"installed"}` {
 		t.Fatalf("a read through the found gh = %q, %v", response.Body, err)
@@ -108,7 +159,7 @@ func TestAFailedReadSaysWhetherGHIsMissingOrNotSignedIn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			observer := &Observer{StateDir: t.TempDir(), Executable: test.executable}
+			observer := &Observer{StateDir: t.TempDir(), Locate: at(test.executable)}
 			_, err := observer.Get(context.Background(), GetRequest{Repository: "acme/app", Endpoint: "repos/acme/app"})
 			if err == nil || !strings.Contains(err.Error(), test.text) {
 				t.Fatalf("error = %v, want the text %q", err, test.text)
@@ -128,7 +179,7 @@ func TestAFailedReadSaysWhetherGHIsMissingOrNotSignedIn(t *testing.T) {
 
 func TestAMissingWorkingDirectoryIsNotAMissingGH(t *testing.T) {
 	t.Parallel()
-	observer := &Observer{Executable: installGH(t, "exit 0\n")}
+	observer := &Observer{Locate: at(installGH(t, "exit 0\n"))}
 	result := observer.Execute(context.Background(), filepath.Join(t.TempDir(), "absent"), "version")
 	if result.Err == nil || errors.Is(result.Err, ErrGHNotFound) {
 		t.Fatalf("error = %v, want a failure that does not blame gh", result.Err)

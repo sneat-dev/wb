@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"sync"
 )
 
 // ErrGHNotFound marks a failed GitHub command that never started because there
@@ -27,8 +28,7 @@ func InstallDirectories() []string {
 }
 
 // FindExecutable is the path of gh: the one on PATH, else the first that can be
-// run in directories, else ErrGHNotFound. A long-running process asks once, when
-// it starts, and gives the answer to its Observer.
+// run in directories, else ErrGHNotFound.
 func FindExecutable(directories []string) (string, error) {
 	if path, err := exec.LookPath("gh"); err == nil {
 		return path, nil
@@ -39,6 +39,27 @@ func FindExecutable(directories []string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%w on PATH or in %v", ErrGHNotFound, directories)
+}
+
+// KeepExecutable is find for a long-running process: it asks find until a gh is
+// found and gives that path from then on. A path that can no longer be run is not
+// found any more, so it asks again; installing gh therefore needs no restart. It
+// is safe for concurrent reads.
+func KeepExecutable(find func() (string, error)) func() (string, error) {
+	var mu sync.Mutex
+	kept := ""
+	return func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if kept != "" {
+			if _, err := exec.LookPath(kept); err == nil {
+				return kept, nil
+			}
+		}
+		var err error
+		kept, err = find()
+		return kept, err
+	}
 }
 
 // Reader is the observer as the reads of one context (WithReader).

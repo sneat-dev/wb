@@ -1054,21 +1054,24 @@ and carries `pull_requests_throttled` so the application says how old the state 
 request leaves the watch set after one confirmed observation; an observation that fails leaves the previous values and `checked_at` in place, so the
 age shows. No request reads GitHub.
 
-The daemon looks for `gh` once, when it starts, and runs the one it found: the one on its `PATH`, else
-the first of `/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin` that has one,
-because launchd starts it with a `PATH` that holds none of these. The document carries
+The daemon looks for `gh` when it starts and keeps the path it found: the one on its `PATH`, else the
+first of `/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin` that has one,
+because launchd starts it with a `PATH` that holds none of these. While there is no `gh`, each read
+makes the same lookup again, so installing it needs no restart. The document carries
 `pull_requests_reason` while the state of some pull request is not known or no longer kept current:
 
 - `gh_not_found`: the last pass read nothing because there is no `gh` to run;
 - `gh_not_signed_in`: the last pass read nothing because `gh` has no credentials or GitHub refused
   them (401);
-- `not_checked`: neither of these, and at least one recorded pull request has had no answer yet, or
-  the records themselves have not been read.
+- `not_checked`: neither of these, and the latest read of at least one recorded pull request failed or
+  has not been made, or the records themselves have not been read.
 
-It is absent when every recorded pull request has been read and the last pass could read, so a count
-of 0 open pull requests among them is a fact only then. The cause of a failed read is logged when it
-appears, not on every pass: a missing or signed-out `gh` once until that cause ends, any other cause
-once for each pull request until a read of it succeeds.
+It is absent when the latest read of every recorded pull request succeeded, so a count of 0 open pull
+requests among them is a fact only then. A pull request whose latest read failed keeps its last state
+and `checked_at`, and the reason stays until a read of it succeeds; a merged one is final and is not
+read again. The cause of a failed read is logged when it appears, not on every pass and not at each
+lookup: a missing or signed-out `gh` that kept a whole pass from reading once until that cause ends,
+any other failure once for each pull request until a read of it succeeds.
 
 When no observation has ever succeeded for a pull request, the
 fields other than `number`, `repository` and `url` are omitted and the application says the state

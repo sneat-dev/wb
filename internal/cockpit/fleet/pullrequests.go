@@ -181,8 +181,8 @@ func (o pullObservation) applyTo(pull *PullRequest) {
 type pullAttempt struct {
 	at       time.Time
 	failures int
-	// logged says the cause of this row of failures, one of the pull request's
-	// own, is in the log.
+	// logged says the cause of this row of failures is in the log for this pull
+	// request: one that no message about the whole machine covered.
 	logged bool
 }
 
@@ -201,7 +201,7 @@ func readCause(err error) string {
 // causeText is what the log says of each cause of readCause, with what a person
 // does about it.
 var causeText = map[string]string{
-	PullRequestsGHNotFound:    githubobserver.ErrGHNotFound.Error() + "; install it, then restart the daemon",
+	PullRequestsGHNotFound:    githubobserver.ErrGHNotFound.Error() + "; install it, the daemon looks for it again at each read",
 	PullRequestsGHNotSignedIn: githubobserver.ErrGHNotSignedIn.Error() + "; run `gh auth login`",
 }
 
@@ -234,27 +234,23 @@ func passCause(results []pullResult, previous string) string {
 	return cause
 }
 
-// pullRequestsReason is Document.PullRequestsReason: cause while a pull request
-// is still watched, else PullRequestsNotChecked while the records have not been
-// read or one of them has no observation, else none.
-func pullRequestsReason(bindings []worktrees.RegisteredPullRequestBinding, read bool, observed map[string]pullObservation, cause string) string {
+// pullRequestsReason is Document.PullRequestsReason. There is one while the
+// records have not been read, or one of them has no observation or is watched and
+// its latest read failed: what a failed read leaves in place is the last known
+// state, which may have changed since. It is cause when there is one, else
+// PullRequestsNotChecked.
+func pullRequestsReason(bindings []worktrees.RegisteredPullRequestBinding, read bool, observed map[string]pullObservation, attempts map[string]pullAttempt, cause string) string {
 	if !read {
 		return PullRequestsNotChecked
 	}
-	watched, unchecked := false, false
 	for _, binding := range bindings {
 		if binding.Repository == "" || binding.PullRequest <= 0 {
 			continue
 		}
-		observation, ok := observed[pullKey(binding.Repository, binding.PullRequest)]
-		watched = watched || !observation.done
-		unchecked = unchecked || !ok
-	}
-	switch {
-	case watched && cause != "":
-		return cause
-	case unchecked:
-		return PullRequestsNotChecked
+		key := pullKey(binding.Repository, binding.PullRequest)
+		if observation, ok := observed[key]; !ok || (!observation.done && attempts[key].failures > 0) {
+			return cmp.Or(cause, PullRequestsNotChecked)
+		}
 	}
 	return ""
 }
@@ -471,7 +467,8 @@ type pullResult struct {
 // and publishes. A pass whose context ended records nothing for what it did not
 // observe (no failure, no backoff) and gives those budget units back. The cause
 // of failed reads is logged when it appears, not on every pass: once for a cause
-// that is this machine's, and once for each pull request for one of its own.
+// that kept the whole pass from reading, and once for each pull request for any
+// other.
 func (s *Snapshotter) observePullRequests(ctx context.Context, batch []worktrees.RegisteredPullRequestBinding, began time.Time) {
 	results := make([]pullResult, len(batch))
 	jobs := make(chan int)
@@ -522,7 +519,7 @@ func (s *Snapshotter) observePullRequests(ctx context.Context, batch []worktrees
 		attempt.at = at
 		if !result.ok {
 			attempt.failures++
-			if !attempt.logged && readCause(result.err) == "" {
+			if own := readCause(result.err); !attempt.logged && (own == "" || own != cause) {
 				attempt.logged = true
 				lines = append(lines, fmt.Sprintf("pull request %s cannot be read: %s", key, logText(result.err)))
 			}

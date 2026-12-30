@@ -1579,7 +1579,7 @@ func (s *Snapshotter) assemble(now time.Time) (assembled Document, sizes documen
 	}
 	document.AgentsTruncated = s.truncated
 	document.PullRequestsThrottled = s.throttled
-	document.PullRequestsReason = pullRequestsReason(s.bindings, !s.boundAt.IsZero(), s.observed, s.pullCause)
+	document.PullRequestsReason = pullRequestsReason(s.bindings, !s.boundAt.IsZero(), s.observed, s.attempts, s.pullCause)
 	document.Throughput = s.throughput
 	ids := make([]string, 0, len(s.repos))
 	idsBySlug := map[string][]string{}

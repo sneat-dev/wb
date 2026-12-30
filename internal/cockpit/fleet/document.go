@@ -173,10 +173,11 @@ type Document struct {
 	PullRequestsThrottled bool `json:"pull_requests_throttled,omitempty"`
 	// PullRequestsReason says why the state of some pull request of this machine
 	// is not known, or no longer kept current: one of the PullRequests* codes,
-	// never the text of an error. It is absent when every recorded pull request
-	// has been read and the last pass could read. While it is present, a number
-	// of open pull requests counted from the entries is not a fact. It is local
-	// only and never exported.
+	// never the text of an error. It is absent when the latest read of every
+	// recorded pull request succeeded. While it is present, a number of open pull
+	// requests counted from the entries is not a fact: an entry keeps its last
+	// state, whose checked_at says how old it is. It is local only and never
+	// exported.
 	PullRequestsReason string `json:"pull_requests_reason,omitempty"`
 	// Throughput is this machine's landed-task throughput
 	// (cockpit-views#req:throughput-block), absent while no landed terminal
@@ -394,8 +395,8 @@ const (
 var publishErrorCodes = []string{PublishErrorCollectFailed, PublishErrorStore, PublishErrorFailed, PublishErrorOptional}
 
 // The codes of Document.pull_requests_reason: the daemon has no gh to run, gh has
-// no valid credentials, or at least one recorded pull request has had no answer
-// yet, for no cause that is this machine's.
+// no valid credentials, or, for no cause that is the whole machine's, the latest
+// read of at least one recorded pull request failed or has not been made.
 const (
 	PullRequestsGHNotFound    = "gh_not_found"
 	PullRequestsGHNotSignedIn = "gh_not_signed_in"

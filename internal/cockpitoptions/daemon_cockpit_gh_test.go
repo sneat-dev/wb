@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -69,15 +70,32 @@ func servedFleet(t *testing.T, snapshotter *cockpitfleet.Snapshotter) (document 
 	return document
 }
 
-// startedDaemon is the fleet snapshotter with the daemon's own options, which
-// looks for gh in directories, refreshed until its document satisfies until.
-func startedDaemon(t *testing.T, directories []string, logs *lockedLog, until func(cockpitfleet.Document) bool) cockpitfleet.Document {
+// daemonOptions is the daemon's own options on a machine with nothing configured,
+// with find as its lookup of gh.
+func daemonOptions(t *testing.T, find func() (string, error), logs io.Writer) cockpitfleet.Options {
 	t.Helper()
 	absent := filepath.Join(t.TempDir(), "absent.yaml")
 	deps := DefaultDependencies(absent, testError)
 	deps.Hostname = func() (string, error) { return "mac", nil }
-	deps.FindGH = func() (string, error) { return githubobserver.FindExecutable(directories) }
-	options := Options(Request{ProjectsRoot: t.TempDir(), Home: t.TempDir(), ConfigPath: absent, Config: wbconfig.DefaultCockpitConfig(), Logs: logs}, deps)
+	deps.FindGH = find
+	return Options(Request{ProjectsRoot: t.TempDir(), Home: t.TempDir(), ConfigPath: absent, Config: wbconfig.DefaultCockpitConfig(), Logs: logs}, deps)
+}
+
+// installFakeGH puts into directory a gh that answers every read with a merged
+// pull request.
+func installFakeGH(t *testing.T, directory string) {
+	t.Helper()
+	script := "#!/bin/sh\n" + `printf 'HTTP/2.0 200 OK\n\n{"number":5,"state":"closed","merged":true,"head":{"sha":"abc"},"base":{"ref":"main"}}'` + "\n"
+	if err := testenv.WriteExecutableFile(filepath.Join(directory, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startedDaemon is the fleet snapshotter with the daemon's own options, which
+// looks for gh in directories, refreshed until its document satisfies until.
+func startedDaemon(t *testing.T, directories []string, logs *lockedLog, until func(cockpitfleet.Document) bool) cockpitfleet.Document {
+	t.Helper()
+	options := daemonOptions(t, func() (string, error) { return githubobserver.FindExecutable(directories) }, logs)
 	options.Collectors.PullRequests = recordedPull{}
 	snapshotter := cockpitfleet.New(options)
 	if err := snapshotter.Refresh(t.Context()); err != nil {
@@ -98,10 +116,7 @@ func TestADaemonStartedByLaunchdReadsPullRequestsWithAnInstalledGH(t *testing.T)
 	launchdPATH(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	installed := t.TempDir()
-	script := "#!/bin/sh\n" + `printf 'HTTP/2.0 200 OK\n\n{"number":5,"state":"closed","merged":true,"head":{"sha":"abc"},"base":{"ref":"main"}}'` + "\n"
-	if err := testenv.WriteExecutableFile(filepath.Join(installed, "gh"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installFakeGH(t, installed)
 	logs := &lockedLog{}
 	document := startedDaemon(t, []string{t.TempDir(), installed}, logs, func(document cockpitfleet.Document) bool {
 		return len(document.PullRequests) == 1 && document.PullRequests[0].State != ""
@@ -128,6 +143,39 @@ func TestADaemonWithNoGHSaysSoInItsDocumentAndLog(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("log = %q, want the cause once", logs)
 		}
+	}
+}
+
+// TestGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart asks the running
+// daemon's own observer before and after gh is installed in a directory that is
+// not on PATH, and shows that the lookup ends once it has succeeded.
+func TestGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart(t *testing.T) {
+	launchdPATH(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	directory, lookups := t.TempDir(), 0
+	logs := &lockedLog{}
+	observer := daemonOptions(t, func() (string, error) {
+		lookups++
+		return githubobserver.FindExecutable([]string{directory})
+	}, logs).PullRequests
+	pull := worktrees.RegisteredPullRequestBinding{Task: "t", Repository: "acme/app", PullRequest: 5}
+	for range 2 {
+		if outcome, err := observer.Evaluate(t.Context(), pull); err != nil || !errors.Is(outcome.Snapshot.Err, githubobserver.ErrGHNotFound) {
+			t.Fatalf("a read with no gh = %v, %v; want ErrGHNotFound", outcome.Snapshot.Err, err)
+		}
+	}
+	installFakeGH(t, directory)
+	before := lookups
+	for range 3 {
+		if outcome, err := observer.Evaluate(t.Context(), pull); err != nil || !outcome.Snapshot.Merged {
+			t.Fatalf("a read after gh was installed = %+v, %v; want the merged pull request", outcome.Snapshot, err)
+		}
+	}
+	if before < 2 || lookups != before+1 {
+		t.Errorf("%d lookups with no gh and %d after it was installed, want one for each read and then one more in all", before, lookups-before)
+	}
+	if strings.Contains(logs.String(), "gh") {
+		t.Errorf("a failed lookup is in the log: %s", logs)
 	}
 }
 

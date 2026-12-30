@@ -121,9 +121,9 @@ type CommandResponse struct {
 
 type Observer struct {
 	StateDir string
-	// Executable is the path of the gh to run (FindExecutable). Empty runs the
-	// one PATH names at each call.
-	Executable  string
+	// Locate is asked at each call for the path of the gh to run
+	// (KeepExecutable). Nil runs the one PATH names.
+	Locate      func() (string, error)
 	Now         func() time.Time
 	Sleep       func(context.Context, time.Duration) error
 	RandomIntn  func(int64) int64
@@ -770,9 +770,13 @@ func (o *Observer) runner() func(context.Context, string, ...string) commandResu
 	if o.Run != nil {
 		return o.Run
 	}
-	if o.Executable != "" {
+	if o.Locate != nil {
 		return func(ctx context.Context, dir string, args ...string) commandResult {
-			return runExecutable(ctx, o.Executable, dir, args...)
+			path, err := o.Locate()
+			if err != nil {
+				return commandResult{ExitCode: 1, Err: err}
+			}
+			return runExecutable(ctx, path, dir, args...)
 		}
 	}
 	return runGH
@@ -926,7 +930,7 @@ func runGH(ctx context.Context, dir string, args ...string) commandResult {
 }
 
 func runExecutable(ctx context.Context, executable, dir string, args ...string) commandResult {
-	command := exec.CommandContext(ctx, executable, args...) //nolint:gosec // gh, by name or at the path FindExecutable gave; no shell
+	command := exec.CommandContext(ctx, executable, args...) //nolint:gosec // gh, by name or at the path Locate gave; no shell
 	command.Dir = dir
 	command.Env = console.Env()
 	var stdout, stderr bytes.Buffer

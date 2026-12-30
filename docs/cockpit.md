@@ -133,17 +133,18 @@ verb's own read (`X-Wb-Cockpit-Export`) never do. Connections an hour to one mac
 | owner session, with the Machines page's metrics | 120 | 120 |
 | a machine whose SSH login is refused | every 5 minutes | 1 |
 
-The daemon reads pull requests with `gh`. It looks for `gh` once, when it starts: on its `PATH`, then
-in `/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin`, because launchd starts
-it with a `PATH` that has none of these. When it cannot read them, the fleet document says why in
+The daemon reads pull requests with `gh`. It looks for `gh` when it starts: on its `PATH`, then in
+`/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin`, because launchd starts it
+with a `PATH` that has none of these. It keeps the path it found. While there is none, each read looks
+again in the same places. When it cannot read them, the fleet document says why in
 `pull_requests_reason`, and the log says it once:
 
 | `pull_requests_reason` | Meaning | What to do |
 |---|---|---|
-| `gh_not_found` | there is no `gh` to run | install the GitHub CLI, then restart the daemon |
+| `gh_not_found` | there is no `gh` to run | install the GitHub CLI; the daemon finds it at a later read, without a restart. Reads that failed are repeated after 2 to 30 minutes, within the hourly budget |
 | `gh_not_signed_in` | `gh` has no credentials, or GitHub refused them | `gh auth login` |
-| `not_checked` | at least one recorded pull request has had no answer yet | wait for the next passes; the log has the cause of a read that failed |
-| absent | every recorded pull request has been read, and the last pass could read | nothing: a count of 0 open among them is a fact |
+| `not_checked` | the latest read of at least one recorded pull request failed or has not been made yet; its last state stays, with its age | wait for the next passes; the log has the cause of a read that failed |
+| absent | the latest read of every recorded pull request succeeded | nothing: a count of 0 open among them is a fact |
 
 The reason is this machine's own: no export and no Cockpit Cloud snapshot carries it.
 

@@ -66,7 +66,7 @@ func TestNoRecordedPullRequestLeavesNothingUnknown(t *testing.T) {
 	unnamed := binding(1)
 	unnamed.Repository = ""
 	snapshotter, _, _ := pullObserved(&fakeObserver{}, unnamed)
-	if got := pullRequestsReason(nil, false, nil, ""); got != PullRequestsNotChecked {
+	if got := pullRequestsReason(nil, false, nil, nil, ""); got != PullRequestsNotChecked {
 		t.Errorf("before the records are read = %q, want %q", got, PullRequestsNotChecked)
 	}
 	refreshAndSettle(t, snapshotter)
@@ -94,9 +94,100 @@ func TestALostSignInShowsBesideTheLastValuesAndClears(t *testing.T) {
 		clock.advance(time.Hour)
 	}
 	merged := map[string]pullObservation{pullKey("acme/widgets", 1): {state: "merged", done: true}}
-	if got := pullRequestsReason(snapshotter.bindings, true, merged, PullRequestsGHNotFound); got != "" {
+	if got := pullRequestsReason(snapshotter.bindings, true, merged, nil, PullRequestsGHNotFound); got != "" {
 		t.Errorf("with every pull request merged = %q, want none", got)
 	}
+}
+
+// TestAFailedRefreshLeavesTheCountIncompleteUntilAReadSucceeds follows a closed
+// pull request that is reopened while GitHub answers 503: its last state and
+// check time stay, and the document says that they are not current. A merged
+// pull request beside it is final and never makes the document incomplete.
+func TestAFailedRefreshLeavesTheCountIncompleteUntilAReadSucceeds(t *testing.T) {
+	t.Parallel()
+	closed := observeStep{outcome: snapshotOutcome(prsnapshot.Snapshot{State: "closed"}, prwatch.KindClosed)}
+	down := unreadable(errors.New("GitHub returned HTTP 503"))
+	observer := &fakeObserver{script: map[int][]observeStep{1: {closed, down, down, openChecks(map[string]int{"pass": 1})}, 2: {mergedPull()}}}
+	snapshotter, clock, _ := pullObserved(observer, binding(1), binding(2))
+	var checked time.Time
+	for step, want := range []struct{ state, reason string }{
+		{"closed", ""}, {"closed", PullRequestsNotChecked}, {"closed", PullRequestsNotChecked}, {"open", ""},
+	} {
+		refreshAndSettle(t, snapshotter)
+		if step == 0 {
+			checked = pullEntry(t, snapshotter, 1).CheckedAt
+		}
+		got := pullEntry(t, snapshotter, 1)
+		if reason := snapshotter.Document().PullRequestsReason; got.State != want.state || reason != want.reason {
+			t.Fatalf("step %d: state %q with reason %q, want %q with %q", step, got.State, reason, want.state, want.reason)
+		}
+		if refreshed := !got.CheckedAt.Equal(checked); refreshed != (want.state == "open") {
+			t.Fatalf("step %d: checked_at = %v, first checked at %v", step, got.CheckedAt, checked)
+		}
+		clock.advance(time.Hour + time.Minute)
+	}
+}
+
+// TestAFailureThatNoMachineWideMessageCoversIsLoggedForItsPullRequest runs
+// passes in which one read succeeds and another is refused for a cause that
+// would be the machine's, had nothing succeeded.
+func TestAFailureThatNoMachineWideMessageCoversIsLoggedForItsPullRequest(t *testing.T) {
+	t.Parallel()
+	open, refused := openChecks(map[string]int{"pass": 1}), unreadable(githubobserver.ErrGHNotSignedIn)
+	missing := unreadable(githubobserver.ErrGHNotFound)
+	for name, test := range map[string]struct {
+		first, second observeStep
+		want          []string
+	}{
+		"beside a success":       {open, refused, []string{"acme/widgets#2 cannot be read: read pull request acme/widgets#1: the GitHub CLI (gh) is not signed in"}},
+		"beside another cause":   {missing, refused, []string{"no pull request state: the GitHub CLI (gh) was not found", "acme/widgets#2 cannot be read"}},
+		"covered by one message": {refused, refused, []string{"no pull request state: the GitHub CLI (gh) is not signed in"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			log := &passLog{}
+			sources := oneRepoSources("/repo/widgets")
+			sources.remote = nil
+			sources.bindings = append(sources.bindings[:0], binding(1), binding(2))
+			observer := &fakeObserver{script: map[int][]observeStep{1: {test.first}, 2: {test.second}}}
+			snapshotter, clock := newSnapshotter(sources.collectors(), func(options *Options) {
+				options.PullRequests, options.PullRequestHourlyBudget, options.Logf = observer, 400, log.logf
+			})
+			for range 3 {
+				refreshAndSettle(t, snapshotter)
+				clock.advance(time.Hour)
+			}
+			got := log.take()
+			if len(got) != len(test.want) {
+				t.Fatalf("three passes logged %q, want one line for each of %q", got, test.want)
+			}
+			for index, want := range test.want {
+				if !strings.Contains(got[index], want) {
+					t.Errorf("line %d = %q, want %q", index, got[index], want)
+				}
+			}
+		})
+	}
+}
+
+// passLog is the snapshotter's log, taken pass by pass.
+type passLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *passLog) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *passLog) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	taken := l.lines
+	l.lines = nil
+	return taken
 }
 
 // TestTheCauseOfFailedReadsIsLoggedOnce runs several passes that fail the same
@@ -104,15 +195,7 @@ func TestALostSignInShowsBesideTheLastValuesAndClears(t *testing.T) {
 // for a cause of its own, and again only after a recovery.
 func TestTheCauseOfFailedReadsIsLoggedOnce(t *testing.T) {
 	t.Parallel()
-	var mu sync.Mutex
-	var lines []string
-	take := func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		taken := lines
-		lines = nil
-		return taken
-	}
+	log := &passLog{}
 	open, missing := openChecks(map[string]int{"pass": 1}), unreadable(githubobserver.ErrGHNotFound)
 	broken := unreadable(errors.New("GitHub returned HTTP 502:\nbad gateway"))
 	observer := &fakeObserver{script: map[int][]observeStep{
@@ -123,21 +206,16 @@ func TestTheCauseOfFailedReadsIsLoggedOnce(t *testing.T) {
 	sources.remote = nil
 	sources.bindings = append(sources.bindings[:0], binding(1), binding(2))
 	snapshotter, clock := newSnapshotter(sources.collectors(), func(options *Options) {
-		options.PullRequests, options.PullRequestHourlyBudget = observer, 400
-		options.Logf = func(format string, args ...any) {
-			mu.Lock()
-			defer mu.Unlock()
-			lines = append(lines, fmt.Sprintf(format, args...))
-		}
+		options.PullRequests, options.PullRequestHourlyBudget, options.Logf = observer, 400, log.logf
 	})
 	pass := func(times int) []string {
 		for range times {
 			refreshAndSettle(t, snapshotter)
 			clock.advance(time.Hour)
 		}
-		return take()
+		return log.take()
 	}
-	if got := pass(3); len(got) != 1 || !strings.Contains(got[0], "gh) was not found") || !strings.Contains(got[0], "restart the daemon") {
+	if got := pass(3); len(got) != 1 || !strings.Contains(got[0], "gh) was not found") || !strings.Contains(got[0], "install it") || strings.Contains(got[0], "restart") {
 		t.Fatalf("three passes without gh logged %q, want the cause once", got)
 	}
 	if got := pass(3); len(got) != 1 || !strings.Contains(got[0], "acme/widgets#1") || !strings.Contains(got[0], "HTTP 502") || strings.Contains(got[0], "\n") {

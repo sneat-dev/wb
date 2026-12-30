@@ -33,15 +33,16 @@ import (
 // pullRequestWatcher is the watcher the fleet snapshotter runs: the daemon's
 // own prwatch.Watcher over the lean observation, which skips the reads that
 // explain a red head (the cockpit shows only the first failing check's name). It
-// looks for gh once, here, and runs what it found: launchd starts the daemon
-// with a PATH that has no Homebrew directory. A gh that is not found is no
-// failure to start: each read then says so (githubobserver.ErrGHNotFound), which
-// the snapshotter logs once and shows.
+// looks for gh here and keeps what it found: launchd starts the daemon with a
+// PATH that has no Homebrew directory. A gh that is not found is no failure to
+// start: each read then looks again, and says so when there is still none
+// (githubobserver.ErrGHNotFound), which the snapshotter logs once and shows.
 func pullRequestWatcher(findGH func() (string, error)) *prwatch.Watcher {
 	watcher := prwatch.NewWatcher()
 	watcher.Observe = prsnapshot.ObserveLean
-	path, _ := findGH()
-	reader := (&githubobserver.Observer{Executable: path}).Reader()
+	locate := githubobserver.KeepExecutable(findGH)
+	_, _ = locate()
+	reader := (&githubobserver.Observer{Locate: locate}).Reader()
 	watcher.Reader = &reader
 	return watcher
 }
@@ -265,7 +266,7 @@ type Dependencies struct {
 	Version  func() string
 	Publish  remotepublish.Dependencies
 	SSH      SSH
-	// FindGH finds the gh that reads the pull requests; it is asked once.
+	// FindGH finds the gh that reads the pull requests; it is asked until it does.
 	FindGH func() (string, error)
 }
 
