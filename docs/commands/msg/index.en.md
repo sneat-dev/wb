@@ -25,8 +25,9 @@ Existing worktrees use their original inbox. Select one explicitly with
 unscoped MessageBoard inbox covers only the MessageBoard checkouts the
 invoking session has joined.
 
-A MessageBoard worktree supports up to 32 participants. Local message
-history has a 30-day window, subject to the board's capacity limits.
+A MessageBoard worktree supports up to 32 participants. A local board admits
+new messages for 30 days, subject to its capacity limits. Existing history
+and acknowledgements remain available after that window.
 
 ## Example
 <!-- section: example -->

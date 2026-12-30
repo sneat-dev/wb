@@ -612,10 +612,17 @@ func TestMixedWorkspacePreservesLegacyAuthorityAndFencesNewCheckouts(t *testing.
 	*marker = ""
 	assertAuthority := func(want bool) {
 		t.Helper()
-		if got, err := service.Store.UsesMessageBoard(checkout); err != nil || got != want {
+		if got, _, err := service.Store.MessageBoardSelection(checkout); err != nil || got != want {
 			t.Fatalf("board authority = %v, %v, want %v", got, err, want)
 		}
 	}
+	originalFence := service.Store.PilotFence
+	refusal := errors.New("unavailable creation proof")
+	service.Store.PilotFence = func(Checkout, string) (string, error) { return "", refusal }
+	if _, _, err := service.Store.MessageBoardSelection(checkout); !errors.Is(err, refusal) {
+		t.Fatalf("missing checkout fence error = %v", err)
+	}
+	service.Store.PilotFence = originalFence
 	assertAuthority(false)
 	*marker = "creation-fence"
 	assertAuthority(true)
@@ -626,7 +633,7 @@ func TestMixedWorkspacePreservesLegacyAuthorityAndFencesNewCheckouts(t *testing.
 	}
 	assertAuthority(false)
 	*marker = "creation-fence"
-	if _, err := service.Store.UsesMessageBoard(checkout); err == nil {
+	if _, _, err := service.Store.MessageBoardSelection(checkout); err == nil {
 		t.Fatal("marked checkout accepted a legacy snapshot")
 	}
 	service, _, marker = pilotService(t)
@@ -636,7 +643,7 @@ func TestMixedWorkspacePreservesLegacyAuthorityAndFencesNewCheckouts(t *testing.
 	}
 	assertAuthority(true)
 	*marker = ""
-	if _, err := service.Store.UsesMessageBoard(checkout); err == nil {
+	if _, _, err := service.Store.MessageBoardSelection(checkout); err == nil {
 		t.Fatal("board checkout without its creation marker selected legacy authority")
 	}
 }

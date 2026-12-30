@@ -10,6 +10,7 @@ import (
 	"github.com/sneat-dev/wb/internal/cli/cmdmsg"
 	"github.com/sneat-dev/wb/internal/messageboard"
 	"github.com/sneat-dev/wb/internal/messageboardclient"
+	"github.com/sneat-dev/wb/internal/worktreecollab"
 	"github.com/sneat-dev/wb/internal/worktreerun"
 	"github.com/spf13/cobra"
 )
@@ -17,24 +18,23 @@ import (
 const messageboardPilotKeyEnv = "WB_MESSAGEBOARD_PILOT_KEY"
 
 func newMsgCmd(inv *invocation) *cobra.Command {
+	return newMsgCmdWithService(inv, worktreerun.NewCollaborationService)
+}
+
+func newMsgCmdWithService(inv *invocation, newService func(string) (worktreecollab.Service, error)) *cobra.Command {
 	return cmdmsg.NewWithShared(func(ctx context.Context, request cmdmsg.Request) (cmdmsg.Result, error) {
-		service, err := worktreerun.NewCollaborationService(inv.projectsRoot)
+		service, err := newService(inv.projectsRoot)
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}
 		useBoard := service.Store.PilotFence != nil
 		if service.Store.AllowLegacy && request.Worktree != "" {
-			checkout, err := service.Ports.Resolve(ctx, request.Worktree)
+			selected, closeSelection, err := selectMessageCheckout(ctx, &service, request.Worktree)
 			if err != nil {
 				return cmdmsg.Result{}, err
 			}
-			useBoard, err = service.Store.UsesMessageBoard(checkout)
-			if err != nil {
-				return cmdmsg.Result{}, err
-			}
-			// Carry the resolved identity across the authority selection so
-			// a path reused before the operation cannot select another checkout.
-			request.Worktree = checkout.ID
+			defer closeSelection()
+			useBoard = selected
 		}
 		if !useBoard {
 			run := cmdmsg.Local(func() (cmdmsg.LocalOperations, error) {
