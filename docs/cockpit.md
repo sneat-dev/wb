@@ -144,7 +144,7 @@ verb's own read (`X-Wb-Cockpit-Export`) never do. Connections an hour to one mac
 | a machine whose SSH login is refused | every 5 minutes | 1 |
 
 The daemon reads pull requests with `gh`. It looks for `gh` when it starts: on its `PATH`, then in
-`/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's folder on Linux, because launchd starts it
+`/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's default `bin` folder on Linux, because launchd starts it
 with a `PATH` that has none of these. It keeps the path it found. While there is none, each read looks
 again in the same places. When it cannot read them, the fleet document says why in
 `pull_requests_reason`, and the log says it once:

@@ -1067,7 +1067,7 @@ request leaves the watch set after one confirmed observation; an observation tha
 age shows. No request reads GitHub.
 
 The daemon looks for `gh` when it starts and keeps the path it found: the one on its `PATH`, else the
-first of `/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's folder on Linux that has one,
+first of `/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's default `bin` folder on Linux that has one,
 because launchd starts it with a `PATH` that holds none of these. While there is no `gh`, each read
 makes the same lookup again, so installing it needs no restart. The document carries
 `pull_requests_reason` while the state of some pull request is not known or no longer kept current:

@@ -3,7 +3,9 @@ package githubobserver
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -15,6 +17,31 @@ func TestAReadWithoutGHNamesTheLookupsAnswer(t *testing.T) {
 	}
 	if _, err := observer.Get(context.Background(), GetRequest{Repository: "acme/app", Endpoint: "repos/acme/app"}); !errors.Is(err, ErrGHNotFound) {
 		t.Fatalf("Get = %v, want ErrGHNotFound", err)
+	}
+}
+
+// TestConcurrentReadsShareOneLookup stays in the unit tier, because CI runs the
+// race detector there. The test binary is the program that is found: all that
+// counts is that it can be run.
+func TestConcurrentReadsShareOneLookup(t *testing.T) {
+	t.Parallel()
+	found, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookups := 0
+	locate := KeepExecutable(func() (string, error) { lookups++; return found, nil })
+	var reads sync.WaitGroup
+	for range 8 {
+		reads.Go(func() {
+			if path, err := locate(); path != found || err != nil {
+				t.Errorf("locate = %q, %v; want %q", path, err, found)
+			}
+		})
+	}
+	reads.Wait()
+	if lookups != 1 {
+		t.Fatalf("%d lookups, want one for all reads", lookups)
 	}
 }
 
