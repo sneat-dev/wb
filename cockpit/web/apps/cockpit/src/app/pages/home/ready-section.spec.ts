@@ -106,8 +106,8 @@ describe('ReadySection', () => {
     const words: [string, string][] = [
       ['gh_not_found', 'GitHub CLI (gh) not found: install it'],
       ['gh_not_signed_in', 'GitHub CLI is not signed in: run gh auth login'],
-      ['not_checked', 'Some pull requests could not be checked yet'],
-      ['something_new', 'Some pull requests could not be checked yet'],
+      ['not_checked', 'Some pull requests could not be checked yet. The daemon tries again by itself; its log names the cause.'],
+      ['something_new', 'Some pull requests could not be checked yet. The daemon tries again by itself; its log names the cause.'],
     ]
     for (const [pull_requests_reason, expected] of words) {
       const none = await render(Object.assign(fleet('healthy'), { pull_requests_reason }))

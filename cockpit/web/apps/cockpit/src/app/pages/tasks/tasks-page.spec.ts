@@ -140,8 +140,14 @@ describe('TasksPage', () => {
     expect(tasksOf(root)).not.toContain('forgotten')
     expect(text(root.querySelector('.count'))).toBe('9 of 10')
     expect(text(root.querySelector('.left-out'))).toBe('1 older at-risk task hidden Show')
-    ;(root.querySelector('.left-out button') as HTMLElement).click()
+    document.body.appendChild(harness.fixture.nativeElement)
+    const show = root.querySelector('.left-out button') as HTMLElement
+    show.focus()
+    show.click()
     await harness.fixture.whenStable()
+    // The button is gone, so the focus goes to the chip that now does what it did.
+    expect(text(document.activeElement)).toBe('Older at-risk')
+    expect(document.activeElement?.getAttribute('aria-pressed')).toBe('true')
     expect(tasksOf(root)).toContain('forgotten')
     expect(text(root.querySelector('.count'))).toBe('10 of 10')
     expect(root.querySelector('.left-out')).toBeNull()

@@ -12,11 +12,14 @@ import { RepositoryMachineSection } from './repository-machine-section'
 
 const NOT_REPORTED = 'No machine reports this'
 
-/** A count of the panel: not reported, a quiet zero, or a number that is a link to the list that produced it (REQ:every-number-is-a-link). */
-function countFact(label: string, value: number | undefined, link: LinkResult, atLeast = false): PanelFact {
+/**
+ * A count of the panel: not reported, a quiet zero, or a number that is a link to the list that produced it
+ * (REQ:every-number-is-a-link). `stale` pull requests were not all read: the number is what was last seen, not what is open.
+ */
+function countFact(label: string, value: number | undefined, link: LinkResult, stale = false): PanelFact {
   if (value === undefined) return { label, text: 'not reported', muted: true, title: NOT_REPORTED }
   if (value === 0) return { label, text: '0', muted: true }
-  const text = `${atLeast ? 'at least ' : ''}${value}`
+  const text = stale ? `not known, last seen: ${value} open` : String(value)
   return link.ok ? { label, text, link: link.link } : { label, text, title: link.reason }
 }
 

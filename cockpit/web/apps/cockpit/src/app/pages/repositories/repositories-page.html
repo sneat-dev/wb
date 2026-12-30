@@ -66,11 +66,11 @@
   <ng-template appCell="prs" let-r>
     @let prs = cellsOf(r).prs;
     @if (prs.value === undefined) {
-      <span class="quiet" title="Not reported: no machine says whether pull requests are open here">—</span>
+      <span class="quiet" [attr.title]="r.openPullRequestCount ? null : 'Not reported: no machine says whether pull requests are open here'">—</span>
     } @else if (prs.zero) {
       <span class="quiet tnum" title="No open pull requests">0</span>
     } @else {
-      <app-count-link [value]="prs.value" [link]="prs.link" />{{ partial() ? '+' : '' }}
+      <app-count-link [value]="prs.value" [link]="prs.link" />
     }
   </ng-template>
   <ng-template appCell="index" let-r>

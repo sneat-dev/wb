@@ -32,7 +32,7 @@ export function unknownNote(reason: string | undefined): string | undefined {
     case 'gh_not_signed_in':
       return 'GitHub CLI is not signed in: run gh auth login'
   }
-  return 'Some pull requests could not be checked yet'
+  return 'Some pull requests could not be checked yet. The daemon tries again by itself; its log names the cause.'
 }
 
 /**

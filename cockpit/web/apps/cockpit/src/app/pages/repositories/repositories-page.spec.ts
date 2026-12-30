@@ -163,15 +163,17 @@ describe('RepositoriesPage', () => {
     expect(text(prs(unknown))).toBe('—')
   })
 
-  it('shows the open pull requests it knows of as "at least" while the daemon says that some could not be read, and never a 0', async () => {
+  it('shows no count of open pull requests while the daemon says that some could not be read, only what was last seen, and never a 0', async () => {
     const doc = oneMachine()
     // The daemon that sends the reason sends no count of 0 for a repository.
     const { root } = await open('/repositories', { ...doc, repositories: doc.repositories.map((entry) => ({ ...entry, open_pull_request_count: undefined })), pull_requests_reason: 'not_checked' })
     const [some, none] = rowsOf(root)
-    expect(text(cell(some, 'prs')).replace(' ', '')).toMatch(/^\d+\+$/)
-    expect(cell(some, 'prs').getAttribute('title')).toMatch(/^at least \d+$/)
-    expect(cell(some, 'prs').querySelector('a')?.getAttribute('href')).toBe('/tasks?q=repo:%22acme%2Fa%22&chips=pr')
+    // The last state of a pull request that was merged since is still "open": 1 is not a lower bound.
+    expect(text(cell(some, 'prs'))).toBe('—')
+    expect(cell(some, 'prs').getAttribute('title')).toBe('last seen: 1 open')
+    expect(cell(some, 'prs').querySelector('[title]')).toBeNull()
     expect(text(cell(none, 'prs'))).toBe('—')
+    expect(cell(none, 'prs').querySelector('.quiet')?.getAttribute('title')).toContain('Not reported')
   })
 
   it('shows a dash for the side of the branch counts that no machine reports, and says so in the hover text', async () => {

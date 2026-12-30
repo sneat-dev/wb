@@ -91,10 +91,10 @@ describe('RepositoryPanelView', () => {
     expect(text(shown['Last activity'])).toBe('5 min ago')
   })
 
-  it('says "at least" for the open pull requests while the daemon says that some could not be read, and still links to them', async () => {
+  it('says that the open pull requests are not known, and how many were last seen, while the daemon says that some could not be read, and still links to them', async () => {
     const { root } = await render('sneat-co/sneat-go', { document: documentOf({ pull_requests_reason: 'gh_not_signed_in' }) })
     const shown = facts(root)
-    expect(text(shown['Open pull requests'])).toBe('at least 1')
+    expect(text(shown['Open pull requests'])).toBe('not known, last seen: 1 open')
     expect(shown['Open pull requests'].querySelector('a')?.getAttribute('href')).toBe('/tasks?q=repo:%22sneat-co%2Fsneat-go%22&chips=pr')
     expect(text(shown['Running agents'])).toBe('1')
   })

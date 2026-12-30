@@ -33,7 +33,7 @@
 <div class="chips">
   <div class="chip-group" role="group" aria-label="Quick filters">
     @for (chip of chips(); track chip.id) {
-      <button type="button" class="toggle" [attr.aria-pressed]="activeChips().includes(chip.id)" [attr.title]="chip.hint ?? null" (click)="chipToggled.emit(chip.id)">
+      <button type="button" class="toggle" [attr.data-chip]="chip.id" [attr.aria-pressed]="activeChips().includes(chip.id)" [attr.title]="chip.hint ?? null" (click)="chipToggled.emit(chip.id)">
         @if (activeChips().includes(chip.id)) {
           <app-glyph [paths]="tick" />
         }

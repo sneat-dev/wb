@@ -53,9 +53,10 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
   a page that shows them exists (`MetricsPoller`), a **README** only for an owner session.
 - The **review queue** (`ReviewProgress`, owner only) is read when a Tasks page or panel opens and when the
   tab becomes visible, then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
-- While the document says in `pull_requests_reason` that some pull request state is not known, the count of
-  open pull requests of a repository reads "at least n" ("n+" in the list), or not reported when none is on
-  record, never 0, and "Ready to land" on Home says the reason and what to do. A machine that Cockpit asked to wait (`rate_limited`) is not a health
+- While the document says in `pull_requests_reason` that some pull request state is not known, the number of
+  open pull requests of a repository is not known either: the list shows a dash and the panel "not known,
+  last seen: 1 open" ("not reported" when none is on record), and "Ready to land" on Home says the reason and
+  what to do. A machine that Cockpit asked to wait (`rate_limited`) is not a health
   problem: its panel says that the daemon publishes the next snapshot by itself.
 - **Session usage** includes only WB-dispatched agent runs recorded by this
   machine. The owner can select the last 7, 30 (default), or 90 days on the
