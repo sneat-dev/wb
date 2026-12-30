@@ -180,7 +180,7 @@ or this daemon's caps left out. This machine's own failed periodic publish is `p
 | `cockpit.pull_request_hourly_budget` | most observations per rolling hour (default 120, between 10 and 400) |
 | `cockpit.remote_http` | `false`: read no machine over HTTP |
 | `cockpit.remote_ssh` | `false`: read no machine over SSH (the fallback for a machine with no HTTP route) |
-| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine. An error that ends publishing (`revoked`, `schema_unsupported`) is shown in its place |
+| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine. An error that ends publishing (`revoked`, `schema_unsupported`) or a failed heartbeat is shown in its place |
 | `session_move.targets.<machine>.http` | `url` and `token_file` of that machine's hub: its live Cockpit export |
 | `session_move.targets.<machine>.ssh` | `host` and `wb_path` of that machine: the SSH route, and the host of copied commands |
 | `remote.publish.interval`, `.agents`, `.metrics` | opt-in periodic publish, and whether it carries this machine's agents and latest sample |

@@ -182,7 +182,7 @@ describe('RepositoriesPage', () => {
       repositories: [repository('v', 'vm', { route: 'live-remote', name: 'acme/v', active_agent_count: undefined, open_pull_request_count: undefined })],
       worktrees: [],
       agents: [],
-      pull_requests: [pullRequest('p1', 'v', undefined, { number: 7 })],
+      pull_requests: [pullRequest('p1', 'v', undefined, { number: 7, machine: 'vm', machine_id: 'mach-vm', route: 'live-remote' })],
       pull_requests_reason: 'gh_not_found',
     })
     const { root } = await open('/repositories', doc)
@@ -197,7 +197,7 @@ describe('RepositoriesPage', () => {
       repositories: [repository('l', 'alpha', { name: 'acme/x', open_pull_request_count: undefined }), repository('v', 'vm', { route: 'live-remote', name: 'acme/x', open_pull_request_count: undefined })],
       worktrees: [],
       agents: [],
-      pull_requests: [pullRequest('p1', 'l', undefined, { number: 8 }), pullRequest('p2', 'v', undefined, { number: 7 })],
+      pull_requests: [pullRequest('p1', 'l', undefined, { number: 8 }), pullRequest('p2', 'v', undefined, { number: 7, machine: 'vm', machine_id: 'mach-vm', route: 'live-remote' })],
     })
     const known = await open('/repositories', doc)
     expect(text(cell(rowsOf(known.root)[0], 'prs'))).toBe('2')

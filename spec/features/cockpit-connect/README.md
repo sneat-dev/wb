@@ -199,7 +199,8 @@ publish failure (`last_error`), nothing else. `wb cockpit push` sends the config
   would arrive only once heartbeats work again.
 - Locally (`cockpit_error` on this machine) a publish failure is shown before a failed heartbeat. A
   heartbeat that ended publishing (`revoked`, `schema_unsupported`) is shown before both, because
-  nothing is tried again.
+  nothing is tried again. Any failed heartbeat is shown before `rate_limited`, which would hide that
+  Cockpit cannot be reached.
 Cockpit derives online, stale, and offline from heartbeats, independently of whether the fleet
 changed. Heartbeats start when the daemon starts, not after its first full pass, so a machine
 whose passes do not complete is still seen as running.

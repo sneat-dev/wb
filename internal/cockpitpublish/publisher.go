@@ -82,8 +82,8 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Diagnostic is the code of a refused heartbeat that ended publishing, else of
-// the last failed publish, else of the last failed heartbeat, else empty.
+// Diagnostic is the code of the last failed publish or of the last failed
+// heartbeat, else empty; lastError says which comes first.
 func (p *Publisher) Diagnostic() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -98,13 +98,15 @@ func endsPublishing(failure cockpit.ErrorCode) bool {
 }
 
 // lastError is the current failure code; the caller holds mu. A publish failure
-// comes first, unless a heartbeat has ended publishing since: that failure would
-// have been tried again, and now is not.
+// comes first, with two exceptions. A heartbeat that ended publishing does,
+// because nothing is tried again. And any failed heartbeat comes before a refused
+// publish rate, which says only when the next publish may be sent and would hide
+// that Cockpit cannot be reached.
 func (p *Publisher) lastError() cockpit.ErrorCode {
-	if p.publishErr != "" && !endsPublishing(p.beatErr) {
-		return p.publishErr
+	if p.publishErr == "" || endsPublishing(p.beatErr) || (p.publishErr == cockpit.ErrorRateLimited && p.beatErr != "") {
+		return p.beatErr
 	}
-	return p.beatErr
+	return p.publishErr
 }
 
 // reportedError is the publish failure a heartbeat reports to Cockpit; the

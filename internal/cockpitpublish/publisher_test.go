@@ -203,10 +203,15 @@ func TestARefusedPublishRateIsLocalFeedbackAndNoMachineError(t *testing.T) {
 
 // TestAnErrorThatEndsPublishingIsShownBeforeAFailureThatIsRetried refuses a
 // heartbeat after a publish failed for a cause that would be retried: nothing is
-// sent any more, so what is shown is why, never that a new try follows.
+// sent any more, so what is shown is why, never that a new try follows. Before
+// that, a heartbeat that fails for a passing cause is shown only instead of a
+// refused publish rate, which is no failure of the machine.
 func TestAnErrorThatEndsPublishingIsShownBeforeAFailureThatIsRetried(t *testing.T) {
 	t.Parallel()
-	for _, retried := range []cockpit.ErrorCode{cockpit.ErrorRateLimited, cockpit.ErrorTimeout} {
+	for retried, unreachable := range map[cockpit.ErrorCode]cockpit.ErrorCode{
+		cockpit.ErrorRateLimited: cockpit.ErrorUnreachable,
+		cockpit.ErrorTimeout:     cockpit.ErrorTimeout,
+	} {
 		for _, final := range []cockpit.ErrorCode{cockpit.ErrorRevoked, cockpit.ErrorSchemaUnsupported} {
 			t.Run(string(retried)+" then "+string(final), func(t *testing.T) {
 				t.Parallel()
@@ -217,8 +222,8 @@ func TestAnErrorThatEndsPublishingIsShownBeforeAFailureThatIsRetried(t *testing.
 				publisher.heartbeat.Do(func() {})
 				machine := &source{envelope: publishableEnvelope()}
 				publisher.Publish(t.Context(), machine)
-				if !publisher.beat(t.Context()) || publisher.Diagnostic() != string(retried) {
-					t.Fatalf("a heartbeat that will be repeated hides the publish failure: %q", publisher.Diagnostic())
+				if !publisher.beat(t.Context()) || publisher.Diagnostic() != string(unreachable) {
+					t.Fatalf("diagnostic = %q after an unreachable heartbeat, want %q", publisher.Diagnostic(), unreachable)
 				}
 				if publisher.beat(t.Context()) || publisher.Diagnostic() != string(final) {
 					t.Fatalf("diagnostic = %q after publishing ended, want %q", publisher.Diagnostic(), final)
