@@ -38,8 +38,8 @@ matches nothing says so on stderr and exits 0, and the hint for an unknown
 command or help topic names that search only when it has a result.
 
 An unknown subcommand of any command group is a usage error (exit 2) that names
-the group's help; a bare group prints its help and exits 0. Below `wb hooks
-agent` the same error exits 1, because an agent harness reads exit 2 from a
+the group's help. A bare group prints its help and exits 0, unless it has an
+action of its own, as `wb fleet` has. Below `wb hooks agent` the same error exits 1, because an agent harness reads exit 2 from a
 tool-call hook as "block this call".
 
 The normal journey is:

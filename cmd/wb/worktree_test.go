@@ -314,9 +314,10 @@ func TestWorktreeCreatePreflightsFormatAndPromptBeforeMutation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
-			home := filepath.Join(root, ".wb")
+			projects := filepath.Join(root, "projects")
+			home := filepath.Join(projects, ".wb")
 			t.Setenv("WB_PROJECTS_ROOT", root)
-			args := append([]string{"--projects-root", filepath.Join(root, "projects")}, test.args...)
+			args := append([]string{"--projects-root", projects}, test.args...)
 			var stdout, stderr bytes.Buffer
 			if code := run(args, &stdout, &stderr); code == exitOK || test.name != "prompt" && code != exitUsage {
 				t.Fatalf("invalid preflight succeeded: stdout=%s", stdout.String())

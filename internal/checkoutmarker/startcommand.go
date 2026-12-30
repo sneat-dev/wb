@@ -1,8 +1,9 @@
 package checkoutmarker
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/sneat-dev/wb/internal/wbexec"
 )
 
 // The mandatory parts of the start command, as a refusal asks for them.
@@ -36,8 +37,6 @@ func StartTaskCommand(task, repository string) string {
 	return command
 }
 
-var shellSafeBranch = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-
 // WithTypedBranches adds the base and the branch that the caller typed to the
 // start command that another verb prints: without them the worktree would be
 // cut from main.
@@ -47,10 +46,7 @@ func WithTypedBranches(command, base, branch string) string {
 		if value == "" {
 			continue
 		}
-		if !shellSafeBranch.MatchString(value) {
-			value = "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
-		}
-		command += " " + typed.flag + " " + value
+		command += " " + typed.flag + " " + wbexec.QuoteShellWord(value)
 	}
 	return command
 }

@@ -7,8 +7,8 @@ Leaf help hides inherited selectors that the selected command would reject.
 This matrix covers inherited/root flags; command-specific flags are listed by
 their own `wb <command> --help` and remain scoped to that command.
 
-An unknown subcommand of any command group exits with `2`; a bare group prints
-its help and exits `0`. A `--format` value that is rejected before the work also
+An unknown subcommand of any command group exits with `2`. A bare group prints
+its help and exits `0`, unless it has an action of its own, as `wb fleet` has. A `--format` value that is rejected before the work also
 exits with `2`. `status`, `fleet status`, `repo status`, `coverage`,
 `fleet coverage`, `verify` and `check` still reject it after the work, with `1`.
 Under `wb hooks agent` a rejected invocation exits `1` instead, also when a wrong

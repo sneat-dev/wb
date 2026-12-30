@@ -32,7 +32,8 @@ func TestStartCommandNamesBothMandatoryInputs(t *testing.T) {
 		{"", " ", want},
 		{"release/1.2", "", want + " --base release/1.2"},
 		{"", "fix/login", want + " --branch fix/login"},
-		{"a;b", "it's", want + ` --base 'a;b' --branch 'it'"'"'s'`},
+		{"a;b", "it's", want + ` --base 'a;b' --branch 'it'\''s'`},
+		{"=release", "a=b", want + ` --base '=release' --branch a=b`},
 	} {
 		if got := WithTypedBranches(want, tc.base, tc.branch); got != tc.want {
 			t.Errorf("WithTypedBranches(%q, %q) = %q, want %q", tc.base, tc.branch, got, tc.want)
