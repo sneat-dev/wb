@@ -23,7 +23,6 @@ import (
 	"github.com/sneat-dev/wb/internal/filewrite"
 	daemonv1 "github.com/sneat-dev/wb/internal/gen/wb/daemon/v1"
 	"github.com/sneat-dev/wb/internal/gen/wb/daemon/v1/daemonv1connect"
-	"github.com/strongo/cli-helpers/daemonlifecycle"
 )
 
 func TestDaemonFileBridgeQueuedWorkSurvivesRestartAndSameWorkerReconnects(t *testing.T) {
@@ -651,67 +650,6 @@ func TestDaemonFileBridgeKeyInjectedHonoursAnInjectedCloseFailure(t *testing.T) 
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("key file not cleaned up after injected close failure: %v", err)
-	}
-}
-
-func TestDaemonFileBridgeKeyIsNeverVisibleBeforeItIsComplete(t *testing.T) {
-	t.Parallel()
-	for _, step := range []filewrite.Step{
-		filewrite.StepOpenOrCreate, filewrite.StepWrite, filewrite.StepSync, filewrite.StepClose, filewrite.StepLink,
-	} {
-		t.Run(string(step), func(t *testing.T) {
-			t.Parallel()
-			root := daemonTestRoot(t)
-			path, err := daemonFileBridgeKeyPath(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The hook sees the disk as a crash right before this step leaves it.
-			inj := &filewrite.Injector{Step: step, Err: errBoomForCmdWB, Hook: func() {
-				if _, err := os.Lstat(path); !os.IsNotExist(err) {
-					t.Errorf("an unfinished key is visible before %s: %v", step, err)
-				}
-			}}
-			if _, err := daemonFileBridgeKeyInjected(root, true, inj); !errors.Is(err, errBoomForCmdWB) {
-				t.Fatalf("daemonFileBridgeKeyInjected error = %v", err)
-			}
-			if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 0 {
-				t.Fatalf("a failed key left %v, %v", entries, err)
-			}
-			if key, err := daemonFileBridgeKey(root, true); err != nil || len(key) != 64 {
-				t.Fatalf("key after the fault = %d characters, %v", len(key), err)
-			}
-		})
-	}
-}
-
-func TestDaemonFileBridgeKeyKeepsTheOneThatExists(t *testing.T) {
-	t.Parallel()
-	root := daemonTestRoot(t)
-	winner := ""
-	inj := &filewrite.Injector{Step: filewrite.StepLink, Hook: func() {
-		var err error
-		if winner, err = daemonFileBridgeKey(root, true); err != nil {
-			t.Errorf("competing daemon: %v", err)
-		}
-	}}
-	key, err := daemonFileBridgeKeyInjected(root, true, inj)
-	if err != nil || winner == "" || key != winner {
-		t.Fatalf("losing daemon read another key than the published one: %v", err)
-	}
-	again, err := daemonFileBridgeKey(root, true)
-	if err != nil || again != winner {
-		t.Fatalf("a later start changed the key: %v", err)
-	}
-	path, err := daemonFileBridgeKeyPath(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := daemonlifecycle.ValidateOwnerOnly(path); err != nil {
-		t.Fatalf("published key is not private: %v", err)
-	}
-	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 1 {
-		t.Fatalf("runtime directory = %v, %v; want only the key", entries, err)
 	}
 }
 

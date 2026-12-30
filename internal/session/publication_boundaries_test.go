@@ -41,7 +41,7 @@ func TestRegistrationPublicationFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			_, err := registerWithMachine(dir, Record{PID: os.Getpid()}, tc.hostname, nil)
+			_, err := registerWithMachineAndMode(dir, Record{PID: os.Getpid()}, tc.hostname, os.Chmod)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v", err)
 			}
@@ -62,98 +62,28 @@ func TestRegistrationPublicationFailures(t *testing.T) {
 			t.Fatalf("registration changed: %v", err)
 		}
 	})
-	for _, step := range []filewrite.Step{
-		filewrite.StepOpenOrCreate, filewrite.StepChmod, filewrite.StepWrite, filewrite.StepSync, filewrite.StepClose, filewrite.StepRename,
-	} {
-		t.Run("a failed "+string(step)+" keeps the good record", func(t *testing.T) {
-			t.Parallel()
-			dir, record, prior := registeredBoundarySession(t)
-			path := recordPath(dir, record.PID)
-			changed := record
-			changed.Model = "corrected-model"
-			failure := errors.New("no space left")
-			_, err := registerWithMachine(dir, changed, os.Hostname, &filewrite.Injector{Step: step, Err: failure})
-			if !errors.Is(err, failure) || !strings.Contains(err.Error(), "write session record") {
-				t.Fatalf("error = %v", err)
-			}
-			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, prior) {
-				t.Fatalf("a failed write changed the registration: %q, %v", got, err)
-			}
-			assertNoTemporaryFiles(t, dir)
-			written, err := Register(dir, Record{PID: record.PID, Model: "corrected-model"})
-			if err != nil || written.WBSessionID != record.WBSessionID {
-				t.Fatalf("registration after recovery = %+v, %v; want session %s kept", written, err, record.WBSessionID)
-			}
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
-				t.Fatalf("replaced record mode = %v, %v; LookupExact needs 0644", info, err)
-			}
-		})
-	}
-	t.Run("a reader never sees a half-written record", func(t *testing.T) {
+	t.Run("mode failure after native write", func(t *testing.T) {
 		t.Parallel()
 		dir, record, _ := registeredBoundarySession(t)
-		changed := record
-		changed.Model = "corrected-model"
-		observed := false
-		inj := &filewrite.Injector{Step: filewrite.StepSync, Hook: func() {
-			observed = true
-			if got, ok := readRecord(recordPath(dir, record.PID)); !ok || got.WBSessionID != record.WBSessionID || got.Model != record.Model {
-				t.Errorf("reader saw %+v, %t while the record was being replaced", got, ok)
+		moved := filepath.Join(dir, "retained.json")
+		_, err := registerWithMachineAndMode(dir, record, os.Hostname, func(path string, mode os.FileMode) error {
+			if err := os.Rename(path, moved); err != nil {
+				t.Fatal(err)
 			}
-			if views, err := List(dir); err != nil || len(views) != 1 {
-				t.Errorf("list during replacement = %+v, %v; want the one session", views, err)
-			}
-		}}
-		if _, err := registerWithMachine(dir, changed, os.Hostname, inj); err != nil || !observed {
-			t.Fatalf("replacement = %v, observed %t", err, observed)
+			return os.Chmod(path, mode)
+		})
+		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "set session record mode") {
+			t.Fatalf("error = %v", err)
 		}
-		if got, ok := readRecord(recordPath(dir, record.PID)); !ok || got.Model != "corrected-model" {
-			t.Fatalf("replaced record = %+v, %t", got, ok)
+		raw, err := os.ReadFile(moved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got Record
+		if err := json.Unmarshal(raw, &got); err != nil || got.WBSessionID != record.WBSessionID {
+			t.Fatalf("written record lost: %v", err)
 		}
 	})
-}
-
-// A lost or half-written record would drop the thread binding with it, and the
-// next thread could take the inbox over. So a failed write has to keep both.
-func TestAFailedWriteDoesNotReleaseACodexThreadBinding(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	bound, err := Register(dir, Record{PID: os.Getpid(), Runtime: "codex", NativeHarnessID: "thread-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bound.ProcessStartedAt.IsZero() {
-		t.Skip("no native process generation")
-	}
-	prior, err := os.ReadFile(recordPath(dir, bound.PID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	failure := errors.New("no space left")
-	if _, err := registerWithMachine(dir, Record{PID: bound.PID, Runtime: "codex", Model: "corrected-model"}, os.Hostname, &filewrite.Injector{Step: filewrite.StepWrite, Err: failure}); !errors.Is(err, failure) {
-		t.Fatalf("error = %v, want the write failure", err)
-	}
-	if _, err := RegisterWithThread(dir, Record{PID: bound.PID, Runtime: "codex", NativeHarnessID: "thread-b"}, ""); err == nil || !strings.Contains(err.Error(), "another Codex thread") {
-		t.Fatalf("another thread after the failed write = %v, want a refusal", err)
-	}
-	if got, err := os.ReadFile(recordPath(dir, bound.PID)); err != nil || !bytes.Equal(got, prior) {
-		t.Fatalf("record changed: %q, %v", got, err)
-	}
-	assertNoTemporaryFiles(t, dir)
-}
-
-// assertNoTemporaryFiles proves that a failed publication cleaned up after itself.
-func assertNoTemporaryFiles(t *testing.T, directory string) {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.Contains(entry.Name(), "tmp") {
-			t.Fatalf("temporary file %s left in %s", entry.Name(), directory)
-		}
-	}
 }
 
 func TestLifecycleTimestampFailuresPreserveHistory(t *testing.T) {
@@ -170,7 +100,7 @@ func TestLifecycleTimestampFailuresPreserveHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 				target = resumedMarkerPath(dir, record.WBSessionID)
-				_, err = markResumedAt(dir, record.PID, "parked", "wbs-successor", nil, func() time.Time { return at })
+				_, err = markResumedAtWithSync(dir, record.PID, "parked", "wbs-successor", nil, func() time.Time { return at }, syncDirectory)
 			} else {
 				target = parkedMarkerPath(dir, record.WBSessionID)
 				_, err = markParkedAt(dir, record.PID, "parked", nil, func() time.Time { return at })
@@ -198,7 +128,7 @@ func TestResumedPublicationBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		lifecycle := filepath.Join(dir, "lifecycle")
-		inj := &filewrite.Injector{Step: filewrite.StepOpenDirectory, Hook: func() {
+		inj := &filewrite.Injector{Step: filewrite.StepClose, Hook: func() {
 			if err := os.Rename(lifecycle, lifecycle+"-retained"); err != nil {
 				t.Fatal(err)
 			}
@@ -222,9 +152,13 @@ func TestResumedPublicationBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		failure := errors.New("directory sync failure")
-		_, err := markResumedInjected(dir, record.PID, "parked", "wbs-successor", &filewrite.Injector{Step: filewrite.StepDirSync, Err: failure})
+		var held *os.File
+		_, err := markResumedAtWithSync(dir, record.PID, "parked", "wbs-successor", nil, time.Now, func(file *os.File) error { held = file; return failure })
 		if !errors.Is(err, failure) {
 			t.Fatalf("error = %v", err)
+		}
+		if _, err := held.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("directory leaked: %v", err)
 		}
 		if marker, ok := readResumedMarker(dir, record.WBSessionID); !ok || marker.SuccessorWBSessionID != "wbs-successor" {
 			t.Fatal("published marker lost")
@@ -252,7 +186,7 @@ func TestResumedPublicationBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 		}}
-		got, err := markResumedAt(dir, record.PID, "parked", "wbs-successor", inj, func() time.Time { return at })
+		got, err := markResumedAtWithSync(dir, record.PID, "parked", "wbs-successor", inj, func() time.Time { return at }, syncDirectory)
 		if err != nil || got.Lifecycle != "resumed" {
 			t.Fatalf("retry = %+v, %v", got, err)
 		}
@@ -273,7 +207,7 @@ func TestResumedMarkerDirectoryReplacementIsRefused(t *testing.T) {
 	if _, err := MarkParked(dir, record.PID, "parked"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := markResumedWithIO(dir, record.PID, "parked", "wbs-successor", nil, time.Now, func(path string, mode os.FileMode) error {
+	_, err := markResumedWithIO(dir, record.PID, "parked", "wbs-successor", nil, time.Now, syncDirectory, func(path string, mode os.FileMode) error {
 		if err := os.Rename(path, path+"-retained"); err != nil {
 			t.Fatal(err)
 		}

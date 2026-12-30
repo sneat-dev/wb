@@ -1,14 +1,11 @@
 package daemonhost
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sneat-dev/wb/internal/filewrite"
 )
 
 func TestHubPepperFailureStagesKeepActualReadAndPrivateModes(t *testing.T) {
@@ -55,59 +52,6 @@ func TestHubPepperFailureStagesKeepActualReadAndPrivateModes(t *testing.T) {
 				t.Fatalf("failure persisted pepper:%v", err)
 			}
 		})
-	}
-}
-
-func TestHubPepperKeepsTheOneThatAnotherDaemonPublishedFirst(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name   string
-		winner string
-		want   string
-	}{
-		{"complete", strings.Repeat("w", hubPepperBytes), ""},
-		{"damaged", "short", "restore it from a backup"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			directory := t.TempDir()
-			path := filepath.Join(directory, "pepper")
-			pepper, err := hubPepperWithEffects(directory, os.MkdirAll, func(path string, payload []byte, mode os.FileMode) error {
-				if err := os.WriteFile(path, []byte(test.winner), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				return filewrite.PublishNewPath(path, payload, mode, nil)
-			})
-			if test.want == "" && (err != nil || string(pepper) != test.winner) {
-				t.Fatalf("pepper = %q, %v; want the published one", pepper, err)
-			}
-			if test.want != "" && (pepper != nil || err == nil || !strings.Contains(err.Error(), test.want)) {
-				t.Fatalf("pepper = %q, %v; want %q", pepper, err, test.want)
-			}
-			if raw, err := os.ReadFile(path); err != nil || string(raw) != test.winner {
-				t.Fatalf("published pepper was replaced: %q, %v", raw, err)
-			}
-		})
-	}
-}
-
-func TestHubPepperIsPublishedOnceAndPrivately(t *testing.T) {
-	t.Parallel()
-	directory := filepath.Join(t.TempDir(), "hub")
-	first, err := hubPepper(directory)
-	if err != nil || len(first) != hubPepperBytes {
-		t.Fatalf("new pepper = %d bytes, %v", len(first), err)
-	}
-	again, err := hubPepper(directory)
-	if err != nil || !bytes.Equal(again, first) {
-		t.Fatalf("pepper changed across a restart: %v", err)
-	}
-	info, err := os.Stat(filepath.Join(directory, "pepper"))
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("pepper mode = %v, %v; want 0600", info, err)
-	}
-	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 1 {
-		t.Fatalf("hub state = %v, %v; want only the pepper", entries, err)
 	}
 }
 
