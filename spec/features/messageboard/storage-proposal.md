@@ -152,7 +152,7 @@ Seed 16 fixed allowance rows per board (16 initial writes), one for each slice o
 - Read and conditionally debit the slice in the accepting transaction. Charge encoded new records rounded up to KiB, the maximum size for mutable records at creation and no refund for shrinkage. Include receipts, control records and the allowance rows themselves. The board service observes usage by summing 16 rows on demand. No scan of the history. Budget writes themselves update fixed records. Reject over-limit actions before any content is committed.
 - At creation reserve two 1 KiB first-effect receipts per incoming entry for read and ack. Use compact receipts for these operations. Reserve 160 KiB and one extra message slot per question for a terminal message (96 KiB), receipt (16 KiB), entries and initial acknowledgements, with room for a direct Cockpit decision. Track the issuing slice on the question and release its outstanding-end count only in the terminal transaction. The prepaid bytes and slots stay charged. Confirmation through an extra CLI challenge may be unavailable at capacity. Direct authenticated Cockpit resolution remains possible.
 - Precharge 1 KiB for one compact revocation or leave receipt per active binding, join or grant when created. Revocation itself must always be possible and only changes preallocated fields. Repeated no-op mutations with new keys require fresh budget or return a capacity error without a write. Use existing state for retry recovery. Reserve operational space outside logical payload accounting for indexes, journals and backup recovery.
-- At expiry or slice exhaustion refuse new sends, replies, channel posts, broadcasts, questions, enrollment, joins, challenge issuance and other unreserved growth. Allow only reads, retries of committed operations, prepaid first read/ack effects, direct terminal actions, revocation and necessary bounded recovery. Never disable revocation. No automatic deletion. Challenge validity expires independently. For both isolated pilot boards, renewal requires a new owner decision and explicit capacity for outstanding liabilities. Never reset usage by rolling the date forward or opening another board automatically. Without renewal remain in completion-only mode. Normal local use must not inherit the pilot deadline. Production needs an owner-approved retention and erasure policy, including backups.
+- At expiry or slice exhaustion refuse new sends, replies, channel posts, broadcasts, questions, enrollment, joins, challenge issuance and other unreserved growth. Allow only reads, retries of committed operations, prepaid first read/ack effects, direct terminal actions, revocation and necessary bounded recovery. Never disable revocation. No automatic deletion. Challenge validity expires independently. For both isolated pilot boards, renewal requires a new owner decision and explicit capacity for outstanding liabilities. Never reset usage by rolling the date forward or opening another board automatically. Without renewal remain in completion-only mode. Normal local use must not inherit the pilot deadline. Production shared boards need a separate retention and erasure decision, including backups.
 
 The cost of one send grows with recipients, never with prior messages. History, entries and requests grow with activity, memberships with people and scopes, and proofs with attempts. Rate-limit proof creation, unauthorized queries and retries. The most likely bottlenecks are a very busy actor counter, a busy allowance slice and rapid roster churn. Every enrolled checkout broadcast and reply also serializes on its coordinator lock and a single outstanding permit, including network latency. Measure this separately from ordinary group delivery. Reject overload with an explicit retryable failure and no partial writes. Benchmark one hot actor, 32 overlapping recipients, contention retries, crash after commit, filtered waits and pagination at 100,000 messages. Measure operation counts, bytes including indexes, conflict rates and tail latency. Larger groups or sharded delivery need another layout review.
 
@@ -173,3 +173,60 @@ For a filtered local wait bind the cursor to actor sequence, checkout incarnatio
 ## Open Questions
 
 See the [remaining qualification and production questions](README.md#open-questions). Changes to this layout require renewed owner approval.
+
+
+### Default local retention
+
+The permanent default local board uses the existing SQLite layout and
+DALgo transaction boundary. Live posts and their charges still use the
+original slice, per-checkout and per-recipient caps. Age alone never closes
+the board. A normal message operation starts a due hourly pass or advances
+an unfinished pass. Each operation examines at most 64 existing request rows
+up to a fixed high-water point, including consumption receipts and expired
+keys. A request row identifies its message without a history scan.
+Delivery lookups use the actor and message primary key. Thread root checks
+use the original audience and indexed thread entries. A transaction removes
+eligible message and delivery rows and first-effect receipts, credits the
+original author's allowance slice and advances the pass together. An
+interruption leaves that batch intact for retry. A live reply can defer its
+root to a later pass. Actor sequence high-water marks stay in place.
+
+The cutoff is at least 90 days from the last recipient's acknowledgement.
+Every recipient must have read and acknowledged the delivery. Keep root
+messages while a reply remains, including unread or unacknowledged replies.
+Eligible replies can expire independently. The posting transaction creates
+one post request and exactly one delivery per member of the authoritative
+frozen audience. Maintenance validates those projected deliveries and
+conservatively preserves recognized ambiguity. It assumes the transaction
+invariants maintain correspondence across the tables. It does not import
+out-of-band rows, grant access outside the frozen audience or perform a
+full board integrity audit. If manual edits or suspected corruption break
+those invariants, stop using the affected board and restore a verified
+copy before running maintenance. Local decision operations remain
+unsupported. Clipboard exports, backups and any old copies have their
+own lifetime. Logical deletion reclaims board allowance and SQLite can reuse
+pages. This policy does not promise file shrinkage or secure erasure.
+
+Keep the post request ID, key digest and input digest in its original row
+with an expired operation marker and the time of expiry in `at`. Charge the
+original 1 KiB request allowance until a sweep at least 90 days later
+releases it. The original delivery receipt remains replayable while the
+message remains. Given access to the relevant checkout and, for replies,
+its retained root, the compact key rejects exact retransmission and
+changed input conflicts while it remains. An expired root causes a reply
+to be denied before checking the key. Once discarded, the compact key is
+outside the deduplication window. Existing fields and indexes support
+bounded maintenance.
+
+On an existing default local board, a positive allowance `started` value
+means the original posting window is still recorded and the first sweep is
+due. The first successful batch replaces the old positive start in all
+16 rows. On normal local boards, slice 0 stores the negative Unix start
+time, and slices 1 and 2 use the existing field for the negative
+request row cursor and its fixed horizon. Both are zero between passes.
+Each pass captures the current maximum SQLite request rowid. New posts
+beyond that horizon cannot keep a pass open. Rowids act only as traversal
+positions, and request IDs still govern identity and replay. Older clients
+refuse new delivery once these values are published. Upgrade
+every client sharing the projects root before the first sweep. Isolated
+pilots keep their original positive start time and never run this cleanup.

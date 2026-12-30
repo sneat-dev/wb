@@ -1,4 +1,4 @@
-// Package messageboard implements the isolated, offline WB peer-mail board.
+// Package messageboard implements the offline WB peer-mail board.
 package messageboard
 
 import (

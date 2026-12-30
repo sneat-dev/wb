@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/dal-go/dalgo2sql"
@@ -26,6 +27,8 @@ type Board struct {
 	authority Authority
 	path      string
 	cursor    cipher.AEAD
+	local     bool
+	now       func() time.Time
 }
 
 // Open initializes a board in a caller-verified isolated projects root.
@@ -93,7 +96,7 @@ func openWithDirectory(ctx context.Context, root string, authority Authority, ke
 	if err != nil {
 		return nil, err
 	}
-	return &Board{db: db, authority: authority, path: path, cursor: cursor}, nil
+	return &Board{db: db, authority: authority, path: path, cursor: cursor, local: local, now: time.Now}, nil
 }
 
 func boardDSN(path string) string {

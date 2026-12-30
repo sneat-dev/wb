@@ -24,4 +24,4 @@ wb msg thread MESSAGE_ID --board local --worktree . --format json
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Use the same filter when continuing from a page cursor.
+Use the same filter when continuing from a page cursor. Ordinary local cleanup can remove eligible replies from a visible conversation. The root stays accessible while any reply remains.

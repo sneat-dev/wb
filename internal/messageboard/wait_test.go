@@ -91,3 +91,14 @@ func TestWaitRequiresResyncOnNewCoordinationDirectory(t *testing.T) {
 		t.Fatalf("watcher detected no resync: %v", err)
 	}
 }
+
+func TestWaitObservesSQLiteChangesAndIgnoresMetadataOnlyEvents(t *testing.T) {
+	t.Parallel()
+	board, _ := testBoard(t)
+	if board.relevantEvent(fsnotify.Event{Name: board.path, Op: fsnotify.Chmod}, "") {
+		t.Fatal("a permissions-only change must not wake a waiter")
+	}
+	if !board.relevantEvent(fsnotify.Event{Name: board.path + "-journal", Op: fsnotify.Create}, "") {
+		t.Fatal("SQLite transaction journal changes must wake a waiter")
+	}
+}

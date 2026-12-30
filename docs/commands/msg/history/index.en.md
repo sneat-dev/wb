@@ -24,4 +24,4 @@ wb msg history --board local --worktree . --format json
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Follow the returned page continuation for more results.
+Follow the returned page continuation for more results. Ordinary local history shows retained mail. Eligible expired items can disappear between pages.

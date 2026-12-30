@@ -48,8 +48,9 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	first := true
 	for {
-		result, next, err := b.catchUp(ctx, c, selector, resume)
+		result, next, err := b.catchUp(ctx, c, selector, resume, first)
 		if err != nil {
 			if ctx.Err() != nil {
 				return Page{Messages: []Message{}, Status: "cancelled"}, ctx.Err()
@@ -59,7 +60,7 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 		if result.Status != "empty" {
 			return result, nil
 		}
-		c, resume = next, true
+		c, resume, first = next, true, false
 		expired, err := b.awaitActivity(ctx, watch, timer.C, result.more)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -69,7 +70,7 @@ func (b *Board) Wait(ctx context.Context, actor string, req ListRequest, timeout
 			return Page{}, err
 		}
 		if expired {
-			result, _, err := b.catchUp(ctx, c, selector, true)
+			result, _, err := b.catchUp(ctx, c, selector, true, false)
 			if err == nil && result.Status == "empty" {
 				result.Status = "timeout"
 			}
@@ -142,7 +143,7 @@ func (b *Board) watch(allocate func() (*fsnotify.Watcher, error)) (*fsnotify.Wat
 	return watch, nil
 }
 
-func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, resume bool) (Page, streamCursor, error) {
+func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, resume, maintain bool) (Page, streamCursor, error) {
 	var result Page
 	err := b.withMemberships(ctx, c.Actor, selector, func(members []membership) error {
 		if resume && !sameMemberships(c.Memberships, members) {
@@ -153,6 +154,11 @@ func (b *Board) catchUp(ctx context.Context, c streamCursor, selector string, re
 		c.Memberships = members
 		if selector != "" {
 			c.Worktree = members[0].Checkout
+		}
+		if maintain {
+			if err := b.maintain(ctx); err != nil {
+				return err
+			}
 		}
 		return b.db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
 			high, err := currentSeq(ctx, tx, c.Actor)

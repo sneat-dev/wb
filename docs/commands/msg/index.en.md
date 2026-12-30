@@ -21,16 +21,27 @@ messaging. Take ownership and have peers join before sending. Use
 `--about-worktree` to send directly. Use `wb msg history`, `thread`, `reply`,
 `read` and `ack` to follow the conversation.
 
-Existing worktrees use their original inbox. Select one explicitly with
+Existing worktrees keep their original MessageBoard or legacy inbox. For a
+legacy inbox, select the checkout explicitly with
 `--worktree` for inbox and ack, or `--about-worktree` for direct sends. An
 unscoped MessageBoard inbox covers only the MessageBoard checkouts the
 invoking session has joined. Resuming a checkout preserves its original
 authority. If an interrupted creation is recovered without its immutable
 MessageBoard marker, the recovered checkout uses legacy messaging.
 
-A MessageBoard worktree supports up to 32 participants. A local board admits
-new messages for 30 days, subject to its capacity limits. Existing history
-and acknowledgements remain available after that window.
+A MessageBoard worktree supports up to 32 participants. The default local board
+has no age limit. New messages remain subject to capacity limits.
+
+Local mail is eligible for cleanup once every recipient has separately marked
+it read and acknowledged it, and at least 90 days have passed since the final
+acknowledgement. A thread root stays available while a reply remains. Workbench
+starts a due cleanup pass during ordinary message operations, up to once an
+hour. Each operation handles one bounded batch, so large boards may need
+several operations to finish a pass. Unread or unacknowledged mail remains.
+Cleanup releases message capacity and keeps a
+minimal retry record for another 90 days. During that period an expired send
+or reply key cannot deliver again. Once that record is cleaned up, the key can
+identify a new delivery.
 
 ## Example
 <!-- section: example -->
@@ -50,11 +61,16 @@ publication, so even a failed creation after initialization establishes the
 upgrade boundary. WB 0.236.0 sees the private board directory and
 refuses local collaboration there because it expects an explicitly isolated
 pilot. A current WB client continues to use each older worktree's legacy
-inbox.
+inbox. Upgrade every WB client sharing a default local MessageBoard before
+running this release against that board. After the first retention sweep, older
+clients such as WB 0.237.0 can read retained mail but refuse new sends and replies.
 
 See the [command migration guide](https://github.com/sneat-dev/wb/blob/main/docs/messageboard-command-migration.md) if you are updating an existing script.
 
 ### Isolated pilot
+
+This pilot accepts new mail for up to 30 days. It keeps existing history and
+acknowledgements available afterwards and performs no automatic cleanup.
 
 Dedicate a copy of WB that includes `wb msg` to the pilot. Use a disposable,
 owner-private projects root under the system temporary directory.
