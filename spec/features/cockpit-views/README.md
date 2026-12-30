@@ -1060,17 +1060,19 @@ because launchd starts it with a `PATH` that holds none of these. While there is
 makes the same lookup again, so installing it needs no restart. The document carries
 `pull_requests_reason` while the state of some pull request is not known or no longer kept current:
 
-- `gh_not_found`: the last pass read nothing because there is no `gh` to run;
-- `gh_not_signed_in`: the last pass read nothing because `gh` has no credentials or GitHub refused
-  them (401);
-- `not_checked`: neither of these, and the latest read of at least one recorded pull request failed or
-  has not been made, or the records themselves have not been read.
+- `gh_not_found`: the last pass read nothing, and every read failed because there is no `gh` to run;
+- `gh_not_signed_in`: the last pass read nothing, and every read failed because `gh` has no
+  credentials or GitHub refused them (401);
+- `not_checked`: neither of these, for example because reads of one pass failed for different causes,
+  and the latest read of at least one recorded pull request failed or has not been made; or the latest
+  read of the local records themselves failed or has not been made, whatever else is known.
 
-It is absent when the latest read of every recorded pull request succeeded, so a count of 0 open pull
-requests among them is a fact only then. A pull request whose latest read failed keeps its last state
+It is absent when the latest read of the records and of every pull request in them succeeded, so a
+count of 0 open pull requests among them is a fact only then. When the records cannot be read, the
+entries of the last read that succeeded stay. A pull request whose latest read failed keeps its last state
 and `checked_at`, and the reason stays until a read of it succeeds; a merged one is final and is not
 read again. The cause of a failed read is logged when it appears, not on every pass and not at each
-lookup: a missing or signed-out `gh` that kept a whole pass from reading once until that cause ends,
+lookup: a missing or signed-out `gh` that made every read of a pass fail once until that cause ends,
 any other failure once for each pull request until a read of it succeeds.
 
 When no observation has ever succeeded for a pull request, the

@@ -312,8 +312,11 @@ type Snapshotter struct {
 	// activity is herdr's status by harness session id, as of the last herdr
 	// read that answered; nil when herdr is absent or did not answer.
 	activity map[string]string
-	bindings []worktrees.RegisteredPullRequestBinding
-	boundAt  time.Time
+	// bindings are the pull request records of the last read that succeeded, at
+	// boundAt; bindingsRecent says that no later read of them has failed.
+	bindings       []worktrees.RegisteredPullRequestBinding
+	boundAt        time.Time
+	bindingsRecent bool
 	// observed holds the last successful observation of each recorded pull
 	// request, by pullKey; attempts when each was last asked about and how
 	// many reads in a row failed; spent when the observations of the last hour
@@ -1230,6 +1233,9 @@ func (s *Snapshotter) refreshMachineState(parent context.Context) []error {
 		return err
 	}); err != nil {
 		failures = append(failures, fmt.Errorf("read pull request records: %w", err))
+		s.mu.Lock()
+		s.bindingsRecent = false
+		s.mu.Unlock()
 	} else {
 		s.bindingsRead(bindings, at)
 	}
@@ -1579,7 +1585,7 @@ func (s *Snapshotter) assemble(now time.Time) (assembled Document, sizes documen
 	}
 	document.AgentsTruncated = s.truncated
 	document.PullRequestsThrottled = s.throttled
-	document.PullRequestsReason = pullRequestsReason(s.bindings, !s.boundAt.IsZero(), s.observed, s.attempts, s.pullCause)
+	document.PullRequestsReason = pullRequestsReason(s.bindings, s.bindingsRecent, s.observed, s.attempts, s.pullCause)
 	document.Throughput = s.throughput
 	ids := make([]string, 0, len(s.repos))
 	idsBySlug := map[string][]string{}

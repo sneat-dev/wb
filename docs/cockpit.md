@@ -141,10 +141,10 @@ again in the same places. When it cannot read them, the fleet document says why 
 
 | `pull_requests_reason` | Meaning | What to do |
 |---|---|---|
-| `gh_not_found` | there is no `gh` to run | install the GitHub CLI; the daemon finds it at a later read, without a restart. Reads that failed are repeated after 2 to 30 minutes, within the hourly budget |
-| `gh_not_signed_in` | `gh` has no credentials, or GitHub refused them | `gh auth login` |
-| `not_checked` | the latest read of at least one recorded pull request failed or has not been made yet; its last state stays, with its age | wait for the next passes; the log has the cause of a read that failed |
-| absent | the latest read of every recorded pull request succeeded | nothing: a count of 0 open among them is a fact |
+| `gh_not_found` | every read of the last pass failed because there is no `gh` to run | install the GitHub CLI; the daemon finds it at a later read, without a restart. Reads that failed are repeated after 2 to 30 minutes, within the hourly budget |
+| `gh_not_signed_in` | every read of the last pass failed because `gh` has no credentials, or GitHub refused them | `gh auth login` |
+| `not_checked` | for no single cause above, the latest read of at least one recorded pull request failed or has not been made yet; or the local records themselves could not be read. The last entries stay, with their age | wait for the next passes; the log has the cause of a read that failed |
+| absent | the latest read of the records and of every pull request in them succeeded | nothing: a count of 0 open among them is a fact |
 
 The reason is this machine's own: no export and no Cockpit Cloud snapshot carries it.
 
@@ -170,7 +170,7 @@ or this daemon's caps left out. This machine's own failed periodic publish is `p
 | `cockpit.pull_request_hourly_budget` | most observations per rolling hour (default 120, between 10 and 400) |
 | `cockpit.remote_http` | `false`: read no machine over HTTP |
 | `cockpit.remote_ssh` | `false`: read no machine over SSH (the fallback for a machine with no HTTP route) |
-| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine |
+| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine. An error that ends publishing (`revoked`, `schema_unsupported`) is shown in its place |
 | `session_move.targets.<machine>.http` | `url` and `token_file` of that machine's hub: its live Cockpit export |
 | `session_move.targets.<machine>.ssh` | `host` and `wb_path` of that machine: the SSH route, and the host of copied commands |
 | `remote.publish.interval`, `.agents`, `.metrics` | opt-in periodic publish, and whether it carries this machine's agents and latest sample |

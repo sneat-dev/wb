@@ -41,7 +41,11 @@ func TestTheDocumentSaysWhyPullRequestStateIsUnknown(t *testing.T) {
 		"one of two is not checked":          {open, unreadable(errors.New("HTTP 404")), PullRequestsNotChecked},
 		"one answer shows that gh works":     {open, unreadable(githubobserver.ErrGHNotSignedIn), PullRequestsNotChecked},
 		"all are checked":                    {open, mergedPull(), ""},
-		"a watcher error with a known cause": {observeStep{err: githubobserver.ErrGHNotFound}, observeStep{panics: true}, PullRequestsGHNotFound},
+		"a watcher error with a known cause": {observeStep{err: githubobserver.ErrGHNotFound}, observeStep{err: githubobserver.ErrGHNotFound}, PullRequestsGHNotFound},
+		"one 401 and one 503":                {unreadable(githubobserver.ErrGHNotSignedIn), unreadable(errors.New("HTTP 503")), PullRequestsNotChecked},
+		"one 503 and one 401":                {unreadable(errors.New("HTTP 503")), unreadable(githubobserver.ErrGHNotSignedIn), PullRequestsNotChecked},
+		"two causes of the machine":          {unreadable(githubobserver.ErrGHNotFound), unreadable(githubobserver.ErrGHNotSignedIn), PullRequestsNotChecked},
+		"a known cause and a panic":          {unreadable(githubobserver.ErrGHNotFound), observeStep{panics: true}, PullRequestsNotChecked},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -99,6 +103,43 @@ func TestALostSignInShowsBesideTheLastValuesAndClears(t *testing.T) {
 	}
 }
 
+// TestAFailedReadOfTheRecordsLeavesTheCountIncomplete loses the local records
+// after a good pass, by an error and by a panic: a pull request recorded since is
+// not known, so the last entries stay and the document says that they may not be
+// all.
+func TestAFailedReadOfTheRecordsLeavesTheCountIncomplete(t *testing.T) {
+	t.Parallel()
+	snapshotter, clock, sources := pullObserved(&fakeObserver{script: map[int][]observeStep{1: {mergedPull()}}}, binding(1))
+	set := func(err error, panicIn string) func() {
+		return func() {
+			sources.mu.Lock()
+			defer sources.mu.Unlock()
+			sources.bindingErr, sources.panicIn = err, panicIn
+		}
+	}
+	for step, test := range []struct {
+		change func()
+		want   string
+	}{
+		{set(nil, ""), ""}, {set(errors.New("denied"), ""), PullRequestsNotChecked},
+		{set(nil, "pull-requests"), PullRequestsNotChecked}, {set(nil, ""), ""},
+	} {
+		test.change()
+		err := snapshotter.Refresh(t.Context())
+		snapshotter.side.Wait()
+		if (err != nil) != (test.want != "") {
+			t.Fatalf("step %d: refresh = %v", step, err)
+		}
+		if got := snapshotter.Document().PullRequestsReason; got != test.want {
+			t.Fatalf("step %d: pull_requests_reason = %q, want %q", step, got, test.want)
+		}
+		if got := pullEntry(t, snapshotter, 1); got.State != "merged" {
+			t.Fatalf("step %d: the last entry is gone: %+v", step, got)
+		}
+		clock.advance(time.Minute)
+	}
+}
+
 // TestAFailedRefreshLeavesTheCountIncompleteUntilAReadSucceeds follows a closed
 // pull request that is reopened while GitHub answers 503: its last state and
 // check time stay, and the document says that they are not current. A merged
@@ -140,7 +181,7 @@ func TestAFailureThatNoMachineWideMessageCoversIsLoggedForItsPullRequest(t *test
 		want          []string
 	}{
 		"beside a success":       {open, refused, []string{"acme/widgets#2 cannot be read: read pull request acme/widgets#1: the GitHub CLI (gh) is not signed in"}},
-		"beside another cause":   {missing, refused, []string{"no pull request state: the GitHub CLI (gh) was not found", "acme/widgets#2 cannot be read"}},
+		"beside another cause":   {missing, refused, []string{"acme/widgets#1 cannot be read", "acme/widgets#2 cannot be read"}},
 		"covered by one message": {refused, refused, []string{"no pull request state: the GitHub CLI (gh) is not signed in"}},
 	} {
 		t.Run(name, func(t *testing.T) {

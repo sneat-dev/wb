@@ -211,9 +211,9 @@ func logText(err error) string {
 	return plainTextMax(strings.Join(strings.Fields(err.Error()), " "), maxLoggedCause)
 }
 
-// passCause is the cause that kept a whole pass from reading: none when any
-// pull request was read, which shows that gh works, and still the previous one
-// when the pass was cancelled before it read anything.
+// passCause is the cause of readCause that kept a whole pass from reading: none
+// when any pull request was read or two reads failed for different causes, and
+// still the previous one when the pass was cancelled before it read anything.
 func passCause(results []pullResult, previous string) string {
 	cause, asked := "", false
 	for _, result := range results {
@@ -223,10 +223,11 @@ func passCause(results []pullResult, previous string) string {
 		if result.cancelled {
 			continue
 		}
-		asked = true
-		if cause == "" {
-			cause = readCause(result.err)
+		own := readCause(result.err)
+		if asked && own != cause {
+			return ""
 		}
+		cause, asked = own, true
 	}
 	if !asked {
 		return previous
@@ -235,8 +236,8 @@ func passCause(results []pullResult, previous string) string {
 }
 
 // pullRequestsReason is Document.PullRequestsReason. There is one while the
-// records have not been read, or one of them has no observation or is watched and
-// its latest read failed: what a failed read leaves in place is the last known
+// latest read of the records has not succeeded (read), or one of them has no
+// observation or is watched and its latest read failed: what a failed read leaves in place is the last known
 // state, which may have changed since. It is cause when there is one, else
 // PullRequestsNotChecked.
 func pullRequestsReason(bindings []worktrees.RegisteredPullRequestBinding, read bool, observed map[string]pullObservation, attempts map[string]pullAttempt, cause string) string {
@@ -379,7 +380,7 @@ func budgetLeft(spent []time.Time, now time.Time, budget int) (kept []time.Time,
 // remembered of a pull request that is no longer recorded.
 func (s *Snapshotter) bindingsRead(bindings []worktrees.RegisteredPullRequestBinding, at time.Time) {
 	s.mu.Lock()
-	s.bindings, s.boundAt = bindings, at
+	s.bindings, s.boundAt, s.bindingsRecent = bindings, at, true
 	listed := make(map[string]bool, len(bindings))
 	for _, binding := range bindings {
 		listed[pullKey(binding.Repository, binding.PullRequest)] = true
