@@ -322,6 +322,9 @@ type Snapshotter struct {
 	attempts  map[string]pullAttempt
 	spent     []time.Time
 	throttled bool
+	// pullCause is the PullRequests* code of the cause, when it is this machine's,
+	// that kept the last pass from reading any pull request.
+	pullCause string
 	remote    remoteView
 	// remoteSampleVersion changes whenever the published metrics samples of the
 	// other machines do; it is the version of the cached metrics source.
@@ -1576,6 +1579,7 @@ func (s *Snapshotter) assemble(now time.Time) (assembled Document, sizes documen
 	}
 	document.AgentsTruncated = s.truncated
 	document.PullRequestsThrottled = s.throttled
+	document.PullRequestsReason = pullRequestsReason(s.bindings, !s.boundAt.IsZero(), s.observed, s.pullCause)
 	document.Throughput = s.throughput
 	ids := make([]string, 0, len(s.repos))
 	idsBySlug := map[string][]string{}

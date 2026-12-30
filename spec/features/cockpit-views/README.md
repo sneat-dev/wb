@@ -839,7 +839,9 @@ document, see `snapshot_at`). Both.
 taken: it moves when the document's content does, not on every pass, REQ:compressed-responses); `warming_up` bool;
 `repositories_total` int; `repositories_scanned` int; `diagnostics` int; `error` string opt.
 (a code); `code_index_provider` string opt.; `refresh_interval_seconds` int; `throughput`
-object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` bool opt.; the collections `machines`, `repositories`,
+object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` bool opt.;
+`pull_requests_reason` string opt., `gh_not_found`, `gh_not_signed_in`, `not_checked`
+(REQ:pull-request-fields; local only, never in an export); the collections `machines`, `repositories`,
 `worktrees`, `pull_requests` and `agents`. There is no `branches` collection and no `metrics`.
 
 | Machine field | Type | Opt. | Source | Local/cached |
@@ -861,7 +863,8 @@ object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` boo
 | `name` | string, `owner/name` | no | repository slug | both |
 | `default_branch` | string | opt. | Git | both |
 | `worktree_count` | int | no | counted | both |
-| `local_branch_count`, `remote_branch_count`, `open_pull_request_count`, `active_agent_count` | int | opt. | counted | local only |
+| `local_branch_count`, `remote_branch_count`, `active_agent_count` | int | opt. | counted | local only |
+| `open_pull_request_count` | int | opt. | the open pull requests the snapshot names; absent when it names none, because a snapshot does not say whether its machine could read GitHub, and never sent as 0 | cached only |
 | `last_activity_at` | time | opt. | newest local-branch activity | local only |
 | `remote_url_web` | string | opt. | host and `owner/name` (REQ:repository-activity-fields) | local only |
 | `error` | string, a code | opt. | scan | local |
@@ -1049,7 +1052,25 @@ about 360 for 10 settled pull requests (6 observations an hour each). When the b
 short, passes stop until the window frees, the document keeps the last values with their `checked_at`
 and carries `pull_requests_throttled` so the application says how old the state is. A merged pull
 request leaves the watch set after one confirmed observation; an observation that fails leaves the previous values and `checked_at` in place, so the
-age shows. No request reads GitHub. When no observation has ever succeeded for a pull request, the
+age shows. No request reads GitHub.
+
+The daemon looks for `gh` once, when it starts, and runs the one it found: the one on its `PATH`, else
+the first of `/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin` that has one,
+because launchd starts it with a `PATH` that holds none of these. The document carries
+`pull_requests_reason` while the state of some pull request is not known or no longer kept current:
+
+- `gh_not_found`: the last pass read nothing because there is no `gh` to run;
+- `gh_not_signed_in`: the last pass read nothing because `gh` has no credentials or GitHub refused
+  them (401);
+- `not_checked`: neither of these, and at least one recorded pull request has had no answer yet, or
+  the records themselves have not been read.
+
+It is absent when every recorded pull request has been read and the last pass could read, so a count
+of 0 open pull requests among them is a fact only then. The cause of a failed read is logged when it
+appears, not on every pass: a missing or signed-out `gh` once until that cause ends, any other cause
+once for each pull request until a read of it succeeds.
+
+When no observation has ever succeeded for a pull request, the
 fields other than `number`, `repository` and `url` are omitted and the application says the state
 is not reported. A pull request of another machine carries only what its snapshot published
 (`number`, `url`, `state` if in the set).

@@ -98,6 +98,17 @@ func (p *Publisher) lastError() cockpit.ErrorCode {
 	return p.beatErr
 }
 
+// reportedError is the publish failure a heartbeat reports to Cockpit; the
+// caller holds mu. A refused publish rate is not one: Cockpit answered, and said
+// when the next publish may be sent, not that the machine is failing. It stays
+// visible on this machine (Diagnostic).
+func (p *Publisher) reportedError() cockpit.ErrorCode {
+	if p.publishErr == cockpit.ErrorRateLimited {
+		return ""
+	}
+	return p.publishErr
+}
+
 // code is err as a cockpit.ErrorCode; a failure that is not Cockpit's (a missing or
 // unprotected credential file) cannot reach Cockpit, so it is unreachable.
 func code(err error) cockpit.ErrorCode {
@@ -210,7 +221,7 @@ func (p *Publisher) clearPublishFailure() {
 }
 
 // beat sends one heartbeat; it reports whether heartbeats should continue.
-// Its last_error is the current publish failure only: a failed heartbeat is
+// Its last_error is the current publish failure only (reportedError): a failed heartbeat is
 // shown locally (Diagnostic) and never reported by a later one, which would
 // only arrive once heartbeats work again.
 func (p *Publisher) beat(ctx context.Context) bool {
@@ -225,7 +236,7 @@ func (p *Publisher) beat(ctx context.Context) bool {
 	intervalSeconds := max(0, int(p.options.HeartbeatInterval/time.Second))
 	request := cockpit.HeartbeatRequest{SchemaVersion: cockpit.SchemaVersion, ObservedAt: now,
 		WBVersion: p.options.WBVersion, LastSnapshotHash: p.lastHash,
-		IntervalSeconds: intervalSeconds, LastError: p.publishErr}
+		IntervalSeconds: intervalSeconds, LastError: p.reportedError()}
 	p.mu.Unlock()
 	err := p.options.Client.Heartbeat(ctx, request)
 	p.mu.Lock()

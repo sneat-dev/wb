@@ -702,7 +702,11 @@ func mapRemote(local, login, projectsRoot string, entries []remotestate.Entry, n
 		for index := range repositories {
 			repositories[index].WorktreeCount = countWhere(worktreeViews, func(item Worktree) bool { return item.Repository == repositories[index].ID })
 			open := countWhere(pullRequests, func(item PullRequest) bool { return item.Repository == repositories[index].ID })
-			repositories[index].OpenPullRequestCount = &open
+			// A snapshot names the pull requests its machine knew of and does not say
+			// whether it could read GitHub, so none is "not known", never 0.
+			if open > 0 {
+				repositories[index].OpenPullRequestCount = &open
+			}
 		}
 		agentViews, agentsCut := mapRemoteAgents(snapshot.Agents, key, machineName, machineID, published, now, repositoryIDs)
 		view.agents = append(view.agents, agentViews...)

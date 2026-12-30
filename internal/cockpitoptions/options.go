@@ -19,6 +19,7 @@ import (
 	"github.com/sneat-dev/wb/internal/cockpitclient"
 	"github.com/sneat-dev/wb/internal/cockpitcloud"
 	"github.com/sneat-dev/wb/internal/cockpitpublish"
+	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/lifecyclehooks"
 	"github.com/sneat-dev/wb/internal/prsnapshot"
 	"github.com/sneat-dev/wb/internal/prwatch"
@@ -31,11 +32,23 @@ import (
 
 // pullRequestWatcher is the watcher the fleet snapshotter runs: the daemon's
 // own prwatch.Watcher over the lean observation, which skips the reads that
-// explain a red head (the cockpit shows only the first failing check's name).
-func pullRequestWatcher() *prwatch.Watcher {
+// explain a red head (the cockpit shows only the first failing check's name). It
+// looks for gh once, here, and runs what it found: launchd starts the daemon
+// with a PATH that has no Homebrew directory. A gh that is not found is no
+// failure to start: each read then says so (githubobserver.ErrGHNotFound), which
+// the snapshotter logs once and shows.
+func pullRequestWatcher(findGH func() (string, error)) *prwatch.Watcher {
 	watcher := prwatch.NewWatcher()
 	watcher.Observe = prsnapshot.ObserveLean
+	path, _ := findGH()
+	reader := (&githubobserver.Observer{Executable: path}).Reader()
+	watcher.Reader = &reader
 	return watcher
+}
+
+// findInstalledGH finds gh on PATH or where the usual package managers put it.
+func findInstalledGH() (string, error) {
+	return githubobserver.FindExecutable(githubobserver.InstallDirectories())
 }
 
 // newLocalSampler is this machine's metrics sampler: the platform's own reader of
@@ -117,7 +130,7 @@ func Options(request Request, deps Dependencies) cockpitfleet.Options {
 		Terminals:    cockpitfleet.NewLocalTerminals(projectsRoot, home),
 		Publisher:    publisher,
 		Cloud:        cloudPublisher(configPath, deps.Version(), rand.Reader, logf, newCockpitClient),
-		PullRequests: pullRequestWatcher(), PullRequestLimit: config.PullRequestLimit, PullRequestHourlyBudget: config.PullRequestHourlyBudget,
+		PullRequests: pullRequestWatcher(deps.FindGH), PullRequestLimit: config.PullRequestLimit, PullRequestHourlyBudget: config.PullRequestHourlyBudget,
 		Logf: logf,
 	}
 }
@@ -252,10 +265,12 @@ type Dependencies struct {
 	Version  func() string
 	Publish  remotepublish.Dependencies
 	SSH      SSH
+	// FindGH finds the gh that reads the pull requests; it is asked once.
+	FindGH func() (string, error)
 }
 
 func DefaultDependencies(configPath string, exitFactory func(int, string) error) Dependencies {
-	return Dependencies{Hostname: os.Hostname, Version: func() string { return buildinfo.Snapshot().Version }, Publish: remotepublish.DefaultDependencies(configPath, exitFactory), SSH: defaultSSH()}
+	return Dependencies{Hostname: os.Hostname, Version: func() string { return buildinfo.Snapshot().Version }, Publish: remotepublish.DefaultDependencies(configPath, exitFactory), SSH: defaultSSH(), FindGH: findInstalledGH}
 }
 
 // cloudPublisher is the daemon's Cockpit Cloud publisher when the cockpit.cloud

@@ -265,7 +265,9 @@ is this closed set of fields:
   its totals of files, symbols and edges, the symbols per kind (each kind a short
   lower-case word, at most 32 kinds), and a short failure code when the provider
   could not answer;
-- the read model's own `error` code and `agents_truncated` flag and `pull_requests_throttled` flag;
+- the read model's own `error` code and `agents_truncated` flag and `pull_requests_throttled` flag,
+  and the code of why pull request state is not known (`pull_requests_reason`: `gh_not_found`,
+  `gh_not_signed_in` or `not_checked`), never an error text;
 - the configured code browser base (`cockpit.code_browser_url`), on the session response.
 - NOT in this list, and never sent to `anonymous-local`: the session response's field
   `machine_routes` (per machine with an SSH route, its `machine_id` and the `host`, optional

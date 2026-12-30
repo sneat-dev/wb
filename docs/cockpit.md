@@ -133,6 +133,20 @@ verb's own read (`X-Wb-Cockpit-Export`) never do. Connections an hour to one mac
 | owner session, with the Machines page's metrics | 120 | 120 |
 | a machine whose SSH login is refused | every 5 minutes | 1 |
 
+The daemon reads pull requests with `gh`. It looks for `gh` once, when it starts: on its `PATH`, then
+in `/opt/homebrew/bin`, `/usr/local/bin` and `/home/linuxbrew/.linuxbrew/bin`, because launchd starts
+it with a `PATH` that has none of these. When it cannot read them, the fleet document says why in
+`pull_requests_reason`, and the log says it once:
+
+| `pull_requests_reason` | Meaning | What to do |
+|---|---|---|
+| `gh_not_found` | there is no `gh` to run | install the GitHub CLI, then restart the daemon |
+| `gh_not_signed_in` | `gh` has no credentials, or GitHub refused them | `gh auth login` |
+| `not_checked` | at least one recorded pull request has had no answer yet | wait for the next passes; the log has the cause of a read that failed |
+| absent | every recorded pull request has been read, and the last pass could read | nothing: a count of 0 open among them is a fact |
+
+The reason is this machine's own: no export and no Cockpit Cloud snapshot carries it.
+
 A machine with both routes has no SSH login while HTTP answers. Without an owner session a machine
 that is read over SSH alone, or whose HTTP route is failing, is shown from its last keepalive read,
 up to 15 minutes old, with its age.
@@ -155,6 +169,7 @@ or this daemon's caps left out. This machine's own failed periodic publish is `p
 | `cockpit.pull_request_hourly_budget` | most observations per rolling hour (default 120, between 10 and 400) |
 | `cockpit.remote_http` | `false`: read no machine over HTTP |
 | `cockpit.remote_ssh` | `false`: read no machine over SSH (the fallback for a machine with no HTTP route) |
+| `cockpit.cloud.publish.min_interval` | least time between two snapshots sent to Cockpit Cloud (default `5m`, at least `30s`). Cockpit accepts 12 an hour: a shorter interval can be refused as `rate_limited`, which is shown on this machine only and is not reported as an error of the machine |
 | `session_move.targets.<machine>.http` | `url` and `token_file` of that machine's hub: its live Cockpit export |
 | `session_move.targets.<machine>.ssh` | `host` and `wb_path` of that machine: the SSH route, and the host of copied commands |
 | `remote.publish.interval`, `.agents`, `.metrics` | opt-in periodic publish, and whether it carries this machine's agents and latest sample |

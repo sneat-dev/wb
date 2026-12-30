@@ -176,6 +176,31 @@ func TestPublisherHonoursRetryAfterAndStopsWhenRevoked(t *testing.T) {
 	}
 }
 
+// TestARefusedPublishRateIsLocalFeedbackAndNoMachineError shows that a publish
+// Cockpit refused as too frequent stays visible on this machine and never makes
+// the next heartbeat report a healthy machine as failing.
+func TestARefusedPublishRateIsLocalFeedbackAndNoMachineError(t *testing.T) {
+	t.Parallel()
+	client := &scriptedClient{publishErr: []error{&cockpitclient.Error{Code: cockpit.ErrorRateLimited, RetryAfter: 10 * time.Minute},
+		&cockpitclient.Error{Code: cockpit.ErrorTimeout}}}
+	at := &clock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}
+	publisher := newTestPublisher(t, client, at)
+	publisher.heartbeat.Do(func() {})
+	machine := &source{envelope: publishableEnvelope()}
+	publisher.Publish(t.Context(), machine)
+	if !publisher.beat(t.Context()) || client.beats[0].LastError != "" {
+		t.Fatalf("a refused publish rate was reported as a machine error: %+v", client.beats)
+	}
+	if publisher.Diagnostic() != "rate_limited" {
+		t.Fatalf("the refused publish rate is not shown on this machine: %q", publisher.Diagnostic())
+	}
+	at.advance(11 * time.Minute)
+	publisher.Publish(t.Context(), machine)
+	if !publisher.beat(t.Context()) || client.beats[1].LastError != cockpit.ErrorTimeout {
+		t.Fatalf("another publish failure is still reported: %+v", client.beats)
+	}
+}
+
 func TestPublisherLogsAReductionFailureAndSendsNothing(t *testing.T) {
 	t.Parallel()
 	var logged []string
