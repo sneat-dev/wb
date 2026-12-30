@@ -29,8 +29,9 @@ type segment struct {
 	// `cmd | other` (a pipeline).
 	Separator string
 
-	// The fields below say which shell the command runs in and what is hidden
-	// in its words.
+	// The fields below are read only by the masked-pipeline policy
+	// (pipeline.go); every other policy ignores them and keeps reading
+	// Words, RedirectTargets and Separator exactly as before.
 
 	// Scope lists the ( ) and { } groups and $( ) substitutions the command
 	// sits in, outermost first.
@@ -81,17 +82,8 @@ type scopeFrame struct {
 // heredoc bodies are skipped entirely so a Python script embedded in one is
 // never read as shell.
 func splitSegments(command string) []segment {
-	segments, _ := locateSegments(command)
-	return segments
-}
-
-// locateSegments is splitSegments that also reports, for every segment, the
-// offset in command at which each of its Words starts, so a caller can put
-// text in front of a word without rebuilding the line.
-func locateSegments(command string) (segments []segment, starts [][]int) {
-	reader := &shellReader{input: command, cases: []int{0}}
-	segments = reader.read()
-	return segments, reader.starts
+	reader := &shellReader{input: command}
+	return reader.read()
 }
 
 type shellReader struct {
@@ -103,23 +95,12 @@ type shellReader struct {
 	word     strings.Builder
 	hasWord  bool
 
-	// wordStart is where the word being read starts in input, wordStarts the
-	// same for the current command's finished words, and starts for the words
-	// of every finished segment.
-	wordStart  int
-	wordStarts []int
-	starts     [][]int
-
 	// heredocDelimiters queues the terminators of heredocs opened on the
 	// current line; their bodies begin after the next newline.
 	heredocDelimiters []string
 
 	// stack is the open groups, outermost first.
 	stack []*scopeFrame
-	// cases counts the open case commands: the first number belongs to the top
-	// level, the next ones to the groups in stack. Inside one, a ) that closes
-	// no ( ends a pattern.
-	cases []int
 	// closed is the group whose closing was the last thing read, so a pipe
 	// that comes next (after redirections only) pipes the whole group.
 	closed *scopeFrame
@@ -139,9 +120,6 @@ type shellReader struct {
 func (r *shellReader) read() []segment {
 	for r.index < len(r.input) {
 		character := r.input[r.index]
-		if !r.hasWord {
-			r.wordStart = r.index
-		}
 		switch character {
 		case '\\':
 			r.readEscape()
@@ -400,10 +378,6 @@ func (r *shellReader) readParenthesis(character byte) {
 		r.open(&scopeFrame{Subshell: true, Group: !substitution, Conditional: conditional})
 		return
 	}
-	if r.cases[len(r.cases)-1] > 0 {
-		r.closed = nil
-		return
-	}
 	r.close(true)
 }
 
@@ -445,7 +419,6 @@ func (r *shellReader) behindAcrossNewline() bool {
 
 func (r *shellReader) open(frame *scopeFrame) {
 	r.stack = append(r.stack, frame)
-	r.cases = append(r.cases, 0)
 	r.closed = nil
 }
 
@@ -461,7 +434,6 @@ func (r *shellReader) close(subshell bool) {
 		return
 	}
 	r.stack = r.stack[:len(r.stack)-1]
-	r.cases = r.cases[:len(r.cases)-1]
 	if top.Group {
 		r.closed = top
 	}
@@ -701,40 +673,18 @@ func (r *shellReader) endWord() {
 	r.word.Reset()
 	r.hasWord = false
 	r.current.Words = append(r.current.Words, word)
-	r.wordStarts = append(r.wordStarts, r.wordStart)
 	r.closed = nil
 }
 
 func (r *shellReader) endSegment(separator string) {
 	r.endWord()
-	r.countCase()
 	if len(r.current.Words) > 0 || len(r.current.RedirectTargets) > 0 {
 		r.current.Scope = append([]*scopeFrame(nil), r.stack...)
 		r.current.Substitutions = r.substitutions
 		r.segments = append(r.segments, r.current)
-		r.starts = append(r.starts, r.wordStarts)
 	}
-	r.wordStarts = nil
 	r.substitutions = nil
 	r.current = segment{Separator: separator}
-}
-
-// countCase keeps the number of open case commands when the current command
-// starts or ends one.
-func (r *shellReader) countCase() {
-	words := r.current.Words
-	for len(words) > 1 && compoundLeaders[words[0]] {
-		words = words[1:]
-	}
-	if len(words) == 0 {
-		return
-	}
-	switch open := &r.cases[len(r.cases)-1]; {
-	case words[0] == "case":
-		*open++
-	case words[0] == "esac" && *open > 0:
-		*open--
-	}
 }
 
 func isAllDigits(value string) bool {

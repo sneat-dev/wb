@@ -128,36 +128,29 @@ func Classify(projectsRoot, path string) Location {
 	return Location{Kind: KindCanonical, Root: root, Host: host, Owner: owner, Repository: repository}
 }
 
-// managedRepository names the repository a canonical clone or a linked worktree
-// belongs to, and the clone every worktree of it is cut from. It reports false
-// for a repository WB does not manage.
-//
-// A linked worktree's `.git` file holds `gitdir: <clone>/.git/worktrees/<name>`,
-// so this reads one small file and spawns no process, like Classify.
-func managedRepository(location Location, projectsRoot string) (clone, owner, repository string, ok bool) {
-	clone = location.Root
-	if location.Kind == KindLinked {
-		raw, _ := os.ReadFile(filepath.Join(location.Root, ".git"))
-		pointer, _ := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
-		gitDirectory, _ := resolveAgainst(location.Root, pointer)
-		clone, _, ok = strings.Cut(filepath.ToSlash(gitDirectory), "/.git/worktrees/")
-		if !ok {
-			return "", "", "", false
-		}
+// linkedClone returns the clone that the linked worktree at root was cut from,
+// or "" when its `.git` file does not say. It spawns no process, like Classify.
+func linkedClone(root string) string {
+	raw, _ := os.ReadFile(filepath.Join(root, ".git"))
+	pointer, _ := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
+	directory, _ := resolveAgainst(root, pointer)
+	clone, _, found := strings.Cut(filepath.ToSlash(directory), "/.git/worktrees/")
+	if !found {
+		return ""
 	}
-	_, owner, repository, ok = canonicalCoordinates(projectsRoot, clone)
-	return clone, owner, repository, ok
+	return clone
 }
 
-// hasRef reports whether the repository whose primary checkout is clone has the
-// ref with this full name (refs/heads/main).
-func hasRef(clone, ref string) bool {
-	gitDirectory := filepath.Join(clone, ".git")
-	if info, err := os.Stat(filepath.Join(gitDirectory, filepath.FromSlash(ref))); err == nil && !info.IsDir() {
-		return true
+// hasBranchOrTag reports whether clone has a local branch or a tag called name.
+func hasBranchOrTag(clone, name string) bool {
+	packed, _ := os.ReadFile(filepath.Join(clone, ".git", "packed-refs"))
+	for _, ref := range []string{"refs/heads/" + name, "refs/tags/" + name} {
+		_, err := os.Stat(filepath.Join(clone, ".git", filepath.FromSlash(ref)))
+		if err == nil || strings.Contains(string(packed), " "+ref+"\n") {
+			return true
+		}
 	}
-	packed, _ := os.ReadFile(filepath.Join(gitDirectory, "packed-refs"))
-	return strings.Contains(string(packed), " "+ref+"\n")
+	return false
 }
 
 // enclosingCheckout walks up from path and reports the first directory holding

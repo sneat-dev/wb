@@ -1,0 +1,340 @@
+deny	allow	git --git-dir @F/.git reset --hard
+allow	allow	git --git-dir=@F/.git reset --hard
+allow	allow	git --git-dir=@F/.git add -A
+allow	allow	git --git-dir=@F/.git commit -am x
+deny	deny	git --git-dir=@C/.git reset --hard
+allow	allow	git --git-dir=@C/.git status
+allow	allow	git --work-tree=/tmp/x checkout HEAD -- .
+allow	allow	git --work-tree=/tmp/x checkout HEAD .
+allow	allow	git --work-tree=/tmp/x checkout main -- .
+deny	deny	git --work-tree=@C add .
+deny	deny	git -C @C --git-dir=.git reset
+allow	allow	git --git-dir=@F/.git --work-tree=@F reset --hard
+allow	allow	git -C @F reset --hard
+deny	deny	git -C @C -c x=y commit -m x
+allow	allow	git checkout main
+allow	allow	git checkout topic
+allow	allow	git checkout docs
+allow	allow	git checkout README.md
+allow	allow	git checkout origin/main
+allow	allow	git checkout HEAD~1
+allow	allow	git checkout -q --detach HEAD
+allow	allow	git checkout -t origin/topic
+deny	allow	git checkout -B x
+deny	allow	git checkout main -- README.md
+allow	allow	git checkout HEAD README.md
+allow	allow	git switch topic
+deny	allow	git switch -c x
+allow	allow	git switch --create x
+allow	allow	git switch --detach HEAD
+allow	allow	git stash list
+deny	allow	git stash pop
+deny	allow	git stash --help
+allow	allow	git clean -n
+deny	allow	git clean -fdx
+allow	allow	git apply --check p
+deny	allow	git apply p
+deny	allow	git rm -n x
+deny	allow	git rm x
+deny	allow	git mv a b
+deny	allow	git add -n .
+deny	allow	git add -An
+deny	deny	git add .
+deny	allow	git commit --dry-run
+deny	deny	git commit -m "--dry-run"
+deny	deny	git commit --amend --no-edit
+deny	deny	git commit -m x -n
+deny	deny	git commit -am "fix n"
+deny	deny	git commit -s -S -n -m x
+deny	deny	git commit --gpg-sign --no-verify -m x
+deny	deny	git commit -C HEAD -n
+deny	deny	git commit --fixup HEAD -n
+allow	allow	git -C @W commit -m "no-verify notes"
+deny	deny	git -C @W commit -m x --no-verify
+deny	deny	git -C @W commit -nm x
+deny	deny	git -C @W commit -m"one line"
+allow	allow	git -C @W push -n origin task
+deny	deny	git -C @W push --no-verify origin task
+allow	allow	git -C @W push -o ci.skip origin task
+allow	allow	git -C @W merge -n --ff-only main
+deny	deny	git -C @W merge --no-verify main
+deny	deny	git config core.hooksPath
+deny	deny	git config --unset core.hooksPath
+allow	allow	git config user.name x
+allow	allow	git config --local --get remote.origin.url
+deny	allow	git pull
+allow	allow	git pull --ff-only
+deny	allow	git pull --rebase
+deny	allow	git merge topic
+allow	allow	git merge --ff-only topic
+allow	allow	git merge --abort
+deny	allow	git tag
+allow	allow	git tag -l
+deny	allow	git tag -n
+deny	allow	git tag v1.0.0
+allow	allow	git tag -d v1.0.0
+deny	allow	git tag --sort=-creatordate
+deny	allow	git tag -a v1.0.0 -m x
+deny	deny	git push origin v1.0.0
+deny	deny	git push --tags
+allow	deny	git push origin main
+allow	allow	git -C @W push origin HEAD:refs/heads/x
+allow	allow	git -C @W push origin --delete old/1.2.3
+allow	allow	git -C @W push origin refs/heads/release/1.2.3
+deny	deny	git push origin refs/heads/release/1.2.3
+deny	deny	git push origin --delete v1.0.0
+deny	allow	git sparse-checkout list
+deny	allow	git sparse-checkout set docs
+allow	allow	git worktree list
+allow	allow	git submodule update
+deny	allow	git bisect start
+deny	allow	git reset
+deny	allow	git reset --help
+deny	allow	git restore --staged .
+deny	allow	git update-index --refresh
+allow	allow	git -C @C log -1
+deny	deny	(cd @C && git log -1); touch notes
+allow	allow	(cd /tmp && ls); touch notes
+allow	allow	(cd /tmp && touch x)
+allow	allow	(cd /tmp; case x in a) touch a;; esac)
+deny	deny	{ cd @C; git log; }; touch notes
+deny	deny	true | cd @C; touch notes
+allow	allow	cd /tmp | cat; touch notes
+deny	deny	zsh -c 'true | cd @C; touch notes'
+allow	allow	zsh -c 'true | cd /tmp; touch notes'
+allow	allow	cd @W && touch notes
+deny	deny	cd @C && touch notes
+allow	allow	cd /tmp && touch notes
+allow	allow	cd "$X" && touch notes
+deny	deny	pushd @C && touch notes
+deny	deny	x=$(cd @C && pwd); touch notes
+deny	allow	x="$(cd @C && pwd)"; touch notes
+allow	allow	x="$(cd @C && touch y)"
+allow	allow	echo "$((a > b))"
+allow	allow	echo "`git -C @C log -1`"
+deny	allow	cat > notes <<'E'<NL>git reset --hard<NL>E
+deny	deny	cat > @C/notes <<'E'<NL>x<NL>E
+allow	allow	git log > /tmp/x
+allow	allow	for f in a b; do rm $f; done
+deny	allow	if true; then rm x; fi
+allow	allow	f() { cd @C; ls; }; f
+deny	allow	sed -i '' s/a/b/ README.md
+allow	allow	sed -n 1,5p README.md
+deny	allow	sed -es/i/x/ README.md
+deny	deny	sed -i.bak s/a/b/ @C/README.md
+deny	allow	perl -pi -e x README.md
+allow	allow	perl -ne 'print if /i/' README.md
+deny	allow	perl -MList::Util=sum -ne x README.md
+deny	allow	perl -lpi -e x README.md
+deny	allow	perl -di -pe x README.md
+deny	allow	perl -CSD -i -pe x README.md
+deny	allow	ruby -i -pe x README.md
+deny	allow	ruby -rminitest -e x README.md
+deny	allow	ruby -W0i -pe x README.md
+deny	allow	rm x
+deny	deny	rm -rf @C/docs
+allow	allow	rm "$X"
+deny	allow	cp a b
+deny	deny	cp @C/README.md /tmp/x
+deny	allow	cp a /tmp/x
+allow	allow	gcp @C/README.md /tmp/x
+allow	allow	gcp a @C
+deny	allow	tee out < x
+deny	allow	dd if=a of=b
+deny	allow	dd if=a of=/tmp/b
+deny	allow	dd if=a of=b=c
+deny	deny	ln -s @C/README.md /tmp/l
+deny	deny	rsync -a @C/ /tmp/w/
+allow	allow	find . -name '-delete' -print
+allow	allow	find . -name x -delete
+allow	allow	find @C -name '*.go' -exec cp {} /tmp \;
+allow	allow	find @C -name '*.go' -exec grep x {} +
+allow	allow	find @C -exec rm {} \;
+allow	allow	find /tmp/x -exec rm {} \;
+allow	allow	find @C -type f -print0 | xargs -0 rm
+allow	rewrite	go build ./...
+allow	rewrite	go test ./...
+allow	allow	go list ./...
+deny	allow	go doc get
+allow	rewrite	go doc build
+allow	rewrite	go list test
+allow	allow	go run .
+allow	rewrite	go run . build
+deny	allow	go run ./cmd/x generate
+deny	allow	go generate ./...
+deny	allow	go generate -n ./...
+deny	allow	go generate -skip -n ./...
+deny	allow	go mod tidy
+deny	allow	go mod tidy -diff
+allow	allow	go mod download
+allow	allow	go mod edit -json
+allow	allow	go mod edit -replace a=b
+deny	allow	go get x
+deny	allow	go work sync
+allow	rewrite	go tool gotestsum -- test
+allow	allow	go install ./...
+allow	allow	go fmt ./...
+deny	allow	go -C /tmp/x generate
+deny	allow	go generate -C /tmp/x
+deny	allow	go generate -C "$D"
+deny	allow	go -C @C generate
+allow	allow	go help build
+deny	allow	gofmt -w x.go
+deny	allow	gofmt -w /tmp/x.go
+allow	rewrite	golangci-lint run
+allow	rewrite	golangci-lint run --fix
+allow	rewrite	golangci-lint --version
+allow	rewrite	golangci-lint run --config --version
+allow	rewrite	golangci-lint fmt
+allow	rewrite	staticcheck ./...
+allow	rewrite	pytest
+allow	rewrite	pytest --version
+allow	rewrite	pytest -k --version tests
+deny	allow	npm install
+allow	allow	npm ci
+allow	allow	npm ci --dry-run
+allow	rewrite	npm run build
+allow	allow	npm run ci
+allow	rewrite	npm test
+allow	allow	npm ls
+deny	allow	npm --prefix /tmp/x install
+deny	allow	npm install -- --prefix /tmp/x
+deny	allow	npm --prefix "$D" install
+allow	allow	npm exec -- prettier --write x
+deny	allow	pnpm install
+deny	allow	pnpm -C /tmp/x install
+deny	allow	pnpm -C @C install
+deny	allow	pnpm install --prefix /tmp/x
+allow	allow	pnpm exec prettier --write x
+allow	allow	pnpm nx test app
+deny	allow	yarn install --prefix /tmp/x
+deny	allow	yarn --cwd /tmp/x install
+deny	allow	bun install
+allow	allow	npx prettier --write x
+allow	allow	npx prettier --write /tmp/x
+allow	allow	npx eslint --fix-dry-run x
+allow	rewrite	npx vitest run
+allow	rewrite	npx vitest --version
+allow	allow	npx rm x
+allow	allow	npx biome format x
+allow	rewrite	nx show project build
+allow	rewrite	nx --configuration list test app
+allow	rewrite	nx test app
+deny	allow	prettier --write x
+deny	allow	prettier --write /tmp/x
+deny	allow	biome format x
+deny	allow	biome format --write x
+deny	allow	ruff format x
+deny	allow	eslint --fix-dry-run x
+allow	rewrite	cargo build
+allow	rewrite	cargo help build
+allow	rewrite	cargo +nightly test
+allow	rewrite	cargo --config x test
+deny	allow	env -C @C touch x
+deny	allow	env -C /tmp touch x
+deny	allow	env -C "$D" touch x
+deny	allow	sudo -u x touch x
+deny	allow	timeout 9 touch x
+allow	allow	gtimeout 9 touch x
+allow	allow	gtimeout 9 go test ./...
+deny	allow	bash -c 'touch x'
+allow	deny	bash -c 'go test ./...'
+deny	allow	GIT_DIR=@C/.git git reset
+deny	allow	GIT_DIR=@F/.git git reset --hard
+deny	allow	GIT_DIR=@F/.git GIT_WORK_TREE=@F git reset --hard
+deny	allow	GIT_WORK_TREE=/tmp/x git reset --hard
+deny	deny	GIT_INDEX_FILE=/tmp/i git add -A
+deny	deny	gh pr merge 7
+allow	allow	echo "$(gh pr merge 7)"
+allow	allow	echo "$(gh pr view 7)"
+allow	allow	echo "run \`gh pr merge 7\`"
+deny	allow	specscore lesson new x
+allow	allow	wb run -- go test ./...
+deny	allow	wb run -- go mod tidy
+deny	deny	wb pr create | tail -1
+allow	deny	true | cd /tmp; git push
+allow	allow	cd @W && git push
+allow	deny	git push
+deny	allow	go --C . generate ./...
+deny	allow	GIT_DIR=@F/.git env -u GIT_DIR git reset HEAD~1
+deny	allow	npm --prefix /tmp/x --prefix . install
+deny	deny	git push origin tag v1.2.3
+deny	allow	git --work-tree /tmp/x checkout HEAD -- README.md
+allow	allow	git --work-tree=/tmp/x reset --hard
+deny	allow	git --git-dir @C/.git reset --hard
+allow	allow	git --git-dir @C/.git log -1
+deny	allow	git --work-tree @C reset --hard
+deny	allow	GIT_WORK_TREE=@C git reset --hard
+allow	allow	GIT_DIR=@C/.git git log -1
+deny	allow	GIT_DIR=@C/.git rm notes
+allow	allow	git -C @W tag v1.2.3
+allow	allow	git -C @W push origin v1.2.3
+allow	allow	git -C @W push --tags
+allow	allow	git -C @W push origin --tags
+allow	allow	git -C @W push --tags --dry-run
+allow	allow	git -C @W push origin release/1.2
+allow	allow	git -C @W push origin HEAD:v1.2.3
+allow	allow	git -C @W push origin HEAD:refs/tags/v1.2.3
+allow	allow	git -C @W push origin refs/tags/v1.2.3
+allow	allow	git -C @W push origin refs/tags/v1.2.3:refs/heads/salvage
+allow	allow	git -C @W push origin --delete v1.2.3
+deny	allow	git tag --column v1.2.3
+deny	allow	git tag -v v1.2.3
+deny	allow	git commit --help
+deny	allow	git commit -h
+deny	allow	git add --dry-run .
+deny	deny	git add -- -n
+allow	allow	git checkout -
+allow	allow	git checkout -q README.md
+allow	allow	git checkout --conflict diff3 main
+allow	allow	git checkout $FLAGS main
+deny	allow	git checkout -f main
+allow	allow	git config set core.hooksPath x
+allow	allow	git config set --global core.hooksPath x
+allow	allow	git config unset core.hooksPath
+allow	allow	git config --file .git/config core.hooksPath x
+allow	allow	git config set user.name x
+allow	allow	git config --type path user.name core.hooksPath
+allow	allow	git -C @W commit --no-verif -m x
+deny	deny	git -C @W commit -Fnotes.txt
+deny	deny	git -C @W commit -uno -m x
+deny	deny	git -C @W commit -an -m x
+allow	allow	go mod vendor
+allow	allow	go mod vendor -o /tmp/x
+allow	allow	go mod why vendor
+allow	allow	go mod edit -fmt /tmp/x/go.mod
+deny	allow	go generate -C @C ./...
+allow	allow	go doc -C @C fmt
+deny	allow	npm --prefix @C install
+deny	allow	npm --prefix=@C install
+allow	allow	npm --prefix @C ls
+deny	allow	yarn --cwd @C install
+allow	allow	npm -v
+allow	allow	npx --version
+allow	allow	npx -y prettier --write .
+allow	allow	npx prettier --write @C/README.md
+allow	allow	bunx prettier --write .
+allow	allow	pnpm exec prettier --check x
+allow	allow	pnpm exec
+deny	allow	env --chdir=@C git reset --hard
+allow	allow	env -C @C git log -1
+deny	allow	env -C @C FOO=1 git reset --hard
+deny	allow	sudo -D @C touch x
+allow	allow	sed --in-place=.bak s/a/b/ @C/README.md
+allow	rewrite	golangci-lint --help
+allow	rewrite	golangci-lint
+allow	allow	x="$(cd /tmp && touch y)"
+allow	allow	echo "$(echo "$(gh pr merge 7)")"
+allow	allow	wb pr create --body "$(cat <<'E'<NL>gh pr merge 7<NL>E<NL>)"
+allow	allow	{ cd @W; }; touch notes
+deny	deny	(cd @W; (cd @C; ls); touch notes)
+deny	deny	(cd @C && touch notes); ls
+deny	deny	(cd @C && git log -1) > notes
+deny	deny	gh pr merge 7 --squash
+deny	allow	git add -n --no-dry-run .
+deny	allow	git tag --trailer --help v1.2.3
+allow	allow	git tag -a -m --list v1.2.3
+deny	deny	git commit -m --help
+deny	allow	git commit --amend --help
+deny	allow	perl -I. -i -pe x README.md
+deny	allow	ruby -r json -i -pe x README.md

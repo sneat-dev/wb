@@ -40,22 +40,24 @@ Monitor command is judged like a Bash command):
 
   - Canonical-clone write: refuses a write inside <projects-root>/<owner>/
     <repository> — the canonical clone every linked worktree in the fleet is
-    cut from. The clone is found through 'cd', 'git -C', '--git-dir',
-    '--work-tree', GIT_DIR, GIT_WORK_TREE, '--chdir' of env and sudo, 'go -C'
-    and the directory option of npm, pnpm, yarn and bun. Git's working tree
-    and its repository are judged apart. A 'cd' inside '( )' or a substitution
-    ends with it. A formatter run by npx, bunx or a package manager's exec or
-    dlx, and a command run by 'find -exec', are judged like the tool itself.
-    Help, dry runs and other forms that only print are allowed.
+    cut from. A command is judged in the current directory, and also in a
+    clone it names by '--git-dir', '--work-tree', GIT_DIR, GIT_WORK_TREE,
+    '--chdir' of env and sudo, 'go -C' or the directory option of npm, pnpm,
+    yarn and bun: either one is enough for a refusal. A 'cd' inside '( )' or
+    a substitution ends with it. A formatter that npx, bunx or a package
+    manager's exec or dlx runs with '--write' or '--fix' is judged like the
+    formatter itself.
   - Hook bypass: refuses '--no-verify'/'-n' on git commit/push/merge,
     'git -c core.hooksPath=...', and 'git config core.hooksPath' (also 'git
     config get|set|unset core.hooksPath'), in any WB-managed checkout
-    (canonical clone or linked worktree). A letter or word that belongs to
-    another option's value ('git commit -m"add one line"') is not a flag. See
+    (canonical clone or linked worktree). An 'n' in an attached value ('git
+    commit -m"add one line"') is not '-n'. See
     lesson work-preservation-is-never-grounds-to-bypass-a-hook.
   - Auto-tagging: refuses a hand-pushed 'git tag'/'git push --tags'/
-    'git push origin <tag>' in a repository whose own CI already tags it, in
-    the canonical clone and in its linked worktrees
+    'git push origin <tag>' in a repository whose own CI already tags it. In
+    a linked worktree it knows only the plain forms: 'git tag <version>',
+    'git push --tags', 'git push <remote> <version>' and a push to
+    refs/tags/<version>
     (an explicit 'agent.autoTags: true' in '.wb/hooks.yaml', or a
     strongo/cicd reusable workflow with no 'disable-version-bumping: true').
     See lessons l3/l11.
@@ -69,13 +71,9 @@ Monitor command is judged like a Bash command):
     'GOOS=windows wb run -- go build ./...'), and a leading 'cd' stays
     outside 'wb run --' so it still changes the shell's directory. Any other
     compound command ('&&' twice, ';', a pipeline, '||', a subshell, a
-    heredoc) is never rewritten; it is refused, and the refusal prints the
-    same line with 'wb run --' in front of each validation command, also
-    inside a 'bash -c' payload, so its environment, pipes and exit behaviour
-    stay as written. A 'timeout' in front of the command is left out, and the
-    refusal says so: it would stop wb and leave the tests running
-    (sneat-dev/wb#1176). A command that only prints ('golangci-lint --version', 'go doc build') is
-    not validation. There is no
+    heredoc) is never rewritten; it is refused, and the refusal says where
+    'wb run --' goes in the line. A command that only prints ('golangci-lint
+    --version', 'go doc build') is not validation. There is no
     'sh -c' wrapping anywhere: it hid the inner command from the user's own
     Bash permission rules, changed semantics under a non-bash /bin/sh, and
     could let a governed command hide a chained deny. Outside a managed
@@ -159,7 +157,7 @@ Monitor command is judged like a Bash command):
         ('gh pr ${X:-merge} 1', 'gh pr merge$X 1'): words are read
         literally, brace lists excepted;
       - other interpreters ('python3 -c', 'node -e') and wrappers not
-        listed above ('ssh', 'watch', 'doas', 'parallel');
+        listed above ('ssh', 'watch', 'doas', 'parallel', 'find -exec');
       - 'git push' to the base branch, and 'hub merge'.
     Escape hatch: put WB_AGENTGUARD_ALLOW_GH_PR_MERGE="<reason>" on that
     exact call, where the shell really puts it into gh's environment: at
@@ -206,9 +204,10 @@ Gaps that stay open on purpose, in every policy:
   - 'git --config-env' and other spellings that only an agent set on evading
     the guard would write;
   - heavy validation inside a quoted "$( )" or backticks;
-  - a 'cd' that ends a pipe ('true | cd X'), or stands in a piped '{ }'
-    group, is read as if it moved this shell: zsh does that for the end of a
-    pipe, bash does not, and the guard does not know which one runs.
+  - 'find -delete' and 'find -exec', GNU coreutils under their g names, and
+    'dd', 'unlink' and other writers that are not on the list;
+  - a 'cd' in a pipe, or on a line with a case command, is read as if it
+    moved the shell for the rest of the line.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for
 naming a write verb when its own words are shaped as a genuine help request

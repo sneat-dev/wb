@@ -313,7 +313,7 @@ func gitPublishingVerb(arguments []string) (verbMatch, bool) {
 
 // gitTagValueFlags are the git tag options that take the next word as their
 // value when it is not attached with "=" (git tag --help, git 2.43).
-var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "--format", "--cleanup")
+var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "--format", "--cleanup", "--trailer")
 
 // gitTagOptions are git tag's value-taking options, for the help check.
 var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
@@ -322,20 +322,13 @@ var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
 var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged")
 
 // gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
-// deletes a tag.
-func gitTagChangesTags(arguments []string) bool {
-	creates, deletes := gitTagEffect(arguments)
-	return creates || deletes
-}
-
-// gitTagEffect reports whether `git tag <arguments>` creates (or moves) a tag,
-// or deletes one. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
+// deletes a tag. Plain `git tag`, `-l`, `-n<N>`, `-v` and the filters list or
 // verify; a tag name with none of them creates one; `-d` deletes. -h or
 // --help anywhere among the options (`git tag -d --help`, `-dh`) only prints
 // help.
-func gitTagEffect(arguments []string) (creates, deletes bool) {
+func gitTagChangesTags(arguments []string) bool {
 	if gitTagOptions.has(arguments, setOf("--help"), "h") {
-		return false, false
+		return false
 	}
 	named, listing := false, false
 	for index := 0; index < len(arguments); index++ {
@@ -343,9 +336,9 @@ func gitTagEffect(arguments []string) (creates, deletes bool) {
 		long, _, _ := strings.Cut(word, "=")
 		switch {
 		case word == "--":
-			return index+1 < len(arguments) && !listing, false
+			return index+1 < len(arguments) && !listing
 		case word == "--delete":
-			return false, true
+			return true
 		case gitTagListFlags[long]:
 			listing = true
 		case gitTagValueFlags[word]:
@@ -354,7 +347,7 @@ func gitTagEffect(arguments []string) (creates, deletes bool) {
 		case strings.HasPrefix(word, "-") && len(word) > 1:
 			deletes, lists, takesNext := gitTagShortCluster(word[1:])
 			if deletes {
-				return false, true
+				return true
 			}
 			listing = listing || lists
 			if takesNext {
@@ -364,7 +357,7 @@ func gitTagEffect(arguments []string) (creates, deletes bool) {
 			named = true
 		}
 	}
-	return named && !listing, false
+	return named && !listing
 }
 
 // gitTagShortCluster reads one git tag short-option cluster: -d deletes; -l,
@@ -435,8 +428,8 @@ func inspectMaskedPipelines(command string) *finding {
 	return inspectMaskedPipelinesDepth(command, false, 0)
 }
 
-// openScope is a group a walk is inside, with the shell state it was opened
-// in: whether pipefail is on, or the working directory.
+// openScope is a group a walk is inside, with the shell state it was opened in:
+// whether pipefail is on, or the working directory.
 type openScope[State any] struct {
 	frame  *scopeFrame
 	before State
@@ -624,8 +617,8 @@ func firstWatchedVerb(commands []string, depth int) (verbMatch, bool) {
 
 // syncScopes brings the walk's open groups in line with the groups segment
 // scope says the next command is in. Leaving a subshell (or a substitution)
-// discards the options set inside it and any directory change, so the state
-// from before it opened comes back; leaving a brace group keeps it.
+// discards the options set inside it and any cd, so the state from before it
+// opened comes back; leaving a brace group keeps them.
 func syncScopes[State any](open []openScope[State], scope []*scopeFrame, state State) ([]openScope[State], State) {
 	keep := 0
 	for keep < len(open) && keep < len(scope) && open[keep].frame == scope[keep] {

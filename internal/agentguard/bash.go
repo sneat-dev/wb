@@ -20,23 +20,8 @@ type finding struct {
 	// inside a managed worktree; ordinary human shells and foreign checkouts
 	// remain outside this agent-hook policy.
 	GovernedCommand []string
-	// GovernedPrefix are the words in front of GovernedCommand that shape how it
-	// runs: its environment and wrappers such as nice, without a time limit.
-	GovernedPrefix []string
-	// GovernedOffset is where GovernedCommand starts in the inspected command
-	// line, so where `wb run -- ` goes. It is negative when that place cannot be
-	// named, as in a -c payload that is put together from several quotes.
-	GovernedOffset int
-	// TimeLimit is the byte range of the timeout wrapper in front of
-	// GovernedCommand, empty when there is none.
-	TimeLimit [2]int
-	// TimeLimited reports that GovernedCommand runs under a timeout.
+	// TimeLimited reports a timeout on the line of a GovernedCommand.
 	TimeLimited bool
-	// Suggestion is the caller's whole command line with every governed
-	// command sent through `wb run --`, empty when it is too long to repeat.
-	Suggestion string
-	// FastForward is what to do instead of a refused pull or merge.
-	FastForward string
 	// Message, when set, is the complete refusal text and bypasses every
 	// other field's wording in refusal(). Policies that are not about a
 	// canonical-clone write (hook bypass,
@@ -68,7 +53,7 @@ type finding struct {
 // reads past leading assignments, the shell keywords, and the wrapper programs
 // named in transparentCommandPrefixes together with their own options.
 // shellDashCPayloads reads the -c payload of bash, sh, zsh, dash and ksh. The
-// body of a $( ) or backtick substitution is read as a command line of its own.
+// body of a quoted $( ) or backtick substitution is read as a line of its own.
 //
 // Known blind spots, all of which fail open:
 //
@@ -153,19 +138,20 @@ const maxShellUnwrapDepth = 8
 // so scanning continues past it to any real deny later on the line
 // (wb#645 review Blocker 2, "deny wins").
 func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int, governed, ignoreGoverned bool) *finding {
-	segments, starts := locateSegments(command)
 	var open []openScope[string]
-	shellDirectory := workingDirectory
-	for index, current := range segments {
-		// Leaving a subshell or a $( ) drops a cd made inside it.
-		open, shellDirectory = syncScopes(open, current.Scope, shellDirectory)
-		workingDirectory := shellDirectory
+	hasCase := strings.Contains(command, "esac")
+	for _, current := range splitSegments(command) {
+		// Leaving a subshell or a $( ) drops a cd made inside it. The reader
+		// takes the ) of a case pattern for such an end, so a line with a case
+		// command keeps one directory throughout.
+		if !hasCase {
+			open, workingDirectory = syncScopes(open, current.Scope, workingDirectory)
+		}
 		if result := inspectRedirects(current, workingDirectory, projectsRoot); result != nil {
 			return result
 		}
-		// The reader keeps a double-quoted or backtick substitution inside its
-		// word, so its commands are read here, from where this command runs.
-		// Heavy validation in one is left alone. `$(( ))` is arithmetic.
+		// The reader keeps a quoted substitution inside its word. Heavy
+		// validation in one is left alone, and `$(( ))` is arithmetic.
 		for _, body := range current.Substitutions {
 			if depth >= maxShellUnwrapDepth || strings.HasPrefix(body, "(") {
 				continue
@@ -179,21 +165,11 @@ func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int,
 		if len(words) == 0 {
 			continue
 		}
-		prefixLength := len(current.Words) - len(words)
 		segmentGoverned := governed || stripped.Governed
 		name := programName(words[0])
 		if name == "cd" || name == "pushd" {
-			// A command in front of a pipe and a backgrounded one run in a child
-			// shell. zsh runs the last command of a pipe in this shell and bash
-			// does not; the cd counts there, because which one runs is not known.
-			if !current.Piped && !current.Background {
-				shellDirectory = applyChangeDirectory(workingDirectory, words[1:])
-			}
+			workingDirectory = applyChangeDirectory(workingDirectory, words[1:])
 			continue
-		}
-		// `env -C <dir>` and `sudo -D <dir>` move only the command they run.
-		for _, directory := range stripped.Directories {
-			workingDirectory = namedDirectory(workingDirectory, directory)
 		}
 		// wb#500 review (Blocker 2): a `bash -c "gh pr merge 123"` payload
 		// read as one opaque quoted word, so nothing inside it was ever
@@ -206,10 +182,6 @@ func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int,
 			if payloads := shellDashCPayloads(words, readings); len(payloads) > 0 {
 				for _, payload := range payloads {
 					if result := inspectBashDepth(payload, workingDirectory, projectsRoot, depth+1, segmentGoverned, ignoreGoverned); result != nil {
-						if len(result.GovernedCommand) > 0 {
-							payloadStart := starts[index][slices.Index(current.Words, payload)]
-							result.liftFromPayload(command, payloadStart, payload, stripped, starts[index])
-						}
 						return result
 					}
 				}
@@ -247,20 +219,58 @@ func inspectBashDepth(command, workingDirectory, projectsRoot string, depth int,
 		// policy below (a gh pr merge, a canonical-clone write), but it is
 		// never sent back to wb run.
 		if !segmentGoverned && !ignoreGoverned && managedWorktree(workingDirectory) && isGovernedValidation(name, words) {
-			return &finding{
-				Detail:          strings.Join(words, " "),
-				GovernedCommand: words,
-				GovernedPrefix:  stripped.Prefix,
-				GovernedOffset:  starts[index][prefixLength],
-				TimeLimit:       stripped.timeLimitBytes(starts[index]),
-				TimeLimited:     stripped.timeLimited(),
-			}
+			return &finding{Detail: strings.Join(words, " "), GovernedCommand: words}
 		}
-		if result := inspectCommand(name, words, current.Words, workingDirectory, projectsRoot); result != nil {
-			return result
+		for _, directory := range append([]string{workingDirectory}, namedClones(name, current.Words, workingDirectory, projectsRoot)...) {
+			if result := inspectCommand(name, words, current.Words, directory, projectsRoot); result != nil {
+				return result
+			}
 		}
 	}
 	return nil
+}
+
+// directoryOptions are the options by which a program, or a wrapper in front of
+// it, names another directory to work in.
+var directoryOptions = map[string]map[string]bool{
+	"env":  setOf("-C", "--chdir"),
+	"sudo": setOf("-D", "--chdir"),
+	"git":  setOf("--git-dir", "--work-tree"),
+	"go":   setOf("-C", "--C"),
+	"npm":  setOf("-C", "--prefix"),
+	"pnpm": setOf("-C", "--dir"),
+	"yarn": setOf("--cwd"),
+	"bun":  setOf("--cwd"),
+}
+
+// maxNamedClones bounds how many named directories of one command are judged.
+const maxNamedClones = 8
+
+// namedClones returns the canonical clones that a command of program names by an
+// option, or for git by GIT_DIR or GIT_WORK_TREE. The command is judged in each
+// of them besides the working directory, so what an option says can add a refusal
+// and never lift one.
+func namedClones(program string, words []string, workingDirectory, projectsRoot string) []string {
+	var clones []string
+	var options map[string]bool
+	for index := 0; index < len(words) && len(clones) < maxNamedClones; index++ {
+		if known := directoryOptions[programName(words[index])]; known != nil {
+			options = known
+			continue
+		}
+		name, value, attached := strings.Cut(words[index], "=")
+		if !options[name] && (program != "git" || name != "GIT_DIR" && name != "GIT_WORK_TREE") {
+			continue
+		}
+		if !attached && index+1 < len(words) {
+			value = words[index+1]
+		}
+		if _, ok := canonicalTarget(workingDirectory, value, projectsRoot); ok {
+			resolved, _ := resolveAgainst(workingDirectory, value)
+			clones = append(clones, resolved)
+		}
+	}
+	return clones
 }
 
 // shellOptionReading is one way a shell reads the option words in front of
@@ -412,12 +422,11 @@ func isGovernedValidation(name string, words []string) bool {
 	name = filepath.Base(name)
 	switch name {
 	case "go":
-		verb, _, _ := goInvocation(words[1:])
-		return !goReadVerbs[verb] && containsAnyWord(words[1:], "test", "vet", "build")
+		return containsAnyWord(words[1:], "test", "vet", "build") && !goReadVerbs[words[1]]
 	case "golangci-lint", "staticcheck", "pytest", "vitest", "jest", "mocha":
-		return !validationToolOnlyPrints(name, words[1:])
+		return len(words) != 2 || words[1] != "--version" && words[1] != "--help"
 	case "nx":
-		return !readsOnly(words[1:]) && containsAnyWord(words[1:], "test", "build", "lint", "e2e", "run-many", "affected")
+		return containsAnyWord(words[1:], "test", "build", "lint", "e2e", "run-many", "affected")
 	case "npm", "pnpm", "yarn", "bun":
 		return packageManagerValidation(words[1:])
 	case "npx":
@@ -427,60 +436,13 @@ func isGovernedValidation(name string, words []string) bool {
 		}
 		return isGovernedValidation(filepath.Base(nested[0]), nested)
 	case "cargo":
-		return !readsOnly(words[1:]) && containsAnyWord(words[1:], "test", "build", "check", "clippy")
+		return containsAnyWord(words[1:], "test", "build", "check", "clippy")
 	}
 	return false
 }
 
-// goInvocation reads the arguments of the go command: its verb, the words after
-// the verb, and the directory a -C names, in front of the verb or right after
-// it.
-func goInvocation(arguments []string) (verb string, rest []string, directory string) {
-	directory, arguments = goChangeDirectory(arguments)
-	if len(arguments) == 0 {
-		return "", nil, directory
-	}
-	after, rest := goChangeDirectory(arguments[1:])
-	if after != "" {
-		directory = after
-	}
-	return arguments[0], rest, directory
-}
-
-// goChangeDirectory reads a -C at the start of arguments, if there is one. Go
-// accepts it only there.
-func goChangeDirectory(arguments []string) (directory string, rest []string) {
-	if len(arguments) > 1 && arguments[0] == "-C" {
-		return arguments[1], arguments[2:]
-	}
-	if len(arguments) > 0 && strings.HasPrefix(arguments[0], "-C=") {
-		return strings.TrimPrefix(arguments[0], "-C="), arguments[1:]
-	}
-	return "", arguments
-}
-
-var (
-	versionOrHelpFlags = setOf("-h", "-V", "-version", "--version", "--help")
-	golangciReadVerbs  = setOf("version", "help", "linters", "formatters", "config", "cache", "completion")
-	readOnlyVerbs      = setOf("help", "list", "report", "show", "tree")
-)
-
-// validationToolOnlyPrints reports whether a linter or test runner was asked
-// for its version, its help or its settings, which is no heavy work. The first
-// argument decides, because a later flag can be another option's value.
-func validationToolOnlyPrints(name string, arguments []string) bool {
-	if len(arguments) == 0 {
-		return false
-	}
-	return versionOrHelpFlags[arguments[0]] ||
-		name == "golangci-lint" && (golangciReadVerbs[arguments[0]] || cobraStyleHelp(arguments))
-}
-
-// readsOnly reports whether the first argument is a verb of nx or cargo that
-// prints and runs no target: `nx show project build`.
-func readsOnly(arguments []string) bool {
-	return len(arguments) > 0 && readOnlyVerbs[arguments[0]]
-}
+// goReadVerbs only print: `go doc build`, `go list test`.
+var goReadVerbs = setOf("doc", "env", "help", "list", "version")
 
 func packageManagerValidation(arguments []string) bool {
 	words := firstNonFlag(arguments)
@@ -673,8 +635,7 @@ func inspectRedirects(current segment, workingDirectory, projectsRoot string) *f
 func inspectCommand(name string, words []string, rawWords []string, workingDirectory, projectsRoot string) *finding {
 	switch name {
 	case "git":
-		options := gitEnvironmentOptions(stripCommandPrefixes(rawWords).Assignments)
-		return inspectGit(append(options, words[1:]...), workingDirectory, projectsRoot)
+		return inspectGit(words[1:], workingDirectory, projectsRoot)
 	case "gh":
 		override, _ := leadingAssignmentValue(rawWords, ghPrMergeOverrideEnv)
 		return inspectGh(words, projectsRoot, override)
@@ -688,25 +649,19 @@ func inspectCommand(name string, words []string, rawWords []string, workingDirec
 	case "specscore":
 		return inspectGenerator(name, words, workingDirectory, projectsRoot, specscoreWriteVerbs, nil)
 	case "go":
-		return inspectGo(words, workingDirectory, projectsRoot)
+		return inspectGenerator(name, words, workingDirectory, projectsRoot, goWriteVerbs, plainInstall)
 	case "npm", "pnpm", "yarn", "bun":
-		directory := packageManagerDirectory(name, words[1:], workingDirectory)
-		if result := inspectGenerator(name, words, directory, projectsRoot, packageManagerWriteVerbs, installsFromLockfile); result != nil {
+		if result := inspectGenerator(name, words, workingDirectory, projectsRoot, packageManagerWriteVerbs, plainInstall); result != nil {
 			return result
 		}
-		return inspectPackageRunner(words, directory, projectsRoot)
+		return inspectPackageRunner(name, words, workingDirectory, projectsRoot)
 	case "npx", "bunx":
-		return inspectPackageRunner(words, workingDirectory, projectsRoot)
-	case "gcp", "gln", "ginstall":
-		// Unlike cp, these were never refused for a source in the clone.
-		return inspectFileMutator(name, copyDestination(words), workingDirectory, projectsRoot)
+		return inspectPackageRunner(name, words, workingDirectory, projectsRoot)
 	case "golangci-lint":
-		if golangciRewrites(words[1:]) {
+		if containsWord(words, "--fix") {
 			return inspectFormatter(name, []string{name, "--fix"}, workingDirectory, projectsRoot)
 		}
 		return nil
-	case "find":
-		return inspectFind(words, workingDirectory, projectsRoot, inspectCommand)
 	}
 	if formatters[name] {
 		return inspectFormatter(name, words, workingDirectory, projectsRoot)
@@ -717,272 +672,37 @@ func inspectCommand(name string, words []string, rawWords []string, workingDirec
 	return nil
 }
 
-// inspectGo refuses a go command that writes files into a canonical clone. A
-// read verb stays a read whatever follows it (`go doc generate`). For every
-// other verb a later word counts too, because `go run ./cmd/tool generate` runs
-// a generator.
-func inspectGo(words []string, workingDirectory, projectsRoot string) *finding {
-	verb, rest, directory := goInvocation(words[1:])
-	if directory != "" {
-		workingDirectory = namedDirectory(workingDirectory, directory)
+// plainInstall reports `npm ci` and `go mod vendor`. Behind another word both
+// verbs mean something else (`npm run ci`, `go mod why vendor`).
+func plainInstall(words []string) bool {
+	if programName(words[0]) == "npm" {
+		return len(words) > 1 && words[1] == "ci" && !containsAnyWord(words, "--dry-run", "--help", "-h")
 	}
-	if verb == "mod" && len(rest) > 0 {
-		verb, rest = "mod "+rest[0], rest[1:]
-	}
-	if goWriteVerbs[verb] {
-		location, ok := canonicalWorkingDirectory(workingDirectory, projectsRoot)
-		if !ok || goOnlyPrints(rest, goPrintOnlyFlags[verb]) {
-			return nil
-		}
-		return &finding{Location: location, Detail: "go " + verb + " with the clone as the working directory"}
-	}
-	if verb != "run" && verb != "tool" {
-		return nil
-	}
-	return inspectGenerator("go", words, workingDirectory, projectsRoot, goGeneratorVerbs, nil)
-}
-
-// goGeneratorVerbs are the words that say that a program run by `go run` or `go
-// tool` writes files.
-var goGeneratorVerbs = setOf("generate", "get", "work")
-
-// namedDirectory is the directory a command moves to by an option, or
-// workingDirectory when the option's value cannot be read (`-C "$DIR"`).
-func namedDirectory(workingDirectory, value string) string {
-	if resolved := applyChangeDirectory(workingDirectory, []string{value}); resolved != "" {
-		return resolved
-	}
-	return workingDirectory
-}
-
-// packageManagerDirectoryFlags are the options by which each package manager
-// names another working directory. The others ignore them.
-var packageManagerDirectoryFlags = map[string]map[string]bool{
-	"npm":  setOf("-C", "--prefix"),
-	"pnpm": setOf("-C", "--dir"),
-	"yarn": setOf("--cwd"),
-	"bun":  setOf("--cwd"),
-}
-
-// packageManagerDirectory is the directory a package manager call works in. What
-// stands behind -- belongs to a script.
-func packageManagerDirectory(name string, arguments []string, workingDirectory string) string {
-	for index, argument := range arguments {
-		if argument == "--" {
-			break
-		}
-		option, value, attached := strings.Cut(argument, "=")
-		if !packageManagerDirectoryFlags[name][option] {
-			continue
-		}
-		if !attached && index+1 < len(arguments) {
-			value = arguments[index+1]
-		}
-		return namedDirectory(workingDirectory, value)
-	}
-	return workingDirectory
-}
-
-// installsFromLockfile reports `npm ci`. `npm run ci` runs a script.
-func installsFromLockfile(words []string) bool {
-	verb := firstNonFlag(words[1:])
-	return len(verb) > 0 && verb[0] == "ci" && !containsAnyWord(verb, "--dry-run", "--help", "-h")
+	return len(words) == 3 && words[1] == "mod" && words[2] == "vendor"
 }
 
 // formatters are the tools inspectFormatter judges.
-var formatters = setOf("gofmt", "gofumpt", "goimports", "prettier", "eslint", "black", "ruff", "biome")
+var formatters = setOf("gofmt", "goimports", "prettier", "eslint", "black", "ruff", "biome")
 
-// inspectPackageRunner judges a formatter that npx, bunx, or a package manager's
-// exec or dlx runs. Other tools were never refused behind a runner.
-func inspectPackageRunner(words []string, workingDirectory, projectsRoot string) *finding {
+// inspectPackageRunner judges `npx <formatter> --write`, and the same behind
+// bunx or a package manager's exec or dlx.
+func inspectPackageRunner(name string, words []string, workingDirectory, projectsRoot string) *finding {
 	tool := firstNonFlag(words[1:])
-	if name := programName(words[0]); name != "npx" && name != "bunx" {
+	if name != "npx" && name != "bunx" {
 		if len(tool) == 0 || tool[0] != "exec" && tool[0] != "dlx" {
 			return nil
 		}
 		tool = firstNonFlag(tool[1:])
 	}
-	if len(tool) == 0 || !formatters[programName(tool[0])] || namesOnlyOtherFiles(tool[1:], projectsRoot) {
+	if len(tool) == 0 || !formatters[programName(tool[0])] || !containsAnyWord(tool, "-w", "--write", "--fix") {
 		return nil
 	}
+	if slices.ContainsFunc(tool, filepath.IsAbs) {
+		// An absolute path says what is rewritten, so the clone around the
+		// shell is not meant.
+		workingDirectory = ""
+	}
 	return inspectFormatter(programName(tool[0]), tool, workingDirectory, projectsRoot)
-}
-
-// namesOnlyOtherFiles reports whether every word that is not a flag is an
-// absolute path outside every canonical clone, and there is one.
-func namesOnlyOtherFiles(arguments []string, projectsRoot string) bool {
-	found := false
-	for _, argument := range arguments {
-		if strings.HasPrefix(argument, "-") {
-			continue
-		}
-		if _, absolute := absolutePath(argument); !absolute {
-			return false
-		}
-		if _, canonical := canonicalTarget("", argument, projectsRoot); canonical {
-			return false
-		}
-		found = true
-	}
-	return found
-}
-
-// golangciRewrites reports `golangci-lint run --fix`, and `golangci-lint fmt`
-// unless it only prints.
-func golangciRewrites(arguments []string) bool {
-	if containsAnyWord(arguments, "--help", "-h") {
-		return false
-	}
-	if containsWord(arguments, "--fix") {
-		return true
-	}
-	verb := firstNonFlag(arguments)
-	return len(verb) > 0 && verb[0] == "fmt" && !containsAnyWord(arguments, "--diff", "-d", "--stdin")
-}
-
-// copyDestination is a copy command (cp, ln, install, rsync) reduced to the
-// place it writes: the value of -t or --target-directory, or the last operand.
-// With one operand that is the current directory.
-func copyDestination(words []string) []string {
-	var operands []string
-	for index := 1; index < len(words); index++ {
-		word := words[index]
-		switch {
-		case strings.HasPrefix(word, "--target-directory="):
-			return []string{words[0], word}
-		case (word == "-t" || word == "--target-directory") && index+1 < len(words):
-			return []string{words[0], words[index+1]}
-		case !strings.HasPrefix(word, "-"):
-			operands = append(operands, word)
-		}
-	}
-	if len(operands) < 2 {
-		return []string{words[0], "."}
-	}
-	return []string{words[0], operands[len(operands)-1]}
-}
-
-var (
-	// findOptions are the options find reads in front of its paths.
-	findOptions = setOf("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x")
-	// findOperands are the find predicates that take the next word.
-	findOperands = setOf("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-lname", "-ilname",
-		"-regex", "-iregex", "-regextype", "-type", "-xtype", "-size", "-perm", "-user", "-group", "-uid", "-gid",
-		"-links", "-inum", "-samefile", "-anewer", "-cnewer", "-mtime", "-ctime", "-atime", "-Btime", "-mmin", "-cmin",
-		"-amin", "-Bmin", "-used", "-maxdepth", "-mindepth", "-fstype", "-context", "-flags", "-xattrname", "-printf",
-		"-fprint", "-fprint0", "-fls", "-files0-from")
-	// findRunners are the find actions that run a command.
-	findRunners = setOf("-exec", "-execdir", "-ok", "-okdir")
-	// copyCommands read every operand but the last.
-	copyCommands = setOf("cp", "ln", "install", "rsync")
-)
-
-// findCall is what a find command line does.
-type findCall struct {
-	Paths    []string
-	Deletes  bool
-	Commands []findCommand
-}
-
-// findCommand is one command that find runs, as written, with its {}.
-type findCommand struct {
-	Words []string
-	// BesideFile is set when the command runs in the directory of the file.
-	BesideFile bool
-}
-
-// parseFind reads the arguments of find once, from left to right. The operand of
-// a predicate and the words of a command are never read as actions. A command
-// without its end makes find fail, so it is left out.
-func parseFind(arguments []string) findCall {
-	index := 0
-	for index < len(arguments) && findOptions[arguments[index]] {
-		index++
-	}
-	start := index
-	for index < len(arguments) && !strings.HasPrefix(arguments[index], "-") && arguments[index] != "(" && arguments[index] != "!" {
-		index++
-	}
-	call := findCall{Paths: arguments[start:index]}
-	for ; index < len(arguments); index++ {
-		switch word := arguments[index]; {
-		case word == "-delete":
-			call.Deletes = true
-		case word == "-fprintf":
-			index += 2
-		case findOperands[word] || strings.HasPrefix(word, "-newer"):
-			index++
-		case findRunners[word]:
-			start := index + 1
-			index = start
-			for index < len(arguments) && !endsFindCommand(arguments[start:index], arguments[index]) {
-				index++
-			}
-			if index > start && index < len(arguments) {
-				call.Commands = append(call.Commands, findCommand{Words: arguments[start:index], BesideFile: strings.HasSuffix(word, "dir")})
-			}
-		}
-	}
-	return call
-}
-
-// endsFindCommand reports whether word ends the command read so far: a ;, or a
-// + right behind {}.
-func endsFindCommand(command []string, word string) bool {
-	return word == ";" || word == "+" && len(command) > 0 && command[len(command)-1] == "{}"
-}
-
-// commandInspector is inspectCommand, as a parameter for tests that count calls.
-type commandInspector func(name string, words, rawWords []string, workingDirectory, projectsRoot string) *finding
-
-// inspectFind judges `find <paths> -delete`, and every command find runs. One
-// path stands for all in the place of {}: the first one in a canonical clone.
-func inspectFind(words []string, workingDirectory, projectsRoot string, inspect commandInspector) *finding {
-	call := parseFind(words[1:])
-	path := "."
-	if len(call.Paths) > 0 {
-		path = call.Paths[0]
-	}
-	for _, candidate := range call.Paths {
-		if _, canonical := canonicalTarget(workingDirectory, candidate, projectsRoot); canonical {
-			path = candidate
-			break
-		}
-	}
-	if call.Deletes {
-		if result := inspectFileMutator("find -delete", []string{"find", path}, workingDirectory, projectsRoot); result != nil {
-			return result
-		}
-	}
-	for _, command := range call.Commands {
-		directory := workingDirectory
-		if command.BesideFile {
-			directory = namedDirectory(workingDirectory, path)
-		}
-		placed := command.placed(path)
-		name := programName(placed[0])
-		if copyCommands[name] && !containsWord(placed, "--remove-source-files") {
-			placed = copyDestination(placed)
-		}
-		if result := inspect(name, placed, placed, directory, projectsRoot); result != nil {
-			return result
-		}
-	}
-	return nil
-}
-
-// placed is the command with path in the place of {}. Inside the last word, where
-// a copy names its target (`cp {} {}.bak`), {} stands for a file below path.
-func (command findCommand) placed(path string) []string {
-	words := slices.Clone(command.Words)
-	for index, word := range words {
-		if word == "{}" {
-			words[index] = path
-		}
-	}
-	last := len(words) - 1
-	words[last] = strings.Replace(words[last], "{}", path+"/file", 1)
-	return words
 }
 
 // commandPrefix describes one word that runs the command written after it,
@@ -1001,12 +721,6 @@ type commandPrefix struct {
 	// longValues are the long options that take the next word when written
 	// without "=" (sudo --user alex).
 	longValues map[string]bool
-	// directoryShort and directoryLong are the option by which a wrapper names
-	// the directory its command runs in.
-	directoryShort rune
-	directoryLong  string
-	// timeLimit marks a wrapper that stops its command after a while.
-	timeLimit bool
 	// operands counts the positional words between the options and the
 	// command, such as timeout's DURATION.
 	operands int
@@ -1058,27 +772,20 @@ var transparentCommandPrefixes = map[string]commandPrefix{
 		shortValues: "aCcDgpRrTtUu",
 		longValues: setOf("--auth-type", "--chdir", "--chroot", "--close-from", "--command-timeout", "--group",
 			"--host", "--login-class", "--other-user", "--prompt", "--role", "--type", "--user"),
-		directoryShort:     'D',
-		directoryLong:      "--chdir",
 		exportsAssignments: true,
 	},
 	// env -S's value is a whole command line that env splits itself. It is
 	// skipped as a value here, not read as the command.
-	"env":        envPrefix,
-	"genv":       envPrefix,
-	"nice":       nicePrefix,
-	"gnice":      nicePrefix,
+	"env":        {shortValues: "CLPSUau", longValues: setOf("--argv0", "--chdir", "--split-string", "--unset"), exportsAssignments: true},
+	"nice":       {shortValues: "n", longValues: setOf("--adjustment")},
 	"nohup":      {},
-	"gnohup":     {},
-	"stdbuf":     stdbufPrefix,
-	"gstdbuf":    stdbufPrefix,
+	"stdbuf":     {shortValues: "eio", longValues: setOf("--error", "--input", "--output")},
 	"exec":       {shortValues: "a"},
 	"command":    {},
 	"builtin":    {},
 	"noglob":     {},
 	"nocorrect":  {},
-	"timeout":    timeoutPrefix,
-	"gtimeout":   timeoutPrefix,
+	"timeout":    {shortValues: "ks", longValues: setOf("--kill-after", "--signal"), operands: 1},
 	"caffeinate": {shortValues: "tw"},
 	"xargs": {
 		shortValues: "EIJLPRSadns",
@@ -1086,18 +793,6 @@ var transparentCommandPrefixes = map[string]commandPrefix{
 	},
 	"wb": {arguments: wbRunCommand, governed: true},
 }
-
-// These wrappers come from GNU coreutils, which Homebrew installs with a g in
-// front of the name.
-var (
-	envPrefix = commandPrefix{
-		shortValues: "CLPSUau", longValues: setOf("--argv0", "--chdir", "--split-string", "--unset"),
-		directoryShort: 'C', directoryLong: "--chdir", exportsAssignments: true,
-	}
-	nicePrefix    = commandPrefix{shortValues: "n", longValues: setOf("--adjustment")}
-	stdbufPrefix  = commandPrefix{shortValues: "eio", longValues: setOf("--error", "--input", "--output")}
-	timeoutPrefix = commandPrefix{shortValues: "ks", longValues: setOf("--kill-after", "--signal"), operands: 1, timeLimit: true}
-)
 
 func setOf(words ...string) map[string]bool {
 	set := make(map[string]bool, len(words))
@@ -1116,15 +811,6 @@ type strippedCommand struct {
 	// puts into the program's environment. Those are the ones at the start of
 	// the segment, or right after a prefix with exportsAssignments set.
 	Assignments []string
-	// Directories are the directories the wrappers change to before they run
-	// the command, in order.
-	Directories []string
-	// Prefix are the assignments and wrappers in front of Words, without shell
-	// keywords and time limits.
-	Prefix []string
-	// TimeLimits are the ranges of the words that belong to a timeout wrapper,
-	// counted in the words that were stripped.
-	TimeLimits [][2]int
 	// Governed is set when a prefix runs the command through `wb run --`.
 	Governed bool
 }
@@ -1141,16 +827,13 @@ type strippedCommand struct {
 // override to the program; see leadingAssignmentValue.
 func stripCommandPrefixes(words []string) strippedCommand {
 	var stripped strippedCommand
-	total := len(words)
 	exported := true
 	for len(words) > 0 {
-		before := words
 		word := words[0]
 		if isEnvironmentAssignment(word) {
 			if exported {
 				stripped.Assignments = append(stripped.Assignments, word)
 			}
-			stripped.Prefix = append(stripped.Prefix, word)
 			words = words[1:]
 			continue
 		}
@@ -1169,15 +852,7 @@ func stripCommandPrefixes(words []string) strippedCommand {
 		case prefix.keyword:
 			words = words[1:]
 		default:
-			var directories []string
-			words, directories = skipPrefixOptions(words[1:], prefix)
-			stripped.Directories = append(stripped.Directories, directories...)
-		}
-		switch {
-		case prefix.timeLimit:
-			stripped.TimeLimits = append(stripped.TimeLimits, [2]int{total - len(before), total - len(words)})
-		case !prefix.keyword:
-			stripped.Prefix = append(stripped.Prefix, before[:len(before)-len(words)]...)
+			words = skipPrefixOptions(words[1:], prefix)
 		}
 		exported = prefix.exportsAssignments
 		stripped.Governed = stripped.Governed || prefix.governed
@@ -1186,70 +861,10 @@ func stripCommandPrefixes(words []string) strippedCommand {
 	return stripped
 }
 
-// timeLimited reports whether a timeout stands in front of the command.
-func (stripped strippedCommand) timeLimited() bool {
-	return len(stripped.TimeLimits) > 0
-}
-
-// timeLimitBytes is the byte range of the timeouts, for words that start at
-// starts. Several timeouts count as one when they follow each other.
-func (stripped strippedCommand) timeLimitBytes(starts []int) [2]int {
-	if !stripped.timeLimited() {
-		return [2]int{}
-	}
-	first, last := stripped.TimeLimits[0], stripped.TimeLimits[len(stripped.TimeLimits)-1]
-	return [2]int{starts[first[0]], starts[last[1]]}
-}
-
-// liftFromPayload turns a finding in the -c payload of a shell into one about
-// command, the line that runs the shell. outer is that shell's command, whose
-// words start at starts, and payloadStart is where the payload's word starts.
-func (result *finding) liftFromPayload(command string, payloadStart int, payload string, outer strippedCommand, starts []int) {
-	result.GovernedPrefix = append(slices.Clone(outer.Prefix), result.GovernedPrefix...)
-	inner := result.TimeLimit
-	result.GovernedOffset = quotedOffset(command, payloadStart, payload, result.GovernedOffset)
-	result.TimeLimit = outer.timeLimitBytes(starts)
-	switch {
-	case inner[0] == inner[1]:
-	case outer.timeLimited():
-		// Two ranges in two places: too much for one edit of the line.
-		result.GovernedOffset = -1
-	default:
-		result.TimeLimit = [2]int{quotedOffset(command, payloadStart, payload, inner[0]), quotedOffset(command, payloadStart, payload, inner[1])}
-	}
-	result.TimeLimited = result.TimeLimited || outer.timeLimited()
-}
-
-// quotedOffset is where the byte at offset in payload stands in command. payload
-// is the word that starts at start, and the byte has to be inside the quotes the
-// word starts with. The result is negative for any other byte, and for a
-// negative offset.
-func quotedOffset(command string, start int, payload string, offset int) int {
-	quote := command[start]
-	if offset < 0 || quote != '\'' && quote != '"' {
-		return -1
-	}
-	position := start + 1
-	for index := 0; ; index++ {
-		at := position
-		if quote == '"' && position < len(command) && command[position] == '\\' {
-			position++
-		}
-		if position >= len(command) || command[position] != payload[index] {
-			return -1
-		}
-		if index == offset {
-			return at
-		}
-		position++
-	}
-}
-
 // skipPrefixOptions drops a wrapper's own options, their values and its
 // operands from arguments, the words after the wrapper's name, and returns
-// the words of the command it runs, and the directories its options name for
-// that command. See commandPrefix for the rules.
-func skipPrefixOptions(arguments []string, prefix commandPrefix) (command, directories []string) {
+// the words of the command it runs. See commandPrefix for the rules.
+func skipPrefixOptions(arguments []string, prefix commandPrefix) []string {
 	for len(arguments) > 0 {
 		word := arguments[0]
 		if word == "--" {
@@ -1260,13 +875,14 @@ func skipPrefixOptions(arguments []string, prefix commandPrefix) (command, direc
 			break
 		}
 		arguments = arguments[1:]
-		isDirectory, value, takesNext := prefix.option(word)
-		if takesNext && len(arguments) > 0 {
-			value = arguments[0]
-			arguments = arguments[1:]
+		takesNext := false
+		if strings.HasPrefix(word, "--") {
+			takesNext = !strings.Contains(word, "=") && prefix.longValues[word]
+		} else {
+			takesNext = clusterTakesNextWord(word[1:], prefix.shortValues)
 		}
-		if isDirectory && value != "" {
-			directories = append(directories, value)
+		if takesNext && len(arguments) > 0 {
+			arguments = arguments[1:]
 		}
 	}
 	for range prefix.operands {
@@ -1274,24 +890,7 @@ func skipPrefixOptions(arguments []string, prefix commandPrefix) (command, direc
 			arguments = arguments[1:]
 		}
 	}
-	return arguments, directories
-}
-
-// option reads one option word of a wrapper: whether it names the directory the
-// command runs in, the value attached to it, and whether its value is the next
-// word instead.
-func (prefix commandPrefix) option(word string) (isDirectory bool, value string, takesNext bool) {
-	if strings.HasPrefix(word, "--") {
-		name, value, attached := strings.Cut(word, "=")
-		return name == prefix.directoryLong, value, !attached && prefix.longValues[name]
-	}
-	for position, letter := range word {
-		if strings.ContainsRune(prefix.shortValues, letter) {
-			value := word[position+1:]
-			return letter == prefix.directoryShort, value, value == ""
-		}
-	}
-	return false, "", false
+	return arguments
 }
 
 // clusterTakesNextWord reports whether a getopt-style short-option cluster
@@ -1448,12 +1047,7 @@ var fileMutators = map[string]bool{
 	"rm": true, "mv": true, "cp": true, "touch": true, "mkdir": true,
 	"rmdir": true, "tee": true, "patch": true, "chmod": true, "chown": true,
 	"truncate": true, "install": true, "ln": true, "dd": true, "rsync": true,
-	"unzip": true, "shred": true, "unlink": true,
-	// The names Homebrew gives to GNU coreutils and GNU patch.
-	// See inspectCommand for the ones that copy.
-	"grm": true, "gmv": true, "gtouch": true, "gmkdir": true, "grmdir": true,
-	"gtee": true, "gpatch": true, "gchmod": true, "gchown": true,
-	"gtruncate": true, "gdd": true, "gshred": true, "gunlink": true,
+	"unzip": true, "shred": true,
 }
 
 // inspectFileMutator refuses a file-touching utility whose arguments name a
@@ -1462,15 +1056,6 @@ var fileMutators = map[string]bool{
 // path there is nothing to judge.
 func inspectFileMutator(name string, words []string, workingDirectory, projectsRoot string) *finding {
 	for _, argument := range words[1:] {
-		argument = strings.TrimPrefix(argument, "--target-directory=")
-		if name == "dd" || name == "gdd" {
-			// dd names every file as key=value and writes only to of=.
-			output, writes := strings.CutPrefix(argument, "of=")
-			if !writes {
-				continue
-			}
-			argument = output
-		}
 		if strings.HasPrefix(argument, "-") {
 			continue
 		}
@@ -1481,20 +1066,30 @@ func inspectFileMutator(name string, words []string, workingDirectory, projectsR
 	return nil
 }
 
-// inPlaceEditorOptions are the options of the in-place editors that take a
-// value, so an i inside one (`perl -MList::Util=sum`, `sed -es/i/x/`) is not
-// read as -i.
-var inPlaceEditorOptions = map[string]optionSpec{
-	"sed":  {shortValues: "ef"},
-	"gsed": {shortValues: "ef"},
-	"perl": {shortValues: "eEI", shortAttached: "MmFxCDV"},
-	"ruby": {shortValues: "eErIC", shortAttached: "Fx"},
-}
+// attachedNameFlags are the flags of perl and ruby that are followed by the name
+// of a module or a directory in the same word.
+var attachedNameFlags = map[string]string{"perl": "MmI", "ruby": "rI"}
 
 // inspectInPlaceEditor refuses sed/perl/ruby only when they were asked to edit
 // in place. Without -i they read, and reading a canonical clone is fine.
 func inspectInPlaceEditor(name string, words []string, workingDirectory, projectsRoot string) *finding {
-	if !inPlaceEditorOptions[name].has(words[1:], setOf("--in-place"), "i") {
+	inPlace := strings.HasSuffix(name, "sed") && slices.ContainsFunc(words, func(word string) bool {
+		return word == "--in-place" || strings.HasPrefix(word, "--in-place=")
+	})
+	for _, argument := range words[1:] {
+		if !strings.HasPrefix(argument, "-") || strings.HasPrefix(argument, "--") {
+			continue
+		}
+		// The rest of `perl -MList::Util=sum` or `ruby -rminitest` is a name.
+		if len(argument) > 1 && strings.IndexByte(attachedNameFlags[name], argument[1]) >= 0 {
+			continue
+		}
+		if strings.Contains(argument, "i") {
+			inPlace = true
+			break
+		}
+	}
+	if !inPlace {
 		return nil
 	}
 	for _, argument := range words[1:] {
@@ -1514,45 +1109,8 @@ var specscoreWriteVerbs = map[string]bool{
 	"scaffold": true, "capture": true, "close": true, "repair": true,
 }
 
-var goWriteVerbs = setOf("generate", "get", "work", "fmt", "fix", "mod tidy", "mod vendor", "mod init", "mod edit")
-
-// goReadVerbs print and never write into the working directory or run a test.
-var goReadVerbs = setOf("doc", "env", "help", "list", "version")
-
-// goPrintOnlyFlags are the flags that make a go write verb only print, or, for
-// `go mod vendor -o`, write to a directory of the caller's choice.
-var goPrintOnlyFlags = map[string]map[string]bool{
-	"generate": setOf("-n"), "fmt": setOf("-n"), "fix": setOf("-diff"),
-	"mod tidy": setOf("-diff"), "mod edit": setOf("-json", "-print"), "mod vendor": setOf("-o"),
-}
-
-// goValueFlags are the flags of the go write verbs that take a value, which may
-// be the next word: `go generate -skip -n` skips what matches "-n".
-var goValueFlags = setOf("-run", "-skip", "-mod", "-modfile", "-overlay", "-tags", "-p", "-exec", "-fix", "-fixtool",
-	"-toolexec", "-ldflags", "-gcflags", "-asmflags", "-gccgoflags", "-installsuffix", "-pkgdir", "-pgo", "-buildmode",
-	"-compiler", "-covermode", "-coverpkg", "-go", "-compat", "-module", "-toolchain", "-godebug", "-dropgodebug",
-	"-require", "-droprequire", "-exclude", "-dropexclude", "-replace", "-dropreplace", "-retract", "-dropretract",
-	"-tool", "-droptool", "-ignore", "-dropignore", "-use", "-dropuse")
-
-// goOnlyPrints reports whether one of a go verb's flags asks only for help, or
-// is in printing. The go command reads flags up to the first operand.
-func goOnlyPrints(arguments []string, printing map[string]bool) bool {
-	for index := 0; index < len(arguments); index++ {
-		word := arguments[index]
-		if !strings.HasPrefix(word, "-") || word == "--" {
-			return false
-		}
-		name, value, attached := strings.Cut(strings.TrimPrefix(word, "-"), "=")
-		name = "-" + strings.TrimPrefix(name, "-")
-		// Help counts only as the first flag, as in requestsHelp.
-		if printing[name] && value != "false" || index == 0 && (name == "-h" || name == "-help") {
-			return true
-		}
-		if !attached && goValueFlags[name] {
-			index++
-		}
-	}
-	return false
+var goWriteVerbs = map[string]bool{
+	"generate": true, "get": true, "work": true,
 }
 
 var packageManagerWriteVerbs = map[string]bool{
@@ -1587,7 +1145,11 @@ func inspectGenerator(
 		}
 	}
 	if verb == "" {
-		if extra != nil && extra(words) {
+		// `go mod tidy` reaches here as mod + tidy, neither of which is in the
+		// verb set on its own.
+		if name == "go" && containsWord(words, "mod") && containsWord(words, "tidy") {
+			verb = "mod tidy"
+		} else if extra != nil && extra(words) {
 			verb = words[1]
 		} else {
 			return nil
@@ -1602,13 +1164,10 @@ func inspectFormatter(name string, words []string, workingDirectory, projectsRoo
 	rewrites := false
 	for _, argument := range words[1:] {
 		switch argument {
-		case "-w", "--write", "--fix", "-i":
+		case "-w", "--write", "--fix", "-i", "format":
 			rewrites = true
-		case "format":
-			// `biome format` prints unless it gets --write.
-			rewrites = rewrites || name != "biome"
 		}
-		if strings.HasPrefix(argument, "--fix") && argument != "--fix-dry-run" || strings.HasPrefix(argument, "--write") {
+		if strings.HasPrefix(argument, "--fix") || strings.HasPrefix(argument, "--write") {
 			rewrites = true
 		}
 	}

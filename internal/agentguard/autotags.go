@@ -24,69 +24,70 @@ import (
 // means allow — this is deliberately a narrow, high-confidence check, not a
 // guess about every repository's release convention.
 func inspectGitTagging(subcommand string, arguments []string, workingDirectory, projectsRoot string) *finding {
-	if !looksLikeTagCreation(subcommand, arguments) {
+	location, _ := managedGitLocation(workingDirectory, projectsRoot)
+	checkout, creates := location.Root, looksLikeTagCreation
+	if location.Kind == KindLinked {
+		location, creates = Classify(projectsRoot, linkedClone(checkout)), plainTagCreation
+	}
+	if location.Slug() == "" || !creates(subcommand, arguments) {
+		// The heuristic reads repository-local files (.wb/hooks.yaml,
+		// .github/workflows/*.yml); outside a recognised canonical/linked
+		// checkout there is nothing to read, so this fails open.
 		return nil
 	}
-	location, ok := managedGitLocation(workingDirectory, projectsRoot)
-	if !ok {
-		return nil
-	}
-	// The heuristic reads repository-local files (.wb/hooks.yaml,
-	// .github/workflows/*.yml) from the checkout itself. A checkout whose
-	// repository is not one WB manages is not judged.
-	clone, owner, repository, ok := managedRepository(location, projectsRoot)
-	if !ok {
-		return nil
-	}
-	if subcommand == "push" {
-		if !looksLikeTagCreation("push", withoutLocalBranches(arguments, clone)) {
-			// `git push origin release/1.2` pushes a branch of that name.
-			return nil
-		}
-		if location.Kind == KindLinked && gitWriteOptions["push"].has(arguments, setOf("--delete"), "d") {
-			// Removing a merged branch from a worktree is routine, and a name
-			// alone does not say whether it is a branch or a tag.
-			return nil
-		}
-	}
-	reason, autoTagging := autoTaggingRepository(location.Root, projectsRoot)
+	reason, autoTagging := autoTaggingRepository(checkout, projectsRoot)
 	if !autoTagging {
 		return nil
 	}
-	return &finding{Message: autoTaggingRefusal(owner+"/"+repository, subcommand, reason)}
+	return &finding{Message: autoTaggingRefusal(location.Slug(), subcommand, reason)}
 }
 
-// withoutLocalBranches drops the words that name a branch of the repository
-// whose primary checkout is clone.
-func withoutLocalBranches(arguments []string, clone string) []string {
-	var kept []string
-	for _, argument := range arguments {
-		if !hasRef(clone, "refs/heads/"+argument) {
-			kept = append(kept, argument)
-		}
+// plainTagCreation is looksLikeTagCreation for a linked worktree, where agents
+// also push and clean up branches. It knows only the plain forms: `git tag
+// <version>`, `git push --tags`, `git push <remote> <version>`, and a push whose
+// destination is refs/tags/<version>.
+func plainTagCreation(subcommand string, arguments []string) bool {
+	if len(arguments) == 0 || len(arguments) > 2 {
+		return false
 	}
-	return kept
+	last := arguments[len(arguments)-1]
+	if len(arguments) == 1 {
+		return subcommand == "push" && last == "--tags" || subcommand == "tag" && looksLikeVersionTag(last)
+	}
+	tag, full := strings.CutPrefix(last[strings.LastIndexByte(last, ':')+1:], "refs/tags/")
+	return subcommand == "push" && !strings.HasPrefix(arguments[0], "-") &&
+		(last == "--tags" || looksLikeVersionTag(tag) && (full || tag == last && !strings.Contains(tag, "/")))
 }
 
 // looksLikeTagCreation reports whether the invocation would create or move a
 // tag (`git tag <name>`) or push one (`git push --tags`, `git push origin
-// <tag>`). Listing and verifying tags (see gitTagEffect), a dry run of a push,
-// and deletion (`-d`/`--delete`, which removes rather than creates a tag and is
-// not the construct either lesson is about) are left alone.
+// <tag>`). Read-only tag inspection — `git tag -l`, `--list`, `--contains`,
+// `-n<N>` (annotation lines), and deletion (`-d`/`--delete`, which removes
+// rather than creates a tag and is not the construct either lesson is
+// about) — is left alone.
 func looksLikeTagCreation(subcommand string, arguments []string) bool {
 	switch subcommand {
 	case "tag":
-		creates, _ := gitTagEffect(arguments)
-		return creates
-	case "push":
-		if gitWriteOnlyPrints("push", arguments) {
-			return false
+		for _, argument := range arguments {
+			switch {
+			case argument == "-l", argument == "--list",
+				argument == "-d", argument == "--delete",
+				argument == "--contains", argument == "--no-contains",
+				argument == "--points-at", argument == "--merged", argument == "--no-merged":
+				return false
+			case strings.HasPrefix(argument, "-n") && argument != "-n":
+				// `-n<N>` (e.g. -n5) shows N lines of annotation; it is not
+				// the bare `-n` shorthand that exists nowhere in `git tag`.
+				return false
+			}
 		}
+		return gitTagChangesTags(arguments)
+	case "push":
 		if containsWord(arguments, "--tags") {
 			return true
 		}
 		for _, argument := range arguments {
-			if strings.HasPrefix(argument, "-") || strings.HasPrefix(argument, "refs/heads/") {
+			if strings.HasPrefix(argument, "-") {
 				continue
 			}
 			if strings.HasPrefix(argument, "refs/tags/") || looksLikeVersionTag(argument) {
