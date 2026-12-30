@@ -211,14 +211,14 @@ func TestSessionListNoSessionsSkipsScan(t *testing.T) {
 	}
 }
 
-// TestSessionListWithRealWorktreesLister exercises the real worktrees.List
-// seam (not the fixture indirection) against an empty temp WB_HOME, so the
+// TestSessionListWithRealWorktreesLister exercises the production worktree
+// reader (not the fixture indirection) against an empty temp WB_HOME, so the
 // production wiring itself — not just the join logic — is proven to degrade
 // cleanly when there is simply nothing to find.
 func TestSessionListWithRealWorktreesLister(t *testing.T) {
 	t.Parallel()
 	projectsRoot := t.TempDir()
-	lister := worktrees.List
+	lister := sessionrun.DefaultListDependencies().Worktrees
 	dir := t.TempDir()
 	registerTestSession(t, dir, os.Getpid())
 

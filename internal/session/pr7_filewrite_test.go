@@ -14,19 +14,17 @@ import (
 // matches a different test's error by coincidence.
 var errBoomPR7 = errors.New("pr7 boom")
 
-// TestMarkParkedInjectedHonoursInjectedFailures covers every write-path step
-// of markParkedInjected. This site creates the marker directly at its final
-// path (filewrite.CreateExclusivePath, no temp-name-then-rename indirection),
-// so only a create failure guarantees no marker exists afterward; a write,
-// sync or close failure can leave a marker already flushed to disk with its
-// content already committed -- that is this call shape's pre-existing
-// behaviour (unchanged by this migration), not a leftover temp file.
+// markerPublicationSteps are the steps before a marker becomes visible.
+var markerPublicationSteps = []filewrite.Step{
+	filewrite.StepOpenOrCreate, filewrite.StepChmod, filewrite.StepWrite, filewrite.StepSync, filewrite.StepClose, filewrite.StepLink,
+}
+
+// TestMarkParkedInjectedHonoursInjectedFailures stops the parked marker before
+// each step of its publication: no marker may become visible, and the same call
+// must work once the fault is gone.
 func TestMarkParkedInjectedHonoursInjectedFailures(t *testing.T) {
 	t.Parallel()
-	for _, step := range []filewrite.Step{
-		filewrite.StepOpenOrCreate, filewrite.StepWrite, filewrite.StepClose,
-	} {
-		step := step
+	for _, step := range markerPublicationSteps {
 		t.Run(string(step), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -38,24 +36,22 @@ func TestMarkParkedInjectedHonoursInjectedFailures(t *testing.T) {
 			if _, err := markParkedInjected(dir, registered.PID, "pr7-parked", inj); !errors.Is(err, errBoomPR7) {
 				t.Fatalf("markParkedInjected(%s failure) = %v, want errBoomPR7", step, err)
 			}
-			if step == filewrite.StepOpenOrCreate {
-				if _, found := readParkedMarker(dir, registered.WBSessionID); found {
-					t.Fatalf("failed create published a visible marker")
-				}
+			if _, err := os.Lstat(parkedMarkerPath(dir, registered.WBSessionID)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a failed %s left a marker behind: %v", step, err)
+			}
+			assertNoTemporaryFiles(t, filepath.Join(dir, "lifecycle"))
+			if record, err := MarkParked(dir, registered.PID, "pr7-parked"); err != nil || record.Lifecycle != "parked" {
+				t.Fatalf("MarkParked after the fault = %+v, %v", record, err)
 			}
 		})
 	}
 }
 
 // TestMarkResumedInjectedHonoursInjectedFailures mirrors the park test above
-// for markResumedInjected; see its doc comment for why only the create
-// failure asserts no marker exists.
+// for the resumed marker.
 func TestMarkResumedInjectedHonoursInjectedFailures(t *testing.T) {
 	t.Parallel()
-	for _, step := range []filewrite.Step{
-		filewrite.StepOpenOrCreate, filewrite.StepWrite, filewrite.StepSync, filewrite.StepClose,
-	} {
-		step := step
+	for _, step := range markerPublicationSteps {
 		t.Run(string(step), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -70,22 +66,19 @@ func TestMarkResumedInjectedHonoursInjectedFailures(t *testing.T) {
 			if _, err := markResumedInjected(dir, registered.PID, "pr7-parked", "wbs-pr7-successor", inj); !errors.Is(err, errBoomPR7) {
 				t.Fatalf("markResumedInjected(%s failure) = %v, want errBoomPR7", step, err)
 			}
-			if step == filewrite.StepOpenOrCreate {
-				if _, found := readResumedMarker(dir, registered.WBSessionID); found {
-					t.Fatalf("failed create published a visible marker")
-				}
+			if _, err := os.Lstat(resumedMarkerPath(dir, registered.WBSessionID)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a failed %s left a marker behind: %v", step, err)
+			}
+			assertNoTemporaryFiles(t, filepath.Join(dir, "lifecycle"))
+			if record, err := MarkResumed(dir, registered.PID, "pr7-parked", "wbs-pr7-successor"); err != nil || record.Lifecycle != "resumed" {
+				t.Fatalf("MarkResumed after the fault = %+v, %v", record, err)
 			}
 		})
 	}
 }
 
-// TestMarkParkedInjectedPublishesAt0600 covers review-756's B2 lesson: the
-// no-replace marker file is created directly at its final mode via
-// filewrite.CreateExclusivePath (O_WRONLY|O_CREATE|O_EXCL, 0o600), so a
-// deleted chmod call is not this site's failure mode -- there is no
-// separate chmod step to lose in the first place. This is a direct
-// published-mode assertion, not a missing-chmod detector, because none is
-// needed here.
+// TestMarkParkedInjectedPublishesAt0600 asserts the mode of the published
+// marker: only the owner may read which session was parked.
 func TestMarkParkedInjectedPublishesAt0600(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

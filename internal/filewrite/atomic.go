@@ -149,7 +149,26 @@ func WriteBytesAtomicInjected(directory, name string, content []byte, mode os.Fi
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
 	}
-	temporary, err := CreateTemp(directory, "."+name+".tmp-*", inj)
+	return publishPathTemporary(directory, "."+name+".tmp-*", content, mode, inj, func(temporary string) error {
+		return Rename(temporary, filepath.Join(directory, name), inj)
+	})
+}
+
+// PublishNewPath publishes content at path only when nothing exists there yet:
+// an existing entry, whatever it holds, stays as it is and is reported as
+// os.ErrExist. The content is written and synced under a temporary name first,
+// so a crash or a full disk never leaves an empty or short file at path. The
+// hard link is the no-replace step every supported platform has.
+func PublishNewPath(path string, content []byte, mode os.FileMode, inj *Injector) error {
+	// The temporary name is independent of path's own, which may already be as
+	// long as a file name can be.
+	return publishPathTemporary(filepath.Dir(path), ".publish-*.tmp", content, mode, inj, func(temporary string) error {
+		return LinkPath(temporary, path, inj)
+	})
+}
+
+func publishPathTemporary(directory, pattern string, content []byte, mode os.FileMode, inj *Injector, publish func(string) error) error {
+	temporary, err := CreateTemp(directory, pattern, inj)
 	if err != nil {
 		return err
 	}
@@ -170,7 +189,7 @@ func WriteBytesAtomicInjected(directory, name string, content []byte, mode os.Fi
 	if err := Close(temporary, temporaryName, inj); err != nil {
 		return err
 	}
-	if err := Rename(temporaryName, filepath.Join(directory, name), inj); err != nil {
+	if err := publish(temporaryName); err != nil {
 		return err
 	}
 	if err := inj.run(StepOpenDirectory, directory); err != nil {

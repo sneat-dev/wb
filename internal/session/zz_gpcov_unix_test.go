@@ -407,23 +407,11 @@ func TestGpCovLifecycleMarkersReportWriteFailures(t *testing.T) {
 			t.Errorf("MarkParked under a zero file-size limit = %v, want a file-too-large write failure", err)
 		}
 	})
-	// The failed write leaves an empty marker behind, and the no-replace rule
-	// then reads it back as an already-parked session rather than overwriting it.
-	parkedMarker := parkedMarkerPath(dir, parked.WBSessionID)
-	raw, err := os.ReadFile(parkedMarker)
-	if err != nil {
-		t.Fatalf("read the partial parked marker: %v", err)
+	// The failed write leaves no marker behind, so nothing reads the session as
+	// parked and the same call works once there is space again.
+	if _, err := os.Lstat(parkedMarkerPath(dir, parked.WBSessionID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a failed write left a parked marker behind: %v", err)
 	}
-	if len(raw) != 0 {
-		t.Fatalf("partial parked marker = %q, want the empty file the failed write left", raw)
-	}
-	if _, err := MarkParked(dir, parked.PID, "gp-park"); err == nil {
-		t.Fatal("MarkParked overwrote the partial marker a failed write left behind")
-	}
-	if err := os.Remove(parkedMarker); err != nil {
-		t.Fatal(err)
-	}
-	// With the limit restored and the partial marker gone, the same call works.
 	if _, err := MarkParked(dir, parked.PID, "gp-park"); err != nil {
 		t.Fatalf("MarkParked after the limit was restored: %v", err)
 	}
@@ -441,10 +429,37 @@ func TestGpCovLifecycleMarkersReportWriteFailures(t *testing.T) {
 			t.Errorf("MarkResumed under a zero file-size limit = %v, want a file-too-large write failure", err)
 		}
 	})
-	if err := os.Remove(resumedMarkerPath(resumeDir, resumed.WBSessionID)); err != nil {
-		t.Fatalf("remove the partial resumed marker: %v", err)
+	if _, err := os.Lstat(resumedMarkerPath(resumeDir, resumed.WBSessionID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a failed write left a resumed marker behind: %v", err)
 	}
 	if _, err := MarkResumed(resumeDir, resumed.PID, "gp-park", "wbs-gp-successor"); err != nil {
 		t.Fatalf("MarkResumed after the limit was restored: %v", err)
+	}
+}
+
+func TestRegisterOnAFullDiskKeepsTheGoodRecord(t *testing.T) {
+	t.Parallel()
+	if gpCovSpawnFileSizeLimitedChild(t) {
+		return
+	}
+	dir := filepath.Join(t.TempDir(), "sessions")
+	registered, err := Register(dir, Record{PID: os.Getpid(), Runtime: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpCovWithoutFileWrites(t, func() {
+		if _, err := Register(dir, Record{PID: os.Getpid(), Runtime: "codex", Model: "corrected"}); !errors.Is(err, syscall.EFBIG) {
+			t.Errorf("Register under a zero file-size limit = %v, want a file-too-large write failure", err)
+		}
+	})
+	if record, ok := Lookup(dir, os.Getpid()); !ok || record.WBSessionID != registered.WBSessionID {
+		t.Fatalf("record after a failed write = %+v, %t; want session %s", record, ok, registered.WBSessionID)
+	}
+	if _, live, err := LookupExact(dir, os.Getpid()); err != nil || !live {
+		t.Fatalf("exact lookup after a failed write = %t, %v", live, err)
+	}
+	// Claims are held under the session ID, so recovery must keep it.
+	if again, err := Register(dir, Record{PID: os.Getpid(), Runtime: "codex", Model: "corrected"}); err != nil || again.WBSessionID != registered.WBSessionID {
+		t.Fatalf("registration after recovery = %+v, %v; want session %s", again, err, registered.WBSessionID)
 	}
 }

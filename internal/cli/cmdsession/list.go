@@ -25,7 +25,8 @@ registered does not appear: WB reports what it was told, not what it guessed.
 
 EFFORTS, WORKTREES, and BRANCHES are derived by matching worktree owner
 registrations to the session's declared PID, so they show what the session
-actually worked on without it having to declare that separately.
+actually worked on without it having to declare that separately. The listing
+reads local state only: it contacts no remote and changes nothing.
 
 For a parked row, --format json includes parked_session_id. Pass that value,
 not wb_session_id, to wb session resume.`,

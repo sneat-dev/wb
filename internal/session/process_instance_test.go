@@ -307,7 +307,7 @@ func TestRegisterDoesNotPromoteUncertainPriorIdentityOrMetadata(t *testing.T) {
 			if state(old) != StateUnknown {
 				t.Fatal("fixture must have an occupied PID without a native generation")
 			}
-			registered, err := registerWithMachineAndMode(dir, Record{PID: old.PID, Runtime: "codex", Model: "current-model"}, func() (string, error) { return "current-machine", nil }, os.Chmod)
+			registered, err := registerWithMachine(dir, Record{PID: old.PID, Runtime: "codex", Model: "current-model"}, func() (string, error) { return "current-machine", nil }, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -348,7 +348,7 @@ func TestRegisterBindsInheritedIdentityToFinalNativeGeneration(t *testing.T) {
 				t.Fatal(err)
 			}
 			reads := 0
-			registered, err := registerWithProcessObservation(dir, Record{PID: old.PID, Runtime: "codex", Model: "current"}, func() (string, error) { return "current-machine", nil }, os.Chmod, func(int) bool { return true }, func(pid int) (time.Time, bool) {
+			registered, err := registerWithProcessObservation(dir, Record{PID: old.PID, Runtime: "codex", Model: "current"}, func() (string, error) { return "current-machine", nil }, nil, func(int) bool { return true }, func(pid int) (time.Time, bool) {
 				if pid != old.PID {
 					t.Fatalf("PID=%d", pid)
 				}

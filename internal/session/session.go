@@ -124,14 +124,14 @@ func ProcessAlive(pid int) bool { return processAlive(pid) }
 // Re-registering is deliberately allowed: a session that restarts its harness
 // or corrects its model should not have to find and delete the old file.
 func Register(dir string, record Record) (Record, error) {
-	return registerWithMachineAndMode(dir, record, os.Hostname, os.Chmod)
+	return registerWithMachine(dir, record, os.Hostname, nil)
 }
 
-func registerWithMachineAndMode(dir string, record Record, hostnameForMachine func() (string, error), chmod func(string, os.FileMode) error) (Record, error) {
-	return registerWithProcessObservation(dir, record, hostnameForMachine, chmod, processAlive, processStartTime)
+func registerWithMachine(dir string, record Record, hostnameForMachine func() (string, error), inj *filewrite.Injector) (Record, error) {
+	return registerWithProcessObservation(dir, record, hostnameForMachine, inj, processAlive, processStartTime)
 }
 
-func registerWithProcessObservation(dir string, record Record, hostnameForMachine func() (string, error), chmod func(string, os.FileMode) error, alive func(int) bool, start func(int) (time.Time, bool)) (Record, error) {
+func registerWithProcessObservation(dir string, record Record, hostnameForMachine func() (string, error), inj *filewrite.Injector, alive func(int) bool, start func(int) (time.Time, bool)) (Record, error) {
 	if record.PID <= 0 {
 		return Record{}, fmt.Errorf("a session must declare a positive PID")
 	}
@@ -233,12 +233,10 @@ func registerWithProcessObservation(dir string, record Record, hostnameForMachin
 	if err != nil {
 		return Record{}, err
 	}
-	path := recordPath(dir, record.PID)
-	if err := os.WriteFile(path, append(encoded, '\n'), 0o644); err != nil {
+	// Replace the record in one step: a reader sees the previous session or this
+	// one, and a failed write keeps the previous one. LookupExact requires 0644.
+	if err := filewrite.WriteBytesAtomicInjected(dir, filepath.Base(recordPath(dir, record.PID)), append(encoded, '\n'), 0o644, inj); err != nil {
 		return Record{}, fmt.Errorf("write session record: %w", err)
-	}
-	if err := chmod(path, 0o644); err != nil {
-		return Record{}, fmt.Errorf("set session record mode: %w", err)
 	}
 	return record, nil
 }
@@ -254,10 +252,8 @@ func MarkParked(dir string, pid int, parkedID string) (Record, error) {
 // markParkedInjected is MarkParked's test seam (task-9 PR-7): every
 // production call site reaches it only through MarkParked, which always
 // passes a nil *filewrite.Injector, so production behaviour is unchanged.
-// A test passes its own Injector to reach the create/write/close failure
-// branch of the no-replace lifecycle marker write deterministically.
-// filewrite.CreateExclusivePath uses the identical
-// O_WRONLY|O_CREATE|O_EXCL flag set the original os.OpenFile call used.
+// A test passes its own Injector to reach a failure of the no-replace
+// lifecycle marker publication deterministically.
 func markParkedInjected(dir string, pid int, parkedID string, inj *filewrite.Injector) (Record, error) {
 	return markParkedAt(dir, pid, parkedID, inj, time.Now)
 }
@@ -301,20 +297,12 @@ func markParkedAt(dir string, pid int, parkedID string, inj *filewrite.Injector,
 	if err != nil {
 		return Record{}, err
 	}
-	path := filepath.Join(markerDir, record.WBSessionID+".parked.json")
-	file, err := filewrite.CreateExclusivePath(path, 0o600, inj)
+	err = filewrite.PublishNewPath(parkedMarkerPath(dir, record.WBSessionID), append(raw, '\n'), 0o600, inj)
 	if errors.Is(err, os.ErrExist) {
 		return Record{}, fmt.Errorf("session with pid %d is already parked", pid)
 	}
 	if err != nil {
 		return Record{}, fmt.Errorf("record parked session lifecycle: %w", err)
-	}
-	if err := filewrite.Write(file, append(raw, '\n'), path, inj); err != nil {
-		_ = filewrite.Close(file, path, inj)
-		return Record{}, err
-	}
-	if err := filewrite.Close(file, path, inj); err != nil {
-		return Record{}, err
 	}
 	record.Lifecycle = "parked"
 	record.ParkedSessionID = parkedID
@@ -331,20 +319,17 @@ func MarkResumed(dir string, pid int, parkedID, successorWBSessionID string) (Re
 // markResumedInjected is MarkResumed's test seam (task-9 PR-7): every
 // production call site reaches it only through MarkResumed, which always
 // passes a nil *filewrite.Injector, so production behaviour is unchanged.
-// A test passes its own Injector to reach the create/write/sync/close
-// failure branch of the no-replace resumed marker write deterministically.
-// The directory fsync afterward is unrelated to this migration (it syncs
-// markerDir itself, not the marker file, and is not one of the sites task-9
-// PR-7 slots) and stays bare.
+// A test passes its own Injector to reach a failure of the no-replace resumed
+// marker publication, or of the directory sync after it, deterministically.
 func markResumedInjected(dir string, pid int, parkedID, successorWBSessionID string, inj *filewrite.Injector) (Record, error) {
-	return markResumedAtWithSync(dir, pid, parkedID, successorWBSessionID, inj, time.Now, syncDirectory)
+	return markResumedAt(dir, pid, parkedID, successorWBSessionID, inj, time.Now)
 }
 
-func markResumedAtWithSync(dir string, pid int, parkedID, successorWBSessionID string, inj *filewrite.Injector, now func() time.Time, syncDir func(*os.File) error) (Record, error) {
-	return markResumedWithIO(dir, pid, parkedID, successorWBSessionID, inj, now, syncDir, os.MkdirAll)
+func markResumedAt(dir string, pid int, parkedID, successorWBSessionID string, inj *filewrite.Injector, now func() time.Time) (Record, error) {
+	return markResumedWithIO(dir, pid, parkedID, successorWBSessionID, inj, now, os.MkdirAll)
 }
 
-func markResumedWithIO(dir string, pid int, parkedID, successorWBSessionID string, inj *filewrite.Injector, now func() time.Time, syncDir func(*os.File) error, mkdirAll func(string, os.FileMode) error) (Record, error) {
+func markResumedWithIO(dir string, pid int, parkedID, successorWBSessionID string, inj *filewrite.Injector, now func() time.Time, mkdirAll func(string, os.FileMode) error) (Record, error) {
 	record, ok := readRecord(recordPath(dir, pid))
 	if !ok {
 		return Record{}, fmt.Errorf("session with pid %d is not registered", pid)
@@ -374,8 +359,7 @@ func markResumedWithIO(dir string, pid int, parkedID, successorWBSessionID strin
 	if err != nil {
 		return Record{}, err
 	}
-	path := resumedMarkerPath(dir, record.WBSessionID)
-	file, err := filewrite.CreateExclusivePath(path, 0o600, inj)
+	err = filewrite.PublishNewPath(resumedMarkerPath(dir, record.WBSessionID), append(raw, '\n'), 0o600, inj)
 	if errors.Is(err, os.ErrExist) {
 		if existing, found := readResumedMarker(dir, record.WBSessionID); found && existing.ParkedSessionID == parkedID && existing.SuccessorWBSessionID == successorWBSessionID {
 			record.Lifecycle, record.ParkedSessionID = "resumed", parkedID
@@ -385,26 +369,6 @@ func markResumedWithIO(dir string, pid int, parkedID, successorWBSessionID strin
 	}
 	if err != nil {
 		return Record{}, fmt.Errorf("record resumed session lifecycle: %w", err)
-	}
-	if err := filewrite.Write(file, append(raw, '\n'), path, inj); err != nil {
-		_ = filewrite.Close(file, path, inj)
-		return Record{}, err
-	}
-	if err := filewrite.Sync(file, path, inj); err != nil {
-		_ = filewrite.Close(file, path, inj)
-		return Record{}, err
-	}
-	if err := filewrite.Close(file, path, inj); err != nil {
-		return Record{}, err
-	}
-	directory, err := os.Open(markerDir)
-	if err != nil {
-		return Record{}, err
-	}
-	err = syncDir(directory)
-	_ = directory.Close()
-	if err != nil {
-		return Record{}, err
 	}
 	record.Lifecycle, record.ParkedSessionID = "resumed", parkedID
 	return record, nil

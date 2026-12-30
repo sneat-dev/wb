@@ -24,6 +24,7 @@ import (
 	"github.com/sneat-dev/wb/hub/web"
 	cockpitfleet "github.com/sneat-dev/wb/internal/cockpit/fleet"
 	"github.com/sneat-dev/wb/internal/dashboard"
+	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/hubconfig"
 	"github.com/sneat-dev/wb/internal/hubstore"
 	"github.com/sneat-dev/wb/internal/peers"
@@ -672,7 +673,9 @@ func hubStateDirectory(cfg hubconfig.Config) string {
 // restarts: regenerating it would invalidate every token already written to
 // disk, so an enrolled machine would silently stop authenticating.
 func hubPepper(directory string) ([]byte, error) {
-	return hubPepperWithEffects(directory, os.MkdirAll, os.WriteFile)
+	return hubPepperWithEffects(directory, os.MkdirAll, func(path string, content []byte, mode os.FileMode) error {
+		return filewrite.PublishNewPath(path, content, mode, nil)
+	})
 }
 
 func hubPepperWithEffects(directory string, mkdirAll func(string, os.FileMode) error, writeFile func(string, []byte, os.FileMode) error) ([]byte, error) {
@@ -680,15 +683,8 @@ func hubPepperWithEffects(directory string, mkdirAll func(string, os.FileMode) e
 		return nil, errors.New("hub state directory could not be resolved; set hub.store.path")
 	}
 	path := filepath.Join(directory, "pepper")
-	existing, err := os.ReadFile(path) //nolint:gosec // operator-owned private state path.
-	switch {
-	case err == nil:
-		if len(existing) < hubPepperBytes {
-			return nil, fmt.Errorf("hub pepper %s is shorter than %d bytes; delete it to re-enrol this machine", path, hubPepperBytes)
-		}
-		return existing, nil
-	case !errors.Is(err, os.ErrNotExist):
-		return nil, fmt.Errorf("read hub pepper: %w", err)
+	if existing, err := readHubPepper(path); !errors.Is(err, os.ErrNotExist) {
+		return existing, err
 	}
 	if err := mkdirAll(directory, 0o700); err != nil {
 		return nil, fmt.Errorf("create hub state directory: %w", err)
@@ -697,10 +693,29 @@ func hubPepperWithEffects(directory string, mkdirAll func(string, os.FileMode) e
 	// Go 1.27 crypto/rand.Read fills this buffer or terminates the process.
 	// Keep real entropy before persistence; there is no returned failure.
 	_, _ = rand.Read(pepper)
-	if err := writeFile(path, pepper, 0o600); err != nil {
+	err := writeFile(path, pepper, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		// Another daemon published its pepper first. That one is on disk, so
+		// that one is what the credentials have to be digested with.
+		return readHubPepper(path)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("write hub pepper: %w", err)
 	}
 	return pepper, nil
+}
+
+// readHubPepper refuses a damaged pepper instead of replacing it: a new one
+// would invalidate the credential of every enrolled machine without a word.
+func readHubPepper(path string) ([]byte, error) {
+	existing, err := os.ReadFile(path) //nolint:gosec // operator-owned private state path.
+	if err != nil {
+		return nil, fmt.Errorf("read hub pepper: %w", err)
+	}
+	if len(existing) < hubPepperBytes {
+		return nil, fmt.Errorf("hub pepper %s is shorter than %d bytes, so no enrolled machine can sign in: restore it from a backup, or delete it and enrol the machines again", path, hubPepperBytes)
+	}
+	return existing, nil
 }
 
 // localMachineName reuses remote.machine when the operator already named this

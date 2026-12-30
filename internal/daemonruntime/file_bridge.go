@@ -107,34 +107,10 @@ func daemonFileBridgeKeyInjectedWithStages(root string, create bool, inj *filewr
 		if err := secureBridgeRuntime(root); err != nil {
 			return "", err
 		}
-		value := make([]byte, 32)
-		// crypto/rand.Read fills the entire buffer or terminates the process.
-		_, _ = rand.Read(value)
-		file, err := filewrite.CreateExclusivePath(path, 0o600, inj)
-		if err == nil {
-			if err = stages.protect(path); err != nil {
-				_ = file.Close()
-				_ = os.Remove(path)
-				return "", fmt.Errorf("protect daemon file bridge key: %w", err)
+		if _, statErr := stages.lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			if err := createDaemonFileBridgeKey(path, inj, stages); err != nil {
+				return "", err
 			}
-			if err = filewrite.Write(file, []byte(hex.EncodeToString(value)), path, inj); err == nil {
-				err = filewrite.Sync(file, path, inj)
-			}
-			if err == nil {
-				err = stages.protectFile(file)
-			}
-			if err == nil {
-				err = daemonlifecycle.ValidateOwnerOnlyFile(file)
-			}
-			if closeErr := filewrite.Close(file, path, inj); err == nil {
-				err = closeErr
-			}
-			if err != nil {
-				_ = os.Remove(path)
-				return "", fmt.Errorf("persist daemon file bridge key: %w", err)
-			}
-		} else if !os.IsExist(err) {
-			return "", fmt.Errorf("create daemon file bridge key: %w", err)
 		}
 	}
 	info, err := stages.lstat(path)
@@ -155,6 +131,48 @@ func daemonFileBridgeKeyInjectedWithStages(root string, create bool, inj *filewr
 		return "", errors.New("daemon file bridge key is malformed")
 	}
 	return string(contents), nil
+}
+
+// createDaemonFileBridgeKey publishes a new key at path. The key is protected,
+// written and synced under a temporary name first, so an interrupted start
+// never leaves a short key that stops every later one. A key that another
+// starting daemon published meanwhile stays, and the caller reads that one.
+func createDaemonFileBridgeKey(path string, inj *filewrite.Injector, stages bridgeFileStages) error {
+	value := make([]byte, 32)
+	// crypto/rand.Read fills the entire buffer or terminates the process.
+	_, _ = rand.Read(value)
+	file, err := filewrite.CreateTemp(filepath.Dir(path), ".file-bridge-key-*.tmp", inj)
+	if err != nil {
+		return fmt.Errorf("create daemon file bridge key: %w", err)
+	}
+	temporary := file.Name()
+	defer func() { _ = os.Remove(temporary) }()
+	if err := stages.protect(temporary); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("protect daemon file bridge key: %w", err)
+	}
+	if err = filewrite.Write(file, []byte(hex.EncodeToString(value)), temporary, inj); err == nil {
+		err = filewrite.Sync(file, temporary, inj)
+	}
+	if err == nil {
+		err = stages.protectFile(file)
+	}
+	if err == nil {
+		err = daemonlifecycle.ValidateOwnerOnlyFile(file)
+	}
+	if closeErr := filewrite.Close(file, temporary, inj); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = filewrite.LinkPath(temporary, path, inj)
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("persist daemon file bridge key: %w", err)
+	}
+	return nil
 }
 
 func daemonFileBridgeDirectory(root string) (string, error) {
