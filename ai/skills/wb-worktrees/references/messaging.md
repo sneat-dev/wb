@@ -1,12 +1,13 @@
 # Worktree messaging
 
 Use the local board for coordination among registered sessions joined to the
-same checkout. In `wb session list --live --format json`, look up the PID used
-for your registration and use that row's `wb_session_id`. From the checkout
-root, run `wb worktree info . --format json` and check for that ID in
-`collaboration.joined_sessions`. Use the same roster to identify live
-recipients by exact WB session ID. `manifest.MessageBoard` identifies a
-MessageBoard checkout.
+same checkout. From its root, run `wb worktree info . --format json`. If
+`collaboration.joined_sessions` is absent or empty, skip messaging. Otherwise,
+match your registered WB session ID to that roster. If you do not already
+know your ID, look up your registration PID once in
+`wb session list --live --format json` and use the row's `wb_session_id`.
+Use the worktree roster to identify live recipients by exact session ID.
+`manifest.MessageBoard` identifies a MessageBoard checkout.
 
 ## Check the inbox at work boundaries
 
