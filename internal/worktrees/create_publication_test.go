@@ -178,3 +178,50 @@ func TestPublishCreatePlansResumedAndLocalPlacementBoundaries(t *testing.T) {
 		t.Fatalf("missing local root = attempts=%d err=%v", len(attempts), err)
 	}
 }
+
+//nolint:paralleltest // Explicit pilot activation is read from the process environment.
+func TestPublishCreatePlansPreparesDefaultBoardBeforeCheckoutExposure(t *testing.T) {
+	t.Setenv(PilotRootEnv, "")
+	if !localMessageBoardSupported() {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	refusal := errors.New("board initialization failed")
+	for _, fail := range []bool{false, true} {
+		var events []string
+		ports := createPublicationPorts{
+			initializeBoard: func(root string, create bool) ([]byte, error) {
+				if root != "/projects" || !create {
+					t.Fatalf("board initialization root=%q create=%t", root, create)
+				}
+				events = append(events, "board")
+				if fail {
+					return nil, refusal
+				}
+				return make([]byte, 32), nil
+			},
+			addWorktree: func(_ context.Context, _ securePublicationRequest) error {
+				events = append(events, "checkout")
+				return nil
+			},
+			recordWorkLog: func(_, _ string, result CreateResult, _ WorkLogOptions, _ workLogPublicationHooks) (WorkLogPublicationOutcome, error) {
+				if !result.messageBoard {
+					t.Fatal("fresh checkout claimed without its marker")
+				}
+				events = append(events, "claim")
+				return WorkLogPublicationOutcome{}, nil
+			},
+		}
+		plans := []createPlan{
+			{result: CreateResult{Repository: "example/one", Action: "created"}, placement: worktreePlacement{Relative: "example/one"}},
+			{result: CreateResult{Repository: "example/two", Action: "created"}, placement: worktreePlacement{Relative: "example/two"}},
+		}
+		_, err := publishCreatePlans(t.Context(), "/projects/.wb", CreateOptions{}, preparedOperationRoot{}, nil, plans, ports)
+		if fail {
+			if !errors.Is(err, refusal) || strings.Join(events, ",") != "board" {
+				t.Fatalf("failed activation exposed a checkout: %v, %v", events, err)
+			}
+		} else if err != nil || strings.Join(events, ",") != "board,checkout,claim,checkout,claim" {
+			t.Fatalf("unexpected publication order: %v, %v", events, err)
+		}
+	}
+}

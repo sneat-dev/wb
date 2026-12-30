@@ -11,6 +11,10 @@ import (
 )
 
 func preparePrivateFile(dir *os.File, path string) error {
+	return checkBoardFiles(dir, filepath.Base(path), unix.O_CREAT)
+}
+
+func checkBoardFiles(dir *os.File, name string, createFlag int) error {
 	var directory unix.Stat_t
 	if err := unix.Fstat(int(dir.Fd()), &directory); err != nil {
 		return err
@@ -18,8 +22,7 @@ func preparePrivateFile(dir *os.File, path string) error {
 	if int(directory.Uid) != os.Geteuid() || directory.Mode&0o077 != 0 {
 		return ErrDenied
 	}
-	name := filepath.Base(path)
-	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_CREAT, 0o600)
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW|createFlag, 0o600)
 	if err != nil {
 		return err
 	}

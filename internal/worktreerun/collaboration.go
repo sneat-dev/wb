@@ -36,11 +36,12 @@ func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error
 	if err != nil {
 		return worktreecollab.Service{}, err
 	}
-	root, err := PilotRoot(projectsRoot, os.Getenv(PilotRootEnv))
+	store, err := worktrees.MessageCollaborationStore(service.Store.Home, os.Getenv(PilotRootEnv))
 	if err != nil {
 		return worktreecollab.Service{}, err
 	}
-	if root != "" {
+	service.Store = store
+	if store.PilotFence != nil {
 		directory := filepath.Join(service.Store.Home, session.DirName)
 		service.Ports.PilotMemberFence = func(id string) (string, error) {
 			return worktrees.PilotMemberFence(directory, id)
@@ -48,7 +49,6 @@ func NewCollaborationService(projectsRoot string) (worktreecollab.Service, error
 		service.Ports.PilotPeerGone = func(id, fence string) (bool, error) {
 			return worktrees.PilotPeerGone(id, fence), nil
 		}
-		service.Store = worktrees.PilotCollaborationStore(service.Store.Home, root)
 	}
 	return service, nil
 }

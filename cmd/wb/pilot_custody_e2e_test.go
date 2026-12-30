@@ -52,7 +52,7 @@ func pilotCustodySnapshot(t *testing.T, service worktreecollab.Service, worktree
 
 //nolint:paralleltest // The Git and collaboration actor fixtures configure process-wide environment.
 func TestE2EPilotRebindAndInactiveRecoveryPreserveCheckoutIncarnation(t *testing.T) {
-	projects, _, worktree := initGCFixtureAt(t, newPilotTestRoot(t))
+	projects, _, worktree := createIsolatedPilotFixture(t)
 	projects = enablePilotCustodyFixture(t, projects)
 	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("3a", 32))
 	service, err := newCollaborationService(&invocation{projectsRoot: projects})

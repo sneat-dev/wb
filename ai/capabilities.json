@@ -10567,11 +10567,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Browse authorized messages within the isolated pilot."
+                "Browse messages visible to the invoking session."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "help": {
           "status": "Full",
@@ -10589,7 +10589,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "tests": {
           "status": "Full",
@@ -10608,7 +10608,7 @@
           "limitation": null
         }
       },
-      "notes": "Browse authorized messages within the isolated pilot."
+      "notes": "Browse messages visible to the invoking session."
     },
     {
       "id": "wb.msg.inbox",
@@ -10755,11 +10755,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Mark an addressed message read within the isolated pilot."
+                "Mark an addressed message read on an authorized MessageBoard."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "help": {
           "status": "Full",
@@ -10777,7 +10777,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "tests": {
           "status": "Full",
@@ -10796,7 +10796,7 @@
           "limitation": null
         }
       },
-      "notes": "Mark an addressed message read within the isolated pilot."
+      "notes": "Mark an addressed message read on an authorized MessageBoard."
     },
     {
       "id": "wb.msg.remove",
@@ -10871,11 +10871,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Reply to a private thread within the isolated pilot."
+                "Reply to a private thread on an authorized MessageBoard."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "help": {
           "status": "Full",
@@ -10894,7 +10894,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "tests": {
           "status": "Full",
@@ -10913,7 +10913,7 @@
           "limitation": null
         }
       },
-      "notes": "Reply to a private thread within the isolated pilot."
+      "notes": "Reply to a private thread on an authorized MessageBoard."
     },
     {
       "id": "wb.msg.search",
@@ -10932,11 +10932,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Search authorized messages within the isolated pilot."
+                "Search messages visible to the invoking session."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a local MessageBoard worktree."
         },
         "help": {
           "status": "Full",
@@ -10954,7 +10954,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a local MessageBoard worktree."
         },
         "tests": {
           "status": "Full",
@@ -10968,7 +10968,7 @@
           "limitation": null
         }
       },
-      "notes": "Search authorized messages within the isolated pilot."
+      "notes": "Search messages visible to the invoking session."
     },
     {
       "id": "wb.msg.send",
@@ -10990,7 +10990,7 @@
                 "--to-worktree"
               ],
               "modes": [
-                "Send a private message to one joined session. The isolated pilot also previews worktree broadcasts."
+                "Send a private message to one joined session. New WB-created MessageBoard worktrees support broadcasts to joined sessions."
               ]
             }
           ],
@@ -11042,7 +11042,7 @@
           "limitation": null
         }
       },
-      "notes": "Send a private message to one joined session. The isolated pilot also previews worktree broadcasts."
+      "notes": "Send a private message to one joined session. New WB-created MessageBoard worktrees support broadcasts to joined sessions."
     },
     {
       "id": "wb.msg.thread",
@@ -11061,11 +11061,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Show a private thread within the isolated pilot."
+                "Show a private thread on an authorized MessageBoard."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "help": {
           "status": "Full",
@@ -11083,7 +11083,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "tests": {
           "status": "Full",
@@ -11102,7 +11102,7 @@
           "limitation": null
         }
       },
-      "notes": "Show a private thread within the isolated pilot."
+      "notes": "Show a private thread on an authorized MessageBoard."
     },
     {
       "id": "wb.msg.wait",
@@ -11125,11 +11125,11 @@
                 "--worktree"
               ],
               "modes": [
-                "Wait for new eligible activity within the isolated pilot."
+                "Wait for new eligible activity on an authorized MessageBoard."
               ]
             }
           ],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "help": {
           "status": "Full",
@@ -11151,7 +11151,7 @@
         "ai_skill": {
           "status": "Absent",
           "skills": [],
-          "limitation": "Availability is limited to a qualified isolated pilot."
+          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
         },
         "tests": {
           "status": "Full",
@@ -11170,7 +11170,7 @@
           "limitation": null
         }
       },
-      "notes": "Wait for new eligible activity within the isolated pilot."
+      "notes": "Wait for new eligible activity on an authorized MessageBoard."
     },
     {
       "id": "wb.peers.block",

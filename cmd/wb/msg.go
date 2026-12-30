@@ -49,16 +49,27 @@ func newMsgCmdWithService(inv *invocation, newService func(string) (worktreecoll
 			return cmdmsg.Result{Text: "removed " + request.Recipient + "\n",
 				JSON: map[string]string{"status": "removed", "session": request.Recipient}}, nil
 		}
-		key, err := hex.DecodeString(os.Getenv(messageboardPilotKeyEnv))
-		if err != nil || len(key) != 32 {
-			return cmdmsg.Result{}, fmt.Errorf("isolated MessageBoard requires a private 32-byte key in %s (hex)", messageboardPilotKeyEnv)
+		root := filepath.Dir(service.Store.Home)
+		open := messageboard.Open
+		var key []byte
+		if service.Store.AllowLegacy {
+			open = messageboard.OpenLocal
+			key, err = messageboard.LocalKey(root, false)
+			if err != nil {
+				return cmdmsg.Result{}, err
+			}
+		} else {
+			key, err = hex.DecodeString(os.Getenv(messageboardPilotKeyEnv))
+			if err != nil || len(key) != 32 {
+				return cmdmsg.Result{}, fmt.Errorf("isolated MessageBoard requires a private 32-byte key in %s (hex)", messageboardPilotKeyEnv)
+			}
 		}
 		actor, err := service.Ports.Caller()
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}
 		authority := worktreerun.PilotAuthority{Service: service, Actor: actor}
-		board, err := messageboard.Open(ctx, filepath.Dir(service.Store.Home), authority, key)
+		board, err := open(ctx, root, authority, key)
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}

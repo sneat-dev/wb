@@ -174,7 +174,7 @@ func ReadManifest(worktree string) (Manifest, error) {
 // rule introduced after the fact.
 func writeCreationJournal(effort, run, claimID string, result CreateResult, options WorkLogOptions, now time.Time) error {
 	return claimJournalPorts().WriteCreationJournal(effort, run, claimID,
-		worktreeclaims.CreationResult{Repository: result.Repository, WorktreeDir: result.WorktreeDir, Branch: result.Branch, Base: result.Base, BaseSHA: result.BaseSHA},
+		worktreeclaims.CreationResult{MessageBoard: result.messageBoard, Repository: result.Repository, WorktreeDir: result.WorktreeDir, Branch: result.Branch, Base: result.Base, BaseSHA: result.BaseSHA},
 		toClaimOptions(options), now)
 }
 

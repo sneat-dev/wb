@@ -54,6 +54,7 @@ type Manifest struct {
 	Umbrella           string    `yaml:"umbrella,omitempty"`
 	SpecRef            *SpecRef  `yaml:"spec_ref,omitempty"`
 	Provenance         string    `yaml:"provenance"`
+	MessageBoard       bool      `yaml:"messageboard,omitempty"`
 
 	// InferredFields and Evidence are populated only for a reconstructed
 	// manifest, so a reader can see exactly which values were guessed and from

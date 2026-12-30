@@ -166,6 +166,7 @@ type CreateOptions struct {
 
 // CreateResult identifies the isolated checkout prepared for one repository.
 type CreateResult struct {
+	messageBoard     bool
 	Repository       string `json:"repository"`
 	CanonicalDir     string `json:"canonical_dir"`
 	WorktreeDir      string `json:"worktree_dir"`

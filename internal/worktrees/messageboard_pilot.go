@@ -7,15 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sneat-dev/wb/internal/filewrite"
+	"github.com/sneat-dev/wb/internal/messageboard"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/wbhome"
 	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
+	"github.com/sneat-dev/wb/internal/worktreelayout"
 	"github.com/sneat-dev/wb/internal/worktreesecure"
 )
 
@@ -51,6 +54,12 @@ func PilotRoot(projectsRoot, configured string) (string, error) {
 		if err := worktreesecure.RequirePrivatePilotDirectory(path); err != nil {
 			return "", err
 		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "cursor.key")); !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("isolated MessageBoard refuses an existing default workspace board")
+	}
+	if normal, err := messageboard.LocalBoardFormat(root); normal || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+		return "", fmt.Errorf("isolated MessageBoard refuses an incompatible workspace board: %v", err)
 	}
 	if err := VisitPilotSnapshots(home, nil); err != nil {
 		return "", err
@@ -129,9 +138,16 @@ func PilotCheckoutFence(root string, checkout worktreecollab.Checkout, creationR
 		}
 	}
 	manifest, err := ReadManifest(checkout.Root)
-	if err != nil || manifest.Provenance != ProvenanceCreated || manifest.Worktree != creationRoot ||
+	if err != nil {
+		return "", fmt.Errorf("isolated MessageBoard requires a checkout freshly created by WB: %w", err)
+	}
+	return messageBoardCheckoutFence(checkout, creationRoot, manifest)
+}
+
+func messageBoardCheckoutFence(checkout worktreecollab.Checkout, creationRoot string, manifest Manifest) (string, error) {
+	if manifest.Provenance != ProvenanceCreated || manifest.Worktree != creationRoot ||
 		manifest.CreatedAt.IsZero() || manifest.RunID == "" || manifest.ClaimID == "" {
-		return "", fmt.Errorf("isolated MessageBoard requires a checkout freshly created by WB: %v", err)
+		return "", fmt.Errorf("MessageBoard requires a checkout freshly created by WB")
 	}
 	fence := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", checkout.ID, manifest.RunID, manifest.ClaimID, manifest.CreatedAt.UTC()))
 	return hex.EncodeToString(fence[:]), nil
@@ -202,4 +218,129 @@ func PilotCollaborationStore(home, root string) worktreecollab.Store {
 		return PilotCheckoutFence(root, checkout, creationRoot)
 	}
 	return store
+}
+
+// MessageCollaborationStore selects the original isolated pilot or a verified
+// mixed workspace without creating files.
+func MessageCollaborationStore(home, configured string) (worktreecollab.Store, error) {
+	return messageCollaborationStore(home, configured, rejectCheckoutCreationInProgress)
+}
+
+func messageCollaborationStore(home, configured string, checkPending func(string, string) error) (worktreecollab.Store, error) {
+	root := filepath.Dir(home)
+	if configured == "" && localMessageBoardSupported() {
+		if _, err := os.Lstat(filepath.Join(home, pilotDirectory)); err == nil {
+			if _, err := os.Lstat(filepath.Join(home, pilotDirectory, "cursor.key")); err == nil {
+				return localMessageCollaborationStore(home, checkPending), nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return worktreecollab.Store{}, err
+			}
+			if normal, _ := messageboard.LocalBoardFormat(root); normal {
+				return localMessageCollaborationStore(home, checkPending), nil
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			return localMessageCollaborationStore(home, checkPending), nil
+		} else {
+			return worktreecollab.Store{}, err
+		}
+	}
+	isolated, err := PilotRoot(root, configured)
+	if err != nil {
+		return worktreecollab.Store{}, err
+	}
+	if isolated != "" {
+		return PilotCollaborationStore(home, isolated), nil
+	}
+	return worktreecollab.NewStore(home), nil
+}
+
+func localMessageBoardSupported() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+}
+
+func localMessageCollaborationStore(home string, checkPending func(string, string) error) worktreecollab.Store {
+	root := filepath.Dir(home)
+	store := worktreecollab.NewStore(home)
+	store.AllowLegacy = true
+	store.PilotFence = func(checkout worktreecollab.Checkout, creationRoot string) (string, error) {
+		manifest, err := ReadManifest(checkout.Root)
+		if errors.Is(err, worktreeclaims.ErrManifestNotFound) && checkPending != nil {
+			if err := checkPending(home, checkout.Root); err != nil {
+				return "", err
+			}
+			// Creation can finish between the first manifest read and the
+			// lock probe. Re-read before selecting a legacy authority.
+			manifest, err = ReadManifest(checkout.Root)
+		}
+		if errors.Is(err, worktreeclaims.ErrManifestNotFound) {
+			return "", nil
+		}
+		if err == nil && !manifest.MessageBoard {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := verifyBoardCreationClaim(home, manifest); err != nil {
+			return "", err
+		}
+		for _, path := range []string{checkout.GitDir, checkout.CommonDir} {
+			if path == root || !worktreesecure.PathWithin(root, path) {
+				return "", fmt.Errorf("MessageBoard requires Git metadata inside the workspace")
+			}
+		}
+		return messageBoardCheckoutFence(checkout, creationRoot, manifest)
+	}
+	return store
+}
+
+// A live task lock precedes physical publication and stays held until the
+// creation manifest is durable. Reject an unmarked checkout in that interval.
+func rejectCheckoutCreationInProgress(home, checkout string) error {
+	task := ""
+	if filepath.Base(filepath.Dir(checkout)) == ".worktrees" {
+		task = filepath.Base(checkout)
+	} else {
+		layouts, err := appendConfiguredSharedWorktreesLayout([]wbhome.Layout{
+			{WorktreesRoot: filepath.Join(filepath.Dir(home), ".worktrees")},
+			{WorktreesRoot: filepath.Join(home, "worktrees")},
+		})
+		if err != nil {
+			return err
+		}
+		for _, layout := range layouts {
+			if worktreesecure.PathWithin(layout.WorktreesRoot, checkout) && checkout != layout.WorktreesRoot {
+				relative, err := filepath.Rel(layout.WorktreesRoot, checkout)
+				if err != nil {
+					return err
+				}
+				task, _, _ = strings.Cut(relative, string(filepath.Separator))
+				break
+			}
+		}
+	}
+	if !worktreelayout.ValidSafeSegment(task) {
+		return nil
+	}
+	directory, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(filepath.Join(home, "worktrees", task), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = directory.Close() }()
+	fd, err := filewrite.OpenReadOnly(int(directory.Fd()), ".lock", nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	lock := os.NewFile(uintptr(fd), ".lock")
+	defer func() { _ = lock.Close() }()
+	if err := worktreeclaims.HoldOperationLock(lock); err != nil {
+		return fmt.Errorf("worktree creation is still publishing coordination authority: %w", err)
+	}
+	return nil
 }
