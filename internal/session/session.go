@@ -195,6 +195,9 @@ func registerWithProcessObservation(dir string, record Record, hostnameForMachin
 			record.WBSessionID = previous.WBSessionID
 		}
 		if sameSession {
+			if previous.Runtime == "codex" && previous.NativeHarnessID != "" && record.NativeHarnessID != "" && record.NativeHarnessID != previous.NativeHarnessID {
+				return Record{}, fmt.Errorf("cannot rebind a live WB session to another Codex thread")
+			}
 			if record.Lifecycle == "" {
 				record.Lifecycle = previous.Lifecycle
 			}

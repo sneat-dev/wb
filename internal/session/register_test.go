@@ -74,3 +74,36 @@ func TestCodexThreadsCannotRaceToRebindAnInbox(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexExplicitBindingCannotTakeOverAnotherThreadsInbox(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	req := Record{PID: os.Getpid(), Runtime: "codex"}
+	first, err := Register(dir, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ProcessStartedAt.IsZero() {
+		t.Skip("no native process generation")
+	}
+	req.NativeHarnessID = "thread-a"
+	bound, err := Register(dir, req)
+	if err != nil || bound.WBSessionID != first.WBSessionID || bound.NativeHarnessID != "thread-a" {
+		t.Fatal(bound, err)
+	}
+	for _, id := range []string{"", bound.WBSessionID} {
+		req.NativeHarnessID = "thread-b"
+		req.WBSessionID = id
+		if _, err := Register(dir, req); err == nil {
+			t.Fatal("cross-thread rebind")
+		}
+	}
+	live, ok := Lookup(dir, req.PID)
+	if !ok || live.NativeHarnessID != "thread-a" || live.WBSessionID != first.WBSessionID {
+		t.Fatal(live)
+	}
+	req.WBSessionID = "separate"
+	if newSession, err := Register(dir, req); err != nil || newSession.NativeHarnessID != "thread-b" || newSession.WBSessionID != "separate" {
+		t.Fatal(newSession, err)
+	}
+}
