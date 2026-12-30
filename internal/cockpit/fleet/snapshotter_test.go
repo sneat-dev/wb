@@ -1194,6 +1194,10 @@ func TestGitTooOldTurnsEveryGitBackedReadOff(t *testing.T) {
 		if len(snapshotter.allBranches()) != 0 || len(localWorktrees(document)) != 2 {
 			t.Errorf("%s: %d branches, %d worktrees; Git-backed reads must be off and file reads kept", name, len(snapshotter.allBranches()), len(localWorktrees(document)))
 		}
+		// Other machines still read what this one knows without Git.
+		if _, failure := snapshotter.ExportPayload(false); failure != "" {
+			t.Errorf("%s: export failure %q, want the fleet exported", name, failure)
+		}
 		server := newCockpitServer(t, snapshotter)
 		var id string
 		for _, repository := range document.Repositories {
