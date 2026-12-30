@@ -36,7 +36,7 @@ and what to do with unmerged work.
 
 ### Speed and disk
 
-- **`wb session list`: 303 seconds.** It runs a full local inspection of every worktree to fill three columns. An earlier version of this report also said that it contacts every remote and ignores Ctrl-C. Neither was confirmed when it was checked again. `wb worktree list` and `wb branch list --repo <one repository>` had printed nothing after 50 seconds. The daemon serves the same fleet from memory in under 1 ms. [#1175](https://github.com/sneat-dev/wb/issues/1175)
+- **`wb session list`: 303 seconds.** It runs a full local inspection of every worktree to fill three columns. It contacts the remote for a few of them, those with an old parked journal that have moved off their base. An earlier version of this report said that it contacts every remote and ignores Ctrl-C, which is wrong. `wb worktree list` and `wb branch list --repo <one repository>` had printed nothing after 50 seconds. The daemon serves the same fleet from memory in under 1 ms. [#1175](https://github.com/sneat-dev/wb/issues/1175)
 - **`wb clean` on one repository: 11 minutes 22 seconds.** One lock covers the whole inspection, so eight workers do the work of one, and the same questions go to GitHub once per worktree. Asking for all branches in one call took as long as asking for one (1.3 s). Its JSON reported 54.6 s, because the timer covers only the branch pass. [#1164](https://github.com/sneat-dev/wb/issues/1164)
 - **The GitHub response cache is never pruned.** 4.5 GB in about 184,000 files after four months. [#1163](https://github.com/sneat-dev/wb/issues/1163)
 - **Healthy:** `wb version` and `wb --help` take 20 ms, `wb daemon status` 80 ms, and the agent hook 14 to 17 ms.
