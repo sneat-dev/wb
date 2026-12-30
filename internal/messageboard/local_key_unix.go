@@ -30,7 +30,7 @@ func LocalKey(root string, create bool) ([]byte, error) {
 	defer func() { _ = home.Close() }()
 	dir, err := openLocalBoardChild(home)
 	if create && errors.Is(err, os.ErrNotExist) {
-		if err := publishLocalKey(home, root, initializeLocalBoard); err != nil {
+		if err := publishLocalKey(home, root, initializeLocalBoard, nil); err != nil {
 			return nil, err
 		}
 		dir, err = openLocalBoardChild(home)
@@ -55,13 +55,16 @@ func LocalKey(root string, create bool) ([]byte, error) {
 // A staged directory makes cursor.key and the board's default-mode marker
 // visible together. Losing creators open the winner; an isolated pilot
 // directory is never overwritten or given a default key.
-func publishLocalKey(home *os.File, root string, initialize func(*os.File, string) error) error {
+func publishLocalKey(home *os.File, root string, initialize func(*os.File, string) error, afterMkdir func(string)) error {
 	parent := int(home.Fd())
 	staging := ".messageboard-" + rand.Text()
 	if err := unix.Mkdirat(parent, staging, 0o700); err != nil {
 		return err
 	}
 	defer func() { _ = unix.Unlinkat(parent, staging, unix.AT_REMOVEDIR) }()
+	if afterMkdir != nil {
+		afterMkdir(staging)
+	}
 	dir, err := worktreesecure.OpenPrivateChild(home, staging, false, func(name string) bool { return name == staging })
 	if err != nil {
 		return err
@@ -154,11 +157,8 @@ func readLocalKey(dir *os.File) ([]byte, error) {
 		return nil, err
 	}
 	key, err := io.ReadAll(io.LimitReader(file, 33))
-	if err != nil {
-		return nil, err
-	}
-	if len(key) != 32 {
-		return nil, fmt.Errorf("%w: invalid private MessageBoard cursor key", ErrDenied)
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("%w: invalid private MessageBoard cursor key: %v", ErrDenied, err)
 	}
 	return key, nil
 }
@@ -174,13 +174,10 @@ func initializeLocalBoard(dir *os.File, path string) error {
 	if err := initialize(ctx, dsn, sql.Open); err != nil {
 		return err
 	}
-	db, err := sql.Open("sqlite", dsn+"&mode=rw")
-	if err != nil {
+	return withLocalSQLite(ctx, dsn, sql.Open, func(ctx context.Context, db *sql.DB) error {
+		_, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", localApplicationID))
 		return err
-	}
-	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", localApplicationID))
-	return err
+	})
 }
 
 // LocalBoardFormat identifies a default workspace even after key loss. It
@@ -223,15 +220,21 @@ func verifyExistingLocalBoard(ctx context.Context, dir *os.File, dsn string) err
 	}
 	// The no-create SQLite open must also confirm the durable schema. An
 	// apparently valid copied header is not a recoverable empty workspace.
-	db, err := sql.Open("sqlite", dsn+"&mode=rw")
+	return withLocalSQLite(ctx, dsn, sql.Open, func(ctx context.Context, db *sql.DB) error {
+		var tables int
+		err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('workbenchActors','workbenchMessages','workbenchEntries','workbenchRequests','workbenchAllowances')").Scan(&tables)
+		if err != nil || tables != 5 {
+			return fmt.Errorf("%w: local MessageBoard schema is unavailable: %v", ErrUnavailable, err)
+		}
+		return nil
+	})
+}
+
+func withLocalSQLite(ctx context.Context, dsn string, connect func(string, string) (*sql.DB, error), action func(context.Context, *sql.DB) error) error {
+	db, err := connect("sqlite", dsn+"&mode=rw")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	var tables int
-	err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('workbenchActors','workbenchMessages','workbenchEntries','workbenchRequests','workbenchAllowances')").Scan(&tables)
-	if err != nil || tables != 5 {
-		return fmt.Errorf("%w: local MessageBoard schema is unavailable: %v", ErrUnavailable, err)
-	}
-	return nil
+	return action(ctx, db)
 }

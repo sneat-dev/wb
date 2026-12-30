@@ -281,6 +281,11 @@ func TestE2EMessageBoardPilotBroadcastRespectsCheckoutMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("WB_MESSAGEBOARD_PILOT_ROOT", projects)
+	t.Setenv(messageboardPilotKeyEnv, "invalid")
+	invalid := runWB(t, "msg", "inbox", "--worktree", worktree)
+	if invalid.exitCode == exitOK || !strings.Contains(invalid.stderr, messageboardPilotKeyEnv) {
+		t.Fatalf("invalid isolated key: %+v", invalid)
+	}
 	t.Setenv(messageboardPilotKeyEnv, strings.Repeat("b4", 32))
 	binary := buildWB(t)
 	owner := startCollaborationActor(t, binary, projects, "wbs-pilot-owner")

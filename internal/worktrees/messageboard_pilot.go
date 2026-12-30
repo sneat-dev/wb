@@ -223,12 +223,12 @@ func PilotCollaborationStore(home, root string) worktreecollab.Store {
 // MessageCollaborationStore selects the original isolated pilot or a verified
 // mixed workspace without creating files.
 func MessageCollaborationStore(home, configured string) (worktreecollab.Store, error) {
-	return messageCollaborationStore(home, configured, rejectCheckoutCreationInProgress)
+	return messageCollaborationStore(home, configured, localMessageBoardSupported(), rejectCheckoutCreationInProgress)
 }
 
-func messageCollaborationStore(home, configured string, checkPending func(string, string) error) (worktreecollab.Store, error) {
+func messageCollaborationStore(home, configured string, supported bool, checkPending func(string, string) error) (worktreecollab.Store, error) {
 	root := filepath.Dir(home)
-	if configured == "" && localMessageBoardSupported() {
+	if configured == "" && supported {
 		if _, err := os.Lstat(filepath.Join(home, pilotDirectory)); err == nil {
 			if _, err := os.Lstat(filepath.Join(home, pilotDirectory, "cursor.key")); err == nil {
 				return localMessageCollaborationStore(home, checkPending), nil
@@ -309,11 +309,8 @@ func rejectCheckoutCreationInProgress(home, checkout string) error {
 			return err
 		}
 		for _, layout := range layouts {
-			if worktreesecure.PathWithin(layout.WorktreesRoot, checkout) && checkout != layout.WorktreesRoot {
-				relative, err := filepath.Rel(layout.WorktreesRoot, checkout)
-				if err != nil {
-					return err
-				}
+			relative, err := filepath.Rel(layout.WorktreesRoot, checkout)
+			if err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 				task, _, _ = strings.Cut(relative, string(filepath.Separator))
 				break
 			}

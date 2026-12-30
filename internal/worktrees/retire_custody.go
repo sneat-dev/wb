@@ -163,7 +163,7 @@ func corroborateRetireCustodySessionWith(home, sessionID string, ports retireCus
 func retireCollaborationStore(home string) (worktreecollab.Store, error) {
 	// Retirement already holds the task lock and can only inspect or remove
 	// an existing snapshot. It never initializes legacy authority.
-	return messageCollaborationStore(home, os.Getenv(PilotRootEnv), nil)
+	return messageCollaborationStore(home, os.Getenv(PilotRootEnv), localMessageBoardSupported(), nil)
 }
 
 func prepareRetireSnapshotRemoval(ctx context.Context, home string, checkout worktreecollab.Checkout) (func() error, error) {

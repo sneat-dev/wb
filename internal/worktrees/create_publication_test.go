@@ -225,3 +225,40 @@ func TestPublishCreatePlansPreparesDefaultBoardBeforeCheckoutExposure(t *testing
 		}
 	}
 }
+
+//nolint:paralleltest // Explicit pilot activation is read from the process environment.
+func TestPublicationCompensatesEarlierAttemptWhenDefaultBoardCannotInitialize(t *testing.T) {
+	t.Setenv(PilotRootEnv, "")
+	if !localMessageBoardSupported() {
+		t.Skip("default MessageBoard requires native POSIX coordination")
+	}
+	refusal := errors.New("board unavailable")
+	plans := []createPlan{
+		{result: CreateResult{Repository: "example/older", Action: "resumed"}, resumed: true},
+		{result: CreateResult{Repository: "example/new", Action: "created"}},
+	}
+	recovered := false
+	ports := createPublicationPorts{
+		initializeBoard: func(string, bool) ([]byte, error) { return nil, refusal },
+		addWorktree: func(context.Context, securePublicationRequest) error {
+			t.Fatal("checkout exposed despite failed initialization")
+			return nil
+		},
+		recordWorkLog: func(_, _ string, result CreateResult, _ WorkLogOptions, _ workLogPublicationHooks) (WorkLogPublicationOutcome, error) {
+			if result.Repository != "example/older" || result.messageBoard {
+				t.Fatalf("unexpected resumed worktree publication: %+v", result)
+			}
+			return WorkLogPublicationOutcome{}, nil
+		},
+		recover: func(_ context.Context, _ string, _ CreateOptions, attempts []createAttempt, cause error) ([]CreateRecoveryOutcome, error) {
+			if len(attempts) != 1 || attempts[0].plan.result.Repository != "example/older" || !errors.Is(cause, refusal) {
+				t.Fatalf("unrelated compensation: %+v, %v", attempts, cause)
+			}
+			recovered = true
+			return nil, nil
+		},
+	}
+	if _, err := publishCreatePlans(t.Context(), "/projects/.wb", CreateOptions{}, preparedOperationRoot{}, nil, plans, ports); !errors.Is(err, refusal) || !recovered {
+		t.Fatalf("publication failure = %v, compensated=%t", err, recovered)
+	}
+}
