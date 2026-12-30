@@ -26,6 +26,9 @@ export function create(canvas: HTMLCanvasElement, config: ChartConfiguration): C
     update(next) {
       chart.data = next.data
       chart.options = next.options ?? {}
+      // Chart.js leaves a redraw to an animation that is not cleared away yet, and one past its last step draws no
+      // more: without the stop the change would never show.
+      chart.stop()
       chart.update('none')
     },
     destroy() {

@@ -43,7 +43,9 @@ test('Review and resolve submits exact targets and restores queued, running, com
  await page.reload()
  await expect(page.getByText('Verified review findings: retain the branch until CI passes.')).toHaveCount(2)
  expect(submitted).toHaveLength(2)
+ // Nothing is active any more, so the queue is read slowly: opening the page reads it at once.
  stage='failed'
+ await page.reload()
  await expect(page.getByText('Target changed after preview; no action executed.')).toHaveCount(2)
  await clean()
 })

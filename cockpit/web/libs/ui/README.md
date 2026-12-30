@@ -18,7 +18,7 @@ Tokens come from `apps/cockpit/src/styles/tokens.css`.
 ## A list page in about 25 lines
 
 `<app-list>` does the filter box (the grammar of REQ:list-filter-and-matcher), the machine chips and the page's
-quick-filter chips (their labels and hints are the vocabulary's, `VOCABULARY[page].chips`, from `@sneat/cockpit-fleet-data/list`), sortable headers, the "37 of 438" count, virtual one-line rows under a sticky header, the keys `j` `k`
+quick-filter chips (their labels and hints are the vocabulary's, `VOCABULARY[page].chips`, from `@sneat/cockpit-fleet-data/list`), sortable headers, the "37 of 438" count with the older at-risk tasks it leaves out, a note that names an unknown chip of the address, virtual one-line rows under a sticky header, the keys `j` `k`
 PageUp PageDown Home End Enter `o` (open the entity's page) `c` (copy its name) `s` (sort by the next column; Shift S reverses; the header buttons are outside the grid's one Tab stop) Esc, the empty and no-match
 states, the placeholder rows, the side panel and the whole address state (`q`, `sort`, `dir`, `machine`, `chips`,
 `sel`; `prefix` renames them for a second list on one page). The page gives its `page` id, the columns, and

@@ -236,8 +236,8 @@ export function cleanOptionalFields(document: FleetDocument): FleetDocument {
       changed = true
     }
   }
-  for (const flag of ['agents_truncated', 'pull_requests_throttled'] as const) {
-    if (document[flag] !== undefined && !isBool(document[flag])) {
+  for (const flag of ['agents_truncated', 'pull_requests_throttled', 'pull_requests_reason'] as const) {
+    if (document[flag] !== undefined && !(flag === 'pull_requests_reason' ? isText : isBool)(document[flag])) {
       delete next[flag]
       changed = true
     }

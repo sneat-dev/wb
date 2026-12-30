@@ -21,7 +21,8 @@ own READMEs (`cockpit/web/libs/fleet-data/README.md`, `libs/ui/README.md`,
 | Machines (`m`) | `/machines` | `/machines/<id>` |
 
 Every list is state in the address: `q` (the filter), `sort` and `dir`, `machine`, `chips`
-and `sel` (the row whose side panel is open). A detail route renders the same component as
+and `sel` (the row whose side panel is open). A chip the page does not have is ignored, and the list
+says so. Tasks says beside its count how many older at-risk tasks it leaves out. A detail route renders the same component as
 the panel. The Home tab badge counts the tasks in "Needs you" and links to Tasks with the
 chip `needs-you`; the Agents badge counts running agents and links to Agents with the chip
 `running`.
@@ -47,9 +48,18 @@ wb daemon  --GET /api/v1/cockpit/fleet (ETag, gzip)-->  FleetStore  -->  FleetMo
   requests and agents, local and cached or live-remote, and no branches or metrics. The store
   re-reads it with `If-None-Match`; an identical body keeps the document object, so nothing
   downstream recomputes. A document of another schema version is not shown: the page says
-  whether to update `wb` or reload.
+  whether to update `wb` or reload. A hidden tab polls nothing.
 - **Branches** are read lazily per repository, **machine metrics** every 10 seconds only while
   a page that shows them exists (`MetricsPoller`), a **README** only for an owner session.
+- The **review queue** (`ReviewProgress`, owner only) is read when the Tasks page or a task's own page
+  opens and when the tab becomes visible (a panel that opens while a page reads it joins without a read of its
+  own), then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
+- While the document says in `pull_requests_reason` that some pull request state is not known, the number of
+  open pull requests of a repository of this machine is not known either: the list shows a dash and the panel
+  "not known, last seen: 1 open" ("not reported" when none is on record). The number last seen is the merged one
+  of all machines. A repository that only other machines report keeps their number. "Ready to land" on Home
+  says the reason and what to do. A machine that Cockpit asked to wait (`rate_limited`) is not a health
+  problem: its panel says that the daemon publishes the next snapshot by itself.
 - **Session usage** includes only WB-dispatched agent runs recorded by this
   machine. The owner can select the last 7, 30 (default), or 90 days on the
   Agents page; the API applies the window before summarizing. It is not part of

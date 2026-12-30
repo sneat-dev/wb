@@ -34,6 +34,17 @@ describe('MachinePanelView', () => {
     expect(facts(panel)).toMatchObject({ OS: 'darwin', Architecture: 'arm64', CPUs: '10', 'WB version': '1.2.0', Uptime: '3 d', 'Reached by': 'this machine' })
   })
 
+  it('says that Cockpit asked to wait before the next publish as a fact of the machine, not as a problem of it', async () => {
+    const document = machinesDocument()
+    const local = document.machines.findIndex((entry) => entry.id === 'mach-macbook')
+    document.machines[local] = { ...document.machines[local], cockpit_error: 'rate_limited' }
+    const { panel } = await open('mach-macbook', { document })
+    expect(facts(panel)['Cockpit publishing']).toBe('Waiting: Cockpit takes a limited number of snapshots an hour. The daemon sends the next one by itself.')
+    expect(section(panel, 'Needs attention')).toBeNull()
+    const calm = await open('mach-macbook')
+    expect(facts(calm.panel)).not.toHaveProperty('Cockpit publishing')
+  })
+
   // cockpit-views#ac:machine-detail-metrics-charts
   it('states the source of the metrics and draws four charts of the last hour with their latest readings, in a lazy chunk', async () => {
     const { panel, create } = await open('mach-macbook')

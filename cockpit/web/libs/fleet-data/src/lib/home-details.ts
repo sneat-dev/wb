@@ -95,7 +95,8 @@ export function buildHealth(model: FleetModel): FleetHealth {
         const { guidance, command } = publishFix(machine.publish_error)
         publishErrors.push({ ...base, text: `${machine.machine} ${guidance}`, command: healthCommand(command, machine.machine, true), link: machineLink('machines', machine.id) })
       }
-      if (machine.cockpit_error !== undefined) {
+      // `rate_limited` says when the next publish may be sent, not that the machine is unwell: its panel says it.
+      if (machine.cockpit_error !== undefined && machine.cockpit_error !== 'rate_limited') {
         // Like publish_error, it is on this machine's own entry, so its commands run here.
         const { guidance, command } = cockpitFix(machine.cockpit_error)
         cockpitErrors.push({ ...base, text: `${machine.machine} ${guidance}`, command: healthCommand(command, machine.machine, true), link: machineLink('machines', machine.id) })
@@ -214,8 +215,6 @@ export function cockpitFix(code: string): { guidance: string; command: CopyComma
       return { guidance: 'had its snapshot refused by Cockpit. Run `wb cockpit push` and read its error', command: cockpitPush() }
     case 'too_large':
       return { guidance: 'has a snapshot over Cockpit\'s size limit, so Cockpit shows an older one', command: { ok: false, reason: 'nothing to run here: the snapshot is over Cockpit\'s limit' } }
-    case 'rate_limited':
-      return { guidance: 'is publishing to Cockpit too often; the daemon waits as long as Cockpit asks', command: { ok: false, reason: 'nothing to run here: the daemon retries on its own' } }
   }
   return { guidance: 'has an unknown Cockpit problem', command: { ok: false, reason: 'unknown error: there is no command to suggest' } }
 }

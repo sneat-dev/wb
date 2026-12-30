@@ -196,6 +196,8 @@ describe('optional fields of schema 2 (REQ:field-tables)', () => {
       agents: [agent('a', 'r1', 'live', { activity: 'done', task: 't', worktrees: ['w1'], started_at: '2026-10-01T00:00:00Z', finished_at: '2026-10-01T01:00:00Z', exit_code: 0 })],
       agents_truncated: true,
       pull_requests_throttled: false,
+      // A code this page does not know still says that the state is not known.
+      pull_requests_reason: 'something_new',
     })
     expect(cleanOptionalFields(document)).toBe(document)
     expect(cleanThroughput(block)).toEqual(block)
@@ -208,6 +210,7 @@ describe('optional fields of schema 2 (REQ:field-tables)', () => {
       agents: [agent('a', 'r1', 'live', { activity: 'sleeping' as never, task: 4 as never, worktrees: [1] as never, started_at: 3 as never, finished_at: false as never, exit_code: 'x' as never })],
       agents_truncated: 'yes' as never,
       pull_requests_throttled: 1 as never,
+      pull_requests_reason: true as never,
     })
     const cleaned = cleanOptionalFields(document)
     expect(cleaned.machines[0]).not.toHaveProperty('export_dropped')
@@ -218,6 +221,7 @@ describe('optional fields of schema 2 (REQ:field-tables)', () => {
     expect(cleaned.agents[0]).toEqual(agent('a', 'r1', 'live'))
     expect(cleaned).not.toHaveProperty('agents_truncated')
     expect(cleaned).not.toHaveProperty('pull_requests_throttled')
+    expect(cleaned).not.toHaveProperty('pull_requests_reason')
     expect(cleaned.pull_requests[1]).toBe(document.pull_requests[1])
   })
 
