@@ -3,6 +3,8 @@ package shared
 import (
 	"errors"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestRequireOutputFormatAcceptsOnlyExactAllowedValues(t *testing.T) {
@@ -21,6 +23,27 @@ func TestRequireOutputFormatAcceptsOnlyExactAllowedValues(t *testing.T) {
 	}
 	if err := RequireOutputFormat("json"); err == nil || err.Error() != `unsupported format "json"; use ` {
 		t.Fatalf("empty allowed list: %v", err)
+	}
+}
+
+func TestTheFormatCheckRunsWithTheArgumentCheck(t *testing.T) {
+	t.Parallel()
+	format := "markdown"
+	check := ArgsAndFormat(cobra.ExactArgs(1), &format, "markdown", "yaml", "json")
+	command := &cobra.Command{Use: "report"}
+	if err := check(command, []string{"path"}); err != nil {
+		t.Fatalf("accepted value: %v", err)
+	}
+	format = "toml"
+	var usage *UsageError
+	if err := check(command, []string{"path"}); !errors.As(err, &usage) || err.Error() != `unknown --format "toml" (want markdown, yaml, or json)` {
+		t.Errorf("rejected value: %v", err)
+	}
+	if err := check(command, nil); err == nil || errors.As(err, &usage) {
+		t.Errorf("a wrong argument count must be reported first: %v", err)
+	}
+	if err := ArgsAndFormat(cobra.NoArgs, &format, "markdown", "json")(command, nil); err == nil || err.Error() != `unknown --format "toml" (want markdown or json)` {
+		t.Errorf("two allowed values: %v", err)
 	}
 }
 

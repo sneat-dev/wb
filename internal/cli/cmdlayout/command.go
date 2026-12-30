@@ -52,7 +52,7 @@ without reading any configuration or the repository's own remote. A clone still
 at the legacy {owner}/{repository} placement has no host level to invert and
 reports the host its origin remote already names, which is the host level it
 must move under.`,
-		Args: cobra.NoArgs,
+		Args: shared.ArgsAndFormat(cobra.NoArgs, &format, "markdown", "yaml", "json"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := deps.Audit(cmd.Context(), runtime.Flags().ProjectsRoot)
 			if err != nil {
@@ -93,7 +93,7 @@ state), and a canonical {host}/{owner}/{repository} clone unless
 --allow-missing-canonical is set. Default mode is dry-run; pass --apply to
 delete. A legacy {owner}/{repository} first level is never treated as a
 removable top-level clone.`,
-		Args: cobra.NoArgs,
+		Args: shared.ArgsAndFormat(cobra.NoArgs, &format, "markdown", "yaml", "json"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := deps.Clean(cmd.Context(), runtime.Flags().ProjectsRoot, layout.CleanOptions{
 				Apply:                 apply,

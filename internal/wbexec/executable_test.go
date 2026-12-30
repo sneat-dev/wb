@@ -72,7 +72,7 @@ func TestResolveGovernorPreservesBarePermissionRuleOnlyForSameFile(t *testing.T)
 }
 func TestQuoteShellWordPreservesLegacyBytes(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ value, want string }{{"", "''"}, {"wb", "wb"}, {"/path/é/wb", "/path/é/wb"}, {"path with spaces", "'path with spaces'"}, {"a'b", `'a'\''b'`}, {"$HOME", "'$HOME'"}} {
+	for _, tc := range []struct{ value, want string }{{"", "''"}, {"wb", "wb"}, {"/path/é/wb", "/path/é/wb"}, {"path with spaces", "'path with spaces'"}, {"a'b", `'a'\''b'`}, {"$HOME", "'$HOME'"}, {"/opt/^a/wb", "'/opt/^a/wb'"}, {"~a", "'~a'"}, {"=wb", "'=wb'"}, {"--root=/a", "--root=/a"}} {
 		if got := QuoteShellWord(tc.value); got != tc.want {
 			t.Fatalf("value=%q got=%q want=%q", tc.value, got, tc.want)
 		}

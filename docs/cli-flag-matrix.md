@@ -7,10 +7,13 @@ Leaf help hides inherited selectors that the selected command would reject.
 This matrix covers inherited/root flags; command-specific flags are listed by
 their own `wb <command> --help` and remain scoped to that command.
 
-An unknown subcommand of any command group and a `--format` value that a
-command rejects also exit with `2`; a bare group prints its help and exits `0`.
-Under `wb hooks agent` a rejected invocation exits `1` instead, because an
-agent harness reads `2` from a tool-call hook as "block this call".
+An unknown subcommand of any command group exits with `2`; a bare group prints
+its help and exits `0`. A `--format` value that is rejected before the work also
+exits with `2`. `status`, `fleet status`, `repo status`, `coverage`,
+`fleet coverage`, `verify` and `check` still reject it after the work, with `1`.
+Under `wb hooks agent` a rejected invocation exits `1` instead, also when a wrong
+flag stands before `agent`, because an agent harness reads `2` from a tool-call
+hook as "block this call".
 
 `coverage --changed` (the per-change coverage ratchet,
 spec/plans/coverage-to-100/README.md task-3) is command-specific, not root:

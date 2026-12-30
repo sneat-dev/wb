@@ -3,6 +3,8 @@ package shared
 import (
 	"fmt"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // UsageError reports a value that a command rejects before it does any work.
@@ -27,4 +29,24 @@ func RequireOutputFormat(value string, allowed ...string) error {
 		}
 	}
 	return UsageErrorf("unsupported format %q; use %s", value, strings.Join(allowed, " or "))
+}
+
+// ArgsAndFormat adds a check of the --format value to a command's argument
+// check. Cobra runs it before the command starts, so a command never works,
+// or changes anything, for a report that it cannot print.
+func ArgsAndFormat(args cobra.PositionalArgs, format *string, allowed ...string) cobra.PositionalArgs {
+	return func(command *cobra.Command, values []string) error {
+		if err := args(command, values); err != nil {
+			return err
+		}
+		if RequireOutputFormat(*format, allowed...) == nil {
+			return nil
+		}
+		last := len(allowed) - 1
+		separator := " or "
+		if last > 1 {
+			separator = ", or "
+		}
+		return UsageErrorf("unknown --format %q (want %s)", *format, strings.Join(allowed[:last], ", ")+separator+allowed[last])
+	}
 }

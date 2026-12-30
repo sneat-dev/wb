@@ -212,7 +212,7 @@ func Warning(current string, stale []Binary) string {
 		if binary.RealPath != "" {
 			fmt.Fprintf(&text, " (symlink to %s)", binary.RealPath)
 		}
-		fmt.Fprintf(&text, "\n    fix: rm %s   (or re-run the install method that owns it)\n", wbexec.QuoteShellWord(binary.Path))
+		fmt.Fprintf(&text, "\n    fix: rm %s   (or re-run the install method that owns it)\n", wbexec.SingleQuote(binary.Path))
 	}
 	return text.String()
 }

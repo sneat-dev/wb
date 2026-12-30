@@ -101,8 +101,9 @@ const rootLongHelp = `Workbench CLI — fleet-wide operations across your GitHub
 
 The fastest agent workflow is:
 
-Start isolated work:
-wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
+  Start isolated work:
+    wb create <task> <owner/repo>... --model <exact model, or unknown> \
+      --original-prompt-file <private file, or - for stdin>
 
   Inspect progress      wb worktree summary <task>
   Open fleet dashboard  wb dashboard
@@ -609,7 +610,7 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	// read-only until a command explicitly mutates state.
 	installSessionResolver(inv)
 	root := newRootCmdFor(inv)
-	root.SetArgs(args)
+	root.SetArgs(commandArguments(args))
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -633,11 +634,20 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	code := exitCodeFor(err, inv.commandStarted)
 	if code == exitUsage {
 		_, _ = fmt.Fprintln(stderr, usageRecoveryHint(root, args))
-		if onAgentHookPath(target) {
+		if onAgentHookPath(target, args) {
 			return exitFindings
 		}
 	}
 	return code
+}
+
+// commandArguments returns args as Cobra needs them: it reads os.Args when it
+// is given nil, so a call without arguments passes an empty slice.
+func commandArguments(args []string) []string {
+	if args == nil {
+		return []string{}
+	}
+	return args
 }
 
 // rejectUnknownSubcommand makes target accept nothing after its name when it
@@ -657,12 +667,40 @@ func (inv *invocation) rejectUnknownSubcommand(target *cobra.Command) {
 	}
 }
 
-// onAgentHookPath reports whether command is `wb hooks agent` or below it. An
-// agent harness reads exit 2 from a tool-call hook as "block this call", so a
-// rejected invocation there exits 1 instead: a mistyped hook command must not
-// stop every tool call on the machine.
-func onAgentHookPath(command *cobra.Command) bool {
-	return strings.HasPrefix(persistentCommandID(command)+" ", "hooks agent ")
+// onAgentHookPath reports whether a rejected invocation was meant for
+// `wb hooks agent` or a command below it. An agent harness reads exit 2 from a
+// tool-call hook as "block this call", so the invocation exits 1 instead: a
+// mistyped hook command must not stop every tool call on the machine.
+//
+// target is the command Cobra resolved. Cobra takes the word after an unknown
+// flag for the flag's value, so `wb hooks --typo agent pre-tool-use` resolves
+// to `wb hooks` and `wb --typo hooks agent pre-tool-use` to `wb agent`. For
+// these the raw arguments decide.
+func onAgentHookPath(target *cobra.Command, args []string) bool {
+	id := persistentCommandID(target) + " "
+	if strings.HasPrefix(id, "hooks agent ") {
+		return true
+	}
+	return (id == "hooks " || strings.HasPrefix(id, "agent ")) && namesAgentHook(args)
+}
+
+// namesAgentHook reports whether args hold the words hooks and agent in this
+// order with nothing between them but flags and words that may be flag values.
+func namesAgentHook(args []string) bool {
+	hooksSeen, afterFlag := false, false
+	for _, arg := range args {
+		isFlag := strings.HasPrefix(arg, "-")
+		switch {
+		case arg == "hooks":
+			hooksSeen = true
+		case hooksSeen && arg == "agent":
+			return true
+		case !isFlag && !afterFlag:
+			hooksSeen = false
+		}
+		afterFlag = isFlag
+	}
+	return false
 }
 
 type ansiStrippingWriter struct {

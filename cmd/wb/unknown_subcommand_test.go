@@ -88,6 +88,12 @@ func TestNothingOnTheAgentHookPathExitsWithTheUsageCode(t *testing.T) {
 		{"hooks", "agent", "pre-tool-use", "unexpected"},
 		{"--filter", "x", "hooks", "agent", "pre-tool-use"},
 		{"hooks", "agent", "install", "--no-such-flag"},
+		// Cobra reads the word after an unknown flag as its value, so for
+		// these it finds another command than the hook that was meant.
+		{"hooks", "--non-interactiv", "agent", "pre-tool-use"},
+		{"hooks", "agent", "--non-interactiv", "pre-tool-use"},
+		{"hooks", "--filte", "x", "agent", "pre-tool-use"},
+		{"--non-interactiv", "hooks", "agent", "pre-tool-use"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != exitFindings || !strings.Contains(stderr.String(), "error: ") {
@@ -96,15 +102,43 @@ func TestNothingOnTheAgentHookPathExitsWithTheUsageCode(t *testing.T) {
 	}
 }
 
+func TestOtherCommandsKeepTheUsageCodeNextToTheWordsOfTheAgentHook(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"hooks", "no-such-subcommand", "agent"},
+		{"hooks", "lint", "agent", "--no-such-flag"},
+		{"commands", "--search", "hooks", "agent"},
+		{"agent", "--no-such-flag"},
+		{"no-such-command", "agent"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != exitUsage {
+			t.Errorf("wb %s: exit %d, want %d; stderr %q", strings.Join(args, " "), code, exitUsage, stderr.String())
+		}
+	}
+}
+
 // A rejected --format value exited 1, the code for findings, wherever the
 // command itself checked it.
-func TestARejectedValueIsAUsageErrorAfterTheCommandStarted(t *testing.T) {
+func TestARejectedFormatIsAUsageError(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{
 		{"commands", "--format", "xml"},
 		{"worktree", "list", "--format", "xml"},
 		{"session", "list", "--format", "xml"},
 		{"dashboard", "--json", "--format", "xml"},
+		{"deps", "set", "go", "example.com/lib@v1.0.0", "--format", "xml"},
+		{"deps", "bump", "go", "--fleet", "--format", "xml"},
+		{"deps", "drift", "--format", "xml"},
+		{"deps", "graph", "--format", "xml"},
+		{"deps", "peers", "@acme/lib", "--format", "xml"},
+		{"migrate", "spec.hcl", "root", "--apply", "--format", "xml"},
+		{"layout", "audit", "--format", "xml"},
+		{"layout", "clean", "--apply", "--format", "xml"},
+		{"fleet", "--format", "xml"},
+		{"fleet", "overview", "--format", "xml"},
+		{"fleet", "stats", "--format", "xml"},
+		{"fleet", "prs", "--format", "xml"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code != exitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "xml") {

@@ -133,7 +133,7 @@ func TestWarningNamesEachStalePathItsVersionAndTheFixWithoutRemovingAnything(t *
 		{Path: kept, Version: "0.198.2"},
 		{Path: "/home/a b/it's/wb", RealPath: "/opt/real/wb", Version: "0.1.0"},
 	})
-	for _, want := range []string{"than 0.208.3", kept + " is 0.198.2", "fix: rm " + kept, "(symlink to /opt/real/wb)", `rm '/home/a b/it'\''s/wb'`, "install method that owns it"} {
+	for _, want := range []string{"than 0.208.3", kept + " is 0.198.2", "fix: rm '" + kept + "'", "(symlink to /opt/real/wb)", `rm '/home/a b/it'\''s/wb'`, "install method that owns it"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("warning lacks %q:\n%s", want, text)
 		}
@@ -254,7 +254,7 @@ func TestFindSkipsPathEntriesThatAreNotAbsolute(t *testing.T) {
 // argument whatever characters it holds (sneat-dev/wb#1173).
 func TestWarningQuotesAPathWithAnyShellCharacter(t *testing.T) {
 	t.Parallel()
-	for _, special := range []string{" ", "\t", "\n", `"`, `\`, "$", "`", "*", "?", "[", "]", "{", "}", "(", ")", ";", "&", "|", "<", ">", "#", "~", "!"} {
+	for _, special := range []string{" ", "\t", "\n", `"`, `\`, "$", "`", "*", "?", "[", "]", "{", "}", "(", ")", ";", "&", "|", "<", ">", "#", "~", "!", "^", "="} {
 		path := "/opt/a" + special + "b/wb"
 		if text := Warning("0.2.0", []Binary{{Path: path, Version: "0.1.0"}}); !strings.Contains(text, "fix: rm '"+path+"'   (") {
 			t.Errorf("a path with %q is not one argument: %q", special, text)
@@ -263,7 +263,7 @@ func TestWarningQuotesAPathWithAnyShellCharacter(t *testing.T) {
 	if text := Warning("0.2.0", []Binary{{Path: "/opt/it's/wb", Version: "0.1.0"}}); !strings.Contains(text, `fix: rm '/opt/it'\''s/wb'   (`) {
 		t.Errorf("a path with a single quote is not one argument: %q", text)
 	}
-	if text := Warning("0.2.0", []Binary{{Path: "/opt/plain/wb", Version: "0.1.0"}}); !strings.Contains(text, "fix: rm /opt/plain/wb   (") {
-		t.Errorf("a plain path is quoted: %q", text)
+	if text := Warning("0.2.0", []Binary{{Path: "/opt/plain/wb", Version: "0.1.0"}}); !strings.Contains(text, "fix: rm '/opt/plain/wb'   (") {
+		t.Errorf("a plain path is not quoted: %q", text)
 	}
 }

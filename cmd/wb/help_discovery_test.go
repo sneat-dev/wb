@@ -232,19 +232,22 @@ func TestPipedHelpHasNoTrailingSpaces(t *testing.T) {
 	}
 }
 
-func TestRootHelpPrintsTheCompleteStartCommandOnOneLine(t *testing.T) {
+// The command is longer than a help line, which Fang wraps at 118 columns, so
+// it is printed with a shell line continuation.
+func TestRootHelpPrintsTheCompleteStartCommand(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--help"}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
 	}
-	const start = "wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
-	for _, line := range strings.Split(stdout.String(), "\n") {
-		if strings.TrimSpace(line) == start {
+	const start = "wb create <task> <owner/repo>... --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
+	joined := strings.ReplaceAll(stdout.String(), "\\\n", " ")
+	for _, line := range strings.Split(joined, "\n") {
+		if strings.Join(strings.Fields(line), " ") == start {
 			return
 		}
 	}
-	t.Fatalf("root help has no line %q:\n%s", start, stdout.String())
+	t.Fatalf("root help does not print %q:\n%s", start, stdout.String())
 }
 
 func TestFangAdapterDoesNotDuplicateWBErrors(t *testing.T) {

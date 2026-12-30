@@ -424,6 +424,19 @@ func TestRunMapsOutcomesOntoDocumentedExitCodes(t *testing.T) {
 	}
 }
 
+// Cobra reads os.Args when it is given nil, so run(nil) in a test would execute
+// with the arguments of the test binary. pflag skips the -test.* flags among
+// them, but not any other argument.
+func TestNoArgumentsStayNoArgumentsForCobra(t *testing.T) {
+	t.Parallel()
+	if got := commandArguments(nil); got == nil || len(got) != 0 {
+		t.Errorf("commandArguments(nil) = %#v, want an empty slice", got)
+	}
+	if got := commandArguments([]string{"pr", "land"}); len(got) != 2 || got[0] != "pr" || got[1] != "land" {
+		t.Errorf("commandArguments changed the arguments: %q", got)
+	}
+}
+
 // TestConcurrentInvocationsReportOwnExitCode is the regression test for #733:
 // runWithStdin used to record whether a command started in a package-level
 // `commandStarted` variable, shared by every concurrent call in this test
