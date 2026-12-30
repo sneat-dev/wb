@@ -100,8 +100,8 @@ func TestListOwnedCheckoutsReadsOnlyEachCloneRegistryAndTheOwnerJournals(t *test
 	fake.Expect(func(call runnertest.Call) bool { return ordinaryGitCall(call, broken, "worktree") }, runner.Result{}, errors.New("unreadable registry"))
 
 	results, err := ListOwnedCheckouts(withGitRunner(t.Context(), fake), projects)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "1 clones or checkouts cannot be read") || !strings.Contains(err.Error(), "worktree registry of "+broken) {
+		t.Fatalf("error = %v, want it to name the clone whose registry fails", err)
 	}
 	if len(results) != 1 || results[0].WorktreeDir != owned || results[0].Branch != "feature/one" ||
 		len(results[0].Owners) != 1 || results[0].Owners[0].PID != owner.PID || results[0].Owners[0].Effort != "effort-1" || !results[0].Owners[0].At.Equal(owner.At) {
@@ -119,6 +119,17 @@ func TestListOwnedCheckoutsReadsOnlyEachCloneRegistryAndTheOwnerJournals(t *test
 	}
 	if _, err := os.Lstat(filepath.Join(projects, ".wb")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a read-only listing created WB state: %v", err)
+	}
+}
+
+func TestListOwnedCheckoutsFindsNothingWhereNoCloneHasWorktrees(t *testing.T) {
+	t.Parallel()
+	projects := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projects, "acme", "app", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if results, err := ListOwnedCheckouts(withGitRunner(t.Context(), runnertest.New(t)), projects); results != nil || err != nil {
+		t.Fatalf("results = %+v, %v; want nothing and no Git process", results, err)
 	}
 }
 
@@ -159,8 +170,8 @@ func TestOwnedCheckoutsStopBetweenCheckoutsWhenTheCallerIsCancelled(t *testing.T
 		cancel()
 		return nil, nil
 	}
-	if results := ownedCheckoutsOf(withGitRunner(ctx, fake), ports, t.TempDir(), clone); results != nil {
-		t.Fatalf("cancelled read = %+v, want nothing", results)
+	if results, unreadable := ownedCheckoutsOf(withGitRunner(ctx, fake), ports, t.TempDir(), clone); results != nil || unreadable != nil {
+		t.Fatalf("cancelled read = %+v, %v, want nothing", results, unreadable)
 	}
 	if len(opened) != 1 || opened[0] != "/fixture/one" {
 		t.Fatalf("journals opened = %v, want none after the cancellation", opened)
@@ -224,11 +235,52 @@ func TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout(t *testing.T) {
 				test.change(t, clone, other, checkout)
 				return []LocalWorkLogEvent{{Owner: &OwnerRegistration{Agent: "codex", PID: os.Getpid()}}}, nil
 			}
-			results := ownedCheckoutsOf(withGitRunner(t.Context(), fake), ports, t.TempDir(), clone)
+			results, _ := ownedCheckoutsOf(withGitRunner(t.Context(), fake), ports, t.TempDir(), clone)
 			if listed := len(results) == 1 && results[0].Branch == "feature/one"; listed != test.listed || len(results) > 1 {
 				t.Fatalf("results = %+v, want listed %t", results, test.listed)
 			}
 		})
+	}
+}
+
+// TestOwnedCheckoutsReportWhatThisUserMayNotRead revokes the rights on one
+// checkout, and on the folder of another one, which Git then calls prunable.
+func TestOwnedCheckoutsReportWhatThisUserMayNotRead(t *testing.T) {
+	t.Parallel()
+	projects := t.TempDir()
+	clone := ownedCheckoutClone(t, projects, "app")
+	readable, closed, hidden := filepath.Join(projects, "one"), filepath.Join(projects, "two"), filepath.Join(projects, "folder", "three")
+	linkCheckout(t, clone, "one", "feature/one", readable)
+	linkCheckout(t, clone, "two", "feature/two", closed)
+	linkCheckout(t, clone, "three", "feature/three", hidden)
+	folder := filepath.Dir(hidden)
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) }) //nolint:gosec // the test's own folder
+	if _, err := os.Lstat(filepath.Join(hidden, ".git")); !errors.Is(err, os.ErrPermission) {
+		t.Skipf("rights do not bind this user: %v", err)
+	}
+	fake := runnertest.New(t)
+	fake.Expect(func(call runnertest.Call) bool { return ordinaryGitCall(call, clone, "worktree") }, registryAnswer(
+		"worktree "+clone, "branch refs/heads/main", "",
+		"worktree "+readable, "branch refs/heads/feature/one", "",
+		"worktree "+closed, "branch refs/heads/feature/two", "",
+		"worktree "+hidden, "branch refs/heads/feature/three", "prunable gitdir file points to non-existent location",
+	), nil)
+	ports := readOnlyOwnerPorts()
+	ports.ReadEvents = func(worktree string) ([]LocalWorkLogEvent, error) {
+		if worktree == closed {
+			return nil, &os.PathError{Op: "open", Path: closed, Err: os.ErrPermission}
+		}
+		return []LocalWorkLogEvent{{Owner: &OwnerRegistration{Agent: "codex", PID: os.Getpid()}}}, nil
+	}
+	results, unreadable := ownedCheckoutsOf(withGitRunner(t.Context(), fake), ports, t.TempDir(), clone)
+	if len(results) != 1 || results[0].WorktreeDir != readable {
+		t.Fatalf("results = %+v, want the readable checkout", results)
+	}
+	if len(unreadable) != 2 || !strings.Contains(unreadable[0].Error(), closed) || !strings.Contains(unreadable[1].Error(), hidden) {
+		t.Fatalf("unreadable = %v, want both others by name", unreadable)
 	}
 }
 

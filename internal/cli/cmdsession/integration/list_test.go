@@ -192,6 +192,31 @@ func TestSessionListDegradesWhenWorktreesScanFails(t *testing.T) {
 	}
 }
 
+func TestSessionListShowsWhatAPartialScanFound(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	registerTestSession(t, dir, os.Getpid())
+	lister := func(context.Context, worktrees.ListOptions) ([]worktrees.ListResult, error) {
+		return []worktrees.ListResult{{
+			Branch: "agent/task-7", WorktreeDir: "/wt/task-7/acme/x",
+			Owners: []worktrees.OwnerView{{OwnerRegistration: worktrees.OwnerRegistration{
+				PID: os.Getpid(), Effort: "effort-7", At: time.Now().Add(time.Minute),
+			}}},
+		}}, errors.New("1 clones or checkouts cannot be read")
+	}
+
+	var out, errOut bytes.Buffer
+	if err := runListCase(t, lister, dir, "unused", false, false, &out, &errOut); err != nil {
+		t.Fatalf("runSessionList: %v", err)
+	}
+	if !strings.Contains(out.String(), "effort-7") || !strings.Contains(out.String(), "agent/task-7") {
+		t.Fatalf("stdout = %q, want the owner that was found", out.String())
+	}
+	if got := strings.Count(errOut.String(), "derive worktree attribution:"); got != 1 {
+		t.Fatalf("stderr = %q, want one warning", errOut.String())
+	}
+}
+
 func TestSessionListNoSessionsSkipsScan(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

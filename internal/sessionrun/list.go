@@ -37,9 +37,10 @@ type ListService struct{ deps ListDependencies }
 
 func NewList(deps ListDependencies) *ListService { return &ListService{deps: deps} }
 
-// List joins the registered sessions with the worktrees they own. A failed
-// attribution scan leaves those columns empty and warns; a cancelled caller
-// stops the listing, because a partial table would read as a complete one.
+// List joins the registered sessions with the worktrees they own. When the
+// attribution scan could not read everything, it shows what was found and warns;
+// a cancelled caller stops the listing, because a partial table would read as a
+// complete one.
 func (s *ListService) List(ctx context.Context, request ListRequest, warn func(string)) ([]Row, error) {
 	directory, err := s.deps.Directory(request.ProjectsRoot)
 	if err != nil {
@@ -69,7 +70,6 @@ func (s *ListService) List(ctx context.Context, request ListRequest, warn func(s
 		if warn != nil {
 			warn(fmt.Sprintf("derive worktree attribution: %v\n", err))
 		}
-		results = nil
 	}
 	rows := attributeSessions(views, results)
 	s.attributeWaits(rows, request.ProjectsRoot, warn)

@@ -41,10 +41,12 @@ So no new persistence is needed — only the join and the columns.
   effort, else a count; one branch name when exactly one, else a count;
   worktrees always a count (paths are too long to inline).
 - `--format json` carries the full lists, not the condensed display.
-- Derivation failure must not break `session list`: rows fall back to `-`
-  and one warning goes to stderr.
+- Derivation failure must not break `session list`: rows that it concerns fall
+  back to `-` and one warning goes to stderr.
 - Read-only: listing sessions must not create WB's home, worktrees state,
-  or mutate anything (the existing `sessionDirForRead` philosophy).
+  or mutate anything (the existing `sessionDirForRead` philosophy). The one
+  exception is the heartbeat that WB records for a managed worktree in which
+  the command itself runs.
 
 ## Non-goals
 

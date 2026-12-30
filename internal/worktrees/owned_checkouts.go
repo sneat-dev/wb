@@ -2,9 +2,12 @@ package worktrees
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,8 +23,11 @@ import (
 // owners from the journal inside each checkout. That registry read is the only
 // Git process it starts for a clone, however many checkouts the clone has. It
 // contacts no remote and changes nothing on disk. Like List without
-// IncludeDetached, it leaves out a detached checkout, and one that cannot be
-// read is left out instead of failing the listing.
+// IncludeDetached, it leaves out a detached checkout.
+//
+// What cannot be read is left out too: a clone whose registry fails, or a
+// checkout that this user may not read. The error then says so, next to the
+// owners that were found, so that the caller can show both.
 func ListOwnedCheckouts(ctx context.Context, projectsRoot string) ([]ListResult, error) {
 	resolution, err := wbhome.Resolve(projectsRoot)
 	if err != nil {
@@ -29,13 +35,14 @@ func ListOwnedCheckouts(ctx context.Context, projectsRoot string) ([]ListResult,
 	}
 	clones, _ := discoverCanonicalClones(resolution.Root)
 	owned := make([][]ListResult, len(clones))
+	unreadable := make([][]error, len(clones))
 	owners := readOnlyOwnerPorts()
 	jobs := make(chan int)
 	var readers sync.WaitGroup
 	for range min(DefaultInspectWorkers, len(clones)) {
 		readers.Go(func() {
 			for index := range jobs {
-				owned[index] = ownedCheckoutsOf(ctx, owners, resolution.Write.Home, clones[index].path)
+				owned[index], unreadable[index] = ownedCheckoutsOf(ctx, owners, resolution.Write.Home, clones[index].path)
 			}
 		})
 	}
@@ -51,34 +58,43 @@ func ListOwnedCheckouts(ctx context.Context, projectsRoot string) ([]ListResult,
 	for _, checkouts := range owned {
 		results = append(results, checkouts...)
 	}
+	if failures := slices.Concat(unreadable...); len(failures) > 0 {
+		return results, fmt.Errorf("%d clones or checkouts cannot be read and are left out, the first: %w", len(failures), failures[0])
+	}
 	return results, nil
 }
 
-func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home, clone string) []ListResult {
+func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home, clone string) (results []ListResult, unreadable []error) {
 	if ctx.Err() != nil || canonicalRegistryDefinitelyEmpty(clone) {
-		return nil
+		return nil, nil
 	}
 	linked, err := linkedWorktreesOf(ctx, clone)
 	if err != nil {
-		return nil
+		return nil, []error{fmt.Errorf("worktree registry of %s: %w", clone, err)}
 	}
-	var results []ListResult
 	for _, checkout := range linked {
 		if ctx.Err() != nil {
-			return nil
+			return nil, nil
 		}
 		if checkout.missing || checkout.branch == "" {
+			// Git calls a checkout prunable also when it may not look there.
+			if _, err := os.Lstat(filepath.Join(checkout.path, ".git")); errors.Is(err, fs.ErrPermission) {
+				unreadable = append(unreadable, err)
+			}
 			continue
 		}
 		ports.ActiveHandoff = func(home, worktree string) (worktreeclaims.LegacyHandoff, bool) {
 			return legacyHandoffFromClaim(recordedClaimOf(home, worktree, checkout.branch, checkout.head))
 		}
 		owners, err := ports.LifecycleOwnerViews(home, checkout.path)
+		if errors.Is(err, fs.ErrPermission) {
+			unreadable = append(unreadable, fmt.Errorf("owners of %s: %w", checkout.path, err))
+		}
 		if err == nil && len(owners) > 0 && stillRegistered(clone, checkout) {
 			results = append(results, ListResult{WorktreeDir: checkout.path, Branch: checkout.branch, Owners: fromClaimOwnerViews(owners)})
 		}
 	}
-	return results
+	return results, unreadable
 }
 
 // stillRegistered reports whether the directory at the path of checkout still is
