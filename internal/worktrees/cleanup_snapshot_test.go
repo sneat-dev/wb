@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/session"
-	"github.com/sneat-dev/wb/internal/worktreecollab"
 )
 
 // TestE2ECleanupDeletesCollaborationSnapshotSoReusedGitNameResolves proves
@@ -19,6 +18,14 @@ import (
 //
 //nolint:paralleltest // newGitFixture sets process-wide WB and Git configuration variables.
 func TestE2ECleanupDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testing.T) {
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("legacy", func(t *testing.T) { testSnapshotCleanup(t, true) })
+	//nolint:paralleltest // Each native fixture uses process-wide Git and WB configuration.
+	t.Run("messageboard", func(t *testing.T) { testSnapshotCleanup(t, false) })
+}
+
+func testSnapshotCleanup(t *testing.T, legacy bool) {
+	t.Helper()
 	fixture := newGitFixture(t)
 	created, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: "clean-snapshot-a", WorkLog: WorkLogOptions{Model: "unknown"},
@@ -27,11 +34,18 @@ func TestE2ECleanupDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testin
 		t.Fatal(err)
 	}
 	worktree, branch := created[0].WorktreeDir, created[0].Branch
+	if legacy {
+		custodyFixtureLegacy(t, worktree)
+	}
+	requireCustodyFixtureMarker(t, worktree, legacy)
 	directory := filepath.Join(fixture.home, session.DirName)
 	current := custodyRegisterSession(t, directory, "wbs-clean-snapshot", os.Getpid())
 	SetSessionResolver(func() (AgentIdentity, bool) { return custodyIdentity(current), true })
 	t.Cleanup(func() { SetSessionResolver(nil) })
-	custodyTakeover(t, fixture, worktree, current.WBSessionID, custodyLegacyExpected(t, fixture, worktree))
+	state := custodyTakeover(t, fixture, worktree, current.WBSessionID, custodyLegacyExpected(t, fixture, worktree))
+	if (state.Pilot != nil) != (localMessageBoardSupported() && !legacy) {
+		t.Fatalf("wrong coordination layout for fixture: legacy=%t, state=%+v", legacy, state)
+	}
 	checkout, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, worktree)
 	if err != nil {
 		t.Fatal(err)
@@ -62,12 +76,15 @@ func TestE2ECleanupDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testin
 		t.Fatalf("snapshot of the cleaned checkout remains: %v", err)
 	}
 
+	requireRetiredCustodyFixtureGone(t, worktree)
+
 	next, err := Create(context.Background(), []string{"acme/app"}, CreateOptions{
 		ProjectsRoot: fixture.projectsRoot, Operation: "clean-snapshot-b", WorkLog: WorkLogOptions{Model: "unknown"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCustodyFixtureMarker(t, next[0].WorktreeDir, false)
 	reused, err := ResolveCollaborationCheckout(context.Background(), fixture.projectsRoot, next[0].WorktreeDir)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +92,7 @@ func TestE2ECleanupDeletesCollaborationSnapshotSoReusedGitNameResolves(t *testin
 	if reused.ID != checkout.ID || reused.Root == checkout.Root {
 		t.Fatalf("Git did not reuse the linked-worktree name: %+v vs %+v", reused, checkout)
 	}
-	if _, _, err := worktreecollab.NewStore(fixture.home).Load(reused); err != nil {
-		t.Fatalf("coordination read of the reused name: %v", err)
+	if _, found, err := custodyFixtureStore(t, fixture.home).Load(reused); err != nil || found {
+		t.Fatalf("coordination read of the reused name: found=%t, %v", found, err)
 	}
 }
