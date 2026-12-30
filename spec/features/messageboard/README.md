@@ -470,6 +470,14 @@ Treat repeated ack, read, join and leave as idempotent. Shared sends, questions,
 
 Use bounded payloads, pages and fan-out work. Never load all history to fetch a page or rewrite a single growing conversation on each send. Verify concurrent send, pagination and decision races against a large board.
 
+#### Production storage proposal
+
+On 2026-12-30 Alex responded to the [cross-machine architecture](https://github.com/sneat-dev/wb/blob/dde21f59b542b85863139619c6c30e2b114b9326/spec/features/messageboard/README.md#req-hub-messaging) with the following approval and next task.
+
+> Approved. Let's design the production DALgo storage layout for cross-machine messaging and review it with Astra and Opus before presenting to me for approval.
+
+This approves the architecture. The [production DALgo storage proposal](production-storage-proposal.md) is awaiting a separate owner decision. The feature remains Draft.
+
 #### Storage approval for the isolated pilot
 
 On 2026-12-29 Alex answered the question “Do you approve the proposed DALgo storage layout for an isolated WB MessageBoard pilot?” with the following exact response.
@@ -629,4 +637,4 @@ its deadline and retains completed messages.
 ## Open Questions
 
 - Does SQLite through DALgo meet the required crash recovery, transaction and ordered query guarantees at the measured workload?
-- What retention, erasure and capacity policy should apply to production shared boards and backups?
+- What retention, erasure and capacity policy should apply to production shared boards and backups? See the [proposal for review](production-storage-proposal.md#limits-retention-and-recovery-for-approval).
