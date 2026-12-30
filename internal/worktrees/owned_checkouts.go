@@ -78,7 +78,7 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 		}
 		if checkout.missing || checkout.branch == "" {
 			// Git calls a checkout prunable also when it may not look there.
-			if _, err := os.Lstat(filepath.Join(checkout.path, ".git")); errors.Is(err, fs.ErrPermission) {
+			if err := deniedPath(filepath.Join(checkout.path, ".git")); err != nil {
 				unreadable = append(unreadable, err)
 			}
 			continue
@@ -90,11 +90,33 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 		if errors.Is(err, fs.ErrPermission) {
 			unreadable = append(unreadable, fmt.Errorf("owners of %s: %w", checkout.path, err))
 		}
-		if err == nil && len(owners) > 0 && stillRegistered(clone, checkout) {
-			results = append(results, ListResult{WorktreeDir: checkout.path, Branch: checkout.branch, Owners: fromClaimOwnerViews(owners)})
+		if err != nil || len(owners) == 0 {
+			continue
 		}
+		if !stillRegistered(clone, checkout) {
+			pointer := filepath.Join(checkout.path, ".git")
+			if err := deniedPath(pointer, filepath.Join(gitAdminDirectoryFor(checkout.path), "HEAD")); err != nil {
+				unreadable = append(unreadable, err)
+			}
+			continue
+		}
+		results = append(results, ListResult{WorktreeDir: checkout.path, Branch: checkout.branch, Owners: fromClaimOwnerViews(owners)})
 	}
 	return results, unreadable
+}
+
+// deniedPath returns the error of the first path that exists but that this user
+// may not read.
+func deniedPath(paths ...string) error {
+	for _, path := range paths {
+		file, err := os.Open(path) //nolint:gosec // a path from Git's own registry, opened and closed only
+		if err == nil {
+			_ = file.Close()
+		} else if errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+	}
+	return nil
 }
 
 // stillRegistered reports whether the directory at the path of checkout still is

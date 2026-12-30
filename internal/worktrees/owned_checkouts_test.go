@@ -243,13 +243,19 @@ func TestOwnedCheckoutsPairBranchAndOwnerOfTheSameCheckout(t *testing.T) {
 	}
 }
 
-// TestOwnedCheckoutsReportWhatThisUserMayNotRead revokes the rights on one
-// checkout, and on the folder of another one, which Git then calls prunable.
+// TestOwnedCheckoutsReportWhatThisUserMayNotRead revokes the rights on the
+// journal of one checkout, on the folder of another one, which Git then calls
+// prunable, and on the Git pointer of a third one.
 func TestOwnedCheckoutsReportWhatThisUserMayNotRead(t *testing.T) {
 	t.Parallel()
 	projects := t.TempDir()
 	clone := ownedCheckoutClone(t, projects, "app")
 	readable, closed, hidden := filepath.Join(projects, "one"), filepath.Join(projects, "two"), filepath.Join(projects, "folder", "three")
+	sealed := filepath.Join(projects, "four")
+	linkCheckout(t, clone, "four", "feature/four", sealed)
+	if err := os.Chmod(filepath.Join(sealed, ".git"), 0); err != nil {
+		t.Fatal(err)
+	}
 	linkCheckout(t, clone, "one", "feature/one", readable)
 	linkCheckout(t, clone, "two", "feature/two", closed)
 	linkCheckout(t, clone, "three", "feature/three", hidden)
@@ -266,7 +272,8 @@ func TestOwnedCheckoutsReportWhatThisUserMayNotRead(t *testing.T) {
 		"worktree "+clone, "branch refs/heads/main", "",
 		"worktree "+readable, "branch refs/heads/feature/one", "",
 		"worktree "+closed, "branch refs/heads/feature/two", "",
-		"worktree "+hidden, "branch refs/heads/feature/three", "prunable gitdir file points to non-existent location",
+		"worktree "+hidden, "branch refs/heads/feature/three", "prunable gitdir file points to non-existent location", "",
+		"worktree "+sealed, "branch refs/heads/feature/four",
 	), nil)
 	ports := readOnlyOwnerPorts()
 	ports.ReadEvents = func(worktree string) ([]LocalWorkLogEvent, error) {
@@ -279,8 +286,8 @@ func TestOwnedCheckoutsReportWhatThisUserMayNotRead(t *testing.T) {
 	if len(results) != 1 || results[0].WorktreeDir != readable {
 		t.Fatalf("results = %+v, want the readable checkout", results)
 	}
-	if len(unreadable) != 2 || !strings.Contains(unreadable[0].Error(), closed) || !strings.Contains(unreadable[1].Error(), hidden) {
-		t.Fatalf("unreadable = %v, want both others by name", unreadable)
+	if len(unreadable) != 3 || !strings.Contains(unreadable[0].Error(), closed) || !strings.Contains(unreadable[1].Error(), hidden) || !strings.Contains(unreadable[2].Error(), sealed) {
+		t.Fatalf("unreadable = %v, want the three others by name", unreadable)
 	}
 }
 

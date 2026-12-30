@@ -133,7 +133,8 @@ dependency and the JSON shape is additive.)
 
 | Situation | Behaviour |
 |---|---|
-| `worktrees.List` errors (corrupt home, permissions) | all rows render `-` in the three columns; one `derive worktree attribution: <err>` line on stderr; exit code unchanged |
+| The whole scan fails (corrupt home) | all rows render `-` in the three columns; one `derive worktree attribution: <err>` line on stderr; exit code unchanged |
+| A clone's registry fails, or this user may not read a checkout | what the scan found is shown, the rows that it concerns render `-`; one such line on stderr that counts them and names the first; exit code unchanged |
 | WB home absent (fresh machine) | same as empty: `-` columns, no error |
 | No sessions registered | existing "no session has registered" message, worktrees never scanned |
 | Owner entry with zero/absent At | fails the reuse guard only if session started later; treated normally otherwise |
