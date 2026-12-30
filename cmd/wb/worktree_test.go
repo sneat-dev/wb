@@ -318,7 +318,7 @@ func TestWorktreeCreatePreflightsFormatAndPromptBeforeMutation(t *testing.T) {
 			t.Setenv("WB_PROJECTS_ROOT", root)
 			args := append([]string{"--projects-root", filepath.Join(root, "projects")}, test.args...)
 			var stdout, stderr bytes.Buffer
-			if code := run(args, &stdout, &stderr); code == exitOK || test.name == "missing-required-prompt" && code != exitUsage {
+			if code := run(args, &stdout, &stderr); code == exitOK || test.name != "prompt" && code != exitUsage {
 				t.Fatalf("invalid preflight succeeded: stdout=%s", stdout.String())
 			}
 			if !strings.Contains(stderr.String(), test.want) {
