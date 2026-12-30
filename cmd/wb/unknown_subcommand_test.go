@@ -103,6 +103,11 @@ func TestOnlyARejectedAgentHookCallExitsWithTheFindingsCode(t *testing.T) {
 		"--non-interactiv --projects-root=/tmp/projects hooks agent pre-tool-use": exitFindings,
 		"--non-interactiv hooks --projects-root /tmp/projects agent pre-tool-use": exitFindings,
 		"--non-interactiv --quiet hooks agent pre-tool-use":                       exitFindings,
+		// A flag of a command further on, and two wrong flags at once.
+		"hooks --input payload.json --non-interactiv agent pre-tool-use": exitFindings,
+		"--non-interactiv hooks --filte x agent pre-tool-use":            exitFindings,
+		// The first -- is the value of --projects-root.
+		"--projects-root -- hooks --filte x agent pre-tool-use": exitFindings,
 
 		// hooks is the value of a flag, not a command.
 		"--projects-root hooks agent dispatch --non-interactiv": exitUsage,

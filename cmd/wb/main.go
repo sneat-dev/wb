@@ -673,39 +673,37 @@ func (inv *invocation) rejectUnknownSubcommand(target *cobra.Command) {
 // tool-call hook as "block this call", so the invocation exits 1 instead: a
 // mistyped hook command must not stop every tool call on the machine.
 //
-// Whether a word after an unknown flag is that flag's value cannot be known.
-// namesAgentHook reads it as a command, which finds the hook in
-// `wb hooks --typo agent pre-tool-use`. Cobra reads it as the value, which
-// finds it in `wb hooks --typo x agent pre-tool-use`. Either is enough.
+// Whether a word after a flag is the flag's value cannot always be known, since
+// the flag may be mistyped or belong to a command further on. Such a word
+// counts as a command only when there is a command of that name.
 func onAgentHookPath(root *cobra.Command, args []string) bool {
-	if namesAgentHook(root, args) {
-		return true
-	}
-	// Cobra would also take a -- after an unknown flag for its value.
-	if end := slices.Index(args, "--"); end >= 0 {
-		args = args[:end]
-	}
-	target, _, _ := root.Find(args)
-	return strings.HasPrefix(persistentCommandID(target)+" ", "hooks agent ")
-}
-
-// namesAgentHook reports whether the first two words of args are hooks and
-// agent. It skips flags and the values of the persistent flags that take one,
-// and stops at --.
-func namesAgentHook(root *cobra.Command, args []string) bool {
-	var words []string
-	for i := 0; i < len(args) && args[i] != "--" && len(words) < 2; i++ {
-		if !strings.HasPrefix(args[i], "-") {
-			words = append(words, args[i])
+	command, afterFlag := root, false
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		if strings.HasPrefix(args[i], "-") {
+			// --flag=value holds its value itself, and no flag has such a name.
+			flag := root.PersistentFlags().Lookup(strings.TrimPrefix(args[i], "--"))
+			afterFlag = flag == nil
+			if flag != nil && flag.NoOptDefVal == "" {
+				i++
+			}
 			continue
 		}
-		// --flag=value holds its value itself, and no flag has such a name.
-		flag := root.PersistentFlags().Lookup(strings.TrimPrefix(args[i], "--"))
-		if flag != nil && flag.NoOptDefVal == "" {
-			i++
+		next := slices.IndexFunc(command.Commands(), func(sub *cobra.Command) bool {
+			return sub.Name() == args[i] || sub.HasAlias(args[i])
+		})
+		if next < 0 && !afterFlag {
+			return false
+		}
+		afterFlag = false
+		if next < 0 {
+			continue
+		}
+		command = command.Commands()[next]
+		if persistentCommandID(command) == "hooks agent" {
+			return true
 		}
 	}
-	return slices.Equal(words, []string{"hooks", "agent"})
+	return false
 }
 
 type ansiStrippingWriter struct {
