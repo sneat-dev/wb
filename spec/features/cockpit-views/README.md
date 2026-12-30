@@ -1424,7 +1424,8 @@ that could not list its repositories and holds none (`error` `repositories_unrea
 `repositories_total` 0, [cockpit](../cockpit/README.md)#req:no-fleet-scan-on-the-request-path) cannot
 say what the machine has: its empty fleet is not exported in the machine's place, the full export
 is `export_failed` on both transports (a reader shows it as `bad_payload` and keeps what it holds
-while that is fresh), and the metrics-only export is made. Its capability row, command-coverage entry,
+while that is fresh), and the metrics-only export is made. The error `git_too_old` says only that the
+reads that need Git are off: such a fleet is exported with its error code. Its capability row, command-coverage entry,
 Agent Skill coverage and flag-matrix line are added with it.
 
 #### REQ: remote-exporter-transports

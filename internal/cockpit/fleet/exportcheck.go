@@ -297,7 +297,7 @@ var stringRules = map[string]textRule{
 	"Envelope.machine":             isText,
 	"EnvelopeMetrics.route":        required(oneOf(RouteLocal, RouteNone)),
 	"EnvelopeMetrics.reason":       oneOf(ReasonNoSource, ReasonUnsupported, ReasonUnavailable, ReasonStale),
-	"Document.error":               oneOf(ErrorRepositoriesUnreadable),
+	"Document.error":               oneOf(ErrorRepositoriesUnreadable, ErrorGitTooOld),
 	"Document.code_index_provider": matching(tokenPattern),
 	"Entry.id":                     required(matching(idPattern)),
 	"Entry.machine":                isText,

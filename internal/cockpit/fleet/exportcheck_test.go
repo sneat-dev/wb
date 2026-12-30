@@ -534,7 +534,7 @@ func TestStringRulesAcceptTheirOwnVocabularyAndRefuseTheRest(t *testing.T) {
 		"CodeIndex.state":              {CodeIndexFresh, CodeIndexStale, CodeIndexDiverged, CodeIndexPending, CodeIndexFailed, CodeIndexNever},
 		"CodeStatistics.error":         {ErrorProviderUnavailable, ErrorProviderTimeout, ErrorProviderFailed, ErrorProviderOutput},
 		"Repository.error":             {ErrorTimeout, ErrorReadFailed},
-		"Document.error":               {ErrorRepositoriesUnreadable},
+		"Document.error":               {ErrorRepositoriesUnreadable, ErrorGitTooOld},
 		"PullRequest.state":            {"open", "merged", "closed", "draft"},
 		"PullRequest.mergeable":        mergeableStatesForRules,
 		"Agent.kind":                   {AgentSession, AgentRun},
