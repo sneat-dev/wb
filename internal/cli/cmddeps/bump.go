@@ -61,7 +61,7 @@ Both accept path.Match globs, where "*" never crosses a "/", and an exact
 against a module path or package name, exactly as "wb deps drift --scope"
 does: "@sneat/*" matches "@sneat/core", and "github.com/dal-go/*" matches
 "github.com/dal-go/dalgo" but not a nested "github.com/dal-go/dalgo/x".`,
-		Args: cobra.ExactArgs(1),
+		Args: shared.ArgsAndFormat(cobra.ExactArgs(1), &options.format, "markdown", "yaml", "json"),
 		RunE: func(command *cobra.Command, args []string) error {
 			options := options
 			flags := runtime.Flags()

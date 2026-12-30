@@ -27,7 +27,7 @@ Default stats stay local: inventory, Git attention, layout placement, and
 managed worktrees. Pass --remote for sync-drift counts (contacts GitHub) or
 --hooks for managed-hook finding counts. Use wb layout audit for the layout
 worklist and wb sync --dry-run for a full sync plan.`,
-		Args: cobra.NoArgs,
+		Args: shared.ArgsAndFormat(cobra.NoArgs, &overview.status.Format, "markdown", "yaml", "json"),
 		RunE: overview.run,
 	}
 	overview.bind(command)
@@ -35,7 +35,7 @@ worklist and wb sync --dry-run for a full sync plan.`,
 	overviewCmd := &cobra.Command{
 		Use:   "overview",
 		Short: "Summarize fleet inventory, Git attention, layout, and managed worktrees",
-		Args:  cobra.NoArgs,
+		Args:  shared.ArgsAndFormat(cobra.NoArgs, &overview.status.Format, "markdown", "yaml", "json"),
 		RunE:  overview.run,
 	}
 	overview.bind(overviewCmd)
@@ -100,7 +100,7 @@ attention, clone layout, and managed WB worktrees.
 This is intentionally a rollup, not a worklist. Use wb fleet status for Git
 attention detail, wb layout audit for placement findings, and
 wb clean for linked-worktree debt outside the managed hierarchy.`,
-		Args: cobra.NoArgs,
+		Args: shared.ArgsAndFormat(cobra.NoArgs, &options.Format, "markdown", "yaml", "json"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			report, err := deps.Stats(cmd.Context(), request(runtime, options, depth, false))
 			if err != nil {

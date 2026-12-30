@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sneat-dev/wb/internal/runner"
+	"github.com/sneat-dev/wb/internal/wbexec"
 	"golang.org/x/mod/semver"
 )
 
@@ -211,14 +212,7 @@ func Warning(current string, stale []Binary) string {
 		if binary.RealPath != "" {
 			fmt.Fprintf(&text, " (symlink to %s)", binary.RealPath)
 		}
-		fmt.Fprintf(&text, "\n    fix: rm %s   (or re-run the install method that owns it)\n", shellQuote(binary.Path))
+		fmt.Fprintf(&text, "\n    fix: rm %s   (or re-run the install method that owns it)\n", wbexec.SingleQuote(binary.Path))
 	}
 	return text.String()
-}
-
-func shellQuote(path string) string {
-	if !strings.ContainsAny(path, " \t'\"\\$`") {
-		return path
-	}
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

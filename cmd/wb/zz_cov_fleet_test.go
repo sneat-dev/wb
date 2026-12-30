@@ -143,7 +143,7 @@ func TestCwCovFleetCommandsEmitReportsInProcess(t *testing.T) {
 		t.Fatalf("fleet stats --format yaml: exit=%d stdout=%s", code, stdout)
 	}
 	_, stderr, code := cwCovRun(t, "fleet", "stats", "--projects-root", root, "--format", "toml")
-	if code != exitFindings || !strings.Contains(stderr, "unknown --format") {
+	if code != exitUsage || !strings.Contains(stderr, "unknown --format") {
 		t.Fatalf("fleet stats --format toml: exit=%d stderr=%s", code, stderr)
 	}
 	_, _, code = cwCovRun(t, "fleet", "stats", "--projects-root", root, "--regex", "(")
@@ -194,7 +194,7 @@ func TestCwCovFleetPRsCommandInProcess(t *testing.T) {
 	}
 
 	_, _, code = cwCovRun(t, "fleet", "prs", "--format", "toml")
-	if code != exitFindings {
-		t.Fatalf("fleet prs --format toml exit = %d, want a findings error", code)
+	if code != exitUsage {
+		t.Fatalf("fleet prs --format toml exit = %d, want a usage error", code)
 	}
 }

@@ -205,6 +205,49 @@ func TestAgentNonInteractiveModeStripsFangStylingEvenWhenColorIsForced(t *testin
 	if strings.Contains(stdout.String(), "\x1b[") {
 		t.Fatalf("WB_NON_INTERACTIVE did not strip Fang styling: %q", stdout.String())
 	}
+	if got := trimTrailingSpaces(stdout.String()); got != stdout.String() {
+		t.Fatalf("stripped help keeps trailing spaces: %q", stdout.String())
+	}
+}
+
+// Fang pads every help line to a fixed width; in a pipe that was 40% of the
+// bytes of a long page (sneat-dev/wb#1192).
+func TestPipedHelpHasNoTrailingSpaces(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		nil,
+		{"--help"},
+		{"pr"},
+		{"pr", "land", "--help"},
+		{"worktree", "create", "-h"},
+		{"help", "clean"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != exitOK || !strings.Contains(stdout.String(), "  DOCS\n") {
+			t.Fatalf("wb %s: exit = %d, stderr = %s, stdout = %q", strings.Join(args, " "), code, stderr.String(), stdout.String())
+		}
+		if got := trimTrailingSpaces(stdout.String()); got != stdout.String() {
+			t.Errorf("wb %s: piped help is %d bytes, %d of them trailing spaces", strings.Join(args, " "), stdout.Len(), stdout.Len()-len(got))
+		}
+	}
+}
+
+// The command is longer than a help line, which Fang wraps at 118 columns, so
+// it is printed with a shell line continuation.
+func TestRootHelpPrintsTheCompleteStartCommand(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--help"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr.String())
+	}
+	const start = "wb create <task> [owner/repo]... --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>"
+	joined := strings.ReplaceAll(stdout.String(), "\\\n", " ")
+	for _, line := range strings.Split(joined, "\n") {
+		if strings.Join(strings.Fields(line), " ") == start {
+			return
+		}
+	}
+	t.Fatalf("root help does not print %q:\n%s", start, stdout.String())
 }
 
 func TestFangAdapterDoesNotDuplicateWBErrors(t *testing.T) {
@@ -233,6 +276,24 @@ func TestUsageErrorsPointToTheNearestHelpPage(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "wb commands --search") {
 		t.Fatalf("unknown command did not name intent search: %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), `--search "definitely-not-a-command"`) {
+		t.Fatalf("unknown command suggests a search that finds nothing: %q", stderr.String())
+	}
+}
+
+func TestAnUnknownHelpTopicDoesNotSuggestAnEmptySearch(t *testing.T) {
+	t.Parallel()
+	for topic, want := range map[string]string{
+		"definitely-not-a-command": `no command matches "definitely-not-a-command"`,
+		"cache":                    "wb commands --search \"cache\"",
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"help", topic}, &stdout, &stderr)
+		suggested := strings.Contains(stderr.String(), `--search "`+topic+`"`)
+		if code != exitUsage || !strings.Contains(stderr.String(), want) || suggested != (topic == "cache") {
+			t.Errorf("wb help %s: exit %d, stderr %q", topic, code, stderr.String())
+		}
 	}
 }
 
