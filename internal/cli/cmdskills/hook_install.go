@@ -36,6 +36,13 @@ document without writing it.`,
 				path = filepath.Join(home, ".claude", "settings.json")
 			}
 			shellCommand := skillsHookShellCommand(deps.Executable(), deps.Quote)
+			if !dryRun && deps.LockInstall != nil {
+				unlock, err := deps.LockInstall(path)
+				if err != nil {
+					return err
+				}
+				defer unlock()
+			}
 			document, changed, err := deps.MergeSettings(path, shellCommand)
 			if err != nil {
 				return err

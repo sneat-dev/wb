@@ -18,7 +18,7 @@ func newSkillsCmd() *cobra.Command {
 }
 
 func maintenanceHookDependencies() cmdskills.HookDependencies {
-	return cmdskills.HookDependencies{Executable: hookExecutable, Quote: shellQuote, Home: os.UserHomeDir, MergeSettings: claudesettings.MergeSessionStart, WriteSettings: claudesettings.WriteAtomically, Announcement: func() string {
+	return cmdskills.HookDependencies{LockInstall: claudesettings.LockInstall, Executable: hookExecutable, Quote: shellQuote, Home: os.UserHomeDir, MergeSettings: claudesettings.MergeSessionStart, WriteSettings: claudesettings.WriteAtomically, Announcement: func() string {
 		return wbskills.Announcement(wbskills.AnnouncementDependencies{SkillsDir: func() (string, error) {
 			home, err := os.UserHomeDir()
 			if err != nil {

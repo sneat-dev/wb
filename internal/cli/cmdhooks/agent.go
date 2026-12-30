@@ -20,6 +20,14 @@ func (family commands) newHooksAgentCmd() *cobra.Command {
 	}
 	command.AddCommand(family.newHooksAgentPreToolUseCmd())
 	command.AddCommand(family.newHooksAgentInstallCmd())
+	command.AddCommand(&cobra.Command{
+		Use:   "inbox",
+		Short: "Report new unread local MessageBoard mail as agent context",
+		Long:  "Read a SessionStart, UserPromptSubmit or PostToolUse hook on stdin. Emit only a count and inbox command for new unread messages addressed to this registered session. No background polling. Errors stay silent.",
+		Run: func(cmd *cobra.Command, _ []string) {
+			family.agent.Inbox(cmd.Context(), family.runtime.Flags().ProjectsRoot, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	})
 	return command
 }
 

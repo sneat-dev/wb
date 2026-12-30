@@ -8161,6 +8161,71 @@
       "notes": "A squashed promotion leaves no lane merge on main; the line then reports history-line-no-lane."
     },
     {
+      "id": "wb.hooks.agent.inbox",
+      "feature_refs": [
+        "spec/features/messageboard/README.md"
+      ],
+      "since": "unreleased",
+      "surfaces": {
+        "runtime": {
+          "status": "Full",
+          "commands": [
+            {
+              "path": "wb hooks agent inbox",
+              "flags": [],
+              "modes": [
+                "Return count-only context on SessionStart, UserPromptSubmit or PostToolUse for new unread local messages."
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "help": {
+          "status": "Full",
+          "anchors": [
+            {
+              "command": "wb hooks agent inbox --help",
+              "contains": [
+                "SessionStart",
+                "PostToolUse"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "ai_skill": {
+          "status": "Full",
+          "skills": [
+            {
+              "path": "ai/skills/wb-hooks/SKILL.md",
+              "marker": "## Inbox reminders",
+              "examples": [
+                "wb hooks agent inbox"
+              ]
+            }
+          ],
+          "limitation": null
+        },
+        "tests": {
+          "status": "Full",
+          "references": [
+            {
+              "path": "internal/inboxhook/inbox_test.go",
+              "name": "TestInboxEventsSupplyOnlyFixedContextForTheVerifiedSession",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/messageboard/unread_test.go",
+              "name": "TestUnreadSummaryCountsOnlyCurrentPendingDeliveries",
+              "kind": "unit"
+            }
+          ],
+          "limitation": null
+        }
+      },
+      "notes": "Local MessageBoard requires a live registered session and current checkout memberships. Reminders leave unread and acknowledgement flags untouched."
+    },
+    {
       "id": "wb.hooks.agent.install",
       "feature_refs": [],
       "since": "existing",
@@ -8172,11 +8237,13 @@
               "path": "wb hooks agent install",
               "flags": [
                 "--settings",
-                "--dry-run"
+                "--dry-run",
+                "--inbox"
               ],
               "modes": [
                 "Merges the pre-tool-use guard into a Claude Code settings file, preserving every other key and hook.",
-                "Idempotent: a second run reports the guard is already registered and rewrites nothing."
+                "Idempotent: a second run reports the guard is already registered and rewrites nothing.",
+                "Install inbox reminders separately for Codex or Claude Code without replacing other hooks."
               ]
             }
           ],
@@ -8189,7 +8256,8 @@
               "command": "wb hooks agent install --help",
               "contains": [
                 "--settings",
-                "--dry-run"
+                "--dry-run",
+                "--inbox"
               ]
             }
           ],
@@ -8203,6 +8271,14 @@
               "marker": "## Agent tool-call guard",
               "examples": [
                 "wb hooks agent install"
+              ]
+            },
+            {
+              "path": "ai/skills/wb-hooks/SKILL.md",
+              "marker": "## Inbox reminders",
+              "examples": [
+                "wb hooks agent install --inbox codex",
+                "wb hooks agent install --inbox claude"
               ]
             }
           ],
@@ -8219,6 +8295,11 @@
             {
               "path": "internal/cli/cmdhooks/render_test.go",
               "name": "TestAgentHookShellCommandForcesExitZero",
+              "kind": "unit"
+            },
+            {
+              "path": "internal/claudesettings/inbox_test.go",
+              "name": "TestMergeInboxPreservesHandlersAndSettings",
               "kind": "unit"
             }
           ],

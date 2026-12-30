@@ -1,6 +1,6 @@
 ---
 name: wb-hooks
-description: Install, inspect, repair, and price WB-managed Git hooks, including the cheap commit profile and the stream-branch push that defers to CI. Use when a repository needs fleet-standard pre-commit or pre-push checks, hook drift is reported, worktree policy must be enforced, or local hook cost and failures need diagnosis.
+description: Install Codex and Claude Code inbox reminders. Install, inspect, repair, and price WB-managed Git hooks, including the cheap commit profile and the stream-branch push that defers to CI. Use when a repository needs fleet-standard pre-commit or pre-push checks, hook drift is reported, worktree policy must be enforced, or local hook cost and failures need diagnosis.
 ---
 
 # WB hooks
@@ -40,6 +40,41 @@ not the normal way to test policy. For iterative commits and pushes on an open
 PR or integration branch, use `wb git commit` and `wb git push` (`$wb-git`),
 which run pre-commit and pre-push hooks through WB's CPU admission queue and
 record privacy-safe timing and catch-rate telemetry.
+
+## Inbox reminders
+
+Install the reminder for each harness you use. This leaves the existing
+tool guard and other settings in place. Use `--dry-run` to preview locally.
+The preview includes the full settings file, so keep its contents private.
+
+```sh
+wb hooks agent install --inbox codex
+wb hooks agent install --inbox claude
+```
+
+Open a fresh session. In Codex, review the three new commands in `/hooks`
+and trust the verified WB executable. Fresh Codex registrations capture
+`CODEX_THREAD_ID` when available. An unbound Codex registration receives
+no reminder. A shared app-server PID alone cannot identify a thread.
+Claude Code uses its settings file. Use an absolute `--projects-root`
+to pin a nondefault WB workspace. Export the same `WB_PROJECTS_ROOT` in
+the agent shell or pass that root to `wb msg inbox --unread --projects-root <path>`.
+For linked settings, pass the target
+file explicitly using `--settings`.
+The harness supplies the event on standard input to this command:
+
+```sh
+wb hooks agent inbox
+```
+
+SessionStart, UserPromptSubmit and PostToolUse can add a count and
+`wb msg inbox --unread` to the next model request. The hook checks local
+MessageBoard deliveries for the registered caller across its joined
+checkouts. It runs only on events. An idle agent sees the reminder when it
+next runs. Tool events skip the board query once the file timestamp is stable. Temporary contention
+or missing registration can suppress a reminder. Keep the usual
+[worktree inbox checks](../wb-worktrees/references/messaging.md) and
+review requests before marking mail read or acknowledging it.
 
 ## Agent tool-call guard
 
