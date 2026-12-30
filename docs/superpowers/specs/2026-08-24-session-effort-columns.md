@@ -41,8 +41,9 @@ So no new persistence is needed — only the join and the columns.
   effort, else a count; one branch name when exactly one, else a count;
   worktrees always a count (paths are too long to inline).
 - `--format json` carries the full lists, not the condensed display.
-- Derivation failure must not break `session list`: rows that it concerns fall
-  back to `-` and one warning goes to stderr.
+- Derivation failure must not break `session list`: what was found is
+  shown, a column without a value falls back to `-`, and one warning goes to
+  stderr.
 - Read-only: listing sessions must not create WB's home, worktrees state,
   or mutate anything (the existing `sessionDirForRead` philosophy). The one
   exception is the heartbeat that WB records for a managed worktree in which
@@ -134,7 +135,7 @@ dependency and the JSON shape is additive.)
 | Situation | Behaviour |
 |---|---|
 | The whole scan fails (corrupt home) | all rows render `-` in the three columns; one `derive worktree attribution: <err>` line on stderr; exit code unchanged |
-| A clone's registry fails, or this user may not read a checkout | what the scan found is shown, the rows that it concerns render `-`; one such line on stderr that counts them and names the first; exit code unchanged |
+| A clone's registry fails, or this user may not read a checkout | what the scan found is shown, so a row can name only a part of what its session owns, and a column for which nothing was found renders `-`; one such line on stderr that counts what is left out and names the first; exit code unchanged |
 | WB home absent (fresh machine) | same as empty: `-` columns, no error |
 | No sessions registered | existing "no session has registered" message, worktrees never scanned |
 | Owner entry with zero/absent At | fails the reuse guard only if session started later; treated normally otherwise |

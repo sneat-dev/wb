@@ -77,8 +77,9 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 			return nil, nil
 		}
 		if checkout.missing || checkout.branch == "" {
-			// Git calls a checkout prunable also when it may not look there.
-			if err := deniedPath(filepath.Join(checkout.path, ".git")); err != nil {
+			// Git calls a checkout prunable, or names no branch, also when it may
+			// not look there.
+			if err := deniedCheckout(checkout.path); err != nil {
 				unreadable = append(unreadable, err)
 			}
 			continue
@@ -94,8 +95,7 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 			continue
 		}
 		if !stillRegistered(clone, checkout) {
-			pointer := filepath.Join(checkout.path, ".git")
-			if err := deniedPath(pointer, filepath.Join(gitAdminDirectoryFor(checkout.path), "HEAD")); err != nil {
+			if err := deniedCheckout(checkout.path); err != nil {
 				unreadable = append(unreadable, err)
 			}
 			continue
@@ -105,14 +105,19 @@ func ownedCheckoutsOf(ctx context.Context, ports worktreeclaims.OwnerPorts, home
 	return results, unreadable
 }
 
-// deniedPath returns the error of the first path that exists but that this user
-// may not read.
-func deniedPath(paths ...string) error {
-	for _, path := range paths {
-		file, err := os.Open(path) //nolint:gosec // a path from Git's own registry, opened and closed only
-		if err == nil {
-			_ = file.Close()
-		} else if errors.Is(err, fs.ErrPermission) {
+// deniedCheckout returns the error when this user may not read the Git pointer
+// of the checkout at path, or the HEAD that it leads to. It opens regular files
+// only, because opening a named pipe would wait for its other end.
+func deniedCheckout(path string) error {
+	for _, name := range []string{filepath.Join(path, ".git"), filepath.Join(gitAdminDirectoryFor(path), "HEAD")} {
+		info, err := os.Stat(name)
+		if err == nil && info.Mode().IsRegular() {
+			var file *os.File
+			if file, err = os.Open(name); err == nil { //nolint:gosec // a path from Git's own registry, opened and closed only
+				_ = file.Close()
+			}
+		}
+		if errors.Is(err, fs.ErrPermission) {
 			return err
 		}
 	}
