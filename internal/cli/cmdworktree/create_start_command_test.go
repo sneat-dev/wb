@@ -13,35 +13,61 @@ import (
 )
 
 // TestPrintedStartCommandPassesTheArgumentChecks fills in the placeholders of
-// the command WB prints and runs it through the real Work Log checks: what an
-// agent copies while it is blocked must not be refused.
+// the command WB prints, in each mode it prints, and runs it through the real
+// Work Log checks: what an agent copies while it is blocked must not be
+// refused.
 func TestPrintedStartCommandPassesTheArgumentChecks(t *testing.T) {
 	t.Parallel()
-	filled := strings.NewReplacer(
-		"<task>", "demo",
-		"<owner/repo>", "acme/app",
-		"<exact model, or unknown>", "unknown",
-		"<private file, or - for stdin>", "-",
-	).Replace(checkoutmarker.StartCommand)
-	args, isCreate := strings.CutPrefix(filled, "wb create ")
-	if !isCreate || strings.ContainsAny(args, "<>") {
-		t.Fatalf("the start command left a placeholder this test does not fill in: %q", filled)
+	for _, mode := range []string{"", startInManualMode, startInAgentMode} {
+		t.Run("mode"+mode, func(t *testing.T) {
+			t.Parallel()
+			filled := strings.NewReplacer(
+				"<task>", "demo",
+				"<owner/repo>", "acme/app",
+				"<exact model, or unknown>", "unknown",
+				"<private file, or - for stdin>", "-",
+				"<human>", "alex",
+			).Replace(checkoutmarker.StartCommand + mode)
+			args, isCreate := strings.CutPrefix(filled, "wb create ")
+			if !isCreate || strings.ContainsAny(args, "<>") {
+				t.Fatalf("the start command left a placeholder this test does not fill in: %q", filled)
+			}
+			root := t.TempDir()
+			deps := recordingCreate()
+			deps.PrepareLog = func(_, task string, options worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {
+				return worktrees.PrepareWorkLogOptions(root, task, options)
+			}
+			var created worktrees.CreateOptions
+			deps.Run = func(_ context.Context, _ []string, options worktrees.CreateOptions) ([]worktrees.CreateResult, error) {
+				created = options
+				return nil, nil
+			}
+			if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("the request"), io.Discard, io.Discard, strings.Fields(args)...); err != nil {
+				t.Fatalf("%s: %v", filled, err)
+			}
+			if created.Operation != "demo" || created.WorkLog.Model != "unknown" || created.SessionRequired != (mode == startInAgentMode) {
+				t.Fatalf("creation options = %+v", created)
+			}
+		})
 	}
-	root := t.TempDir()
+}
+
+// TestCreateWithOnlyTheSessionMissingCreatesNothing keeps the session a state
+// check in front of creation: with every input given, its absence is a finding
+// and not a rejected call.
+func TestCreateWithOnlyTheSessionMissingCreatesNothing(t *testing.T) {
+	t.Parallel()
 	deps := recordingCreate()
-	deps.PrepareLog = func(_, task string, options worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {
-		return worktrees.PrepareWorkLogOptions(root, task, options)
+	deps.RegisteredIdentity = func() (worktrees.AgentIdentity, bool) { return worktrees.AgentIdentity{}, false }
+	deps.PrepareLog = func(_, _ string, options worktrees.WorkLogOptions) (worktrees.WorkLogOptions, error) {
+		t.Errorf("creation went on with %+v", options)
+		return options, nil
 	}
-	var created worktrees.CreateOptions
-	deps.Run = func(_ context.Context, _ []string, options worktrees.CreateOptions) ([]worktrees.CreateResult, error) {
-		created = options
-		return nil, nil
-	}
-	if err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("the request"), io.Discard, io.Discard, strings.Fields(args)...); err != nil {
-		t.Fatalf("%s: %v", filled, err)
-	}
-	if created.Operation != "demo" || created.WorkLog.Model != "unknown" {
-		t.Fatalf("creation options = %+v", created)
+	err := createExecute(NewCreate(createRuntime(), deps), strings.NewReader("the request"), io.Discard, io.Discard,
+		"demo", "acme/app", "--mode", "agent", "--model", "unknown", "--original-prompt-file", "-")
+	var coded *activeCodeError
+	if err == nil || !strings.Contains(err.Error(), "requires a live registered session") || errors.As(err, &coded) {
+		t.Fatalf("missing session = %v, want an uncoded refusal that names it", err)
 	}
 }
 
@@ -55,28 +81,34 @@ func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 		task, model = "name the task", "--model is required"
 		prompt      = "--original-prompt-file is required"
 		initiator   = "manual execution mode requires --initiator"
+		session     = "requires a live registered session"
 	)
 	for _, tc := range []struct {
 		name         string
 		args         []string
 		want, absent []string
+		mode         string
+		noSession    bool
 	}{
-		{"nothing given", nil, []string{task, model, prompt}, []string{initiator}},
-		{"manual mode, nothing else given", []string{"--mode", "manual"}, []string{task, initiator, model, prompt}, nil},
-		{"manual mode without its inputs", []string{"demo", "acme/app", "--mode", "manual"}, []string{initiator, model, prompt}, []string{task}},
-		{"manual mode, only the initiator missing", []string{"demo", "acme/app", "--mode", "manual", "--model", "unknown", "--original-prompt-file", "-"}, []string{initiator}, []string{task, model, prompt}},
-		{"manual mode with a named initiator", []string{"demo", "acme/app", "--mode", "manual", "--initiator", "alex"}, []string{model, prompt}, []string{task, initiator}},
-		{"both flags missing", []string{"demo", "acme/app"}, []string{model, prompt}, []string{task}},
-		{"both flags missing, repository derived", []string{"demo"}, []string{model, prompt}, []string{task}},
-		{"model missing", []string{"demo", "acme/app", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}},
-		{"model missing in a session that has one", []string{"demo", "acme/app", "--mode", "agent", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}},
-		{"prompt missing", []string{"demo", "acme/app", "--model", "unknown"}, []string{prompt}, []string{task, model}},
+		{"nothing given", nil, []string{task, model, prompt}, []string{initiator, session}, "", true},
+		{"manual mode, nothing else given", []string{"--mode", "manual"}, []string{task, initiator, model, prompt}, []string{session}, startInManualMode, true},
+		{"manual mode without its inputs", []string{"demo", "acme/app", "--mode", "manual"}, []string{initiator, model, prompt}, []string{task, session}, startInManualMode, true},
+		{"manual mode, only the initiator missing", []string{"demo", "acme/app", "--mode", "manual", "--model", "unknown", "--original-prompt-file", "-"}, []string{initiator}, []string{task, model, prompt}, startInManualMode, false},
+		{"manual mode with a named initiator", []string{"demo", "acme/app", "--mode", "manual", "--initiator", "alex"}, []string{model, prompt}, []string{task, initiator}, startInManualMode, false},
+		{"agent mode, nothing else given", []string{"--mode", "agent"}, []string{task, model, prompt, session}, []string{initiator}, startInAgentMode, true},
+		{"agent mode without a session or its flags", []string{"demo", "acme/app", "--mode", "agent"}, []string{model, prompt, session}, []string{task, initiator}, startInAgentMode, true},
+		{"agent runtime without a session or its flags", []string{"demo", "acme/app", "--agent-runtime", "codex"}, []string{model, prompt, session}, []string{task, initiator}, startInAgentMode, true},
+		{"both flags missing", []string{"demo", "acme/app"}, []string{model, prompt}, []string{task, session}, "", true},
+		{"both flags missing, repository derived", []string{"demo"}, []string{model, prompt}, []string{task}, "", false},
+		{"model missing", []string{"demo", "acme/app", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt}, "", false},
+		{"model missing in a session that has one", []string{"demo", "acme/app", "--mode", "agent", "--original-prompt-file", "-"}, []string{model}, []string{task, prompt, session}, startInAgentMode, false},
+		{"prompt missing", []string{"demo", "acme/app", "--model", "unknown"}, []string{prompt}, []string{task, model}, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			deps := recordingCreate()
 			deps.RegisteredIdentity = func() (worktrees.AgentIdentity, bool) {
-				return worktrees.AgentIdentity{Model: "session-model"}, true
+				return worktrees.AgentIdentity{Model: "session-model"}, !tc.noSession
 			}
 			deps.OriginSlug = func(context.Context, string) (string, error) {
 				t.Error("the repository was derived before the missing inputs were named")
@@ -98,7 +130,10 @@ func TestCreateNamesEveryMissingInputInOneRefusal(t *testing.T) {
 			if stdin.Len() != len("the request") {
 				t.Error("stdin was read before the missing inputs were named")
 			}
-			for _, want := range append(tc.want, checkoutmarker.StartCommand) {
+			if want := "\nstart with: " + checkoutmarker.StartCommand + tc.mode; !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("refusal %q does not end with %q", err, want)
+			}
+			for _, want := range tc.want {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal %q does not contain %q", err, want)
 				}

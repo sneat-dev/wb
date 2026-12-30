@@ -42,16 +42,18 @@ From nothing to a landed change, in a throwaway repository:
    mkdir -p ~/projects
    ```
 
-4. Create a repository that has a `README.md` on `main`, and get it. The clone
-   lands in `~/projects/github.com/<owner>/wb-first-change` and stays clean: you
-   never edit it. The repository is public because GitHub's free plan hides the
-   branch rules of a private one, and WB stops a landing whose rules it cannot
-   read.
+4. Create a repository that has a `README.md`, and get it. The clone lands in
+   `~/projects/github.com/<owner>/wb-first-change` and stays clean: you never
+   edit it. The repository is public because GitHub's free plan hides the branch
+   rules of a private one, and WB stops a landing whose rules it cannot read.
 
    ```sh
    gh repo create wb-first-change --public --add-readme
    wb sync --filter <owner>/wb-first-change
    ```
+
+   `gh repo view <owner>/wb-first-change --json defaultBranchRef` shows the
+   default branch; when it is not `main`, add `--base <branch>` in step 5.
 
 5. Start a task. WB needs the exact model that will do the work, or `unknown`,
    and the request itself. With `-` it reads the request from stdin: type it and
@@ -69,10 +71,11 @@ From nothing to a landed change, in a throwaway repository:
    wb git commit --all -m "docs: add one line"
    ```
 
-7. Land it. WB validates the change, puts it on `main`, proves that it arrived,
-   and removes the worktree. When it stops instead, it says why and names the
-   next command; the [landing guide](ai/skills/wb-worktrees/references/merge.md)
-   explains the choices.
+7. Land it. WB validates the change, puts it on the default branch, proves that
+   it arrived, and removes the worktree. When it stops instead, it says why and
+   names the next command; the
+   [landing guide](ai/skills/wb-worktrees/references/merge.md) explains the
+   choices.
 
    ```sh
    wb land .

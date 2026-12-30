@@ -1,8 +1,8 @@
 # Land a pull request with wb pr land
 
 `wb pr land <owner/repository#number>` is the one verb for "this pull request is
-ready — land it". It verifies, merges, proves the merge reached the base,
-deletes the branch, and retires the worktree that produced it.
+ready — land it". It verifies, merges, proves the merge reached the base, and
+retires the eligible branches and worktrees that produced it.
 
 To bring the target into the PR head **without landing it**, run
 `wb pr update <owner/repository#number>`. It uses GitHub update-branch with an
