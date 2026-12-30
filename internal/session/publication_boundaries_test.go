@@ -113,6 +113,35 @@ func TestRegistrationPublicationFailures(t *testing.T) {
 	})
 }
 
+// A lost or half-written record would drop the thread binding with it, and the
+// next thread could take the inbox over. So a failed write has to keep both.
+func TestAFailedWriteDoesNotReleaseACodexThreadBinding(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bound, err := Register(dir, Record{PID: os.Getpid(), Runtime: "codex", NativeHarnessID: "thread-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.ProcessStartedAt.IsZero() {
+		t.Skip("no native process generation")
+	}
+	prior, err := os.ReadFile(recordPath(dir, bound.PID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("no space left")
+	if _, err := registerWithMachine(dir, Record{PID: bound.PID, Runtime: "codex", Model: "corrected-model"}, os.Hostname, &filewrite.Injector{Step: filewrite.StepWrite, Err: failure}); !errors.Is(err, failure) {
+		t.Fatalf("error = %v, want the write failure", err)
+	}
+	if _, err := RegisterWithThread(dir, Record{PID: bound.PID, Runtime: "codex", NativeHarnessID: "thread-b"}, ""); err == nil || !strings.Contains(err.Error(), "another Codex thread") {
+		t.Fatalf("another thread after the failed write = %v, want a refusal", err)
+	}
+	if got, err := os.ReadFile(recordPath(dir, bound.PID)); err != nil || !bytes.Equal(got, prior) {
+		t.Fatalf("record changed: %q, %v", got, err)
+	}
+	assertNoTemporaryFiles(t, dir)
+}
+
 // assertNoTemporaryFiles proves that a failed publication cleaned up after itself.
 func assertNoTemporaryFiles(t *testing.T, directory string) {
 	t.Helper()
