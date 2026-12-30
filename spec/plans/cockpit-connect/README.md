@@ -162,7 +162,7 @@ Add `wbconfig/cockpit_cloud.go`:
 
 - `LoadCockpitCloud` / `parseCockpitCloud`, following the `parseCockpit` pattern with `KnownFields(true)`,
   defaults, and URL validation that allows https, or http on loopback only;
-- the intervals `publish.min_interval` (default 60s, floor 30s) and `heartbeat.interval`
+- the intervals `publish.min_interval` (default 5m, floor 30s) and `heartbeat.interval`
   (default 5m, floor 1m);
 - `SetCockpitCloud` and `ClearCockpitCloud`: atomic yaml-node edits of only the fields they own, preserving all
   other settings, written through a 0600 temp file, sync and rename.

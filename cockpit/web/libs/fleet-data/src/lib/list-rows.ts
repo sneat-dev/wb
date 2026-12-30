@@ -226,13 +226,16 @@ export function applyListQuery<T>(page: ListPageId, rows: readonly ListRow<T>[],
   const machines = new Set(query.machines)
   const chips = query.chips.filter((chip) => chip !== 'older')
   const older = includesOlder(query, terms)
+  let hidden = 0
   const matching = rows.filter((row) => {
-    if (row.windowed === true && !older) return false
     if (machines.size > 0 && !row.machineIds.some((id) => machines.has(id))) return false
     for (const chip of chips) {
       if (chip === 'idle30' ? !idleOver30Days(row.subject.activityAt, now) : !row.chips.has(chip)) return false
     }
-    return terms.length === 0 || matchesTerms(terms, row.subject, env)
+    if (terms.length > 0 && !matchesTerms(terms, row.subject, env)) return false
+    if (row.windowed !== true || older) return true
+    hidden++
+    return false
   })
   // A sort column the page does not list is ignored.
   const requested = query.sort !== undefined && VOCABULARY[page].sorts.includes(query.sort) ? query.sort : undefined
@@ -251,7 +254,7 @@ export function applyListQuery<T>(page: ListPageId, rows: readonly ListRow<T>[],
       return order || tie || a.index - b.index
     })
     .map((entry) => entry.row)
-  return { rows: sorted, total: rows.length }
+  return { rows: sorted, total: rows.length, hidden }
 }
 
 // ---- the row sets of a model, memoised per document (REQ:derived-collections-memoised) ----

@@ -213,12 +213,14 @@ hint (its tooltip), so a list renders its chips from the page's vocabulary alone
 tasks in state `at-risk` whose last activity is outside the Needs you window (14 days; no recorded
 activity is not recent), as Home does, because older at-risk work is a cleanup matter; with `older` on,
 or with a `state:at-risk` term in the filter, they are listed too, and the result count still says "n of
-all". The palette never hides such a task from a search that matches it: it ranks it after the others of its kind, and an empty query suggests none.
+all". Beside the count Tasks says how many such tasks match the filters and are left out ("N older at-risk tasks
+hidden"), with a "Show" button that turns `older` on and moves the focus to its chip. The palette never hides such a task from a search that matches it: it ranks it after the others of its kind, and an empty query suggests none.
 The Worktrees chips `safe` and `look` are the two cleanup counts of
 REQ:home-cleanup, `stale` on Machines is a state older than 24 hours and `outdated` a WB
 older than the newest in the fleet. The Repositories sort ids `activity`, `worktrees` and
 `branches` are the presets of REQ:repositories-list. A chip whose id a page does not list,
-a `sel` that names no entry and a sort column id a page does not list are ignored.
+a `sel` that names no entry and a sort column id a page does not list are ignored. The list says above its rows
+which chip ids it ignored ("Unknown filter ignored: <ids>").
 
 #### REQ: list-quick-filters-sort-and-url-state
 
@@ -432,6 +434,8 @@ A task whose `stateSource` is `remote` (REQ:task-state) is listed with "as repor
 task's local pull requests (a pull request another machine reported has no land command: its row says "reported by <machine>"), offering the registry's landing action, and otherwise "Copy command" with
 `wb pr land '<owner/repository>#<number>'` for each. Tasks in state `not-ready` that wait only
 on checks are shown below them muted, with how long ago their checks were read and no action.
+While the document carries `pull_requests_reason` the section says why and what to do: below its rows, or, when
+it has none, in place of the line that says nothing is ready.
 
 #### REQ: home-in-flight
 
@@ -481,7 +485,9 @@ read its error"; `optional_fields_dropped`, "the hub is older than this wb and d
 metrics or hardware: update the hub"), or a machine whose `export_dropped` is above zero ("N entries left out of <machine>'s export", with the export command to try). Each has a "Copy fix command": `wb remote publish` labelled "run
 on <machine>" for a stale machine, `wb self-update` labelled "run on <machine>" for an older WB,
 `wb fleet status --filter=<owner/repository>` for a scan error, and the command of
-REQ:remote-error-is-visible for a remote error.
+REQ:remote-error-is-visible for a remote error. A `cockpit_error` of `rate_limited` is not a problem and has no
+line here: Cockpit asked this machine to wait, and the machine's panel says that the daemon sends the next
+snapshot by itself.
 
 #### REQ: home-charts
 
@@ -499,7 +505,8 @@ holds exactly one of four things:
    bars of `finished` and `dropped`) and "Time to finish" (the slowest five finished tasks named,
    with the `median_seconds` and `p90_seconds` in the caption, and "scan capped" there when the
    block says `capped`, in full as a tooltip and to a screen reader, so no line is added to a card
-   of fixed height). They are non-linking (REQ:every-number-is-a-link). Each chart has a text
+   of fixed height). The title of "Time to finish" adds the unit of its bars, "hours", and above 480 px
+   "slowest five"; its accessible name gives the longest task with its time, not a sum. They are non-linking (REQ:every-number-is-a-link). Each chart has a text
    alternative, a visually hidden table of the same numbers, and uses the theme's colours in light
    and dark.
 3. When a complete document has no block, or a block with no day and no task, the calm line "No
@@ -558,6 +565,11 @@ those of REQ:filter-vocabulary. That is eight columns and an actions cell, which
 declares with a priority each (REQ:default-columns-are-few): a list wide enough for all of
 them shows all of them, and a narrower one (a panel beside it, a tablet) drops the quietest
 first, Agents then PRs, whose counts and links are then the panel's, and then more.
+While the document carries `pull_requests_reason` the number of open pull requests of a repository that this machine
+has a checkout of is not known, also when another machine reports some: the cell is a dash, with "last seen:
+1 open" as its title, and the panel says "not known, last seen: 1 open", or "not reported" when none is on record. The
+number last seen is the merged one of all machines. It is no lower bound, because one last seen open may be merged since.
+A repository that only other machines report keeps their number.
 
 #### REQ: repository-detail
 
@@ -839,7 +851,9 @@ document, see `snapshot_at`). Both.
 taken: it moves when the document's content does, not on every pass, REQ:compressed-responses); `warming_up` bool;
 `repositories_total` int; `repositories_scanned` int; `diagnostics` int; `error` string opt.
 (a code); `code_index_provider` string opt.; `refresh_interval_seconds` int; `throughput`
-object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` bool opt.; the collections `machines`, `repositories`,
+object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` bool opt.;
+`pull_requests_reason` string opt., `gh_not_found`, `gh_not_signed_in`, `not_checked`
+(REQ:pull-request-fields; local only, never in an export); the collections `machines`, `repositories`,
 `worktrees`, `pull_requests` and `agents`. There is no `branches` collection and no `metrics`.
 
 | Machine field | Type | Opt. | Source | Local/cached |
@@ -861,7 +875,8 @@ object opt. (below); `agents_truncated` bool opt.; `pull_requests_throttled` boo
 | `name` | string, `owner/name` | no | repository slug | both |
 | `default_branch` | string | opt. | Git | both |
 | `worktree_count` | int | no | counted | both |
-| `local_branch_count`, `remote_branch_count`, `open_pull_request_count`, `active_agent_count` | int | opt. | counted | local only |
+| `local_branch_count`, `remote_branch_count`, `active_agent_count` | int | opt. | counted | local only |
+| `open_pull_request_count` | int | opt. | the open pull requests the snapshot names; absent when it names none, because a snapshot does not say whether its machine could read GitHub, and never sent as 0 | cached only |
 | `last_activity_at` | time | opt. | newest local-branch activity | local only |
 | `remote_url_web` | string | opt. | host and `owner/name` (REQ:repository-activity-fields) | local only |
 | `error` | string, a code | opt. | scan | local |
@@ -1049,7 +1064,30 @@ about 360 for 10 settled pull requests (6 observations an hour each). When the b
 short, passes stop until the window frees, the document keeps the last values with their `checked_at`
 and carries `pull_requests_throttled` so the application says how old the state is. A merged pull
 request leaves the watch set after one confirmed observation; an observation that fails leaves the previous values and `checked_at` in place, so the
-age shows. No request reads GitHub. When no observation has ever succeeded for a pull request, the
+age shows. No request reads GitHub.
+
+The daemon looks for `gh` when it starts and keeps the path it found: the one on its `PATH`, else the
+first of `/opt/homebrew/bin`, `/usr/local/bin` and Homebrew's default `bin` folder on Linux that has one,
+because launchd starts it with a `PATH` that holds none of these. While there is no `gh`, each read
+makes the same lookup again, so installing it needs no restart. The document carries
+`pull_requests_reason` while the state of some pull request is not known or no longer kept current:
+
+- `gh_not_found`: the last pass read nothing, and every read failed because there is no `gh` to run;
+- `gh_not_signed_in`: the last pass read nothing, and every read failed because `gh` has no
+  credentials or GitHub refused them (401);
+- `not_checked`: neither of these, for example because reads of one pass failed for different causes,
+  and the latest read of at least one recorded pull request failed or has not been made; or the latest
+  read of the local records themselves failed or has not been made, whatever else is known.
+
+It is absent when the latest read of the records and of every pull request in them succeeded, so a
+count of 0 open pull requests among them is a fact only then. When the records cannot be read, the
+entries of the last read that succeeded stay. A pull request whose latest read failed keeps its last state
+and `checked_at`, and the reason stays until a read of it succeeds; a merged one is final and is not
+read again. The cause of a failed read is logged when it appears, not on every pass and not at each
+lookup: a missing or signed-out `gh` that made every read of a pass fail once until that cause ends,
+any other failure once for each pull request until a read of it succeeds.
+
+When no observation has ever succeeded for a pull request, the
 fields other than `number`, `repository` and `url` are omitted and the application says the state
 is not reported. A pull request of another machine carries only what its snapshot published
 (`number`, `url`, `state` if in the set).
@@ -1827,6 +1865,8 @@ unchanged, MUST cause no recomputation of derived collections and no re-render
 of list rows; clock-bound text, such as relative ages, may update. Polling follows the page's visibility: a hidden
 page schedules no poll, and when it becomes visible again the session is read again (a changed principal or
 capability set is picked up) and the fleet is polled at once; an answer 401 to a poll reads the session again.
+The review queue of an owner follows the same rule: it is read when a page that shows it opens and when the page
+becomes visible, then every 2 seconds while a job is queued or running and every 15 seconds otherwise.
 
 ### Look and accessibility
 

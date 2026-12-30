@@ -598,7 +598,10 @@ describe('ListView', () => {
     expect(page.root.querySelector('app-side-panel')).toBeNull()
     expect(headers(page.root).map((header) => header.getAttribute('aria-sort'))).toEqual(['none', null, 'none', 'descending'])
     expect(button(page.root, 'alpha').getAttribute('aria-pressed')).toBe('false')
+    // Every row is listed, so the list says that the filter it was asked for does not exist.
+    expect(text(page.root.querySelector('.hint[role=status]'))).toBe('Unknown filter ignored: nonsense')
     const known = await open('/list?machine=mach-beta')
+    expect(known.root.querySelector('.hint[role=status]')).toBeNull()
     expect(tasks(known.root)).toEqual(['far-task', 'beta-task'])
   })
 

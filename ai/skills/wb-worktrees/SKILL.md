@@ -23,35 +23,21 @@ as four separately-named tasks throws away the one thing a shared task slug
 buys: one task, landed with one `wb worktree land`/`wb land` call per
 repository.
 
-### Umbrella issues
+- A task spans repositories and somebody tracks it under one issue → attach it
+  with `--umbrella <ref>`, inspect it with `wb umbrella show`, close it with
+  `wb umbrella close`: read [umbrella.md](references/umbrella.md).
 
-Cross-repository tasks can be indexed by one typed umbrella reference
-`<registry>:<id>` (GitHub by default: `github:owner/repo#N`, or bare
-`owner/repo#N`). Attach it at creation with `--umbrella <ref>`, or later with
-`wb worktree set --umbrella <ref>`. WB carries `Wb-Umbrella: <registry>:<id>`
-on commits it makes, adds `Part of <link>` to `wb pr create` bodies, posts a
-one-line status comment on `wb pr land`, `wb worktree land`, `retire` and
-`abort`. Inspect status with `wb umbrella show` and close with
-`wb umbrella close <ref> --apply` once every member has merged or been
-archived on the remote (WB never closes automatically):
-
-```sh
-wb worktree set <task> --umbrella sneat-co/backstage#845
-wb umbrella show sneat-co/backstage#845
-wb umbrella close sneat-co/backstage#845
-wb umbrella close sneat-co/backstage#845 --apply
-```
-
-**Finish work with `wb worktree land` (its root alias is `wb land`), never
-`gh pr merge`.** One call takes every worktree the task created IN ONE
+**Finish work with `wb land` (the root alias of `wb worktree land`), or with
+`wb pr land <owner/repo#n>` when its pull request is already open, never
+`gh pr merge`.** One `wb land` call takes every worktree the task created IN ONE
 REPOSITORY — a call refuses worktrees from more than one repository (`all
 source worktrees must belong to one repository`) — so a task spanning several
 repositories needs one land call per repository, not one call for the whole
 round:
 
 ```sh
-wb worktree land <worktree(s) in repo1> --format json
-wb worktree land <worktree(s) in repo2> --format json
+wb land <worktree(s) in repo1> --format json
+wb land <worktree(s) in repo2> --format json
 ```
 
 Never hand-roll the equivalent by hand — `gh pr merge` plus a manual ancestry
@@ -196,70 +182,21 @@ before the next cut after a lane merged.
 
 ## Clean up branches and worktrees
 
-WB retires a worktree and its branch — local and remote — in one audited
-transaction, so branch hygiene is a WB command, never a raw-Git loop. These are
-the exact commands; [clean.md](references/clean.md) has the decision table,
-the full flag surface, and how to read a skip reason.
-
-```sh
-wb clean
-wb clean --filter 'owner/*' --only landed
-wb clean --scope all --apply
-wb worktree backfill
-wb worktree backfill --apply
-wb worktree adopt --all-external
-wb worktree adopt --all-external --apply
-wb worktree list
-wb worktree list --only active
-wb worktree list --only orphaned
-wb worktree retire <task>
-wb worktree retire <task> --apply --remote --older-than 0
-wb worktree abort <task> --disposition discarded --apply --remote
-```
-
-`wb clean` is the widest triage WB has, and a dry run until `--apply`: every
-WB checkout, every branch without a checkout, and every unmanaged linked
-worktree, each with a class and its evidence. Narrow it with `--filter`
-(substring or glob such as `'owner/*'`), `--org`, `--repo`, `--branch`,
-`--task`, `--scope local|remote|all` and `--only <class>|landed`; a selection
-matching nothing exits 1 with "0 repositories matched". Start a historic sweep
-there, not with `wb worktree retire`.
-
-Four traps decide whether a sweep retires anything at all:
-
-1. **Only WB-managed checkouts are retired.** A worktree created by
-   `git worktree add`, or one predating WB, is an `unmanaged` row and is never
-   removed. Run `wb worktree adopt` (after `wb worktree backfill`) to bring it
-   under the landing classifier.
-2. **Eligibility needs a merge receipt**, not merged-looking content: the head
-   is an ancestor of the freshly fetched exact `origin/<base>`, or GitHub's
-   commit-to-PR index names a merged PR whose landing WB then proves locally.
-   A branch squash-merged from its exact tip stays retirable after the target
-   moves on, unless the target reverted the landing. Patch-id equality alone
-   (`absorbed`) is never a receipt, and `git cherry` emptiness is not evidence
-   WB accepts: it cannot tell landed from landed-then-reverted.
-3. **The recorded base is the target.** Each worktree is judged against its
-   recorded base. If that branch is gone, or has itself landed in the
-   repository default, WB falls back to the freshly fetched default branch. An
-   explicit `--base <branch>` selects exactly that origin branch.
-4. **Dry run is the default.** `--apply` is required to act. For a named task,
-   `wb worktree retire --apply` requires `--remote` only while its origin
-   branch still exists; `wb clean --scope all` retires unchanged origin
-   branches with their checkouts.
-
-`wb worktree retire` flags: `--base`, `--apply`, `--remote`, `--older-than`,
-`--parallel`, `--report-dir`, `--absorbed-by`, `--superseded-by`,
-`--allow-residue`, `--resume-interrupted`, `--recover-stages`,
-`--recover-terminal-lock`, `--merge-receipt`, `--repo`,
-`--preserve`, `--format`, and `--verbose` (`-v`). Root flags also include
-`--filter`, `--projects-root`, `--quiet`, and `--non-interactive`. Apply writes
-durable audit evidence below `<projects-root>/.wb/reports/worktree-cleanup/`.
-
-Never delete a branch or worktree WB refused. A skip is preserved evidence —
-`awaiting push`, an open PR, local changes, or a blocked coordinated sibling —
-and the fix is to land, close, or decide, not to force the sweep through.
+About to clean up, prune or audit branches or worktrees, or about to delete one
+WB refused → use `wb clean` (a dry run until `--apply`), never a raw-Git loop:
+read [clean-quick.md](references/clean-quick.md) for the exact commands and the
+four traps, then [clean.md](references/clean.md) for refusals.
 
 ## Fast path
+
+The complete start command; both flags are mandatory and a session's own model
+does not fill in for `--model`:
+
+```sh
+wb create <task> <owner/repo> --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>
+```
+
+With the optional provenance, and the rest of the journey:
 
 ```sh
 wb worktree active --filter <owner/repository> --format json
@@ -274,7 +211,7 @@ wb worktree info <printed-worktree-path>
 wb worktree log <printed-worktree-path>
 wb worktree guard <printed-worktree-path>
 wb worktree list <task>
-wb worktree merge <source-worktree...> --route auto --cleanup --progress --format json
+wb land <source-worktree...> --progress --format json
 ```
 
 Before an agent-mode mutation, register the live harness first. The
@@ -419,53 +356,12 @@ hooks only through an attested rescue route that proves the exact single
 rescue ref, canonical parent, and complete captured tree; never replace it
 with `--no-verify` or a hand-written push.
 
-## Ending a task — `wb worktree end`
+## Closing a task without landing — `wb worktree end`
 
-[Check the remote branches](references/clean.md#before-ending-a-session)
-for every lane you pushed, including replaced drafts. A terminal local log
-after `wb worktree retire --saved` leaves remote cleanup with the owner.
-Run `wb branch saved --repo owner/repo --format json`. For a seed, stack
-or PR, use `--saved --handoff-to <owner> --handoff-reason <reason>` only
-with an agreed receiver. Retire a proven landing against the exact target.
-For a replaced draft, preflight `wb branch archive-target --repo owner/repo`
-and review [private archive and restore](../wb-branches/SKILL.md#saved-remote-recovery).
-Keep blocked tips visible. A failed archive still needs follow-up.
-
-`wb worktree end <task>` is the closing half of `wb worktree create`, and the
-last line of every lane contract. It is how an agent finishes.
-
-```sh
-wb worktree end improve-login            # dry-run plan
-wb worktree end improve-login --apply    # close it
-```
-
-In order, and the order is the contract:
-
-1. **refuse** while any worktree holds a live local link — a checkout that
-   builds against an unpublished library working tree must never be retired
-   silently. For a recorded link the refusal names the exact
-   `wb deps propagate local <library> --to <consumer> --undo` that clears it;
-   for a `go.work` no stream records, it names a commit, restore or manual
-   removal instead. A `go.work` committed and unchanged from `HEAD` is
-   repository content and is not refused.
-2. **capture** uncommitted work and print where it went, **before** anything is
-   removed. A dirty worktree is *not* a refusal: refusing one would leave
-   exactly the choice this verb exists to remove — hand-roll the removal, or
-   leave residue. The work is captured as a git stash commit in the repository
-   the worktree was cut from, so it survives the removal, and the exact SHA is
-   printed. Recover it with `git stash apply <sha>`.
-3. **seal** a closing note into the Work Log (`--note` supplies the text).
-4. **retire** each worktree through the existing `wb worktree retire`
-   transaction — so cleanup's own guards still apply. An unmerged branch is
-   refused by cleanup with its reason, not deleted by some other route here.
-5. **release** the fleet-wide claim, but only once every worktree is gone. A
-   claim released while a checkout survives would advertise the task as free.
-
-Flags: `--apply`, `--repo` (narrow a coordinated task), `--note`, `--no-capture`
-(only when the work is already preserved elsewhere), `--format`.
-
-If a capture fails, **nothing is removed** — retiring a checkout whose work
-could not be preserved is the one outcome that loses data irrecoverably.
+A task is over and its worktrees must go although this session lands nothing →
+end with `wb worktree end <task>` (a dry run until `--apply`), after checking
+the remote branches of every lane you pushed: read
+[end.md](references/end.md). It lands nothing and refuses an unmerged branch.
 
 ## Gotchas
 

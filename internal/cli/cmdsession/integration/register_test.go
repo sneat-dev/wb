@@ -48,6 +48,21 @@ func TestSessionRegisterAcceptsPreallocatedSuccessorIdentity(t *testing.T) {
 	}
 }
 
+func TestSessionRegisterWithoutAPIDNamesTheFlag(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"--runtime", "codex"}, {"--runtime", "codex", "--pid", "-7"}} {
+		root := t.TempDir()
+		command := registerCommand(root, sessionrun.DefaultRegisterDependencies())
+		command.SetArgs(args)
+		if err := command.Execute(); err == nil || !strings.Contains(err.Error(), "--pid $PPID") {
+			t.Fatalf("register %v error = %v, want the --pid $PPID flag named", args, err)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+			t.Fatalf("refused registration wrote %v, %v", entries, err)
+		}
+	}
+}
+
 func TestSessionRegisterRejectsOwnPID(t *testing.T) {
 	t.Parallel()
 	command := registerCommand(t.TempDir(), sessionrun.DefaultRegisterDependencies())

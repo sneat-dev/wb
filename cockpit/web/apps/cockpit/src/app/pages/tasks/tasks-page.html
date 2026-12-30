@@ -1,5 +1,11 @@
 <app-review-resolve />
-<app-list page="tasks" [columns]="columns" [panelLabel]="panelLabel">
+<app-list #list page="tasks" [columns]="columns" [panelLabel]="panelLabel">
+  @if (list.result().hidden; as hidden) {
+    <span listNote class="left-out"
+      >{{ hidden }} older at-risk {{ hidden === 1 ? 'task' : 'tasks' }} hidden
+      <button type="button" aria-label="Show the older at-risk tasks" (click)="showOlder(list)">Show</button></span
+    >
+  }
   <ng-template appCell="task" let-t><app-identity-cell [name]="t.name" [secondary]="repositories(t)" [link]="taskLink(t)" copyLabel="Copy task name" /></ng-template>
   <ng-template appCell="state" let-t>
     <span class="state">

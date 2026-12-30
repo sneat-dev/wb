@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/checkoutmarker"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
 
@@ -581,7 +582,7 @@ func resolveWorktree(ctx context.Context, request DispatchRequest, operation str
 	}
 	switch len(candidates) {
 	case 0:
-		return worktreeResolution{}, fmt.Errorf("no WB-managed worktree named %q under projects root %s; create it with `wb worktree create %s` or dispatch with --new-worktree", operation, deps.ProjectsRoot, operation)
+		return worktreeResolution{}, fmt.Errorf("no WB-managed worktree named %q under projects root %s; create it with `%s` or dispatch with --new-worktree", operation, deps.ProjectsRoot, checkoutmarker.WithTypedBranches(checkoutmarker.StartTaskCommand(operation, repository), request.Base, request.Branch))
 	case 1:
 	default:
 		descriptions := make([]string, 0, len(candidates))
@@ -615,7 +616,7 @@ func resolveExistingTargetWithPolicy(ctx context.Context, request DispatchReques
 		path = "."
 	}
 	target, err := ResolveTarget(ctx, path, request.AllowCanonical, request.AllowDirty, TargetDeps{
-		OriginSlug: deps.OriginSlug,
+		OriginSlug: deps.OriginSlug, Base: request.Base, Branch: request.Branch,
 	})
 	if err != nil {
 		return worktreeResolution{}, err

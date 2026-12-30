@@ -627,7 +627,7 @@ describe('machines and Fleet health', () => {
     expect(health.cockpitErrors[0].text).toBe('alpha is no longer connected to Cockpit: its credential was revoked. Run `wb cockpit connect`')
     expect(health.cockpitErrors[0].command).toEqual({ text: 'wb cockpit connect', label: 'run here', needsEdit: false })
     expect(health.cockpitErrors[0].link).toEqual({ path: '/machines', query: { machine: 'mach-alpha' } })
-    const codes = ['unreachable', 'timeout', 'revoked', 'rejected_payload', 'schema_unsupported', 'too_large', 'rate_limited'] as const
+    const codes = ['unreachable', 'timeout', 'revoked', 'rejected_payload', 'schema_unsupported', 'too_large'] as const
     const commands = codes.map((code) => buildHealth(modelOf({ machines: [m('alpha', { cockpit_error: code })] })).cockpitErrors[0].command)
     expect(commands).toEqual([
       { text: 'wb cockpit status', label: 'run here', needsEdit: false },
@@ -636,8 +636,9 @@ describe('machines and Fleet health', () => {
       { text: 'wb cockpit push', label: 'run here', needsEdit: false },
       { text: 'wb self-update', label: 'run here', needsEdit: false },
       { reason: "nothing to run here: the snapshot is over Cockpit's limit" },
-      { reason: 'nothing to run here: the daemon retries on its own' },
     ])
+    // Cockpit asking to wait says when the next publish may be sent, not that the machine is unwell.
+    expect(buildHealth(modelOf({ machines: [m('alpha', { cockpit_error: 'rate_limited' })] }))).toMatchObject({ ok: true, cockpitErrors: [] })
     expect(buildHealth(modelOf({ machines: [m('alpha')] })).cockpitErrors).toEqual([])
     expect(cockpitFix('new_code')).toEqual({ guidance: 'has an unknown Cockpit problem', command: { ok: false, reason: expect.stringContaining('unknown error') } })
   })

@@ -1,7 +1,10 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -9,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sneat-dev/wb/internal/githubobserver"
 	"github.com/sneat-dev/wb/internal/prwatch"
 	"github.com/sneat-dev/wb/internal/worktrees"
 )
@@ -53,7 +57,12 @@ const (
 	// maxFailedCheckText caps the failing check's name.
 	maxFailedCheckText  = 100
 	maxPullRequestTitle = 256
+	// maxLoggedCause caps the cause of a failed read in the log.
+	maxLoggedCause = 300
 )
+
+// errUnavailable is the cause of an unavailable outcome that names none.
+var errUnavailable = errors.New("the pull request is unavailable")
 
 // PullRequestObserver is the watcher the snapshotter runs for the pull
 // requests recorded locally. *prwatch.Watcher is the production one; a test
@@ -172,6 +181,79 @@ func (o pullObservation) applyTo(pull *PullRequest) {
 type pullAttempt struct {
 	at       time.Time
 	failures int
+	// logged says the cause of this row of failures is in the log for this pull
+	// request: one that no message about the whole machine covered.
+	logged bool
+}
+
+// readCause is the PullRequests* code of err when its cause is this machine's
+// and not one pull request's: gh is missing or not signed in.
+func readCause(err error) string {
+	switch {
+	case errors.Is(err, githubobserver.ErrGHNotFound):
+		return PullRequestsGHNotFound
+	case errors.Is(err, githubobserver.ErrGHNotSignedIn):
+		return PullRequestsGHNotSignedIn
+	}
+	return ""
+}
+
+// causeText is what the log says of each cause of readCause, with what a person
+// does about it.
+var causeText = map[string]string{
+	PullRequestsGHNotFound:    githubobserver.ErrGHNotFound.Error() + "; install it, the daemon looks for it again at each read",
+	PullRequestsGHNotSignedIn: githubobserver.ErrGHNotSignedIn.Error() + "; run `gh auth login`",
+}
+
+// logText is the text of err on one line of bounded length: it can quote what
+// GitHub answered.
+func logText(err error) string {
+	return plainTextMax(strings.Join(strings.Fields(err.Error()), " "), maxLoggedCause)
+}
+
+// passCause is the cause of readCause that kept a whole pass from reading: none
+// when any pull request was read or two reads failed for different causes, and
+// still the previous one when the pass was cancelled before it read anything.
+func passCause(results []pullResult, previous string) string {
+	cause, asked := "", false
+	for _, result := range results {
+		if result.ok {
+			return ""
+		}
+		if result.cancelled {
+			continue
+		}
+		own := readCause(result.err)
+		if asked && own != cause {
+			return ""
+		}
+		cause, asked = own, true
+	}
+	if !asked {
+		return previous
+	}
+	return cause
+}
+
+// pullRequestsReason is Document.PullRequestsReason. There is one while the
+// latest read of the records has not succeeded (read), or one of them has no
+// observation or is watched and its latest read failed: what a failed read leaves in place is the last known
+// state, which may have changed since. It is cause when there is one, else
+// PullRequestsNotChecked.
+func pullRequestsReason(bindings []worktrees.RegisteredPullRequestBinding, read bool, observed map[string]pullObservation, attempts map[string]pullAttempt, cause string) string {
+	if !read {
+		return PullRequestsNotChecked
+	}
+	for _, binding := range bindings {
+		if binding.Repository == "" || binding.PullRequest <= 0 {
+			continue
+		}
+		key := pullKey(binding.Repository, binding.PullRequest)
+		if observation, ok := observed[key]; !ok || (!observation.done && attempts[key].failures > 0) {
+			return cmp.Or(cause, PullRequestsNotChecked)
+		}
+	}
+	return ""
 }
 
 // pullBackoff is the wait after failures failed reads in a row: two minutes,
@@ -298,7 +380,7 @@ func budgetLeft(spent []time.Time, now time.Time, budget int) (kept []time.Time,
 // remembered of a pull request that is no longer recorded.
 func (s *Snapshotter) bindingsRead(bindings []worktrees.RegisteredPullRequestBinding, at time.Time) {
 	s.mu.Lock()
-	s.bindings, s.boundAt = bindings, at
+	s.bindings, s.boundAt, s.bindingsRecent = bindings, at, true
 	listed := make(map[string]bool, len(bindings))
 	for _, binding := range bindings {
 		listed[pullKey(binding.Repository, binding.PullRequest)] = true
@@ -370,19 +452,24 @@ func (s *Snapshotter) startPullRequests(ctx context.Context) {
 	}()
 }
 
-// pullResult is one observation of a pass. cancelled says the pass was stopped
-// before this one was observed, which is neither a success nor a failure.
+// pullResult is one observation of a pass, with the error of one that failed.
+// cancelled says the pass was stopped before this one was observed, which is
+// neither a success nor a failure.
 type pullResult struct {
 	binding     worktrees.RegisteredPullRequestBinding
 	observation pullObservation
 	ok          bool
 	cancelled   bool
+	err         error
 }
 
 // observePullRequests observes the batch, begun at began, with a small pool of
 // workers, each observation under its own timeout, then stores what succeeded
 // and publishes. A pass whose context ended records nothing for what it did not
-// observe (no failure, no backoff) and gives those budget units back.
+// observe (no failure, no backoff) and gives those budget units back. The cause
+// of failed reads is logged when it appears, not on every pass: once for a cause
+// that kept the whole pass from reading, and once for each pull request for any
+// other.
 func (s *Snapshotter) observePullRequests(ctx context.Context, batch []worktrees.RegisteredPullRequestBinding, began time.Time) {
 	results := make([]pullResult, len(batch))
 	jobs := make(chan int)
@@ -401,8 +488,20 @@ func (s *Snapshotter) observePullRequests(ctx context.Context, batch []worktrees
 	}
 	close(jobs)
 	workers.Wait()
+	var lines []string
+	defer func() {
+		// After the lock is released: the log is the caller's code.
+		for _, line := range lines {
+			s.logf("cockpit fleet: %s", line)
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cause := passCause(results, s.pullCause)
+	if cause != "" && cause != s.pullCause {
+		lines = append(lines, "no pull request state: "+causeText[cause])
+	}
+	s.pullCause = cause
 	listed := map[string]bool{}
 	for _, binding := range s.bindings {
 		listed[pullKey(binding.Repository, binding.PullRequest)] = true
@@ -421,10 +520,14 @@ func (s *Snapshotter) observePullRequests(ctx context.Context, batch []worktrees
 		attempt.at = at
 		if !result.ok {
 			attempt.failures++
+			if own := readCause(result.err); !attempt.logged && (own == "" || own != cause) {
+				attempt.logged = true
+				lines = append(lines, fmt.Sprintf("pull request %s cannot be read: %s", key, logText(result.err)))
+			}
 			s.attempts[key] = attempt
 			continue
 		}
-		attempt.failures = 0
+		attempt.failures, attempt.logged = 0, false
 		s.attempts[key] = attempt
 		observation := result.observation
 		if previous, ok := s.observed[key]; ok && previous.mergeUnknown && observation.mergeUnknown {
@@ -450,7 +553,7 @@ func (s *Snapshotter) refund(began time.Time) {
 
 // observeOne takes one observation under the per-call timeout. A panic in the
 // watcher, an error or an unavailable outcome is a failed observation, which
-// is logged and changes nothing; an observation that the pass's own context cut
+// carries its cause and changes nothing; an observation that the pass's own context cut
 // off is cancelled, not failed.
 func (s *Snapshotter) observeOne(parent context.Context, binding worktrees.RegisteredPullRequestBinding) pullResult {
 	if parent.Err() != nil {
@@ -467,12 +570,11 @@ func (s *Snapshotter) observeOne(parent context.Context, binding worktrees.Regis
 		return pullResult{binding: binding, cancelled: true}
 	}
 	if err != nil {
-		s.logf("cockpit fleet: observe pull request %s: %v", pullKey(binding.Repository, binding.PullRequest), err)
-		return pullResult{binding: binding}
+		return pullResult{binding: binding, err: err}
 	}
 	observation, ok := observationOf(outcome, s.now())
 	if !ok {
-		s.logf("cockpit fleet: pull request %s is unavailable", pullKey(binding.Repository, binding.PullRequest))
+		return pullResult{binding: binding, err: cmp.Or(outcome.Snapshot.Err, errUnavailable)}
 	}
-	return pullResult{binding: binding, observation: observation, ok: ok}
+	return pullResult{binding: binding, observation: observation, ok: true}
 }

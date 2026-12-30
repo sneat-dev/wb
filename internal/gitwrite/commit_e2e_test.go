@@ -90,6 +90,9 @@ func TestE2ECommitCanonicalAndDefaultBranchGuards(t *testing.T) {
 	if err == nil || res.Refusal == nil || res.Refusal.Code != RefusalCanonicalClone {
 		t.Fatalf("expected canonical_clone refusal, res=%+v err=%v", res, err)
 	}
+	if want := checkoutmarker.StartCommandFor("acme/app"); !strings.Contains(res.Refusal.Remedy, "`"+want+"`") {
+		t.Fatalf("remedy %q does not carry the complete start command %q", res.Refusal.Remedy, want)
+	}
 
 	// Worktree on default branch refused without --allow-canonical.
 	svcWorktree := NewService(Dependencies{

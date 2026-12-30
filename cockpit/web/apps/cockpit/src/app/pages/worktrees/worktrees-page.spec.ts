@@ -5,6 +5,7 @@ import { FleetDocument } from '@sneat/cockpit-fleet-data'
 import { buildCleanup } from '@sneat/cockpit-fleet-data/home-details'
 import { VOCABULARY } from '@sneat/cockpit-fleet-data/list'
 import { fleetDocument, pullRequest, worktree } from '@sneat/cockpit-fleet-data/testing'
+import { fitColumns } from '@sneat/cockpit-ui/list'
 import { LIST_SHORTCUTS } from '@sneat/cockpit-ui/list-host'
 import { Shortcuts } from '../../shortcuts/shortcuts'
 import { NOW, openPage } from '../test-harness'
@@ -79,6 +80,17 @@ describe('WorktreesPage', () => {
     const oneMachine = { ...doc, machines: [doc.machines[0]], worktrees: doc.worktrees.filter((w) => w.machine === 'alpha') }
     const single = await openPage('/worktrees', WorktreesPage, oneMachine)
     expect(headersOf(single.root)).toEqual(['Worktree', 'State', 'Last activity'])
+  })
+
+  it('gives the name more room than any other column, on a phone and beside empty State and PR columns on a desktop', () => {
+    TestBed.configureTestingModule({ providers: [provideRouter([])] })
+    const columns = TestBed.runInInjectionContext(() => new WorktreesPage())['columns']
+    const fitted = (width: number) => fitColumns(columns.filter((column) => column.id !== 'index'), width)
+    // The list of a 1,211 px window, with every column but Code index.
+    expect(fitted(1161).columns.map((column) => column.id)).toEqual(['worktree', 'branch', 'machine', 'state', 'pr', 'activity'])
+    expect(fitted(1161).tracks).toContain('minmax(272px, 4fr)')
+    // 375 and 360 px: the name's share is the largest, and State keeps the width of its longest badge ("orphaned").
+    for (const width of [341, 326]) expect(fitted(width).tracks, String(width)).toBe('minmax(109px, 272fr) minmax(104px, 260fr) minmax(80px, 96fr) 32px')
   })
 
   it('shows the owner state badge and the sync badges for this machine only, and the machine as its chip with the age of a cached snapshot', async () => {

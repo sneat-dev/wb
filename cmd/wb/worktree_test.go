@@ -84,7 +84,7 @@ func TestWorktreeIdentityHelpAndCreatePreflightRequireExplicitModel(t *testing.T
 	}
 	var stdout, stderr bytes.Buffer
 	code := run([]string{"--projects-root", t.TempDir(), "worktree", "create", "identity-required", "acme/app", "--original-prompt-file", writeOriginalPromptFixture(t, "identity")}, &stdout, &stderr)
-	if code == exitOK || !strings.Contains(stderr.String(), "--model is required") {
+	if code != exitUsage || !strings.Contains(stderr.String(), "--model is required") {
 		t.Fatalf("missing model CLI preflight = code %d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -314,11 +314,12 @@ func TestWorktreeCreatePreflightsFormatAndPromptBeforeMutation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
-			home := filepath.Join(root, ".wb")
+			projects := filepath.Join(root, "projects")
+			home := filepath.Join(projects, ".wb")
 			t.Setenv("WB_PROJECTS_ROOT", root)
-			args := append([]string{"--projects-root", filepath.Join(root, "projects")}, test.args...)
+			args := append([]string{"--projects-root", projects}, test.args...)
 			var stdout, stderr bytes.Buffer
-			if code := run(args, &stdout, &stderr); code == exitOK {
+			if code := run(args, &stdout, &stderr); code == exitOK || test.name != "prompt" && code != exitUsage {
 				t.Fatalf("invalid preflight succeeded: stdout=%s", stdout.String())
 			}
 			if !strings.Contains(stderr.String(), test.want) {

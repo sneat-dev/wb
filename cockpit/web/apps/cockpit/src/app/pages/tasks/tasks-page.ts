@@ -1,5 +1,5 @@
 import { ReviewResolve } from '../../review-resolve/review-resolve'
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core'
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject } from '@angular/core'
 import { Agent, FleetStore, TaskView, isRunning, taskDetailLink } from '@sneat/cockpit-fleet-data'
 import { taskWorktreesLink } from '@sneat/cockpit-fleet-data/list'
 import { StateBadge } from '@sneat/cockpit-ui/control'
@@ -20,6 +20,7 @@ export const NAMES_SHOWN = 2
 })
 export class TasksPage {
   protected readonly store = inject(FleetStore)
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef)
 
   /** The machines of the fleet that this one does not run on. */
   private readonly remote = computed(() => new Set(this.store.document().machines.filter((machine) => machine.route !== 'local').map((machine) => machine.id)))
@@ -34,6 +35,12 @@ export class TasksPage {
   protected readonly repositories = (task: TaskView): string => {
     const more = task.repositories.length - NAMES_SHOWN
     return task.repositories.slice(0, NAMES_SHOWN).join(', ') + (more > 0 ? ` +${more}` : '')
+  }
+
+  /** Lists the older at-risk tasks too. The button that asked goes with its note, so the focus moves to the chip that is now on. */
+  protected showOlder(list: ListView<TaskView>): void {
+    this.host.nativeElement.querySelector<HTMLElement>('[data-chip=older]')?.focus()
+    list.toggleChip('older')
   }
 
   protected readonly runningAgents = (task: TaskView): Agent[] => {

@@ -18,7 +18,9 @@ import (
 
 // Cockpit Cloud intervals (cockpit-connect#req:publish-on-change, cockpit-connect#req:heartbeat).
 const (
-	DefaultCockpitCloudPublishMinInterval = 60 * time.Second
+	// DefaultCockpitCloudPublishMinInterval keeps a machine whose fleet changes
+	// all the time within the 12 snapshots an hour hosted Cockpit accepts.
+	DefaultCockpitCloudPublishMinInterval = 5 * time.Minute
 	MinCockpitCloudPublishMinInterval     = 30 * time.Second
 	DefaultCockpitCloudHeartbeatInterval  = 5 * time.Minute
 	MinCockpitCloudHeartbeatInterval      = time.Minute

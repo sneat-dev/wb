@@ -8,6 +8,7 @@
       [shown]="result().rows.length"
       [total]="result().total"
       [atLeast]="agentsCut()"
+      [unknown]="unknown()"
       [chips]="chips()"
       [activeChips]="filters().chips"
       [machines]="machines()"
@@ -15,7 +16,8 @@
       (edited)="setText($event)"
       (chipToggled)="toggleChip($event)"
       (machineToggled)="toggleMachine($event)"
-    />
+      ><ng-content select="[listNote]"
+    /></app-list-toolbar>
 
     <div
       #viewport

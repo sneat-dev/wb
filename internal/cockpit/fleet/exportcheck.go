@@ -306,6 +306,8 @@ var stringRules = map[string]textRule{
 	"Machine.wb_version":           matching(versionPattern),
 	"Machine.os":                   matching(shortNamePattern),
 	"Machine.arch":                 matching(shortNamePattern),
+	// Local only: NewEnvelope clears it, and an export that carries it is refused.
+	"Document.pull_requests_reason": oneOf(),
 	// An export is a machine's own entry, which never carries the transport or
 	// the error of a read of another machine: both must be absent.
 	"Machine.transport":    oneOf(),

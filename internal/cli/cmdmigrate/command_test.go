@@ -106,7 +106,7 @@ func TestModuleRefsPreserveGrammarAndOriginalValues(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestLocalOptionsCheckAndLateFormat(t *testing.T) {
+func TestLocalOptionsAndCheck(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name           string
@@ -114,7 +114,7 @@ func TestLocalOptionsCheckAndLateFormat(t *testing.T) {
 		changes, apply bool
 		code           int
 	}{
-		{"plan", nil, false, false, 0}, {"check no changes", []string{"--check"}, false, false, 0}, {"check changes", []string{"--check"}, true, false, 1}, {"apply", []string{"--apply"}, true, true, 0}, {"late unknown format", []string{"--format=toml"}, false, false, 2},
+		{"plan", nil, false, false, 0}, {"check no changes", []string{"--check"}, false, false, 0}, {"check changes", []string{"--check"}, true, false, 1}, {"apply", []string{"--apply"}, true, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -136,9 +136,6 @@ func TestLocalOptionsCheckAndLateFormat(t *testing.T) {
 				}
 			} else {
 				assertCode(t, err, tc.code, localFailure)
-				if tc.code == 2 && (!strings.Contains(diagnostic, "unknown --format") || out != "") {
-					t.Fatal(out, diagnostic)
-				}
 			}
 		})
 	}
@@ -290,14 +287,27 @@ func TestCommandWriterErrorsRemainObservable(t *testing.T) {
 		})
 	}
 }
-func TestCampaignUnknownFormatWinsExecutionError(t *testing.T) {
+
+// A wrong --format was found only after the files were rewritten or the
+// campaign was pushed.
+func TestAnUnknownFormatIsRejectedBeforeAnyWork(t *testing.T) {
 	t.Parallel()
-	out, diagnostic, err := execute(t, testRuntime(), Dependencies{Campaign: func(context.Context, migraterun.CampaignRequest) (migraterun.CampaignResult, error) {
-		return migraterun.CampaignResult{RunError: errors.New("must not print")}, nil
-	}}, "spec", "root", "--hierarchical", "--format=toml")
-	assertCode(t, err, 2, campaignFailure)
-	if out != "" || !strings.Contains(diagnostic, "unknown --format") || strings.Contains(diagnostic, "must not print") {
-		t.Fatal(out, diagnostic)
+	for _, args := range [][]string{
+		{"spec", "root", "--apply", "--format=toml"},
+		{"spec", "root", "--hierarchical", "--apply", "--push", "--format=toml"},
+	} {
+		calls := 0
+		out, _, err := execute(t, testRuntime(), Dependencies{Local: func(context.Context, migraterun.LocalRequest) (migraterun.LocalResult, error) {
+			calls++
+			return migraterun.LocalResult{}, nil
+		}, Campaign: func(context.Context, migraterun.CampaignRequest) (migraterun.CampaignResult, error) {
+			calls++
+			return migraterun.CampaignResult{}, nil
+		}}, args...)
+		var usage *shared.UsageError
+		if calls != 0 || out != "" || !errors.As(err, &usage) || !strings.Contains(err.Error(), "unknown --format") {
+			t.Errorf("%v: %d operations ran, stdout %q, err %v", args, calls, out, err)
+		}
 	}
 }
 func TestInstancesReadFlagsAfterParentParsing(t *testing.T) {

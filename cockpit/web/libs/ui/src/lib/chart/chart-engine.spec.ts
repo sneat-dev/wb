@@ -9,6 +9,7 @@ vi.mock('chart.js', () => {
     static register = register
     data: unknown
     options: unknown
+    stop = vi.fn()
     update = vi.fn()
     destroy = vi.fn()
     constructor(canvas: unknown, config: unknown) {

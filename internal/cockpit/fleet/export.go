@@ -153,6 +153,9 @@ func ownEntries(document Document, now time.Time) (Document, ExportDrops) {
 	// document and is not exported (cockpit-views#req:throughput-block): a
 	// machine's throughput is read from that machine, never merged.
 	own.Throughput = nil
+	// So is the reason pull request state is unknown: the strict decoder refuses
+	// it, and that of an older wb refuses an envelope with a field it does not know.
+	own.PullRequestsReason = ""
 	own.Machines = keepLocal(document.Machines, func(machine Machine) Entry { return machine.Entry })
 	// The code of this machine's own failed publish is shown by the daemon that
 	// has it, not exported (the strict decoder refuses it).

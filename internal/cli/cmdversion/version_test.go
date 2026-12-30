@@ -198,7 +198,7 @@ func TestVersionReportsStaleWbCopiesAsAHumanWarningAndInJSONOnlyWhenAsked(t *tes
 				t.Fatalf("%s: json mode warned: %s", name, warn.String())
 			}
 		case "human":
-			if strings.Contains(out.String(), "stale") || !strings.Contains(warn.String(), "/home/u/.local/bin/wb is 0.198.2") || !strings.Contains(warn.String(), "fix: rm /home/u/.local/bin/wb") {
+			if strings.Contains(out.String(), "stale") || !strings.Contains(warn.String(), "/home/u/.local/bin/wb is 0.198.2") || !strings.Contains(warn.String(), "fix: rm '/home/u/.local/bin/wb'") {
 				t.Fatalf("%s: human out = %q, warning = %q", name, out.String(), warn.String())
 			}
 		default:

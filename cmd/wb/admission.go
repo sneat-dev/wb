@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/sneat-dev/wb/internal/worktrees"
 	"github.com/spf13/cobra"
 )
@@ -67,7 +68,7 @@ func requireMutationAdmission(command *cobra.Command, mutate bool) (worktrees.Ag
 		}
 		return identity, func() {}, nil
 	default:
-		return worktrees.AgentIdentity{}, func() {}, fmt.Errorf("unsupported execution mode %q; use auto, agent, or manual", mode)
+		return worktrees.AgentIdentity{}, func() {}, shared.UsageErrorf("unsupported execution mode %q; use auto, agent, or manual", mode)
 	}
 }
 

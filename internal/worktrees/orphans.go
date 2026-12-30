@@ -271,6 +271,7 @@ func discoverCanonicalClones(projectsRoot string) ([]canonicalClone, []string) {
 
 type linkedWorktree struct {
 	path    string
+	head    string
 	branch  string
 	missing bool
 }
@@ -301,6 +302,8 @@ func linkedWorktreesOf(ctx context.Context, clone string) ([]linkedWorktree, err
 		case strings.HasPrefix(line, "worktree "):
 			flush()
 			current.path = filepath.Clean(strings.TrimPrefix(line, "worktree "))
+		case strings.HasPrefix(line, "HEAD "):
+			current.head = strings.TrimPrefix(line, "HEAD ")
 		case strings.HasPrefix(line, "branch "):
 			current.branch = strings.TrimPrefix(strings.TrimPrefix(line, "branch "), "refs/heads/")
 		case line == "prunable" || strings.HasPrefix(line, "prunable "):
