@@ -87,6 +87,13 @@ describe('task rows', () => {
     expect(apply({ chips: ['older', 'idle30'] })).toEqual(['stale-idle'])
     expect(apply({ q: '-state:at-risk' })).toEqual(['stale-idle'])
     expect(applyListQuery('tasks', windowed, query({}), NOW).total).toBe(4)
+    // What is left out is counted, by the same filters as the rest, so that the list can say so.
+    const hidden = (extra: Partial<ReturnType<typeof emptyListQuery>>) => applyListQuery('tasks', windowed, query(extra), NOW).hidden
+    expect(hidden({})).toBe(2)
+    expect(hidden({ q: 'stale' })).toBe(1)
+    expect(hidden({ q: 'fresh' })).toBe(0)
+    expect(hidden({ chips: ['older'] })).toBe(0)
+    expect(hidden({ q: 'state:at-risk' })).toBe(0)
     expect(includesOlder(query({ chips: ['older'] }), [])).toBe(true)
     expect(includesOlder(query({}), [])).toBe(false)
   })
@@ -170,6 +177,15 @@ describe('repository rows', () => {
     expect(findMergedRepository(buildRepositories(model), 'c1')?.key).toBe('sneat-co/sneat-go')
     expect(findMergedRepository(buildRepositories(model), 'l1')?.key).toBe('sneat-co/sneat-go')
     expect(findMergedRepository(buildRepositories(model), 'nope')).toBeUndefined()
+  })
+
+  it('knows that a repository has no open pull request only when the daemon says it read them all', () => {
+    const unreported = { open_pull_request_count: undefined }
+    const repositories = [repository('here', 'alpha', { name: 'acme/here', ...unreported }), repository('there', 'beta', { name: 'acme/there', route: 'cached', ...unreported })]
+    const counts = (facts: Partial<FleetDocument>) => buildRepositories(modelOf({ repositories, ...facts })).map((row) => row.openPullRequestCount)
+    // An older daemon sends no reason: as before. Another machine's repository without a count is not known either way.
+    expect(counts({})).toEqual([0, undefined])
+    for (const pull_requests_reason of ['gh_not_found', 'gh_not_signed_in', 'not_checked', 'something_new']) expect(counts({ pull_requests_reason }), pull_requests_reason).toEqual([undefined, undefined])
   })
 
   // cockpit-views#ac:repositories-quick-filters (the filters the library derives)

@@ -222,7 +222,7 @@ export interface FleetHealth {
   exportDropped: HealthItem[]
   /** This machine's last failed or degraded periodic publish (`publish_error`), with the fixing guidance in the text. */
   publishErrors: HealthItem[]
-  /** This machine's last failed Cockpit Cloud publish or heartbeat (`cockpit_error`), with the fixing guidance in the text. */
+  /** This machine's last failed Cockpit Cloud publish or heartbeat (`cockpit_error`), with the fixing guidance in the text; never `rate_limited`, which is a wait and not a problem. */
   cockpitErrors: HealthItem[]
   scanErrors: ScanErrorItem[]
 }
@@ -408,6 +408,8 @@ export interface ListResult<T> {
   rows: ListRow<T>[]
   /** The number of rows before filtering: the "of 438". */
   total: number
+  /** The older at-risk tasks (`windowed` rows) the page leaves out although the filters match them. */
+  hidden: number
 }
 
 export interface RepositoryOption {

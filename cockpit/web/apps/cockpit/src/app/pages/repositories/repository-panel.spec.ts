@@ -91,6 +91,14 @@ describe('RepositoryPanelView', () => {
     expect(text(shown['Last activity'])).toBe('5 min ago')
   })
 
+  it('says "at least" for the open pull requests while the daemon says that some could not be read, and still links to them', async () => {
+    const { root } = await render('sneat-co/sneat-go', { document: documentOf({ pull_requests_reason: 'gh_not_signed_in' }) })
+    const shown = facts(root)
+    expect(text(shown['Open pull requests'])).toBe('at least 1')
+    expect(shown['Open pull requests'].querySelector('a')?.getAttribute('href')).toBe('/tasks?q=repo:%22sneat-co%2Fsneat-go%22&chips=pr')
+    expect(text(shown['Running agents'])).toBe('1')
+  })
+
   it('says what no machine reports, shows a quiet zero, an unlinkable name as plain text with its reason, and each scan error', async () => {
     const document = documentOf({
       repositories: [repository('x', 'alpha', { name: 'acme/odd"name', host: undefined, worktree_count: 3, active_agent_count: undefined, error: 'timeout' }), repository('y', 'alpha', { name: 'acme/zero', worktree_count: 0, active_agent_count: 0 })],

@@ -1,4 +1,4 @@
-import { LinkResult, agentsBadgeLink, machineAgentsLink, machineRepositoriesLink, machineWorktreesLink, repositoryAgentsLink, repositoryPullRequestsLink, repositoryWorktreesLink, taskWorktreesLink, emptyListQuery, fieldTerm, parseListQuery, sortLink, termLink } from './list-query'
+import { LinkResult, agentsBadgeLink, machineAgentsLink, machineRepositoriesLink, machineWorktreesLink, repositoryAgentsLink, repositoryPullRequestsLink, repositoryWorktreesLink, taskWorktreesLink, emptyListQuery, fieldTerm, parseListQuery, sortLink, termLink, unknownChips } from './list-query'
 import { DESC_FIRST, SEL_KEYS, VOCABULARY, chipOf, defaultDirection } from './filter-vocabulary'
 import { AGE_TERMS } from './matcher'
 import { TASK_STATE_IDS } from './task-state'
@@ -82,6 +82,10 @@ describe('the list address', () => {
   it('reads q, sort, dir, machine, chips and sel, and ignores a chip or direction the page does not list', () => {
     const query = parseListQuery('worktrees', { q: 'fix', sort: 'state', dir: 'desc', machine: 'a,b,', chips: 'safe,nope,safe,look', sel: 'wt-1' })
     expect(query).toEqual({ q: 'fix', sort: 'state', dir: 'desc', machines: ['a', 'b'], chips: ['safe', 'look'], sel: 'wt-1' })
+    expect(unknownChips('worktrees', 'safe,nope,safe-to-remove,nope,')).toEqual(['nope', 'safe-to-remove'])
+    expect(unknownChips('worktrees', 'safe,look')).toEqual([])
+    expect(unknownChips('agents', 'runtime-claude,safe')).toEqual(['safe'])
+    expect(unknownChips('worktrees', undefined)).toEqual([])
     expect(parseListQuery('tasks', { dir: 'sideways' })).toEqual({ q: '', sort: undefined, dir: undefined, machines: [], chips: [], sel: undefined })
     expect(parseListQuery('tasks', { q: undefined, sort: '', sel: '' })).toEqual({ q: '', sort: undefined, dir: undefined, machines: [], chips: [], sel: undefined })
     expect(emptyListQuery()).toEqual({ q: '', machines: [], chips: [] })

@@ -57,6 +57,18 @@ test('on a cold load the rows fill the viewport as soon as the data arrives, wit
   expect(last.y + last.height).toBeGreaterThanOrEqual(viewport.y + viewport.height - 2)
 })
 
+test('at 375 px the name of a worktree has the widest column, and an unknown filter in the address is named', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await stubFixture(page)
+  await page.goto('/cockpit/worktrees?chips=safe-to-remove')
+  await expect(listRows(page).first()).toBeVisible()
+  const cells = await listRows(page).first().locator('[role=gridcell]:not(.open-cell)').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().width))
+  expect(cells).toHaveLength(3)
+  expect(cells[0]).toBe(Math.max(...cells))
+  await expect(page.getByText('Unknown filter ignored: safe-to-remove')).toBeVisible()
+  await expect(page.locator('.count')).toHaveText('600 of 600')
+})
+
 test('filtering shows its result within one animation frame, and the address follows', async ({ page }) => {
   await stubFixture(page)
   await page.goto('/cockpit/worktrees')

@@ -163,6 +163,17 @@ describe('RepositoriesPage', () => {
     expect(text(prs(unknown))).toBe('—')
   })
 
+  it('shows the open pull requests it knows of as "at least" while the daemon says that some could not be read, and never a 0', async () => {
+    const doc = oneMachine()
+    // The daemon that sends the reason sends no count of 0 for a repository.
+    const { root } = await open('/repositories', { ...doc, repositories: doc.repositories.map((entry) => ({ ...entry, open_pull_request_count: undefined })), pull_requests_reason: 'not_checked' })
+    const [some, none] = rowsOf(root)
+    expect(text(cell(some, 'prs')).replace(' ', '')).toMatch(/^\d+\+$/)
+    expect(cell(some, 'prs').getAttribute('title')).toMatch(/^at least \d+$/)
+    expect(cell(some, 'prs').querySelector('a')?.getAttribute('href')).toBe('/tasks?q=repo:%22acme%2Fa%22&chips=pr')
+    expect(text(cell(none, 'prs'))).toBe('—')
+  })
+
   it('shows a dash for the side of the branch counts that no machine reports, and says so in the hover text', async () => {
     const half = documentOf({ repositories: [repository('l', 'alpha', { name: 'acme/l', local_branch_count: 2 }), repository('m', 'alpha', { name: 'acme/m', remote_branch_count: 7, last_activity_at: ago(1) })], worktrees: [], pull_requests: [], agents: [] })
     const { root } = await open('/repositories', half)

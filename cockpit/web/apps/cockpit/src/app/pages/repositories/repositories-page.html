@@ -70,7 +70,7 @@
     } @else if (prs.zero) {
       <span class="quiet tnum" title="No open pull requests">0</span>
     } @else {
-      <app-count-link [value]="prs.value" [link]="prs.link" />
+      <app-count-link [value]="prs.value" [link]="prs.link" />{{ partial() ? '+' : '' }}
     }
   </ng-template>
   <ng-template appCell="index" let-r>

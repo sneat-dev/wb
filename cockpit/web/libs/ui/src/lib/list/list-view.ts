@@ -21,7 +21,7 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop'
 import { ActivatedRoute, Router, RouterLink } from '@angular/router'
 import { AppLink, FleetStore, ListPageId, ListQuery, declaredFields, hrefOf, linkTarget } from '@sneat/cockpit-fleet-data'
-import { ListRow, VOCABULARY, applyListQuery, parseListQuery } from '@sneat/cockpit-fleet-data/list'
+import { ListRow, VOCABULARY, applyListQuery, parseListQuery, unknownChips } from '@sneat/cockpit-fleet-data/list'
 import { ClipboardWriter } from '../control/clipboard'
 import { Glyph } from '../control/glyph'
 import { GLYPH_ARROW_DOWN, GLYPH_ARROW_UP } from '../control/glyphs'
@@ -78,6 +78,7 @@ let nextId = 0
  * restore it. The list is one tab stop: the links and buttons in its rows are out
  * of the tab order.
  *
+ * Beside the count, `[listNote]` projects what the page says about it (the rows it leaves out, from `result`).
  * Under the rows, `[listFooter]` projects the page's notes ("showing the first 200"); it takes no space while empty.
  *
  * A page gives the `page` and the columns, and templates for the cells that are
@@ -147,6 +148,8 @@ export class ListView<T = unknown> {
     return known.length === 0 ? query : { ...query, machines: query.machines.filter((machine) => known.includes(machine)) }
   })
 
+  protected readonly unknown = computed(() => unknownChips(this.page(), this.params().get(addressKey(this.prefix(), 'chips'))))
+
   /** The filter texts this list's navigations are writing; an address that carries one of them is not news. */
   private readonly writing: string[] = []
   /**
@@ -167,7 +170,7 @@ export class ListView<T = unknown> {
   /** The whole state, with the selection, as the address writes it. */
   protected readonly query = computed<ListQuery>(() => ({ ...this.filters(), sel: this.address().sel }))
   private readonly clock = computed(() => (AGE_TERM.test(this.filters().q) || this.filters().chips.includes('idle30') ? Math.floor(this.store.now() / CLOCK_BUCKET_MS) * CLOCK_BUCKET_MS : 0))
-  protected readonly result = computed(() => applyListQuery(this.page(), this.items(), this.filters(), this.clock()))
+  readonly result = computed(() => applyListQuery(this.page(), this.items(), this.filters(), this.clock()))
   protected readonly sort = computed(() => effectiveSort(this.page(), this.filters()))
   protected readonly width = signal(0)
   private readonly fitted = computed(() =>
@@ -347,7 +350,7 @@ export class ListView<T = unknown> {
     }
   }
 
-  protected toggleChip(chip: string): void {
+  toggleChip(chip: string): void {
     this.commit({ ...this.query(), chips: toggled(this.query().chips, chip) })
   }
 

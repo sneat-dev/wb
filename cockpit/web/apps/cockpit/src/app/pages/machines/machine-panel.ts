@@ -78,6 +78,7 @@ export class MachinePanelView {
       { label: 'Reached by', text: machine.route === 'local' ? 'this machine' : (machine.transport ?? 'a published snapshot') },
       ...(machine.route === 'local' || machine.observed_at === undefined ? [] : [{ label: 'Observed', time: Date.parse(machine.observed_at) }]),
       ...(dropped ? [{ label: 'Left out', text: `${dropped} ${dropped === 1 ? 'entry' : 'entries'} of its export` }] : []),
+      ...(machine.cockpit_error === 'rate_limited' ? [{ label: 'Cockpit publishing', text: 'Waiting: Cockpit takes a limited number of snapshots an hour. The daemon sends the next one by itself.' }] : []),
       ...(this.truncated() ? [{ label: 'Agents', text: 'The agent list is capped at the first 200.' }] : []),
     ]
   })

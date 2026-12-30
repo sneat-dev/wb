@@ -27,6 +27,8 @@ export class ListToolbar {
   readonly total = input.required<number>()
   /** Some of what is counted may have been left out (an agent list that a machine cut): the count then reads "at least". */
   readonly atLeast = input(false)
+  /** The chips of the address that the page does not have, which are ignored. */
+  readonly unknown = input<readonly string[]>([])
   readonly chips = input.required<readonly ListChip[]>()
   readonly activeChips = input.required<readonly string[]>()
   readonly machines = input.required<readonly MachineOption[]>()

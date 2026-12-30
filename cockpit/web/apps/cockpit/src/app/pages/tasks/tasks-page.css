@@ -34,3 +34,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.left-out {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.left-out button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+
+/* A narrow list keeps its filter box wide: the note takes a line of its own. */
+@container (max-width: 40rem) {
+  .left-out {
+    flex-basis: 100%;
+  }
+}

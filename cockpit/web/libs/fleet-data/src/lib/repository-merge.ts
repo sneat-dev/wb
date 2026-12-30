@@ -46,7 +46,7 @@ export interface MergeLists {
   agents: readonly Agent[]
   /** The document's agent list is whole (not cut at the daemon's bound): this machine's repositories then have no agent when none is listed. */
   agentsComplete?: boolean
-  /** The pull request list is whole (the daemon did not throttle it). */
+  /** The pull request list is whole: the daemon did not throttle it and read every pull request it has recorded. */
   pullRequestsComplete?: boolean
 }
 

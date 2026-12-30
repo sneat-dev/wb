@@ -43,8 +43,10 @@ export function throughputSpecs(series: ThroughputSeries, compact = false): { sl
   return {
     slowest: {
       kind: 'horizontal-bars',
-      title: 'Time to finish',
+      // On a phone the title shares its row with the median and p90, which the longer one would cut.
+      title: compact ? 'Time to finish, hours' : 'Time to finish, slowest five, hours',
       valueLabel: 'Hours from claim to finished',
+      unit: ' h',
       bars: series.slowest.map((entry) => ({ label: entry.task, value: Math.round((entry.durationSeconds / HOUR) * 10) / 10 })),
     },
     perDay: {

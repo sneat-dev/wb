@@ -82,6 +82,7 @@ async function setup(respond?: Responder, document = doc, owner = true) {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
 })
 
 it('shows the sign-in hint and avoids private progress reads for an anonymous session', async () => {
@@ -441,4 +442,110 @@ it.each(['success', 'failure'])('discards late progress %s when its last owner v
   expect(progress.snapshot()).toEqual({ jobs: [], workers: [] })
   expect(progress.error()).toBe('')
   expect(page.fetcher).toHaveBeenCalledTimes(2)
+})
+
+describe('how often the queue is read', () => {
+  const FAST = 2_000
+  const SLOW = 15_000
+  const jobsIn = (state: string) => [{ id: 'job', authority: 'review.run', status: state, items: [{ state, label: 'Task', operation_id: 'op' }] }]
+  const show = (visibility: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { value: visibility, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+  /** The Tasks page of an owner, opened with a clock that only the test moves: the page renders on that clock too. */
+  async function openedWith(respond: Responder) {
+    vi.useFakeTimers()
+    const [page] = await Promise.all([setup(respond), advance(0)])
+    return { ...page, progress: TestBed.inject(ReviewProgress) }
+  }
+
+  /** The same over a queue whose jobs `queue.jobs` holds, after its first read. */
+  async function opened(jobs: unknown[]) {
+    const queue = { jobs }
+    return { ...(await openedWith(() => Response.json({ jobs: queue.jobs, workers }))), queue }
+  }
+
+  it.each(['queued', 'running'])('reads every two seconds while a job is %s, and slowly once it has ended', async (state) => {
+    const { fetcher, queue } = await opened(jobsIn(state))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await advance(FAST)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    queue.jobs = jobsIn('completed')
+    await advance(FAST)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    await advance(SLOW - 1)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    await advance(1)
+    expect(fetcher).toHaveBeenCalledTimes(4)
+  })
+
+  it('reads an idle queue slowly, and quickly again as soon as work started elsewhere shows', async () => {
+    const { fetcher, queue, progress } = await opened([])
+    queue.jobs = jobsIn('queued')
+    await advance(SLOW - 1)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await advance(1)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(progress.snapshot().jobs).toHaveLength(1)
+    await advance(FAST)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads nothing in a hidden tab, keeps what it showed, and reads once at once when the tab is visible again', async () => {
+    const { fetcher, progress } = await opened(jobsIn('running'))
+    show('hidden')
+    await advance(10 * SLOW)
+    await progress.refresh()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(progress.snapshot().jobs).toHaveLength(1)
+    show('visible')
+    await advance(0)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    await advance(FAST)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
+  it('schedules no further read when the tab is hidden while one is out', async () => {
+    const pending = deferred<Response>()
+    const { fetcher, progress } = await openedWith(() => pending.promise)
+    show('hidden')
+    pending.resolve(Response.json({ jobs: jobsIn('running'), workers }))
+    await advance(10 * SLOW)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(progress.snapshot().jobs).toHaveLength(1)
+  })
+
+  it('waits for a page that was opened in a hidden tab to be seen before the first read', async () => {
+    show('hidden')
+    const { fetcher } = await opened([])
+    await advance(10 * SLOW)
+    expect(fetcher).not.toHaveBeenCalled()
+    show('visible')
+    await advance(0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads again at once after a read that was out when a refresh was asked for, so a job just submitted shows', async () => {
+    const early = deferred<Response>()
+    let reads = 0
+    const { fetcher, progress } = await openedWith(() => (++reads === 1 ? early.promise : Response.json({ jobs: jobsIn('queued'), workers })))
+    await progress.refresh()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    early.resolve(Response.json({ jobs: [], workers }))
+    await advance(1)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(progress.snapshot().jobs).toHaveLength(1)
+  })
+
+  it('stops listening for the tab once the application is gone', async () => {
+    const { fetcher } = await opened([])
+    const removed = vi.spyOn(document, 'removeEventListener')
+    TestBed.resetTestingModule()
+    expect(removed.mock.calls.map(([type]) => type)).toContain('visibilitychange')
+    show('visible')
+    await advance(SLOW)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
 })

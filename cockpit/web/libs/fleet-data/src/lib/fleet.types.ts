@@ -265,6 +265,12 @@ export interface FleetDocument {
   agents_truncated?: boolean
   /** True when the pull request watcher was rate-limited, so some observations are older than usual. */
   pull_requests_throttled?: boolean
+  /**
+   * Why the state of some pull request of this machine is not known: `gh_not_found`, `gh_not_signed_in` or `not_checked`.
+   * Absent when the latest read of every recorded pull request succeeded, and from an older daemon. A code this page does
+   * not know still means "not known". While it is present a count of pull requests is "at least" that many, or not known.
+   */
+  pull_requests_reason?: string
   throughput?: Throughput
 }
 

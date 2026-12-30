@@ -102,6 +102,25 @@ describe('ReadySection', () => {
     expect(text(rows[0].querySelector('.home-pr-number'))).toBe('#41')
   })
 
+  it('says why pull request state is not known, and what to do, in place of "Nothing is ready to land" and once under a list', async () => {
+    const words: [string, string][] = [
+      ['gh_not_found', 'GitHub CLI (gh) not found: install it'],
+      ['gh_not_signed_in', 'GitHub CLI is not signed in: run gh auth login'],
+      ['not_checked', 'Some pull requests could not be checked yet'],
+      ['something_new', 'Some pull requests could not be checked yet'],
+    ]
+    for (const [pull_requests_reason, expected] of words) {
+      const none = await render(Object.assign(fleet('healthy'), { pull_requests_reason }))
+      expect(text(none.root.querySelector('.home-calm'))).toBe(expected)
+      const some = await render(Object.assign(fleet(), { pull_requests_reason }))
+      expect([...some.root.querySelectorAll('.home-note')].map(text)).toEqual([expected])
+      expect(some.rows).toHaveLength(3)
+    }
+    // The first scan is not over: the skeleton stands for the answer.
+    const warming = await render(Object.assign(fleet('warming'), { pull_requests_reason: 'not_checked' }), { warming: true })
+    expect(warming.root.textContent).not.toContain('could not be checked')
+  })
+
   describe('the note about throttled pull request state', () => {
     it("says how old the state may be when the daemon's hourly budget cut the pass short", async () => {
       const document = fleet()

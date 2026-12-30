@@ -55,7 +55,8 @@ shows it in a card (`shell/owner-popover.ts`, in the lazy overlays chunk) opened
 
 `app-chart [spec] [height] (bucketSelected)`; specs from `@sneat/cockpit-ui/chart`: `TimeSeriesSpec` (use
 `machineMetricSpecs(samples, now)` for CPU, load, memory used and free disk over the last hour, with a gap wherever samples are
-absent), `BarsSpec` (bars by day), `HorizontalBarsSpec` (buckets; a bar with a `link` is clickable and emits it).
+absent), `BarsSpec` (bars by day), `HorizontalBarsSpec` (buckets; a bar with a `link` is clickable and emits it;
+with a `unit` the accessible name gives the longest bar in place of a total).
 Chart.js 4.5.1 is pinned exactly; `chart-engine.ts` is the only module that imports it and registers only bar and
 line controllers and elements, the category and linear scales, the filler and the tooltip. It is reached by a dynamic
 import, so it is a separate chunk fetched only by a page that shows a chart. The canvas is themed from the `--chart-*`

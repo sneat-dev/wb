@@ -87,7 +87,7 @@ through `onError`, and is listed in `model.failedDerivations`.
 | `resume` | the last 5 tasks by activity |
 | `buildCleanup(model)` (`/home-details`) | `{safeCount, lookCount, safeIds, lookIds, reviewLink, bars (age term links), unknownAge}` (indicative); `lookIds` includes the at-risk worktrees of tasks older than the Needs you window |
 | `machines` | `MachineView[]`: `live`/`cached`/`stale`, age, `outdated`, running agents, uptime |
-| `buildHealth(model)` (`/home-details`) | `FleetHealth`: `ok`, stale machines, older WB, remote errors (each with its fix command, or a reason when there is nothing to run), `publishErrors` (this machine's `publish_error`, with its guidance and the command to copy: `wb remote publish --dry-run`, `wb remote status`, `wb remote publish`, or the reason for the hub that is too old), `cockpitErrors` (this machine's `cockpit_error`, with its guidance and the command to copy: `wb cockpit connect`, `wb cockpit status`, `wb cockpit push`, `wb self-update`, or the reason when the daemon retries on its own), `exportDropped` ("N entries left out of <machine>'s export"), scan errors |
+| `buildHealth(model)` (`/home-details`) | `FleetHealth`: `ok`, stale machines, older WB, remote errors (each with its fix command, or a reason when there is nothing to run), `publishErrors` (this machine's `publish_error`, with its guidance and the command to copy: `wb remote publish --dry-run`, `wb remote status`, `wb remote publish`, or the reason for the hub that is too old), `cockpitErrors` (this machine's `cockpit_error`, with its guidance and the command to copy: `wb cockpit connect`, `wb cockpit status`, `wb cockpit push`, `wb self-update`, or the reason when there is nothing to run; `rate_limited` is not among them: it is a wait, which the machine's panel states), `exportDropped` ("N entries left out of <machine>'s export"), scan errors |
 | `buildThroughput(model)` (`/home-details`) | `ThroughputSeries`: `perDay` (every day of the window, zero-filled: `finished`, `dropped`, `landed`), `totalFinished`, `totalDropped`, `maxPerDay`, `hasLanded` (draw the landed series only then), `slowest` (five, slowest first), `medianSeconds`, `p90Seconds`, `capped`; non-linking; `undefined` without the block |
 | `buildTaskRows(model)`, `buildRepositoryRows`, `buildWorktreeRows`, `buildAgentRows`, `buildMachineRows` (`/list`) | `ListRow<T>[]` per page (below) |
 | `worktreePullRequests` | `ReadonlyMap<worktreeId, PullRequest[]>`: the ONE worktree-to-pull-request join. A pull request that names a worktree of the document joins that worktree only; one that names none (or a missing one) joins the worktrees with its repository entry and branch. The `pr` chip, the worktree rows, the worktree, task and agent panels all read it; a page must not re-derive it || `repositoryName(id)`, `taskOfPullRequest(pr)`, `tasksOfAgent(agent)`, `taskNamed(name)` (from `taskMap`), `worktreeById`, `agentById`, `pullRequestById`, `machineById` | lookups |
@@ -136,9 +136,11 @@ leading `-` and a `field:` prefix, `?` is one code point, case-insensitive,
 at most 256 characters and 16 terms (`MAX_QUERY_LENGTH`, `MAX_TERMS`), no regular expressions.
 
 A page applies a query to its rows with
-`applyListQuery(page, rows, query, now) -> {rows, total}`; `query` is a `ListQuery`
+`applyListQuery(page, rows, query, now) -> {rows, total, hidden}` (`hidden` counts the older at-risk tasks
+that match and are left out); `query` is a `ListQuery`
 (`q`, `sort`, `dir`, `machines`, `chips`, `sel`) from `parseListQuery(page, params)` and back with
-`listQueryParams(query)`. A chip not listed for a page, and a sort column not listed, are ignored.
+`listQueryParams(query)`. A chip not listed for a page, and a sort column not listed, are ignored
+(`unknownChips(page, chips)` names those chips).
 Defaults: Tasks, Worktrees and Repositories by activity newest first; Agents running first then
 newest; Machines this machine first then by name. `findMergedRepository(rows, entryId)` resolves a
 Repositories `sel`.

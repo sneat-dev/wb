@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing'
-import { provideRouter } from '@angular/router'
+import { Router, provideRouter } from '@angular/router'
 import { VOCABULARY } from '@sneat/cockpit-fleet-data/list'
 import { fleetDocument, run, worktree } from '@sneat/cockpit-fleet-data/testing'
 import { ClipboardWriter } from '@sneat/cockpit-ui/control'
@@ -131,6 +131,21 @@ describe('TasksPage', () => {
       const page = await openPage(`/tasks?chips=${chip}`, TasksPage, tasksDocument())
       expect(tasksOf(page.root).sort(), chip).toEqual([...tasks].sort())
     }
+  })
+
+  it('says beside the count how many older at-risk tasks it leaves out, and lists them on request', async () => {
+    const doc = tasksDocument()
+    doc.worktrees = [...doc.worktrees, { ...worktree('w-older', 'r1', 'alpha'), task: 'forgotten', branch: 'forgotten', owner_state: 'orphaned', ahead: 3, last_activity_at: ago(40) }]
+    const { harness, root } = await openPage('/tasks', TasksPage, doc)
+    expect(tasksOf(root)).not.toContain('forgotten')
+    expect(text(root.querySelector('.count'))).toBe('9 of 10')
+    expect(text(root.querySelector('.left-out'))).toBe('1 older at-risk task hidden Show')
+    ;(root.querySelector('.left-out button') as HTMLElement).click()
+    await harness.fixture.whenStable()
+    expect(tasksOf(root)).toContain('forgotten')
+    expect(text(root.querySelector('.count'))).toBe('10 of 10')
+    expect(root.querySelector('.left-out')).toBeNull()
+    expect(TestBed.inject(Router).url).toBe('/tasks?chips=older')
   })
 
   it('links the task name to its page with the name encoded, and the worktree count to the Worktrees list with a quoted task filter', async () => {
