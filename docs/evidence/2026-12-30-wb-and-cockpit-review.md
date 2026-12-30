@@ -16,7 +16,7 @@ and what to do with unmerged work.
 |---|---|---|---|
 | 1 | On the reviewed Mac, WB's background process could not find Homebrew's `gh`, so local Cockpit shows no pull request state | 0 of 312 pull requests had a state. The page for `sneat-dev/wb` said "Open pull requests: 0" when 6 were open | [#1162](https://github.com/sneat-dev/wb/issues/1162) |
 | 2 | Pull request CI also measures coverage of the merge base when the pull request has no uncovered statement. The comparison cannot find a regression then, though that second run can still fail or time out | An estimated 17 to 20 of the 42 minutes a passing pull request waits. **Needs the owner's decision**, because the policy asks for both measurements | [#1166](https://github.com/sneat-dev/wb/issues/1166) |
-| 3 | `wb session list` inspects every worktree and contacts every remote | 303 seconds for 347 rows, with no output meanwhile | [#1175](https://github.com/sneat-dev/wb/issues/1175) |
+| 3 | `wb session list` inspects every worktree to fill three columns | 303 seconds for 347 rows, with no output meanwhile | [#1175](https://github.com/sneat-dev/wb/issues/1175) |
 | 4 | A mistyped subcommand prints help and exits 0 | `wb pr merge 5 && deploy` runs `deploy`. 37 of 38 command groups do this | [#1168](https://github.com/sneat-dev/wb/issues/1168) |
 | 5 | Stopping `wb` leaves its child processes running | A cancelled test run keeps the CPU | [#1176](https://github.com/sneat-dev/wb/issues/1176) |
 | 6 | The daemon publishes to hosted Cockpit up to 60 times an hour, and the server accepts 12 | 1,670 refused publishes in one log, and a healthy machine shown as `error` | [#1172](https://github.com/sneat-dev/wb/issues/1172) |
@@ -36,7 +36,7 @@ and what to do with unmerged work.
 
 ### Speed and disk
 
-- **`wb session list`: 303 seconds.** It runs a full inspection of every worktree to fill three columns, and it ignores Ctrl-C by design. `wb worktree list` and `wb branch list --repo <one repository>` had printed nothing after 50 seconds. The daemon serves the same fleet from memory in under 1 ms. [#1175](https://github.com/sneat-dev/wb/issues/1175)
+- **`wb session list`: 303 seconds.** It runs a full local inspection of every worktree to fill three columns. An earlier version of this report also said that it contacts every remote and ignores Ctrl-C. Neither was confirmed when it was checked again. `wb worktree list` and `wb branch list --repo <one repository>` had printed nothing after 50 seconds. The daemon serves the same fleet from memory in under 1 ms. [#1175](https://github.com/sneat-dev/wb/issues/1175)
 - **`wb clean` on one repository: 11 minutes 22 seconds.** One lock covers the whole inspection, so eight workers do the work of one, and the same questions go to GitHub once per worktree. Asking for all branches in one call took as long as asking for one (1.3 s). Its JSON reported 54.6 s, because the timer covers only the branch pass. [#1164](https://github.com/sneat-dev/wb/issues/1164)
 - **The GitHub response cache is never pruned.** 4.5 GB in about 184,000 files after four months. [#1163](https://github.com/sneat-dev/wb/issues/1163)
 - **Healthy:** `wb version` and `wb --help` take 20 ms, `wb daemon status` 80 ms, and the agent hook 14 to 17 ms.
