@@ -1355,7 +1355,10 @@ call only takes worktrees of a single repository, so that one task still
 lands with one call per repository.
 Verification runs the repository's configured Go lint commands (defaulting to
 `go vet ./...`), `go test -timeout <WB timeout> ./...`,
-and `go build ./...` for each Go module; for a root Node project it runs only
+and `go build ./...` for each Go module. A module whose Go files are all behind
+build tags is vetted with the `run.build-tags` of its nearest golangci-lint
+configuration, and its vet is reported skipped when none are declared. For a
+root Node project it runs only
 defined `lint`, `test`, and `build` scripts with the detected package manager.
 If an Nx workspace omits those root scripts, WB runs the corresponding Nx
 targets across all applicable projects instead of silently skipping them.
@@ -2596,7 +2599,9 @@ With `profiles.auto: true`, the built-in detectors currently contribute:
 
 A Go-only repository therefore runs the base and Go blocks, a Node-only
 repository runs the base and Node blocks, and a mixed repository runs all
-relevant blocks. A pure remote-ref deletion has no Go object to publish, so
+relevant blocks. A Go module whose files are all behind build tags is vetted at
+pre-push with the `run.build-tags` of its nearest golangci-lint configuration,
+or skipped with a note when none are declared. A pure remote-ref deletion has no Go object to publish, so
 the Go block records success without running vet; base, worktree, custom, and
 metrics policy still run, and any mixed or non-deletion push runs static Go
 checks. The classifier retains publication identity for telemetry without

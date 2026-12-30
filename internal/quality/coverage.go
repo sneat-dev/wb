@@ -290,7 +290,11 @@ func percent(covered, statements int) float64 {
 	return float64(covered) * 100 / float64(statements)
 }
 
+// relativePath names path from root. Either may be relative to the working
+// directory: a go.work makes module directories absolute whatever root is.
 func relativePath(root, path string) string {
+	root, _ = filepath.Abs(root)
+	path, _ = filepath.Abs(path)
 	relative, err := filepath.Rel(root, path)
 	if err != nil || relative == "." {
 		return "."
