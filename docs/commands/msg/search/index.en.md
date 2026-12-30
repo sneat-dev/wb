@@ -10,7 +10,7 @@ Find matching messages in the history your session can access.
 ## When to use it
 <!-- section: when-to-use-it -->
 
-This command is part of the isolated pilot.
+Use a local MessageBoard worktree.
 
 Because local messages are private, invoke this command from a live registered WB session.
 

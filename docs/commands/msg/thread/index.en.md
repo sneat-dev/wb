@@ -10,7 +10,7 @@ Show the authorized messages in one conversation.
 ## When to use it
 <!-- section: when-to-use-it -->
 
-Use the isolated local pilot or an explicitly configured isolated shared board.
+Use a local MessageBoard worktree or an explicitly configured isolated shared board.
 
 Because local messages are private, invoke this command from a live registered WB session.
 

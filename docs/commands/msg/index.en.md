@@ -14,6 +14,20 @@ Use this command family for local coordination. An existing local checkout uses 
 
 Because local messages are private, invoke this command from a live registered WB session.
 
+New WB-created worktrees in supported local workspaces use MessageBoard
+automatically. Take ownership and have peers join before sending. Use
+`--to-worktree` to broadcast to the joined sessions, or `--to-session` with
+`--about-worktree` to send directly. Use `wb msg history`, `thread`, `reply`,
+`read` and `ack` to follow the conversation.
+
+Existing worktrees use their original inbox. Select one explicitly with
+`--worktree` for inbox and ack, or `--about-worktree` for direct sends. An
+unscoped MessageBoard inbox covers only the MessageBoard checkouts the
+invoking session has joined.
+
+A MessageBoard worktree supports up to 32 participants. Local message
+history has a 30-day window, subject to the board's capacity limits.
+
 ## Example
 <!-- section: example -->
 
@@ -25,6 +39,12 @@ wb msg inbox --board local --worktree .
 <!-- section: pitfalls -->
 
 The shared decision workflow requires an explicitly configured isolated fixture. A missing or mismatched named board refuses before opening a local inbox.
+
+Upgrade all WB clients that share the projects root before creating its
+first MessageBoard worktree. WB 0.236.0 sees the private board directory and
+refuses local collaboration there because it expects an explicitly isolated
+pilot. A current WB client continues to use each older worktree's legacy
+inbox.
 
 See the [command migration guide](https://github.com/sneat-dev/wb/blob/main/docs/messageboard-command-migration.md) if you are updating an existing script.
 

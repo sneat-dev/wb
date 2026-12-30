@@ -24,7 +24,7 @@ wb msg inbox --board local --worktree . --format json
 ## Pitfalls
 <!-- section: pitfalls -->
 
-Listing leaves mail untouched. Outside the isolated pilot there is no separate read state for a pending delivery.
+Listing leaves mail untouched. Legacy inboxes have no separate read state for a pending delivery.
 
 For the isolated shared board, use `wb msg inbox --board fixture --format json`.
 Resume with the page token in `--page`. Shared inbox lists are unfiltered.

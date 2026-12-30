@@ -14,6 +14,7 @@ import (
 	"github.com/sneat-dev/wb/internal/filewrite"
 	"github.com/sneat-dev/wb/internal/session"
 	"github.com/sneat-dev/wb/internal/wbhome"
+	"github.com/sneat-dev/wb/internal/worktreeclaims"
 	"github.com/sneat-dev/wb/internal/worktreecollab"
 	"github.com/sneat-dev/wb/internal/worktreesecure"
 )
@@ -70,6 +71,16 @@ func IsPilotTemporaryRoot(root string) bool {
 
 // VisitPilotSnapshots reads pilot coordination snapshots through a held directory.
 func VisitPilotSnapshots(home string, visit func(worktreecollab.State) error) error {
+	return visitMessageBoardSnapshots(home, false, visit)
+}
+
+// VisitLocalBoardSnapshots enumerates MessageBoard snapshots in a workspace
+// where older coordination records may still be in use.
+func VisitLocalBoardSnapshots(home string, visit func(worktreecollab.State) error) error {
+	return visitMessageBoardSnapshots(home, true, visit)
+}
+
+func visitMessageBoardSnapshots(home string, allowLegacy bool, visit func(worktreecollab.State) error) error {
 	directory, err := worktreesecure.OpenAbsoluteDirectoryNoFollow(filepath.Join(home, "worktree-collaboration"), false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -78,10 +89,10 @@ func VisitPilotSnapshots(home string, visit func(worktreecollab.State) error) er
 		return err
 	}
 	defer func() { _ = directory.Close() }()
-	return visitPilotSnapshotDirectory(directory, visit)
+	return visitPilotSnapshotDirectory(directory, visit, allowLegacy)
 }
 
-func visitPilotSnapshotDirectory(directory *os.File, visit func(worktreecollab.State) error) error {
+func visitPilotSnapshotDirectory(directory *os.File, visit func(worktreecollab.State) error, allowLegacy bool) error {
 	names, err := directory.Readdirnames(-1)
 	if err != nil {
 		return err
@@ -94,6 +105,9 @@ func visitPilotSnapshotDirectory(directory *os.File, visit func(worktreecollab.S
 		var state worktreecollab.State
 		if err := filewrite.ReadJSONAt(directory, name, &state); err != nil {
 			return err
+		}
+		if allowLegacy && state.Pilot == nil && state.Checkout.ID == id {
+			continue
 		}
 		if state.Pilot == nil || state.Checkout.ID != id {
 			return fmt.Errorf("isolated MessageBoard found a non-pilot coordination snapshot")
@@ -121,6 +135,26 @@ func PilotCheckoutFence(root string, checkout worktreecollab.Checkout, creationR
 	}
 	fence := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", checkout.ID, manifest.RunID, manifest.ClaimID, manifest.CreatedAt.UTC()))
 	return hex.EncodeToString(fence[:]), nil
+}
+
+// verifyBoardCreationClaim proves that the selected WB home recorded the
+// creation. This excludes a parent or sibling workspace with its own board.
+func verifyBoardCreationClaim(home string, manifest Manifest) error {
+	directory, _, err := worktreeclaims.OpenWorkLogRun(home, manifest.EffortID, manifest.RunID, false, validSafeSegment)
+	if err != nil {
+		return fmt.Errorf("open MessageBoard creation claim run: %w", err)
+	}
+	defer func() { _ = directory.Close() }()
+	claim, err := readWorkLogClaimAt(directory, manifest.ClaimID)
+	if err != nil {
+		return fmt.Errorf("read MessageBoard creation claim: %w", err)
+	}
+	if claim.EffortID != manifest.EffortID || claim.RunID != manifest.RunID || claim.ClaimID != manifest.ClaimID ||
+		claim.Worktree != manifest.Worktree || claim.Repository != manifest.Repository || claim.Branch != manifest.Branch ||
+		claim.BaseSHA != manifest.BaseSHA || claim.AcquiredVia != "" {
+		return fmt.Errorf("MessageBoard creation claim does not match the checkout manifest")
+	}
+	return nil
 }
 
 // PilotMemberFence verifies a live registered pilot process.

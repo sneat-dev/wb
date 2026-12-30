@@ -43,7 +43,11 @@ func (authority PilotAuthority) Lock(ctx context.Context, selector string, opera
 
 func (authority PilotAuthority) Joined(ctx context.Context, actor string) ([]string, error) {
 	var joined []string
-	err := worktrees.VisitPilotSnapshots(authority.Service.Store.Home, func(state worktreecollab.State) error {
+	visit := worktrees.VisitPilotSnapshots
+	if authority.Service.Store.AllowLegacy {
+		visit = worktrees.VisitLocalBoardSnapshots
+	}
+	err := visit(authority.Service.Store.Home, func(state worktreecollab.State) error {
 		if _, member := state.Members[actor]; !member {
 			return nil
 		}

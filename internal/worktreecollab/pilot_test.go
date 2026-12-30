@@ -602,3 +602,41 @@ func TestMovedFullPilotRecoversOnlyWithExactDeadOwnerProof(t *testing.T) {
 		t.Fatalf("reopened fenced checkout differs from recovery: %+v, %v, %v", persisted, found, err)
 	}
 }
+
+func TestMixedWorkspacePreservesLegacyAuthorityAndFencesNewCheckouts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, _, marker := pilotService(t)
+	checkout := testCheckout()
+	service.Store.AllowLegacy = true
+	*marker = ""
+	assertAuthority := func(want bool) {
+		t.Helper()
+		if got, err := service.Store.UsesMessageBoard(checkout); err != nil || got != want {
+			t.Fatalf("board authority = %v, %v, want %v", got, err, want)
+		}
+	}
+	assertAuthority(false)
+	*marker = "creation-fence"
+	assertAuthority(true)
+	*marker = ""
+	legacy, err := service.Take(ctx, "worktree", NoOwner, false, "")
+	if err != nil || legacy.Pilot != nil {
+		t.Fatalf("legacy take = %+v, %v", legacy, err)
+	}
+	assertAuthority(false)
+	*marker = "creation-fence"
+	if _, err := service.Store.UsesMessageBoard(checkout); err == nil {
+		t.Fatal("marked checkout accepted a legacy snapshot")
+	}
+	service, _, marker = pilotService(t)
+	service.Store.AllowLegacy = true
+	if _, err := service.Take(ctx, "worktree", NoOwner, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	assertAuthority(true)
+	*marker = ""
+	if _, err := service.Store.UsesMessageBoard(checkout); err == nil {
+		t.Fatal("board checkout without its creation marker selected legacy authority")
+	}
+}

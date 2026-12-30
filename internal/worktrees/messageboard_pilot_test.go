@@ -168,7 +168,7 @@ func TestPilotSnapshotVisitorPreservesDirectoryAndReadFailures(t *testing.T) {
 	if err := directory.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := visitPilotSnapshotDirectory(directory, nil); err == nil {
+	if err := visitPilotSnapshotDirectory(directory, nil, false); err == nil {
 		t.Fatal("visitor accepted an unreadable directory descriptor")
 	}
 
@@ -180,6 +180,23 @@ func TestPilotSnapshotVisitorPreservesDirectoryAndReadFailures(t *testing.T) {
 		t.Fatal("visitor skipped an unreadable snapshot")
 	}
 	if err := os.WriteFile(path, []byte(`{"checkout":{"id":"pilot"},"messageboard_pilot":{"checkout_id":"incarnation"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(snapshots, "legacy.json")
+	if err := os.WriteFile(legacy, []byte(`{"checkout":{"id":"legacy"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VisitPilotSnapshots(home, nil); err == nil {
+		t.Fatal("isolated pilot accepted a legacy snapshot")
+	}
+	var visited []string
+	if err := VisitLocalBoardSnapshots(home, func(state worktreecollab.State) error {
+		visited = append(visited, state.Checkout.ID)
+		return nil
+	}); err != nil || len(visited) != 1 || visited[0] != "pilot" {
+		t.Fatalf("mixed workspace visited %v, error %v", visited, err)
+	}
+	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
 	refusal := errors.New("roster inspection refused")
@@ -252,4 +269,36 @@ func newPilotTestRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return actual
+}
+
+func TestBoardCreationClaimBindsTheExactWorkspaceAndCheckout(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{EffortID: "feature", RunID: "run", ClaimID: "claim",
+		Worktree: filepath.Join(home, "checkout"), Repository: "example/app", Branch: "feature", BaseSHA: "base"}
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("workspace without a claim run was accepted")
+	}
+	directory := filepath.Join(home, "worklogs", "feature", "runs", "run", "claims")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("workspace without the exact claim was accepted")
+	}
+	data := []byte(`{"effort_id":"feature","run_id":"run","claim_id":"claim","repository":"example/app","branch":"feature","base_sha":"base","worktree":` +
+		strconv.Quote(manifest.Worktree) + `}`)
+	if err := os.WriteFile(filepath.Join(directory, "claim.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBoardCreationClaim(home, manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Worktree = filepath.Join(home, "mismatched-checkout")
+	if err := verifyBoardCreationClaim(home, manifest); err == nil {
+		t.Fatal("claim from another checkout was accepted")
+	}
 }

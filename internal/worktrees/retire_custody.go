@@ -187,6 +187,9 @@ func prepareRetireSnapshotRemoval(ctx context.Context, home string, checkout wor
 		// Git removes both the manifest and the linked Git directory. Capture
 		// the verified fence now and compare it to the locked snapshot later.
 		store.PilotFence = func(worktreecollab.Checkout, string) (string, error) {
+			if state.Pilot == nil {
+				return "", nil
+			}
 			return state.Pilot.Fence, nil
 		}
 	}

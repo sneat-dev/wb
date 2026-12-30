@@ -5,14 +5,14 @@ command: wb msg remove
 ## What it is for
 <!-- section: what-it-is-for -->
 
-Remove a verified dead peer from the joined roster of an isolated local pilot checkout.
+Remove a verified dead peer from the joined roster of a local MessageBoard checkout.
 
 ## When to use it
 <!-- section: when-to-use-it -->
 
 The current owner can remove a joined peer after the native process observer
 confirms the exact enrolled process generation has exited. Pruning the registry
-leaves the pilot’s member fence available.
+leaves the registered process generation proof available.
 
 ## Example
 <!-- section: example -->

@@ -86,10 +86,10 @@ func (state *State) takeMember(id string, at time.Time) error {
 }
 
 func (store Store) qualifyPilot(state *State, found bool, checkout Checkout) error {
-	if found && (state.Pilot != nil) != (store.PilotFence != nil) {
-		return fmt.Errorf("coordination snapshot belongs to a different message authority")
-	}
 	if store.PilotFence == nil {
+		if found && state.Pilot != nil {
+			return fmt.Errorf("coordination snapshot belongs to a different message authority")
+		}
 		return nil
 	}
 	creationRoot := state.Checkout.Root
@@ -100,6 +100,13 @@ func (store Store) qualifyPilot(state *State, found bool, checkout Checkout) err
 	if err != nil {
 		return err
 	}
+	boardEnabled := !store.AllowLegacy || fence != ""
+	if found && (state.Pilot != nil) != boardEnabled {
+		return fmt.Errorf("coordination snapshot belongs to a different message authority")
+	}
+	if !boardEnabled {
+		return nil
+	}
 	if !found {
 		state.Version = pilotSchemaVersion
 		state.Pilot = &PilotState{CheckoutID: "mc-" + rand.Text(), Fence: fence}
@@ -109,6 +116,24 @@ func (store Store) qualifyPilot(state *State, found bool, checkout Checkout) err
 		return fmt.Errorf("isolated MessageBoard checkout fence changed")
 	}
 	return nil
+}
+
+// UsesMessageBoard selects a single checkout's authority without creating
+// state. The operation must still verify that authority under the checkout lock.
+func (store Store) UsesMessageBoard(checkout Checkout) (bool, error) {
+	if !store.AllowLegacy {
+		return store.PilotFence != nil, nil
+	}
+	state, found, err := store.Load(checkout)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		if err := store.qualifyPilot(&state, false, checkout); err != nil {
+			return false, err
+		}
+	}
+	return state.Pilot != nil, nil
 }
 
 // pilotActor verifies the registered process generation before any pilot

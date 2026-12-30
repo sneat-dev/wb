@@ -136,6 +136,11 @@ wb msg inbox --board local --worktree .
 wb msg ack <message-id> --board local --worktree .
 ```
 
+On a newly created MessageBoard worktree, broadcast from a joined session
+with `wb msg send --board local --to-worktree . "Update"`. Use explicit
+checkout selectors for older inboxes. An unscoped inbox covers the invoking
+session's joined MessageBoard worktrees.
+
 During implementation, format changed files and run focused named tests plus
 focused vet or lint for the affected packages. Before a push, run at most one
 warranted full static or test gate. Leave broad race, coverage, and fleet checks

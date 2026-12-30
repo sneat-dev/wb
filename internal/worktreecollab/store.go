@@ -40,7 +40,11 @@ type Store struct {
 	Home  string
 	Ports StorePorts
 	// PilotFence is set only for a separately verified disposable pilot root.
-	PilotFence       func(Checkout, string) (string, error)
+	PilotFence func(Checkout, string) (string, error)
+	// AllowLegacy permits existing legacy snapshots alongside MessageBoard
+	// snapshots. A fence verifier can return an empty fence for a checkout
+	// without a MessageBoard creation marker.
+	AllowLegacy      bool
 	pilotMemberFence func(string) (string, error)
 	pilotPeerGone    func(string, string) (bool, error)
 }

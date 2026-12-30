@@ -22,7 +22,21 @@ func newMsgCmd(inv *invocation) *cobra.Command {
 		if err != nil {
 			return cmdmsg.Result{}, err
 		}
-		if service.Store.PilotFence == nil {
+		useBoard := service.Store.PilotFence != nil
+		if service.Store.AllowLegacy && request.Worktree != "" {
+			checkout, err := service.Ports.Resolve(ctx, request.Worktree)
+			if err != nil {
+				return cmdmsg.Result{}, err
+			}
+			useBoard, err = service.Store.UsesMessageBoard(checkout)
+			if err != nil {
+				return cmdmsg.Result{}, err
+			}
+			// Carry the resolved identity across the authority selection so
+			// a path reused before the operation cannot select another checkout.
+			request.Worktree = checkout.ID
+		}
+		if !useBoard {
 			run := cmdmsg.Local(func() (cmdmsg.LocalOperations, error) {
 				return service, nil
 			})
