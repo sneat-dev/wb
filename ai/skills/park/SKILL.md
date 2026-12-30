@@ -13,6 +13,10 @@ description: >-
 
 Persist continuation and stop mutating the parked checkout(s). No successor starts.
 
+Before parking an owned shared checkout, check
+[worktree messaging](../wb-worktrees/references/messaging.md) and notify affected
+joined peers. Keep the continuation in the checkpoint.
+
 ## This session
 
 ```sh

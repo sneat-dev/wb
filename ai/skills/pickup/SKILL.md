@@ -12,6 +12,10 @@ description: >-
 Start exactly one successor from a parked checkpoint. `wb session resume` is the
 same command as `wb session pickup`.
 
+After launch, the successor checks the
+[worktree inbox](../wb-worktrees/references/messaging.md) on any shared
+checkout it has joined before making changes.
+
 ## Parked session
 
 ```sh

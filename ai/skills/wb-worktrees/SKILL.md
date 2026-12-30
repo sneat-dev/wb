@@ -130,21 +130,11 @@ wb worktree info .
 wb worktree take-ownership . --expected-owner none
 wb worktree join .
 wb worktree transfer-ownership . --to-session <wb-session-id>
-wb worktree leave .
-wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>
-wb msg inbox --board local --worktree .
-wb msg ack <message-id> --board local --worktree .
 ```
 
-On a newly created MessageBoard worktree, broadcast from a joined session
-with `wb msg send --board local --to-worktree . "Update"`. Use explicit
-checkout selectors for older inboxes. An unscoped inbox covers the invoking
-session's joined MessageBoard worktrees. Default local boards have no age
-limit. Mark mail both read (`wb msg read`) and acknowledged (`wb msg ack`)
-when appropriate. Cleanup requires both states for every recipient and at
-least 90 days since the final acknowledgement. Use fresh keys for new sends.
-An expired local post's key protects against retransmission for another
-90 days after cleanup.
+After taking ownership or joining an intentionally shared checkout, follow
+[worktree messaging](references/messaging.md). Check the inbox and send any
+handoff before leaving the checkout with `wb worktree leave .`.
 
 During implementation, format changed files and run focused named tests plus
 focused vet or lint for the affected packages. Before a push, run at most one

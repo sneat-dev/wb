@@ -10338,8 +10338,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
                 "wb msg ack <message-id> --board local --worktree ."
               ]
@@ -10652,8 +10652,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
                 "wb msg inbox --board local --worktree ."
               ]
@@ -10775,9 +10775,17 @@
           "limitation": null
         },
         "ai_skill": {
-          "status": "Absent",
-          "skills": [],
-          "limitation": "Requires a MessageBoard worktree or an authorized isolated shared board."
+          "status": "Partial",
+          "skills": [
+            {
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
+              "examples": [
+                "wb msg read <message-id> --board local --worktree ."
+              ]
+            }
+          ],
+          "limitation": "Documents the local MessageBoard worktree workflow."
         },
         "tests": {
           "status": "Full",
@@ -11016,10 +11024,11 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
-                "wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>"
+                "wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>",
+                "wb msg send --board local --to-worktree . --idempotency-key <key> --message-file <file>"
               ]
             }
           ],

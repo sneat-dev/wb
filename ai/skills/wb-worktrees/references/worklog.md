@@ -1,5 +1,8 @@
 # Work log verbs
 
+For a handoff to a session already joined to the same checkout, also send it
+the actionable summary using [worktree messaging](messaging.md).
+
 Use the local journal under `.wb/local/worklog/` for progress that must survive
 an abandoned checkout.
 

@@ -10,6 +10,10 @@ description: >-
 
 # Move
 
+Before moving out of a shared checkout, check
+[worktree messaging](../wb-worktrees/references/messaging.md) and notify affected
+joined peers. The move handover carries continuation to the successor.
+
 Whole-session, successor **now**. This process must stop mutating the owned worktrees.
 
 Preferred composition (all owned members, dirty local state allowed on local pickup):

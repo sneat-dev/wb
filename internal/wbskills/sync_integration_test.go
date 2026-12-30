@@ -366,12 +366,11 @@ func TestEmbeddedSkillsHarnessJourneys(t *testing.T) {
 	})
 }
 
-// TestEmbeddedAgentSkillInstallsForClaudeAndCodex is the acceptance check for the
-// execution skill: one canonical source, installed by the existing bundle for
-// both orchestrator harnesses without a harness-specific copy.
+// TestEmbeddedAgentSkillsInstallForClaudeAndCodex checks that both harnesses
+// receive shared execution and worktree messaging guidance.
 //
 //nolint:paralleltest // The installation assertions require process-wide HOME and harness-home overrides.
-func TestEmbeddedAgentSkillInstallsForClaudeAndCodex(t *testing.T) {
+func TestEmbeddedAgentSkillsInstallForClaudeAndCodex(t *testing.T) {
 	cfg, err := wbskills.Config(ai.SkillsFS, buildinfo.Snapshot())
 	if err != nil {
 		t.Fatal(err)
@@ -394,6 +393,22 @@ func TestEmbeddedAgentSkillInstallsForClaudeAndCodex(t *testing.T) {
 	} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("the agent skill was not installed at %s: %v", path, err)
+		}
+	}
+	const guide = "references/messaging.md"
+	want, err := ai.SkillsFS.ReadFile("skills/wb-worktrees/" + guide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range []string{".claude", ".codex"} {
+		skillDir := filepath.Join(home, harness, "skills", "wb-worktrees")
+		entry, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
+		if err != nil || !bytes.Contains(entry, []byte("("+guide+")")) {
+			t.Fatalf("%s worktree skill lacks the messaging link: %v", harness, err)
+		}
+		got, err := os.ReadFile(filepath.Join(skillDir, filepath.FromSlash(guide)))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s worktree messaging guide differs from the embedded guide: %v", harness, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "wb-agents")); !os.IsNotExist(err) {
