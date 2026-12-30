@@ -40,6 +40,8 @@ record the confirmation. Never challenge the same instruction twice.
 
 ## Route by situation
 
+- Starting or resuming in a shared checkout, or sending peers a handoff →
+  [worktree messaging](../wb-worktrees/references/messaging.md)
 - Creating, resuming, listing, or renaming isolated worktrees, or
   landing/merging/reverting a batch of compatible work → `wb-worktrees` and
   `wb-merge`

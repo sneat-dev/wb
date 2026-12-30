@@ -10338,8 +10338,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
                 "wb msg ack <message-id> --board local --worktree ."
               ]
@@ -10652,8 +10652,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
                 "wb msg inbox --board local --worktree ."
               ]
@@ -11016,8 +11016,8 @@
           "status": "Full",
           "skills": [
             {
-              "path": "ai/skills/wb-worktrees/SKILL.md",
-              "marker": "# WB worktrees",
+              "path": "ai/skills/wb-worktrees/references/messaging.md",
+              "marker": "# Worktree messaging",
               "examples": [
                 "wb msg send --board local --about-worktree . --to-session <wb-session-id> --idempotency-key <key> --message-file <file>"
               ]

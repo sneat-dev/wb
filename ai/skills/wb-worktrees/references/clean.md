@@ -7,6 +7,9 @@ worktree WB does not manage, then retires the ones that are provably finished.
 Both are dry runs until `--apply` is explicit. Read the plan before applying it,
 every time.
 
+Before applying cleanup to a shared checkout, check
+[worktree messaging](messaging.md) and coordinate with affected joined peers.
+
 Never hand-roll this with raw Git. A loop over `git branch --merged`,
 `git worktree list`, `git branch -D`, or `git push --delete` has no Work Log,
 no audit report, no lease protection, and no coordinated-task safety, and it

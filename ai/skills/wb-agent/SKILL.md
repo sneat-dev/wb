@@ -100,6 +100,11 @@ wb agent run --task-type testing --worktree /abs/path/to/worktree --task-file br
 Parallel writable runs must use different worktrees. Prefer `auto` for anything
 that writes. `current` is for a task that belongs in the work you already have.
 
+When a delegation or result affects an intentionally shared checkout, check
+[worktree messaging](../wb-worktrees/references/messaging.md) and send the joined
+session that owns the next action a direct handoff. Keep the worker's normal
+dispatch and result channels for isolated checkouts.
+
 ## Launch, then wait without polling
 
 `run` returns as soon as the detached owner starts. Use `await` — not a polling

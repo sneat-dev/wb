@@ -135,6 +135,10 @@ a filter matching nothing is never a vacuous pass; never pass
 
 ## Fast path
 
+Before landing or cleanup that affects a shared checkout, check
+[worktree messaging](../wb-worktrees/references/messaging.md) and coordinate
+with affected joined peers while the checkout still exists.
+
 Land with one call:
 
 ```sh

@@ -99,6 +99,10 @@ For a parked row, `wb session list --format json` exposes both identities:
 `wb_session_id` names the source agent session, while `parked_session_id` is
 the value accepted by `wb session resume`.
 
+For an intentionally shared checkout, use [worktree messaging](messaging.md)
+as soon as you take ownership or join. Check again before transferring custody
+and send the joined successor a direct handoff while you still share membership.
+
 ## Write a safe continuation
 
 `wb session move --handover-file` and `wb session park --context-file` both

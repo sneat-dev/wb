@@ -23,6 +23,10 @@ Compose the low-level skills; do not restate their command details.
 8. Confirm the receipt reached the exact remote target and cleanup is complete;
    resume the same receipt rather than rebuilding PR/merge state manually.
 
+Before finishing work in a shared checkout, check
+[worktree messaging](../wb-worktrees/references/messaging.md) and send any
+handoff to the joined session responsible for the next action.
+
 Read [completion.md](references/completion.md) before reporting a terminal
 result. It is the canonical definition of done for this workflow; always state
 whether the outcome is `implemented`, `published`, `landed`, or `blocked`.
