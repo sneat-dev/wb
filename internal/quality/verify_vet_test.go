@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sneat-dev/wb/internal/gobuildtags"
 )
 
 // These tests run the real go command, so they also pin the wording and exit
@@ -20,16 +22,25 @@ const (
 	emulatorTags  = "version: \"2\"\nrun:\n  build-tags: [emulator]\n"
 )
 
-// verifyLint runs the lint check over a repository holding files, away from
-// any GOFLAGS the developer set.
-func verifyLint(t *testing.T, files map[string]string, options RunOptions) VerificationReport {
+// vetEnv keeps a check away from any GOFLAGS the developer set.
+var vetEnv = []string{"GOFLAGS=", "GOTOOLCHAIN=local", "GOWORK=off"}
+
+func vetRepository(t *testing.T, files map[string]string) string {
 	t.Helper()
 	repository := t.TempDir()
 	for name, content := range files {
 		writeQualityFile(t, filepath.Join(repository, filepath.FromSlash(name)), content)
 	}
-	options.Env = []string{"GOFLAGS=", "GOTOOLCHAIN=local", "GOWORK=off"}
-	return VerifyWithOptions(context.Background(), "example/tagged", repository, []Check{CheckLint}, options)
+	return repository
+}
+
+// verifyLint runs the lint check over a repository holding files.
+func verifyLint(t *testing.T, files map[string]string, options RunOptions) VerificationReport {
+	t.Helper()
+	if options.Env == nil {
+		options.Env = vetEnv
+	}
+	return VerifyWithOptions(context.Background(), "example/tagged", vetRepository(t, files), []Check{CheckLint}, options)
 }
 
 // `wb integration merge --checks lint` used to fail on a module whose Go
@@ -117,5 +128,29 @@ func TestVerifyLintFailsWhenTheVetOfATaggedOnlyModuleTimesOut(t *testing.T) {
 	report := verifyLint(t, files, RunOptions{Timeout: time.Nanosecond})
 	if len(report.Results) != 1 || report.Results[0].Status != StatusFailed {
 		t.Fatalf("results = %+v, want one failure", report.Results)
+	}
+}
+
+// GOFLAGS can carry a go list format that prints nothing for a package. That
+// must not make a module with ordinary Go files look empty.
+func TestVerifyLintIsNotMisledByAListFormatInGOFLAGS(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{"go.mod": "module example.test/plain\n\ngo 1.21\n", "p.go": plainFinding}
+	report := verifyLint(t, files, RunOptions{Env: []string{"GOFLAGS=-f={{.Doc}}", "GOTOOLCHAIN=local", "GOWORK=off"}})
+	if len(report.Results) != 1 || report.Results[0].Status != StatusFailed || !strings.Contains(report.Results[0].Detail, "wrong type string") {
+		t.Fatalf("results = %+v, want the vet finding", report.Results)
+	}
+}
+
+// Listing the packages is part of the check, so the per-command timeout bounds
+// it too; a list that ran out of time does not show an empty module.
+func TestListingAModulesPackagesObeysTheCommandTimeout(t *testing.T) {
+	t.Parallel()
+	dir := vetRepository(t, map[string]string{"go.mod": "module example.test/tagged\n\ngo 1.21\n", "a.go": taggedClean})
+	if !selectsNoPackage(context.Background(), RunOptions{Env: vetEnv, Timeout: time.Minute}, dir, gobuildtags.Tags{}) {
+		t.Fatal("a tagged-only module lists a package")
+	}
+	if selectsNoPackage(context.Background(), RunOptions{Env: vetEnv, Timeout: time.Nanosecond}, dir, gobuildtags.Tags{}) {
+		t.Fatal("a list that timed out was taken for an empty module")
 	}
 }

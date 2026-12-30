@@ -33,7 +33,10 @@ func runModuleVet(ctx context.Context, options RunOptions, dir string) moduleVet
 	if !empty {
 		return vet
 	}
-	tags, err := gobuildtags.Declared(options.repositoryRoot, dir)
+	tags, err := gobuildtags.Declared(options.repositoryRoot, dir, func(source string) bool {
+		_, err := run(ctx, options.repositoryRoot, "git", "check-ignore", "-q", "--", source)
+		return err == nil
+	})
 	if err != nil {
 		vet.err = fmt.Errorf("read the module's build tags: %w", err)
 		return vet
@@ -49,14 +52,21 @@ func runModuleVet(ctx context.Context, options RunOptions, dir string) moduleVet
 }
 
 // vetWithTags runs go vet once. empty reports that it exited 1, as it does
-// when there is nothing to vet, and that Go lists no package in the module
-// with those tags; a module Go cannot list is not empty.
+// when there is nothing to vet, and that Go selects no package with those tags.
 func vetWithTags(ctx context.Context, options RunOptions, dir string, tags gobuildtags.Tags) (vet moduleVet, empty bool) {
 	vet.command = tags.VetCommand()
 	vet.output, vet.attempts, vet.err = runWithOptions(ctx, options, dir, vet.command[0], vet.command[1:]...)
 	if vet.err == nil || vet.err.Error() != "exit status 1" {
 		return vet, false
 	}
-	packages, err := runStdoutWithEnv(ctx, options.Env, dir, "go", tags.ListArgs()...)
-	return vet, err == nil && strings.TrimSpace(packages) == ""
+	return vet, selectsNoPackage(ctx, options, dir, tags)
+}
+
+// selectsNoPackage reports whether Go lists the module in dir and names no
+// package with those tags. A module it cannot list in time is not empty.
+func selectsNoPackage(ctx context.Context, options RunOptions, dir string, tags gobuildtags.Tags) bool {
+	packages, _, err := runCommandAttempts(ctx, options.Timeout, 0, func(attemptCtx context.Context) (string, error) {
+		return runStdoutWithEnv(attemptCtx, options.Env, dir, "go", tags.ListArgs()...)
+	})
+	return err == nil && strings.TrimSpace(packages) == ""
 }

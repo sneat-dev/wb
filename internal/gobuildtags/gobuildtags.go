@@ -33,17 +33,18 @@ type Tags struct {
 
 // VetCommand is the go vet command over the whole module with these tags;
 // without any it is Go's default.
-func (t Tags) VetCommand() []string { return append([]string{"go"}, t.args("vet")...) }
+func (t Tags) VetCommand() []string { return t.overModule("go", "vet") }
 
 // ListArgs are the go arguments that print the packages VetCommand selects,
-// one per line, and nothing when there is none.
-func (t Tags) ListArgs() []string { return t.args("list") }
+// one per line, and nothing when there is none. The format is stated because
+// GOFLAGS may carry another, which could print nothing for a package.
+func (t Tags) ListArgs() []string { return t.overModule("list", "-f={{.ImportPath}}") }
 
-func (t Tags) args(verb string) []string {
-	if len(t.Names) == 0 {
-		return []string{verb, "./..."}
+func (t Tags) overModule(args ...string) []string {
+	if len(t.Names) > 0 {
+		args = append(args, t.flag())
 	}
-	return []string{verb, t.flag(), "./..."}
+	return append(args, "./...")
 }
 
 func (t Tags) flag() string { return "-tags=" + strings.Join(t.Names, ",") }
@@ -84,9 +85,11 @@ func (c *golangciConfig) read(path string, info fs.FileInfo, decode func([]byte,
 // Declared returns run.build-tags from the golangci-lint configuration that
 // applies to the module: the nearest one walking up from its directory to
 // the repository root. golangci-lint uses that file alone, so a nearer file
-// without tags hides a farther one. It returns no tags when no file applies,
-// and an error when the file that does cannot be read.
-func Declared(repoRoot, moduleDir string) (Tags, error) {
+// without tags hides a farther one. A file ignored reports, by its path
+// relative to the repository root, is passed over: one that Git ignores is
+// somebody's own, not the repository's. Declared returns no tags when no file
+// applies, and an error when the file that does cannot be read.
+func Declared(repoRoot, moduleDir string, ignored func(source string) bool) (Tags, error) {
 	dir, err := filepath.Rel(repoRoot, moduleDir)
 	if err != nil || !filepath.IsLocal(dir) {
 		return Tags{}, nil // a module outside the repository (go.work "use ../x")
@@ -96,7 +99,7 @@ func Declared(repoRoot, moduleDir string) (Tags, error) {
 			source := filepath.ToSlash(filepath.Join(dir, file.name))
 			path := filepath.Join(repoRoot, dir, file.name)
 			info, err := os.Stat(path)
-			if errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir()) {
+			if errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir()) || ignored(source) {
 				continue
 			}
 			var config golangciConfig

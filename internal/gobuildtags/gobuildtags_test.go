@@ -14,14 +14,16 @@ func TestVetAndListSelectTheSamePackages(t *testing.T) {
 	if got, want := (Tags{}).VetCommand(), []string{"go", "vet", "./..."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("plain vet: %q", got)
 	}
-	if got, want := (Tags{}).ListArgs(), []string{"list", "./..."}; !reflect.DeepEqual(got, want) {
+	// The format is always stated: a GOFLAGS=-f=... could print nothing for a
+	// package that is there.
+	if got, want := (Tags{}).ListArgs(), []string{"list", "-f={{.ImportPath}}", "./..."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("plain list: %q", got)
 	}
 	tags := Tags{Names: []string{"emulator", "slow"}, Source: "svc/.golangci.yml"}
 	if got, want := tags.VetCommand(), []string{"go", "vet", "-tags=emulator,slow", "./..."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tagged vet: %q", got)
 	}
-	if got, want := tags.ListArgs(), []string{"list", "-tags=emulator,slow", "./..."}; !reflect.DeepEqual(got, want) {
+	if got, want := tags.ListArgs(), []string{"list", "-f={{.ImportPath}}", "-tags=emulator,slow", "./..."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tagged list: %q", got)
 	}
 	if got, want := tags.String(), "-tags=emulator,slow (svc/.golangci.yml)"; got != want {
@@ -32,9 +34,10 @@ func TestVetAndListSelectTheSamePackages(t *testing.T) {
 func TestDeclaredReadsTheConfigurationGolangciLintWouldUse(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		files  map[string]string
-		module string
-		want   Tags
+		files   map[string]string
+		ignored string
+		module  string
+		want    Tags
 	}{
 		"none": {module: "svc"},
 		"YAML at the repository root": {module: "a/svc",
@@ -54,6 +57,9 @@ func TestDeclaredReadsTheConfigurationGolangciLintWouldUse(t *testing.T) {
 			want:  Tags{Names: []string{"emulator", "slow", "a", "b"}, Source: ".golangci.yml"}},
 		"the nearest file wins, tags or not": {module: "svc",
 			files: map[string]string{"svc/.golangci.yml": "version: \"2\"\n", ".golangci.yml": "run:\n  build-tags: [emulator]\n"}},
+		"a file git ignores is not the repository's own": {module: "svc", ignored: "svc/.golangci.yml",
+			files: map[string]string{"svc/.golangci.yml": "version: \"2\"\n", ".golangci.yml": "run:\n  build-tags: [emulator]\n"},
+			want:  Tags{Names: []string{"emulator"}, Source: ".golangci.yml"}},
 		"a directory with a configuration's name is not one": {module: "svc",
 			files: map[string]string{"svc/.golangci.json/README": "x", "svc/.golangci.yml": "run:\n  build-tags: [emulator]\n"},
 			want:  Tags{Names: []string{"emulator"}, Source: "svc/.golangci.yml"}},
@@ -66,7 +72,7 @@ func TestDeclaredReadsTheConfigurationGolangciLintWouldUse(t *testing.T) {
 			t.Parallel()
 			root := filepath.Join(t.TempDir(), "repo")
 			write(t, root, test.files)
-			got, err := Declared(root, filepath.Join(root, filepath.FromSlash(test.module)))
+			got, err := Declared(root, filepath.Join(root, filepath.FromSlash(test.module)), func(source string) bool { return source == test.ignored })
 			if err != nil || !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("Declared = %+v, %v; want %+v", got, err, test.want)
 			}
@@ -87,7 +93,7 @@ func TestDeclaredFailsClosedOnAConfigurationItCannotRead(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			write(t, root, test.files)
-			got, err := Declared(root, filepath.Join(root, "svc"))
+			got, err := Declared(root, filepath.Join(root, "svc"), nothingIgnored)
 			if err == nil || !strings.HasPrefix(err.Error(), test.want) || len(got.Names) != 0 {
 				t.Fatalf("Declared = %+v, %v; want an error starting %q", got, err, test.want)
 			}
@@ -106,10 +112,12 @@ func TestDeclaredRefusesAConfigurationThatIsNotAPlainFile(t *testing.T) {
 	if err := os.Symlink(os.DevNull, filepath.Join(root, ".golangci.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Declared(root, root); err == nil || err.Error() != ".golangci.yml: not a regular file" {
+	if _, err := Declared(root, root, nothingIgnored); err == nil || err.Error() != ".golangci.yml: not a regular file" {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func nothingIgnored(string) bool { return false }
 
 func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()

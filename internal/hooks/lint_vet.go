@@ -20,7 +20,9 @@ func (r lintRunner) runGoVet(module, dir string) bool {
 		if !empty {
 			return code, err
 		}
-		tags, err := gobuildtags.Declared(r.options.RepoRoot, dir)
+		tags, err := gobuildtags.Declared(r.options.RepoRoot, dir, func(source string) bool {
+			return r.options.Tools.Status(r.options.RepoRoot, "git", "check-ignore", "-q", "--", source) == nil
+		})
 		if err != nil {
 			r.say("WB hook: could not read the build tags of %s: %v", where, err)
 			return code, nil
