@@ -13715,6 +13715,7 @@
               "modes": [
                 "Lists agent sessions that registered on this machine, with liveness evaluated from the declared PID.",
                 "Derives per-session EFFORTS, WORKTREES, and BRANCHES columns from worktree owner registrations (PID match with a registration-time reuse guard); --format json carries the full lists.",
+                "Reads local state only: each clone's own worktree registry and the owner journals in the checkouts, with no network call.",
                 "For every parked row, --format json exposes parked_session_id as the public wb session resume argument, distinct from wb_session_id."
               ]
             }

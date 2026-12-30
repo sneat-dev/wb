@@ -24,16 +24,23 @@ type ListDependencies struct {
 }
 
 func DefaultListDependencies() ListDependencies {
-	return ListDependencies{Directory: DirForRead, Records: session.List, Worktrees: worktrees.List, Home: wbhome.Root, Waits: waitregistry.List}
+	return ListDependencies{Directory: DirForRead, Records: session.List, Worktrees: ownedWorktrees, Home: wbhome.Root, Waits: waitregistry.List}
+}
+
+// ownedWorktrees reads only what attribution needs. A full worktrees.List
+// inspects every checkout with Git, which took minutes on a large fleet.
+func ownedWorktrees(ctx context.Context, options worktrees.ListOptions) ([]worktrees.ListResult, error) {
+	return worktrees.ListOwnedCheckouts(ctx, options.ProjectsRoot)
 }
 
 type ListService struct{ deps ListDependencies }
 
 func NewList(deps ListDependencies) *ListService { return &ListService{deps: deps} }
 
-// List intentionally detaches the attribution scan from caller cancellation,
-// matching the existing observational listing contract.
-func (s *ListService) List(_ context.Context, request ListRequest, warn func(string)) ([]Row, error) {
+// List joins the registered sessions with the worktrees they own. A failed
+// attribution scan leaves those columns empty and warns; a cancelled caller
+// stops the listing, because a partial table would read as a complete one.
+func (s *ListService) List(ctx context.Context, request ListRequest, warn func(string)) ([]Row, error) {
 	directory, err := s.deps.Directory(request.ProjectsRoot)
 	if err != nil {
 		return nil, err
@@ -54,7 +61,10 @@ func (s *ListService) List(_ context.Context, request ListRequest, warn func(str
 	if len(views) == 0 {
 		return []Row{}, nil
 	}
-	results, err := s.deps.Worktrees(context.Background(), worktrees.ListOptions{ProjectsRoot: request.ProjectsRoot})
+	results, err := s.deps.Worktrees(ctx, worktrees.ListOptions{ProjectsRoot: request.ProjectsRoot})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		if warn != nil {
 			warn(fmt.Sprintf("derive worktree attribution: %v\n", err))

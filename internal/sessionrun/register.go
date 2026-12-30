@@ -31,6 +31,9 @@ type RegisterService struct{ deps RegisterDependencies }
 func NewRegister(deps RegisterDependencies) *RegisterService { return &RegisterService{deps: deps} }
 func (s *RegisterService) Register(_ context.Context, request RegisterRequest) (session.Record, error) {
 	record := request.Record
+	if record.PID <= 0 {
+		return session.Record{}, fmt.Errorf("session register needs the PID of the agent process; register the live harness with --pid $PPID from its tool-call shell")
+	}
 	if record.PID == s.deps.CurrentPID() {
 		return session.Record{}, fmt.Errorf("session PID %d is WB itself; register the live harness with --pid $PPID from its tool-call shell", record.PID)
 	}

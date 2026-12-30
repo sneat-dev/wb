@@ -77,9 +77,12 @@ session simply don't surface here (orphan triage is `wb worktree`'s job).
 For the sessions being rendered (after the `--live` filter, so a filtered
 list never pays for worktrees it won't show):
 
-- Run `worktrees.List` once over WB's home (all tasks, no owner-state
-  filter — an orphaned worktree's history still tells what the session
-  worked on; its own PID liveness is already the session's `STATE`).
+- Run `worktrees.ListOwnedCheckouts` once over the projects root: one local
+  `git worktree list` for each clone, then the owner journal in each checkout.
+  A full `worktrees.List` also inspects every checkout with Git, which took
+  minutes on a large fleet (#1175). There is no owner-state filter (an
+  orphaned worktree's history still tells what the session worked on; its own
+  PID liveness is already the session's `STATE`).
 - For each session, over matching owner entries across all results:
   - `Efforts`: sorted distinct non-empty `Effort` values.
   - `Worktrees`: sorted distinct `WorktreeDir`s of results with a match.

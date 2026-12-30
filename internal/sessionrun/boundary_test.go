@@ -3,6 +3,7 @@ package sessionrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,20 +24,44 @@ import (
 
 type operationContextKey struct{}
 
-func TestListDetachesAttributionAndPreservesWarningsAndLiveFiltering(t *testing.T) {
+func TestListStopsWhenItsCallerIsCancelled(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	for _, scanErr := range []error{nil, context.Canceled} {
+		t.Run(fmt.Sprint("scan error ", scanErr), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			warned := []string{}
+			deps := ListDependencies{
+				Directory: func(string) (string, error) { return "records", nil },
+				Records: func(string) ([]session.View, error) {
+					return []session.View{{Record: session.Record{WBSessionID: "live"}, State: session.StateLive}}, nil
+				},
+				Worktrees: func(got context.Context, _ worktrees.ListOptions) ([]worktrees.ListResult, error) {
+					cancel()
+					if !errors.Is(got.Err(), context.Canceled) {
+						t.Error("the scan did not receive the caller's context")
+					}
+					return nil, scanErr
+				},
+			}
+			rows, err := NewList(deps).List(ctx, ListRequest{}, func(s string) { warned = append(warned, s) })
+			if rows != nil || !errors.Is(err, context.Canceled) || len(warned) != 0 {
+				t.Fatalf("cancelled list = %+v, %v, warnings %v; want only context.Canceled", rows, err, warned)
+			}
+		})
+	}
+}
+
+func TestListPreservesWarningsAndLiveFiltering(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
 	want := errors.New("effect")
 	base := func() ListDependencies {
 		return ListDependencies{
 			Directory: func(string) (string, error) { return "records", nil }, Records: func(string) ([]session.View, error) {
 				return []session.View{{Record: session.Record{WBSessionID: "live"}, State: session.StateLive}, {Record: session.Record{WBSessionID: "gone"}, State: session.StateGone}}, nil
 			},
-			Worktrees: func(got context.Context, _ worktrees.ListOptions) ([]worktrees.ListResult, error) {
-				if got.Err() != nil {
-					t.Fatal("attribution inherited cancellation")
-				}
+			Worktrees: func(context.Context, worktrees.ListOptions) ([]worktrees.ListResult, error) {
 				return nil, nil
 			},
 			Home: func(string) (string, error) { return "private", nil }, Waits: func(string, waitregistry.Options) ([]waitregistry.Record, error) {
@@ -86,6 +111,30 @@ func TestListDetachesAttributionAndPreservesWarningsAndLiveFiltering(t *testing.
 				}
 			}
 		})
+	}
+}
+
+func TestDefaultListReadsAnEmptyProjectsRootWithoutCreatingState(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	results, err := DefaultListDependencies().Worktrees(t.Context(), worktrees.ListOptions{ProjectsRoot: root})
+	if err != nil || len(results) != 0 {
+		t.Fatalf("results=%+v error=%v", results, err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("the listing created %v, %v", entries, err)
+	}
+}
+
+func TestRegisterWithoutAPIDNamesTheFlagBeforeAnyEffect(t *testing.T) {
+	t.Parallel()
+	deps := DefaultRegisterDependencies()
+	deps.Directory = func(string) (string, error) {
+		t.Error("directory resolved for a registration without a PID")
+		return "", nil
+	}
+	if _, err := NewRegister(deps).Register(t.Context(), RegisterRequest{}); err == nil || !strings.Contains(err.Error(), "--pid $PPID") {
+		t.Fatalf("error=%v, want the --pid $PPID flag named", err)
 	}
 }
 
