@@ -149,15 +149,15 @@ func managedRepository(location Location, projectsRoot string) (clone, owner, re
 	return clone, owner, repository, ok
 }
 
-// hasLocalBranch reports whether the repository whose primary checkout is clone
-// has a local branch called name.
-func hasLocalBranch(clone, name string) bool {
+// hasRef reports whether the repository whose primary checkout is clone has the
+// ref with this full name (refs/heads/main).
+func hasRef(clone, ref string) bool {
 	gitDirectory := filepath.Join(clone, ".git")
-	if info, err := os.Stat(filepath.Join(gitDirectory, "refs", "heads", name)); err == nil && !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(gitDirectory, filepath.FromSlash(ref))); err == nil && !info.IsDir() {
 		return true
 	}
 	packed, _ := os.ReadFile(filepath.Join(gitDirectory, "packed-refs"))
-	return strings.Contains(string(packed), " refs/heads/"+name+"\n")
+	return strings.Contains(string(packed), " "+ref+"\n")
 }
 
 // enclosingCheckout walks up from path and reports the first directory holding

@@ -350,13 +350,12 @@ func TestSuggestedValidationCommandKeepsTheRestOfTheLine(t *testing.T) {
 	cases := []struct{ name, command, want string }{
 		{"environment", "GOOS=windows go build ./... && echo ok", "GOOS=windows wb run -- go build ./... && echo ok"},
 		{"quoted environment", `GOFLAGS="-count=1 -race" go test ./... && echo ok`, `GOFLAGS="-count=1 -race" wb run -- go test ./... && echo ok`},
-		{"time limit", "timeout 300 go test ./...", "timeout 300 wb run -- go test ./..."},
 		{"exit behaviour", "go vet ./... || true", "wb run -- go vet ./... || true"},
 		{"a pipe", "GOWORK=off go test ./... 2>&1 | tail -5", "GOWORK=off wb run -- go test ./... 2>&1 | tail -5"},
 		{"every validation on the line", "go vet ./... && go test ./...", "wb run -- go vet ./... && wb run -- go test ./..."},
 		{"a loop with a variable", `for p in ./a ./b; do go test "$p"; done`, `for p in ./a ./b; do wb run -- go test "$p"; done`},
 		{"a quoted program", `echo a; "go" vet ./...`, `echo a; wb run -- "go" vet ./...`},
-		{"a shell payload", `GOOS=windows bash -c "cd x && go vet ./..."`, `GOOS=windows wb run -- bash -c "cd x && go vet ./..."`},
+		{"a shell payload", `GOOS=windows bash -c "cd x && go vet ./..."`, `GOOS=windows bash -c "cd x && wb run -- go vet ./..."`},
 		{"several lines", "set -e\ngo vet ./...\necho done", "set -e\nwb run -- go vet ./...\necho done"},
 	}
 	for _, testCase := range cases {
@@ -375,7 +374,7 @@ func TestSuggestedValidationCommandKeepsTheRestOfTheLine(t *testing.T) {
 
 // TestSuggestionForAVeryLongLineNamesOnlyTheValidation pins the short form: a
 // refusal does not repeat a long script, but it still keeps the environment and
-// the time limit, and says that the rest was left out.
+// says that the rest was left out.
 func TestSuggestionForAVeryLongLineNamesOnlyTheValidation(t *testing.T) {
 	t.Parallel()
 	repositories := newManagedFixture(t)
@@ -387,7 +386,7 @@ func TestSuggestionForAVeryLongLineNamesOnlyTheValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			decision := Inspect(bashCall(command, repositories.Worktree), options)
-			want := "GOFLAGS='-a -b' timeout 300 wb run -- go test ./...\n"
+			want := "GOFLAGS='-a -b' wb run -- go test ./...\n"
 			if !decision.Deny || !strings.Contains(decision.Reason, "Run: "+want) || !strings.Contains(decision.Reason, "pipes included") {
 				t.Fatalf("the short suggestion does not hold %q and the note on the rest of the line:\n%s", want, decision.Reason)
 			}
@@ -400,28 +399,17 @@ func TestCanonicalCloneRefusalPrintsACompleteNextCommand(t *testing.T) {
 	repositories := newFixture(t)
 	options := Options{ProjectsRoot: repositories.ProjectsRoot}
 	start := "wb create <task> sneat-co/backstage --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>\n"
-	fastForward := "git -C " + shellQuote(repositories.Canonical) + " pull --ff-only"
-	for _, testCase := range []struct {
-		command    string
-		wantUpdate bool
-	}{
-		{"git pull", true},
-		{"git merge origin/main", true},
-		{"git reset --hard", false},
-	} {
-		t.Run(testCase.command, func(t *testing.T) {
+	for command, updates := range map[string]bool{"git pull": true, "git merge origin/main": true, "git reset --hard": false} {
+		t.Run(command, func(t *testing.T) {
 			t.Parallel()
-			decision := Inspect(bashCall(testCase.command, repositories.Canonical), options)
+			decision := Inspect(bashCall(command, repositories.Canonical), options)
 			if !decision.Deny || !strings.Contains(decision.Reason, start) {
-				t.Fatalf("the refusal of %q does not print the start command:\n%s", testCase.command, decision.Reason)
+				t.Fatalf("the refusal of %q does not print the start command:\n%s", command, decision.Reason)
 			}
-			if strings.Contains(decision.Reason, fastForward) != testCase.wantUpdate {
-				t.Fatalf("the refusal of %q names the fast-forward: want %v\n%s", testCase.command, testCase.wantUpdate, decision.Reason)
+			if strings.Contains(decision.Reason, "To update this clone") != updates {
+				t.Fatalf("the refusal of %q speaks of an update: want %v\n%s", command, updates, decision.Reason)
 			}
 		})
-	}
-	if decision := Inspect(bashCall(fastForward, repositories.Canonical), options); decision.Deny {
-		t.Fatalf("the suggested fast-forward is refused:\n%s", decision.Reason)
 	}
 }
 

@@ -38,9 +38,16 @@ func inspectGitTagging(subcommand string, arguments []string, workingDirectory, 
 	if !ok {
 		return nil
 	}
-	if subcommand == "push" && !looksLikeTagCreation("push", withoutLocalBranches(arguments, clone)) {
-		// `git push origin release/1.2` pushes a branch of that name.
-		return nil
+	if subcommand == "push" {
+		if !looksLikeTagCreation("push", withoutLocalBranches(arguments, clone)) {
+			// `git push origin release/1.2` pushes a branch of that name.
+			return nil
+		}
+		if location.Kind == KindLinked && gitWriteOptions["push"].has(arguments, setOf("--delete"), "d") {
+			// Removing a merged branch from a worktree is routine, and a name
+			// alone does not say whether it is a branch or a tag.
+			return nil
+		}
 	}
 	reason, autoTagging := autoTaggingRepository(location.Root, projectsRoot)
 	if !autoTagging {
@@ -54,7 +61,7 @@ func inspectGitTagging(subcommand string, arguments []string, workingDirectory, 
 func withoutLocalBranches(arguments []string, clone string) []string {
 	var kept []string
 	for _, argument := range arguments {
-		if !hasLocalBranch(clone, argument) {
+		if !hasRef(clone, "refs/heads/"+argument) {
 			kept = append(kept, argument)
 		}
 	}
@@ -79,7 +86,7 @@ func looksLikeTagCreation(subcommand string, arguments []string) bool {
 			return true
 		}
 		for _, argument := range arguments {
-			if strings.HasPrefix(argument, "-") {
+			if strings.HasPrefix(argument, "-") || strings.HasPrefix(argument, "refs/heads/") {
 				continue
 			}
 			if strings.HasPrefix(argument, "refs/tags/") || looksLikeVersionTag(argument) {

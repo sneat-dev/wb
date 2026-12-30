@@ -42,9 +42,10 @@ Monitor command is judged like a Bash command):
     <repository> — the canonical clone every linked worktree in the fleet is
     cut from. The clone is found through 'cd', 'git -C', '--git-dir',
     '--work-tree', GIT_DIR, GIT_WORK_TREE, '--chdir' of env and sudo, 'go -C'
-    and the directory option of npm, pnpm, yarn and bun. A 'cd' inside '( )'
-    or a substitution ends with it. A tool run by npx, bunx, a package
-    manager's exec or dlx, or 'find -exec' is judged like the tool itself.
+    and the directory option of npm, pnpm, yarn and bun. Git's working tree
+    and its repository are judged apart. A 'cd' inside '( )' or a substitution
+    ends with it. A formatter run by npx, bunx or a package manager's exec or
+    dlx, and a command run by 'find -exec', are judged like the tool itself.
     Help, dry runs and other forms that only print are allowed.
   - Hook bypass: refuses '--no-verify'/'-n' on git commit/push/merge,
     'git -c core.hooksPath=...', and 'git config core.hooksPath' (also 'git
@@ -69,9 +70,11 @@ Monitor command is judged like a Bash command):
     outside 'wb run --' so it still changes the shell's directory. Any other
     compound command ('&&' twice, ';', a pipeline, '||', a subshell, a
     heredoc) is never rewritten; it is refused, and the refusal prints the
-    same line with 'wb run --' in front of each validation command, so its
-    environment, time limit, pipes and exit behaviour stay as written. A
-    command that only prints ('golangci-lint --version', 'go doc build') is
+    same line with 'wb run --' in front of each validation command, also
+    inside a 'bash -c' payload, so its environment, pipes and exit behaviour
+    stay as written. A 'timeout' in front of the command is left out, and the
+    refusal says so: it would stop wb and leave the tests running
+    (sneat-dev/wb#1176). A command that only prints ('golangci-lint --version', 'go doc build') is
     not validation. There is no
     'sh -c' wrapping anywhere: it hid the inner command from the user's own
     Bash permission rules, changed semantics under a non-bash /bin/sh, and
@@ -203,7 +206,9 @@ Gaps that stay open on purpose, in every policy:
   - 'git --config-env' and other spellings that only an agent set on evading
     the guard would write;
   - heavy validation inside a quoted "$( )" or backticks;
-  - a 'cd' in a '{ }' group that is piped is read as if it moved this shell.
+  - a 'cd' that ends a pipe ('true | cd X'), or stands in a piped '{ }'
+    group, is read as if it moved this shell: zsh does that for the end of a
+    pipe, bash does not, and the guard does not know which one runs.
 
 A 'specscore'/'go'/'npm'/'pnpm'/'yarn'/'bun' invocation is never refused for
 naming a write verb when its own words are shaped as a genuine help request

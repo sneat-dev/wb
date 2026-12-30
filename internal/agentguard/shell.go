@@ -89,7 +89,7 @@ func splitSegments(command string) []segment {
 // offset in command at which each of its Words starts, so a caller can put
 // text in front of a word without rebuilding the line.
 func locateSegments(command string) (segments []segment, starts [][]int) {
-	reader := &shellReader{input: command}
+	reader := &shellReader{input: command, cases: []int{0}}
 	segments = reader.read()
 	return segments, reader.starts
 }
@@ -116,6 +116,10 @@ type shellReader struct {
 
 	// stack is the open groups, outermost first.
 	stack []*scopeFrame
+	// cases counts the open case commands: the first number belongs to the top
+	// level, the next ones to the groups in stack. Inside one, a ) that closes
+	// no ( ends a pattern.
+	cases []int
 	// closed is the group whose closing was the last thing read, so a pipe
 	// that comes next (after redirections only) pipes the whole group.
 	closed *scopeFrame
@@ -396,6 +400,10 @@ func (r *shellReader) readParenthesis(character byte) {
 		r.open(&scopeFrame{Subshell: true, Group: !substitution, Conditional: conditional})
 		return
 	}
+	if r.cases[len(r.cases)-1] > 0 {
+		r.closed = nil
+		return
+	}
 	r.close(true)
 }
 
@@ -437,6 +445,7 @@ func (r *shellReader) behindAcrossNewline() bool {
 
 func (r *shellReader) open(frame *scopeFrame) {
 	r.stack = append(r.stack, frame)
+	r.cases = append(r.cases, 0)
 	r.closed = nil
 }
 
@@ -452,6 +461,7 @@ func (r *shellReader) close(subshell bool) {
 		return
 	}
 	r.stack = r.stack[:len(r.stack)-1]
+	r.cases = r.cases[:len(r.cases)-1]
 	if top.Group {
 		r.closed = top
 	}
@@ -697,6 +707,7 @@ func (r *shellReader) endWord() {
 
 func (r *shellReader) endSegment(separator string) {
 	r.endWord()
+	r.countCase()
 	if len(r.current.Words) > 0 || len(r.current.RedirectTargets) > 0 {
 		r.current.Scope = append([]*scopeFrame(nil), r.stack...)
 		r.current.Substitutions = r.substitutions
@@ -706,6 +717,24 @@ func (r *shellReader) endSegment(separator string) {
 	r.wordStarts = nil
 	r.substitutions = nil
 	r.current = segment{Separator: separator}
+}
+
+// countCase keeps the number of open case commands when the current command
+// starts or ends one.
+func (r *shellReader) countCase() {
+	words := r.current.Words
+	for len(words) > 1 && compoundLeaders[words[0]] {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return
+	}
+	switch open := &r.cases[len(r.cases)-1]; {
+	case words[0] == "case":
+		*open++
+	case words[0] == "esac" && *open > 0:
+		*open--
+	}
 }
 
 func isAllDigits(value string) bool {

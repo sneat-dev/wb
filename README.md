@@ -2721,7 +2721,8 @@ What it never refuses:
   `git push` that does not name its checkout in the same command (`git -C
   <absolute path>`, or an earlier `cd <absolute path> &&`): the working
   directory is shared between tool calls, and a sibling call's `cd` once sent
-  a push to the wrong worktree;
+  a push to the wrong worktree. The second exception is creating or pushing a tag
+  by hand in a repository whose own CI tags it;
 - inside a canonical clone: `git fetch`, `git merge --ff-only`, `git pull
   --ff-only`, `git status`, `git log`, `git show`, `git ls-tree`, `git diff`,
   `git push`, `git apply --check`, `git clean --dry-run`, `git add --dry-run`,

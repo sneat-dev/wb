@@ -811,19 +811,20 @@ func TestGpCovGitGlobalsParsing(t *testing.T) {
 		arguments         []string
 		workingDirectory  string
 		wantSubcommand    string
-		wantDirectory     string
+		wantWorkTree      string
+		wantGitCheckout   string
 		wantHooksOverride bool
 	}{
-		{"attached -c naming hooksPath", []string{"-ccore.hooksPath=/dev/null", "commit"}, "/base", "commit", "/base", true},
-		{"attached -c naming something else", []string{"-cuser.name=alex", "commit"}, "/base", "commit", "/base", false},
-		{"--work-tree moves the directory", []string{"--work-tree=/other", "status"}, "/base", "status", "/other", false},
-		{"--work-tree that cannot resolve", []string{"--work-tree=relative", "status"}, "", "status", "", false},
-		{"--git-dir pointing at a .git directory", []string{"--git-dir=/other/.git", "status"}, "/base", "status", "/other", false},
-		{"--git-dir that is not named .git", []string{"--git-dir=/other/repo", "status"}, "/base", "status", "/base", false},
-		{"a two-word global option", []string{"--exec-path", "/usr/lib/git-core", "status"}, "/base", "status", "/base", false},
-		{"an unknown flag is skipped", []string{"--dry-run", "status"}, "/base", "status", "/base", false},
-		{"an unresolved -C clears the directory", []string{"-C", "relative", "status"}, "", "status", "", false},
-		{"only global options, no subcommand", []string{"-C"}, "/base", "", "/base", false},
+		{"attached -c naming hooksPath", []string{"-ccore.hooksPath=/dev/null", "commit"}, "/base", "commit", "/base", "/base", true},
+		{"attached -c naming something else", []string{"-cuser.name=alex", "commit"}, "/base", "commit", "/base", "/base", false},
+		{"--work-tree moves the directory", []string{"--work-tree=/other", "status"}, "/base", "status", "/other", "/base", false},
+		{"--work-tree that cannot resolve", []string{"--work-tree=relative", "status"}, "", "status", "", "", false},
+		{"--git-dir pointing at a .git directory", []string{"--git-dir=/other/.git", "status"}, "/base", "status", "/base", "/other", false},
+		{"--git-dir that is not named .git", []string{"--git-dir=/other/repo", "status"}, "/base", "status", "/base", "/base", false},
+		{"a two-word global option", []string{"--exec-path", "/usr/lib/git-core", "status"}, "/base", "status", "/base", "/base", false},
+		{"an unknown flag is skipped", []string{"--dry-run", "status"}, "/base", "status", "/base", "/base", false},
+		{"an unresolved -C clears the directory", []string{"-C", "relative", "status"}, "", "status", "", "", false},
+		{"only global options, no subcommand", []string{"-C"}, "/base", "", "/base", "/base", false},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -832,8 +833,8 @@ func TestGpCovGitGlobalsParsing(t *testing.T) {
 			if invocation.Subcommand != testCase.wantSubcommand {
 				t.Fatalf("Subcommand = %q, want %q", invocation.Subcommand, testCase.wantSubcommand)
 			}
-			if invocation.Directory != testCase.wantDirectory {
-				t.Fatalf("Directory = %q, want %q", invocation.Directory, testCase.wantDirectory)
+			if invocation.workTree() != testCase.wantWorkTree || invocation.gitCheckout() != testCase.wantGitCheckout {
+				t.Fatalf("work tree %q and Git checkout %q, want %q and %q", invocation.workTree(), invocation.gitCheckout(), testCase.wantWorkTree, testCase.wantGitCheckout)
 			}
 			if invocation.HooksPathOverride != testCase.wantHooksOverride {
 				t.Fatalf("HooksPathOverride = %v, want %v", invocation.HooksPathOverride, testCase.wantHooksOverride)

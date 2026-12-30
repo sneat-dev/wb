@@ -4,14 +4,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // gitInvocation is what survived parsing Git's global options.
 type gitInvocation struct {
-	// Directory is where the subcommand would operate: the shell's working
-	// directory, moved by -C and --work-tree.
+	// Directory is where Git starts: the shell's working directory, moved by -C.
 	Directory string
+	// WorkTree and GitDir are the values of --work-tree and --git-dir, empty
+	// when they are not given. See workTree and gitCheckout.
+	WorkTree string
+	GitDir   string
 	// Subcommand is the first non-option word, empty when there is none.
 	Subcommand string
 	// Arguments are everything after the subcommand.
@@ -44,27 +48,111 @@ func inspectGit(arguments []string, workingDirectory, projectsRoot string) *find
 	// (see inspectCommand's "wb" case in bash.go), so the sanctioned recovery
 	// path — `wb worktree rescue --push` — is unaffected.
 	if bypassesManagedHooks(invocation) {
-		if location, ok := managedGitLocation(invocation.Directory, projectsRoot); ok {
+		if location, ok := managedGitLocation(invocation.gitCheckout(), projectsRoot); ok {
 			return &finding{Message: hookBypassRefusal(location, invocation)}
 		}
-		return nil
 	}
 	if invocation.Subcommand == "tag" || invocation.Subcommand == "push" {
-		if result := inspectGitTagging(invocation.Subcommand, invocation.Arguments, invocation.Directory, projectsRoot); result != nil {
+		if result := inspectGitTagging(invocation.Subcommand, invocation.Arguments, invocation.gitCheckout(), projectsRoot); result != nil {
 			return result
 		}
 	}
 	if _, _, printsOnly := gitCommand(arguments); printsOnly {
 		return nil
 	}
-	location, ok := canonicalWorkingDirectory(invocation.Directory, projectsRoot)
-	if !ok {
+	if !gitSubcommandWrites(invocation.Subcommand, invocation.Arguments) && !checkoutRestoresFiles(invocation) {
 		return nil
 	}
-	if !gitSubcommandWrites(invocation.Subcommand, invocation.Arguments) && !checkoutRestoresFiles(invocation, location.Root) {
-		return nil
+	for _, directory := range invocation.changedDirectories() {
+		if location, ok := canonicalWorkingDirectory(directory, projectsRoot); ok {
+			return &finding{Location: location, Detail: "git " + invocation.Subcommand, FastForward: invocation.fastForward(location.Root)}
+		}
 	}
-	return &finding{Location: location, Detail: "git " + invocation.Subcommand}
+	return nil
+}
+
+// workTree is the directory whose files the call reads and writes.
+func (invocation gitInvocation) workTree() string {
+	if invocation.WorkTree == "" {
+		return invocation.Directory
+	}
+	resolved, _ := resolveAgainst(invocation.Directory, invocation.WorkTree)
+	return resolved
+}
+
+// gitCheckout is the checkout whose index, branches and hooks the call uses. A
+// --git-dir that is not a `.git` directory says nothing about a checkout, so the
+// current directory stands in for it.
+func (invocation gitInvocation) gitCheckout() string {
+	if resolved, ok := resolveAgainst(invocation.Directory, invocation.GitDir); ok && filepath.Base(resolved) == ".git" {
+		return filepath.Dir(resolved)
+	}
+	return invocation.Directory
+}
+
+// changedDirectories are the places a write subcommand changes: the working
+// tree, the repository, or both. They differ only under --work-tree or
+// --git-dir. A place that an option names counts even when the subcommand only
+// reads it.
+func (invocation gitInvocation) changedDirectories() []string {
+	arguments := invocation.Arguments
+	filesOnly, repositoryOnly := false, false
+	switch invocation.Subcommand {
+	case "clean", "checkout-index":
+		filesOnly = true
+	case "restore":
+		filesOnly = !optionSpec{shortValues: "sU"}.has(arguments, setOf("--staged"), "S")
+	case "apply":
+		filesOnly = !containsAny(arguments, "--index", "--cached", "--3way", "-3")
+	case "checkout":
+		filesOnly = checkoutLeavesIndex(arguments)
+	case "add", "stage", "commit", "citool", "update-index":
+		repositoryOnly = true
+	case "reset":
+		repositoryOnly = !containsAny(arguments, "--hard", "--merge", "--keep")
+	case "rm":
+		repositoryOnly = containsWord(arguments, "--cached")
+	}
+	var directories []string
+	if !repositoryOnly || invocation.WorkTree != "" {
+		directories = append(directories, invocation.workTree())
+	}
+	if !filesOnly || invocation.GitDir != "" {
+		directories = append(directories, invocation.gitCheckout())
+	}
+	return directories
+}
+
+// checkoutLeavesIndex reports a `git checkout` that only writes files: from the
+// index (`checkout -- .`, `checkout .`) or from HEAD (`checkout HEAD -- .`).
+func checkoutLeavesIndex(arguments []string) bool {
+	if gitCheckoutOptions.has(arguments, setOf("--orphan", "--detach"), "bBd") {
+		return false
+	}
+	separator := slices.Index(arguments, "--")
+	if separator >= 0 {
+		sources := gitCheckoutOptions.operands(arguments[:separator])
+		return len(sources) == 0 || sources[0] == "HEAD"
+	}
+	operands := gitCheckoutOptions.operands(arguments)
+	return len(operands) > 0 && (operands[0] == "." || operands[0] == "HEAD" && len(operands) > 1)
+}
+
+// fastForward is what to say to an agent that wanted to update clone with a pull
+// or a merge: the same call as a fast-forward, which the guard allows. It is
+// empty for any other call.
+func (invocation gitInvocation) fastForward(clone string) string {
+	if invocation.Subcommand != "pull" && invocation.Subcommand != "merge" || invocation.WorkTree != "" || invocation.GitDir != "" {
+		return ""
+	}
+	command := "git -C " + shellQuote(clone) + " " + invocation.Subcommand + " --ff-only"
+	for _, operand := range gitWriteOptions[invocation.Subcommand].operands(invocation.Arguments) {
+		if strings.ContainsAny(operand, "$`") {
+			return "run the same command with --ff-only"
+		}
+		command += " " + shellQuote(operand)
+	}
+	return "run: " + command
 }
 
 // bypassesManagedHooks reports whether invocation disables Git's own hook
@@ -198,16 +286,16 @@ func parseGitGlobals(arguments []string, workingDirectory string) gitInvocation 
 			}
 			index++
 		case strings.HasPrefix(argument, "--work-tree="):
-			invocation.Directory = workTreeDirectory(invocation.Directory, strings.TrimPrefix(argument, "--work-tree="))
+			invocation.WorkTree = strings.TrimPrefix(argument, "--work-tree=")
 			index++
 		case strings.HasPrefix(argument, "--git-dir="):
-			invocation.Directory = gitDirDirectory(invocation.Directory, strings.TrimPrefix(argument, "--git-dir="))
+			invocation.GitDir = strings.TrimPrefix(argument, "--git-dir=")
 			index++
 		case argument == "--work-tree" && index+1 < len(arguments):
-			invocation.Directory = workTreeDirectory(invocation.Directory, arguments[index+1])
+			invocation.WorkTree = arguments[index+1]
 			index += 2
 		case argument == "--git-dir" && index+1 < len(arguments):
-			invocation.Directory = gitDirDirectory(invocation.Directory, arguments[index+1])
+			invocation.GitDir = arguments[index+1]
 			index += 2
 		case argument == "--exec-path", argument == "--namespace":
 			index += 2
@@ -222,40 +310,20 @@ func parseGitGlobals(arguments []string, workingDirectory string) gitInvocation 
 	return invocation
 }
 
-// workTreeDirectory is where Git works when --work-tree or GIT_WORK_TREE is
-// value, or directory when value cannot be resolved.
-func workTreeDirectory(directory, value string) string {
-	if resolved, ok := resolveAgainst(directory, value); ok {
-		return resolved
-	}
-	return directory
-}
-
-// gitDirDirectory is workTreeDirectory for --git-dir and GIT_DIR: the checkout
-// that holds the `.git` directory value names.
-func gitDirDirectory(directory, value string) string {
-	if resolved, ok := resolveAgainst(directory, value); ok && filepath.Base(resolved) == ".git" {
-		return filepath.Dir(resolved)
-	}
-	return directory
-}
-
-// gitEnvironmentDirectory is the canonical clone that a GIT_WORK_TREE or
-// GIT_DIR assignment on the call names, or workingDirectory when none does.
-func gitEnvironmentDirectory(assignments []string, workingDirectory, projectsRoot string) string {
+// gitEnvironmentOptions spells the GIT_WORK_TREE and GIT_DIR assignments of a
+// call as the options they stand for. An option on the call itself comes later
+// and wins, as it does for Git.
+func gitEnvironmentOptions(assignments []string) []string {
+	var options []string
 	for _, assignment := range assignments {
-		directory := workingDirectory
 		switch name, value := splitAssignment(assignment); name {
 		case "GIT_WORK_TREE":
-			directory = workTreeDirectory(workingDirectory, value)
+			options = append(options, "--work-tree="+value)
 		case "GIT_DIR":
-			directory = gitDirDirectory(workingDirectory, value)
-		}
-		if _, ok := canonicalWorkingDirectory(directory, projectsRoot); ok {
-			return directory
+			options = append(options, "--git-dir="+value)
 		}
 	}
-	return workingDirectory
+	return options
 }
 
 // isHooksPathOverride reports whether a `-c` value disables managed hooks.
@@ -305,9 +373,9 @@ var gitCheckoutOptions = optionSpec{
 // checkoutRestoresFiles reports a `git checkout` without `--` that overwrites
 // files, which gitSubcommandWrites cannot tell from its flags: a second operand
 // is always a path (`git checkout HEAD README.md`), and a single one is when
-// it names a file of the checkout and no local branch. Git reads a word that is
-// both as the branch.
-func checkoutRestoresFiles(invocation gitInvocation, clone string) bool {
+// it names a file of the checkout and no local branch or tag. Git reads a word
+// that is both as the branch or tag.
+func checkoutRestoresFiles(invocation gitInvocation) bool {
 	if invocation.Subcommand != "checkout" {
 		return false
 	}
@@ -319,9 +387,13 @@ func checkoutRestoresFiles(invocation gitInvocation, clone string) bool {
 	if len(operands) != 1 {
 		return len(operands) > 1
 	}
-	path, _ := resolveAgainst(invocation.Directory, operands[0])
+	path, _ := resolveAgainst(invocation.workTree(), operands[0])
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && !hasLocalBranch(clone, operands[0])
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	clone, _, _ := enclosingCheckout(invocation.gitCheckout())
+	return !hasRef(clone, "refs/heads/"+operands[0]) && !hasRef(clone, "refs/tags/"+operands[0])
 }
 
 // gitSubcommandWrites decides one Git subcommand, including the flag-dependent
@@ -336,7 +408,7 @@ func gitSubcommandWrites(subcommand string, arguments []string) bool {
 	switch subcommand {
 	case "read-tree":
 		// Without -u it changes only an index, often a private one.
-		return containsShortFlag(arguments, 'u')
+		return containsShortFlag(arguments, 'u') && !containsShortFlag(arguments, 'n') && !containsWord(arguments, "--dry-run")
 	case "checkout-index":
 		// --prefix exports the files to another directory.
 		return !strings.Contains(" "+strings.Join(arguments, " "), " --prefix=")
@@ -500,13 +572,18 @@ func (spec optionSpec) has(arguments []string, longs map[string]bool, shorts str
 }
 
 // gitWriteOptions are the value-taking options of the git writes the
-// policies watch (git add, commit, merge and push --help, git 2.43).
+// policies watch (git add, rm, commit, merge, pull and push --help, git 2.43).
 var gitWriteOptions = map[string]optionSpec{
-	"add": {longValues: setOf("--chmod", "--pathspec-from-file")},
+	"add":   {longValues: setOf("--chmod", "--pathspec-from-file")},
+	"stage": {longValues: setOf("--chmod", "--pathspec-from-file")},
+	"rm":    {longValues: setOf("--pathspec-from-file")},
 	"commit": {shortValues: "mFcCt", shortAttached: "uS", longValues: setOf("--message", "--file", "--reuse-message", "--reedit-message",
 		"--template", "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file")},
 	"merge": {shortValues: "mFsX", shortAttached: "S", longValues: setOf("--message", "--file", "--strategy",
 		"--strategy-option", "--into-name", "--cleanup")},
+	"pull": {shortValues: "sXjo", shortAttached: "rS", longValues: setOf("--strategy", "--strategy-option", "--cleanup",
+		"--jobs", "--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--upload-pack", "--server-option",
+		"--refmap", "--negotiation-tip")},
 	"push": {shortValues: "o", longValues: setOf("--push-option", "--repo", "--receive-pack", "--exec")},
 }
 

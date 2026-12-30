@@ -158,7 +158,9 @@ func inspectBashCallWithInspector(call ToolCall, input toolInput, options Option
 		}
 		simple, ok := simpleGovernedRewrite(command, options.WBExecutable)
 		if !ok {
-			result.Suggestion = governedSuggestion(command, call.CWD, options.ProjectsRoot)
+			var limited bool
+			result.Suggestion, limited = governedSuggestion(command, call.CWD, options.ProjectsRoot)
+			result.TimeLimited = result.TimeLimited || limited
 			return Decision{Deny: true, Reason: refusal(*result)}
 		}
 		rewritten = simple
@@ -183,21 +185,28 @@ const (
 )
 
 // governedSuggestion returns command with `wb run -- ` in front of every
-// governed command on it, and nothing else changed, so the environment, a time
-// limit, a pipe and the exit behaviour stay as the agent wrote them. It returns
-// "" for a line too long to repeat.
-func governedSuggestion(command, sessionCwd, projectsRoot string) string {
+// governed command on it, so the environment, a pipe and the exit behaviour stay
+// as the agent wrote them. A timeout in front of one is taken out, and limited
+// reports that: it would stop wb and leave the tests running
+// (sneat-dev/wb#1176). It returns "" for a line that is too long to repeat or
+// that cannot be edited in place.
+func governedSuggestion(command, sessionCwd, projectsRoot string) (suggestion string, limited bool) {
 	for range maxGovernedSplices {
 		if len(command) > maxSuggestionLength {
-			return ""
+			return "", limited
 		}
 		result := inspectBash(command, sessionCwd, projectsRoot)
 		if result == nil {
-			return command
+			return command, limited
 		}
-		command = command[:result.GovernedOffset] + "wb run -- " + command[result.GovernedOffset:]
+		if result.GovernedOffset < 0 {
+			return "", limited
+		}
+		limited = limited || result.TimeLimited
+		limit := result.TimeLimit
+		command = command[:limit[0]] + command[limit[1]:result.GovernedOffset] + "wb run -- " + command[result.GovernedOffset:]
 	}
-	return ""
+	return "", limited
 }
 
 // isFileWriteTool names the tools that write the file they point at.
@@ -269,8 +278,8 @@ func refusal(result finding) string {
 	message.WriteString("Every linked worktree in the fleet is cut from this clone, so uncommitted\n")
 	message.WriteString("work left here is invisible to WB and one routine checkout away from being\n")
 	message.WriteString("destroyed.\n\n")
-	if result.Detail == "git pull" || result.Detail == "git merge" {
-		fmt.Fprintf(&message, "To update this clone, run: git -C %s pull --ff-only\n", shellQuote(result.Location.Root))
+	if result.FastForward != "" {
+		message.WriteString("To update this clone, " + result.FastForward + "\n")
 		message.WriteString("To change files instead, start a worktree:\n")
 	}
 	fmt.Fprintf(&message, "Run: wb create <task> %s --model <exact model, or unknown> --original-prompt-file <private file, or - for stdin>\n", slug)
@@ -286,7 +295,8 @@ func refusal(result finding) string {
 // command" shape simpleGovernedRewrite requires (wb#645 review). It prints the
 // agent's own line with `wb run --` in it (see governedSuggestion). For a line
 // too long to repeat it prints only the validation command, with its
-// environment and wrappers, and says that the rest was left out.
+// environment and wrappers, and says that the rest was left out. It always says
+// so when a time limit was left out.
 func governedCommandRefusal(result finding) string {
 	var message strings.Builder
 	message.WriteString("CPU-heavy validation in a managed worktree must run through WB.\n")
@@ -301,15 +311,17 @@ func governedCommandRefusal(result finding) string {
 	default:
 		message.WriteString("Run: ")
 		for _, word := range result.GovernedPrefix {
-			if prefix := transparentCommandPrefixes[word]; !prefix.keyword {
-				message.WriteString(quoteCommandWord(word) + " ")
-			}
+			message.WriteString(quoteCommandWord(word) + " ")
 		}
 		message.WriteString("wb run --")
 		for _, word := range result.GovernedCommand {
 			message.WriteString(" " + shellQuote(word))
 		}
 		message.WriteString("\nOnly this one command is shown. Keep the rest of your line, pipes included, as it is.\n")
+	}
+	if result.TimeLimited {
+		message.WriteString("The time limit was left out: around wb it stops wb and leaves the tests running (sneat-dev/wb#1176).\n")
+		message.WriteString("To set one, use: wb run --timeout <duration, such as 5m> -- <command>\n")
 	}
 	message.WriteString("Run gofmt or Prettier directly after edits; they are intentionally not queued.\n")
 	return message.String()

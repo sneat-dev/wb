@@ -80,7 +80,9 @@ func firstUnpinnedGitWrite(command string, pinned bool) (string, bool) {
 		}
 		switch name := programName(words[0]); name {
 		case "cd", "pushd":
-			if movesThisShell(current) {
+			// One side of a pipe, and a backgrounded command, run in a
+			// child shell: their cd never moves this one.
+			if !current.Piped && !current.Background && current.Separator != "|" && current.Separator != "|&" {
 				pinned = pinned || changeDirectoryPins(name, words[1:])
 			}
 		case "git":

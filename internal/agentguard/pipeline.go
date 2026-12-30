@@ -319,7 +319,7 @@ var gitTagValueFlags = setOf("--message", "--file", "--local-user", "--sort", "-
 var gitTagOptions = optionSpec{shortValues: "mFu", longValues: gitTagValueFlags}
 
 // gitTagListFlags put git tag in list or verify mode, which changes no tag.
-var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--column")
+var gitTagListFlags = setOf("--list", "--verify", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged")
 
 // gitTagChangesTags reports whether `git tag <arguments>` creates, moves or
 // deletes a tag.
@@ -641,13 +641,6 @@ func syncScopes[State any](open []openScope[State], scope []*scopeFrame, state S
 		open = append(open, openScope[State]{frame: frame, before: state})
 	}
 	return open, state
-}
-
-// movesThisShell reports whether a `cd` in current moves the shell that goes on
-// to read the next command. One side of a pipe, and a backgrounded command,
-// run in a child shell, so their cd never does.
-func movesThisShell(current segment) bool {
-	return !current.Piped && !current.Background && current.Separator != "|" && current.Separator != "|&"
 }
 
 // segmentRunsUnconditionally reports whether a command is certain to run in the
