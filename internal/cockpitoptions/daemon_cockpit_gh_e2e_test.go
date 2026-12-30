@@ -1,3 +1,5 @@
+//go:build e2e
+
 package cockpitoptions
 
 import (
@@ -112,7 +114,8 @@ func startedDaemon(t *testing.T, directories []string, logs *lockedLog, until fu
 	}
 }
 
-func TestADaemonStartedByLaunchdReadsPullRequestsWithAnInstalledGH(t *testing.T) {
+//nolint:paralleltest // PATH is process-wide; this test gives itself the daemon's.
+func TestE2EADaemonStartedByLaunchdReadsPullRequestsWithAnInstalledGH(t *testing.T) {
 	launchdPATH(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	installed := t.TempDir()
@@ -129,7 +132,8 @@ func TestADaemonStartedByLaunchdReadsPullRequestsWithAnInstalledGH(t *testing.T)
 	}
 }
 
-func TestADaemonWithNoGHSaysSoInItsDocumentAndLog(t *testing.T) {
+//nolint:paralleltest // PATH is process-wide; this test gives itself the daemon's.
+func TestE2EADaemonWithNoGHSaysSoInItsDocumentAndLog(t *testing.T) {
 	launchdPATH(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	logs := &lockedLog{}
@@ -146,10 +150,12 @@ func TestADaemonWithNoGHSaysSoInItsDocumentAndLog(t *testing.T) {
 	}
 }
 
-// TestGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart asks the running
+// TestE2EGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart asks the running
 // daemon's own observer before and after gh is installed in a directory that is
 // not on PATH, and shows that the lookup ends once it has succeeded.
-func TestGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart(t *testing.T) {
+//
+//nolint:paralleltest // PATH is process-wide; this test gives itself the daemon's.
+func TestE2EGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart(t *testing.T) {
 	launchdPATH(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	directory, lookups := t.TempDir(), 0
@@ -179,9 +185,11 @@ func TestGHInstalledAfterTheDaemonStartedIsUsedWithoutARestart(t *testing.T) {
 	}
 }
 
-// TestTheDaemonLooksForGHWhereItIsInstalled pins the lookup the daemon starts
+// TestE2ETheDaemonLooksForGHWhereItIsInstalled pins the lookup the daemon starts
 // with, without depending on what this machine has installed.
-func TestTheDaemonLooksForGHWhereItIsInstalled(t *testing.T) {
+//
+//nolint:paralleltest // PATH is process-wide; this test gives itself the daemon's.
+func TestE2ETheDaemonLooksForGHWhereItIsInstalled(t *testing.T) {
 	launchdPATH(t)
 	want, wantErr := githubobserver.FindExecutable(githubobserver.InstallDirectories())
 	got, err := DefaultDependencies("", testError).FindGH()
