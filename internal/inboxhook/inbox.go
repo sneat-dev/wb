@@ -62,7 +62,7 @@ func run(ctx context.Context, root string, input io.Reader, output io.Writer, p 
 	// The quick ancestor lookup is only a cache hint. A miss must go through
 	// the same corroborated caller and roster checks as wb msg inbox.
 	record, ok := p.ancestor(filepath.Join(home, session.DirName), os.Getpid())
-	if !ok || record.WBSessionID == "" || record.NativeHarnessID != "" && record.NativeHarnessID != event.Session {
+	if !ok || record.WBSessionID == "" || !matchesSession(record, event.Session) {
 		return
 	}
 	directory, err := p.cacheDir()
@@ -70,11 +70,16 @@ func run(ctx context.Context, root string, input io.Reader, output io.Writer, p 
 		return
 	}
 	key := fingerprint(home, record.WBSessionID)
+	// Never cache a timestamp still inside a coarse filesystem write window.
+	// The first event outside the window must recheck, even for an equal mtime.
 	stamp := info.ModTime().UnixNano()
 	if wal, err := os.Stat(path + "-wal"); err == nil {
 		stamp = max(stamp, wal.ModTime().UnixNano())
 	}
-	notify(ctx, directory, key, stamp, event.Name == "PostToolUse", func() (int64, int64, error) {
+	if time.Since(time.Unix(0, stamp)) < 2*time.Second {
+		stamp = 0
+	}
+	notify(ctx, directory, key, stamp, stamp != 0 && event.Name == "PostToolUse", func() (int64, int64, error) {
 		return p.summary(ctx, service, record.WBSessionID)
 	}, func(n int64) error {
 		text := fmt.Sprintf("WB MessageBoard has %d unread. Run wb msg inbox --unread to review.", n)
@@ -82,6 +87,15 @@ func run(ctx context.Context, root string, input io.Reader, output io.Writer, p 
 			"hookEventName": event.Name, "additionalContext": text,
 		}})
 	})
+}
+
+// A single Codex app-server PID can host multiple unrelated threads.
+// An unbound registration cannot establish which thread should get mail.
+func matchesSession(record session.Record, id string) bool {
+	if record.NativeHarnessID != "" {
+		return record.NativeHarnessID == id
+	}
+	return record.Runtime == "claude-code" || record.Runtime == "claude"
 }
 
 func unread(ctx context.Context, service worktreecollab.Service, expected string) (int64, int64, error) {

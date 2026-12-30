@@ -50,7 +50,7 @@ func newHooksCmd(inv *invocation) *cobra.Command {
 	}, cmdhooks.AgentOperations{
 		Inspect: agentguard.Inspect, OpenInput: func(path string) (io.ReadCloser, error) { return os.Open(path) },
 		Executable: hookExecutable, ResolveGovernor: wbexec.ResolveGovernorExecutable, Home: os.UserHomeDir,
-		Inbox: inboxhook.Run, MergeInbox: claudesettings.MergeInbox, Getenv: os.Getenv,
+		LockInstall: claudesettings.LockInstall, Inbox: inboxhook.Run, MergeInbox: claudesettings.MergeInbox, Getenv: os.Getenv,
 		MergeSettings: claudesettings.MergeAgentHook, WriteSettings: claudesettings.WriteAtomically, Quote: shellQuote,
 	})
 }

@@ -89,7 +89,8 @@ Return an activity cursor in JSON for every successful inbox or wait result (eve
 
 Install optional Codex and Claude Code reminders for SessionStart,
 UserPromptSubmit and PostToolUse. Use the verified caller's current local
-joins. A new batch adds the unread count and a fixed inbox command to model
+joins. Codex requires a matching native thread ID even when several threads
+share a process. A new batch adds the unread count and a fixed inbox command to model
 context. Never forward a body or change delivery state. Stay silent on
 errors, unregistered sessions, empty inboxes and already announced deliveries.
 Hooks run on events only and never wake idle agents.

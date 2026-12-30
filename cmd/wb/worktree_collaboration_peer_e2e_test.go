@@ -22,6 +22,7 @@ import (
 
 type collaborationActorRequest struct {
 	Binary string   `json:"binary"`
+	Input  string   `json:"input,omitempty"`
 	Args   []string `json:"args"`
 }
 
@@ -45,6 +46,7 @@ func TestE2ECollaborationPeerActor(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		command := exec.CommandContext(ctx, request.Binary, request.Args...)
+		command.Stdin = strings.NewReader(request.Input)
 		command.Env = smokeCoverageChildEnvironment(os.Environ(), testing.CoverMode(), os.Getenv("WB_TEST_NATIVE_COVERDIR"))
 		output, err := command.CombinedOutput()
 		cancel()
@@ -111,7 +113,11 @@ func startCollaborationActor(t *testing.T, binary, root, id string) *collaborati
 
 func (actor *collaborationActor) run(t *testing.T, args ...string) collaborationActorResult {
 	t.Helper()
-	request := collaborationActorRequest{Binary: actor.binary, Args: args}
+	return actor.withInput(t, "", args...)
+}
+func (actor *collaborationActor) withInput(t *testing.T, input string, args ...string) collaborationActorResult {
+	t.Helper()
+	request := collaborationActorRequest{Binary: actor.binary, Args: args, Input: input}
 	if err := actor.input.Encode(request); err != nil {
 		t.Fatalf("send actor request: %v: %s", err, actor.stderr)
 	}
@@ -391,6 +397,8 @@ func TestE2EDefaultBoardCoexistsWithLegacyCheckouts(t *testing.T) {
 		t.Skip("default MessageBoard requires native POSIX coordination")
 	}
 	projects, home, fresh := initGCFixture(t)
+	t.Setenv("XDG_CACHE_HOME", projects)
+	t.Setenv("HOME", filepath.Dir(projects))
 	for _, task := range []string{"older", "uninitialized"} {
 		result := runWB(t, "worktree", "create", task, "acme/app", "--projects-root", projects,
 			"--model", "unknown", "--mode", "manual", "--initiator", "wb-test",
@@ -426,7 +434,20 @@ func TestE2EDefaultBoardCoexistsWithLegacyCheckouts(t *testing.T) {
 	legacyReceipt := requireCollaborationActorSuccess(t, "legacy send", owner.run(t, "msg", "send", "--about-worktree", older,
 		"--to-session", "wbs-default-peer", "legacy delivery"))
 	legacyID := strings.Fields(legacyReceipt)[1]
-	boardInbox := requireCollaborationActorSuccess(t, "unscoped board inbox", peer.run(t, "msg", "inbox"))
+	hook := func(id string) string {
+		input := `{"hook_event_name":"PostToolUse","session_id":"` + id + `"}`
+		return requireCollaborationActorSuccess(t, "inbox hook", peer.withInput(t, input, "hooks", "agent", "inbox"))
+	}
+	if out := hook("another-codex-thread"); out != "" {
+		t.Fatalf("cross-thread reminder: %s", out)
+	}
+	if out := hook("wbs-default-peer"); !strings.Contains(out, "1 unread") || strings.Contains(out, "delivery") {
+		t.Fatalf("expected count-only reminder: %q", out)
+	}
+	if out := hook("wbs-default-peer"); out != "" {
+		t.Fatalf("duplicate reminder: %s", out)
+	}
+	boardInbox := requireCollaborationActorSuccess(t, "unscoped board inbox", peer.run(t, "msg", "inbox", "--unread"))
 	if !strings.Contains(boardInbox, "new board delivery") || strings.Contains(boardInbox, "legacy delivery") {
 		t.Fatalf("mixed inbox crossed authorities: %s", boardInbox)
 	}

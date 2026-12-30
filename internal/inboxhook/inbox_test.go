@@ -35,7 +35,7 @@ func TestInboxEventsSupplyOnlyFixedContextForTheVerifiedSession(t *testing.T) {
 	t.Parallel()
 	base := temp(t)
 	svc := worktreecollab.Service{Store: worktreecollab.NewStore(filepath.Join(base, ".wb"))}
-	record := session.Record{WBSessionID: "caller", NativeHarnessID: "thread"}
+	record := session.Record{Runtime: "codex", WBSessionID: "caller", NativeHarnessID: "thread"}
 	var n int64
 	p := ports{
 		service:  func(string) (worktreecollab.Service, error) { return svc, nil },
@@ -97,6 +97,13 @@ func TestInboxEventsSupplyOnlyFixedContextForTheVerifiedSession(t *testing.T) {
 	record.NativeHarnessID = "different"
 	check("UserPromptSubmit", 0)
 	record.NativeHarnessID = ""
+	check("PostToolUse", 0)
+	record.NativeHarnessID = "thread"
+	check("PostToolUse", n)
+	record.Runtime = "claude-code"
+	record.NativeHarnessID = ""
+	n++
+	check("PostToolUse", n)
 	p.cacheDir = func() (string, error) { return "", os.ErrPermission }
 	check("UserPromptSubmit", 0)
 	p.cacheDir = func() (string, error) { panic("unavailable") }

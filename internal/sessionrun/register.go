@@ -3,6 +3,7 @@ package sessionrun
 import (
 	"context"
 	"fmt"
+	"github.com/sneat-dev/wb/internal/agents"
 	"github.com/sneat-dev/wb/internal/session"
 	"os"
 )
@@ -12,6 +13,7 @@ type RegisterRequest struct {
 	Record       session.Record
 }
 type RegisterDependencies struct {
+	Getenv         func(string) string
 	CurrentPID     func() int
 	ParentPID      func() int
 	RuntimeProcess func(int, string) bool
@@ -20,7 +22,7 @@ type RegisterDependencies struct {
 }
 
 func DefaultRegisterDependencies() RegisterDependencies {
-	return RegisterDependencies{CurrentPID: os.Getpid, ParentPID: os.Getppid, RuntimeProcess: session.IsRuntimeProcess, Directory: DirForWrite, Register: session.Register}
+	return RegisterDependencies{Getenv: os.Getenv, CurrentPID: os.Getpid, ParentPID: os.Getppid, RuntimeProcess: session.IsRuntimeProcess, Directory: DirForWrite, Register: session.Register}
 }
 
 type RegisterService struct{ deps RegisterDependencies }
@@ -37,6 +39,13 @@ func (s *RegisterService) Register(_ context.Context, request RegisterRequest) (
 	directory, err := s.deps.Directory(request.ProjectsRoot)
 	if err != nil {
 		return session.Record{}, err
+	}
+	// Only a fresh registration may infer a Codex thread. Another chat
+	// registering the same app-server PID must never rebind an existing inbox.
+	if record.Runtime == "codex" && record.NativeHarnessID == "" && record.AgentID == "" {
+		if _, live := session.Lookup(directory, record.PID); !live {
+			record.NativeHarnessID = agents.SafeCallerID(s.deps.Getenv("CODEX_THREAD_ID"))
+		}
 	}
 	return s.deps.Register(directory, record)
 }

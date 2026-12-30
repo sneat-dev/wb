@@ -40,6 +40,10 @@ agent, before any mutating command:
 
   wb session register --pid $PPID --runtime codex --model <exact-model>
 
+A fresh Codex registration uses CODEX_THREAD_ID when available. Inbox hooks
+require that thread binding. Register an unbound session with the verified
+--native-harness-id only when the WB session belongs to this thread.
+
 On systems where the shell tail-execs its final command, WB may see the live
 Codex app-server as its direct parent. WB accepts that parent only when its
 kernel-reported executable is codex and its process role is app-server. For a

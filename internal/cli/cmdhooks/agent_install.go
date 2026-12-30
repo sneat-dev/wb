@@ -3,6 +3,7 @@ package cmdhooks
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/sneat-dev/wb/internal/cli/shared"
 	"github.com/spf13/cobra"
@@ -56,6 +57,20 @@ document without writing it.`,
 			if inbox != "" {
 				merge, label = family.agent.MergeInbox, "inbox reminders"
 				shellCommand = family.agent.Quote(family.agent.Executable()) + " hooks agent inbox 2>/dev/null; exit 0"
+			}
+			if cmd.Flags().Changed("projects-root") {
+				root := family.runtime.Flags().ProjectsRoot
+				if !filepath.IsAbs(root) {
+					return fmt.Errorf("install requires an absolute --projects-root")
+				}
+				shellCommand = strings.TrimSuffix(shellCommand, " 2>/dev/null; exit 0") + " --projects-root " + family.agent.Quote(root) + " 2>/dev/null; exit 0"
+			}
+			if !dryRun && family.agent.LockInstall != nil {
+				release, err := family.agent.LockInstall(path)
+				if err != nil {
+					return err
+				}
+				defer release()
 			}
 			document, changed, err := merge(path, shellCommand)
 			if err != nil {

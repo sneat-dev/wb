@@ -47,3 +47,33 @@ func TestMergeInboxPreservesHandlersAndSettings(t *testing.T) {
 		t.Fatal(string(again), err)
 	}
 }
+
+func TestGuardAndInboxInstallersShareLockAndPreserveSettingsLinks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	release, err := LockInstall(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockInstall(path); err == nil {
+		t.Fatal("overlapping update admitted")
+	}
+	release()
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockInstall(filepath.Join(path, "hooks.json")); err == nil {
+		t.Fatal("invalid folder admitted")
+	}
+	link := filepath.Join(dir, "hooks.json")
+	if err := os.Symlink(path, link); err != nil {
+		t.Skip(err)
+	}
+	if _, err := LockInstall(link); err == nil {
+		t.Fatal("settings symlink replacement admitted")
+	}
+	if original, err := os.Readlink(link); err != nil || original != path {
+		t.Fatal(original, err)
+	}
+}

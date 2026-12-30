@@ -53,7 +53,12 @@ wb hooks agent install --inbox claude
 ```
 
 Open a fresh session. In Codex, review the three new commands in `/hooks`
-and trust the verified WB executable. Claude Code uses its settings file.
+and trust the verified WB executable. Fresh Codex registrations capture
+`CODEX_THREAD_ID` when available. An unbound Codex registration receives
+no reminder. A shared app-server PID alone cannot identify a thread.
+Claude Code uses its settings file. Use an absolute `--projects-root`
+to pin a nondefault WB workspace. For linked settings, pass the target
+file explicitly using `--settings`.
 The harness supplies the event on standard input to this command:
 
 ```sh
@@ -64,7 +69,7 @@ SessionStart, UserPromptSubmit and PostToolUse can add a count and
 `wb msg inbox --unread` to the next model request. The hook checks local
 MessageBoard deliveries for the registered caller across its joined
 checkouts. It runs only on events. An idle agent sees the reminder when it
-next runs. Unchanged tool events skip the board query. Temporary contention
+next runs. Tool events skip the board query once the file timestamp is stable. Temporary contention
 or missing registration can suppress a reminder. Keep the usual
 [worktree inbox checks](../wb-worktrees/references/messaging.md) and
 review requests before marking mail read or acknowledging it.
