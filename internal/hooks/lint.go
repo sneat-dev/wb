@@ -566,9 +566,7 @@ func (r lintRunner) prePushGo() int {
 			r.say("WB hook: %s skipped: not in go.work (%s does not use it, so go vet and golangci-lint cannot load it).", moduleLabel(module), goWork)
 			continue
 		}
-		if r.checkFailed("go vet", moduleLabel(module), func() (int, error) {
-			return r.governed(dir, nil, prePushCheckTimeout, "go", "vet", "./...")
-		}) {
+		if r.runGoVet(module, dir) {
 			failed = true
 		}
 		linter, ok := r.golangciBinary(pin, dir, true)

@@ -108,6 +108,9 @@ type RunOptions struct {
 	// how a caller states the environment a run must carry (GOWORK=off,
 	// NX_DAEMON=false) rather than leaving it to the shell that invoked wb.
 	Env []string
+	// repositoryRoot is set by VerifyWithOptions: the default vet looks no
+	// farther up for a module's golangci-lint configuration.
+	repositoryRoot string
 	// Progress receives lifecycle events for external checks. Callers may use it
 	// for terminal diagnostics; reports remain the authoritative output.
 	Progress func(Progress)
@@ -180,6 +183,7 @@ type VerificationEntry struct {
 // failed command.
 func VerifyWithOptions(ctx context.Context, repository, path string, checks []Check, options RunOptions) VerificationReport {
 	report := VerificationReport{Repository: repository, Path: path, Status: StatusSkipped}
+	options.repositoryRoot = path
 	modules, err := goModules(path)
 	if err != nil {
 		return VerificationReport{Repository: repository, Path: path, Status: StatusFailed, Results: []VerificationEntry{{Language: "go", Status: StatusFailed, Detail: err.Error()}}}
@@ -540,8 +544,9 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 	if shardedGoTest {
 		entry.Command = coverageCommandDescription(options)
 	}
+	started := entry.Command // names the check in both its progress events
 	reportQualityProgress(options, Progress{
-		Language: language, Module: module, Check: check, Command: entry.Command, State: ProgressStarted,
+		Language: language, Module: module, Check: check, Command: started, State: ProgressStarted,
 	})
 	checkCtx := ctx
 	cancel := func() {}
@@ -549,12 +554,17 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		checkCtx, cancel = context.WithTimeoutCause(ctx, options.CheckTimeout, errLogicalCheckTimeout)
 	}
 	defer cancel()
-	var output string
+	var output, skipped string
 	var attempts int
 	var err error
-	if shardedGoTest {
+	switch {
+	case shardedGoTest:
 		output, attempts, err = runShardedVerification(checkCtx, options, dir)
-	} else {
+	case isDefaultVet(language, command):
+		vet := runModuleVet(checkCtx, options, dir)
+		entry.Command = strings.Join(vet.command, " ")
+		output, attempts, err, skipped = vet.output, vet.attempts, vet.err, vet.skipped
+	default:
 		output, attempts, err = runWithOptions(checkCtx, options, dir, command[0], command[1:]...)
 	}
 	if checkCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
@@ -574,14 +584,17 @@ func runVerification(ctx context.Context, options RunOptions, language, module s
 		}
 		entry.Detail = withAmbientInputs(entry.Detail, envguard.Inspect(os.Environ(), os.TempDir(), dir))
 		reportQualityProgress(options, Progress{
-			Language: language, Module: module, Check: check, Command: entry.Command,
+			Language: language, Module: module, Check: check, Command: started,
 			State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
 		})
 		return entry
 	}
 	entry.Status = StatusPassed
+	if skipped != "" {
+		entry.Status, entry.Detail = StatusSkipped, skipped
+	}
 	reportQualityProgress(options, Progress{
-		Language: language, Module: module, Check: check, Command: entry.Command,
+		Language: language, Module: module, Check: check, Command: started,
 		State: ProgressCompleted, Status: entry.Status, Attempts: attempts,
 	})
 	return entry
