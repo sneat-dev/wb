@@ -134,9 +134,10 @@ func Register(dir string, record Record) (Record, error) {
 func RegisterWithThread(dir string, record Record, thread string) (Record, error) {
 	if strings.TrimSpace(record.Runtime) == "codex" && record.PID > 0 {
 		if err := os.MkdirAll(dir, 0755); err != nil {
-			return Record{}, err
+			return Record{}, fmt.Errorf("create session directory: %w", err)
 		}
-		lock := flock.New(filepath.Join(dir, ".codex-register.lock"))
+		// The registry directory contains only session records.
+		lock := flock.New(filepath.Clean(dir) + ".codex-register.lock")
 		if err := lock.Lock(); err != nil {
 			return Record{}, err
 		}

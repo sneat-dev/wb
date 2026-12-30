@@ -34,10 +34,10 @@ func TestCodexThreadsCannotRaceToRebindAnInbox(t *testing.T) {
 	if _, err := RegisterWithThread(filepath.Join(dir, "missing\x00"), req, "one"); err == nil {
 		t.Fatal("invalid folder")
 	}
-	bad := t.TempDir()
+	bad := filepath.Join(t.TempDir(), "sessions")
 	// A directory can itself be flocked on macOS. A circular link
 	// reliably causes the open to fail on hosts supporting symlinks.
-	lockPath := filepath.Join(bad, ".codex-register.lock")
+	lockPath := bad + ".codex-register.lock"
 	if err := os.Symlink(lockPath, lockPath); err == nil {
 		if _, err := RegisterWithThread(bad, req, "one"); err == nil {
 			t.Fatal("lock failure ignored")
